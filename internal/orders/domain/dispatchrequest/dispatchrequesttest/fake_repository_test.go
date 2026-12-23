@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -20,11 +20,11 @@ import (
 func TestFakeRepository_StoresCopies(t *testing.T) {
 	t.Parallel()
 	repo := dispatchrequesttest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	req, err := dispatchrequest.NewStarted(dispatchrequest.Input{
 		ID: dispatchrequest.ID(uuid.NewString()), TenantID: tid, OrderID: order.ID(uuid.NewString()), ConsignmentNoteID: uuid.NewString(),
-		Items: []dispatchrequest.Item{{ProductID: uuid.NewString(), Quantity: 3}}, RequestedBy: membership.ID(uuid.NewString()), Now: now,
+		Items: []dispatchrequest.Item{{ProductID: uuid.NewString(), Quantity: 3}}, RequestedBy: memberid.ID(uuid.NewString()), Now: now,
 	})
 	require.NoError(t, err)
 	ctx := t.Context()

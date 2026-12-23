@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the constraints and privileges of
+// arch-test:raw-sql-reason — goose schema-migration test: the constraints and privileges of
 // companysettings.document_settings are asserted against the SQL itself.
 package pg_test
 
@@ -14,6 +14,7 @@ import (
 )
 
 func TestCompanySettingsDocumentSettingsMigration(t *testing.T) {
+	t.Parallel()
 	setup, db := documentsDB(t)
 	ctx, cancel := context.WithTimeout(setup, time.Minute)
 	defer cancel()

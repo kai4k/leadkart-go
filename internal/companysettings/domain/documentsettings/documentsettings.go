@@ -17,9 +17,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid means a value is refused; a field refusal matching it names the field. Map to HTTP 422.
@@ -211,13 +211,13 @@ func cleanCopyLabels(given map[string][]string) (map[string][]string, error) {
 
 // Author is who saved: a member (with the operator impersonating them, if any).
 type Author struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	OperatorID   string // the impersonating operator's person id
 }
 
 // Settings is the aggregate root, one per company.
 type Settings struct {
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	fields    Fields
 	version   int64
 	updatedAt time.Time
@@ -225,7 +225,7 @@ type Settings struct {
 }
 
 // New is the unsaved settings of a company: the defaults at version 0.
-func New(tenantID tenant.ID) (*Settings, error) {
+func New(tenantID tenancy.ID) (*Settings, error) {
 	if tenantID == "" {
 		return nil, invalid("tenant_id", humantext.CodeRequired)
 	}
@@ -234,7 +234,7 @@ func New(tenantID tenant.ID) (*Settings, error) {
 
 // Snapshot is the stored shape, for [UnmarshalFromDB].
 type Snapshot struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Fields    Fields
 	Version   int64
 	UpdatedAt time.Time
@@ -261,7 +261,7 @@ func (s *Settings) Replace(f Fields, expectedVersion int64, by Author, now time.
 }
 
 // TenantID is the company.
-func (s *Settings) TenantID() tenant.ID { return s.tenantID }
+func (s *Settings) TenantID() tenancy.ID { return s.tenantID }
 
 // Fields are the settings.
 func (s *Settings) Fields() Fields { return s.fields.clone() }

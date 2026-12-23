@@ -5,7 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
@@ -25,59 +25,59 @@ import (
 
 // OrderLoader loads one order.
 type OrderLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id order.ID) (*order.Order, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id order.ID) (*order.Order, error)
 }
 
 // QuotationLoader loads one quotation.
 type QuotationLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id quotation.ID) (*quotation.Quotation, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id quotation.ID) (*quotation.Quotation, error)
 }
 
 // InvoiceLoader loads the invoice of an order.
 type InvoiceLoader interface {
-	GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID order.ID) (*invoice.Invoice, error)
+	GetByOrderID(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (*invoice.Invoice, error)
 }
 
 // PaymentLoader lists the payments an order took.
 type PaymentLoader interface {
-	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID order.ID) ([]*payment.Payment, error)
+	ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID order.ID) ([]*payment.Payment, error)
 }
 
 // CreditNoteLoader lists the credit notes of an invoice.
 type CreditNoteLoader interface {
-	ListByInvoice(ctx context.Context, tenantID tenant.ID, invoiceID invoice.ID) ([]*creditnote.CreditNote, error)
+	ListByInvoice(ctx context.Context, tenantID tenancy.ID, invoiceID invoice.ID) ([]*creditnote.CreditNote, error)
 }
 
 // WriteOffLoader lists the write-offs of an order.
 type WriteOffLoader interface {
-	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error)
+	ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error)
 }
 
 // ChequeLoader loads one cheque.
 type ChequeLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id cheque.ID) (*cheque.Cheque, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id cheque.ID) (*cheque.Cheque, error)
 }
 
 // CustomerAccountLoader loads one customer account.
 type CustomerAccountLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, leadID string) (*customeraccount.Account, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, leadID string) (*customeraccount.Account, error)
 }
 
 // DepositSlipLoader loads one deposit slip.
 type DepositSlipLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id depositslip.ID) (*depositslip.Slip, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id depositslip.ID) (*depositslip.Slip, error)
 }
 
 // OpeningReceivableLoader loads one opening receivable.
 type OpeningReceivableLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) (*openingreceivable.OpeningReceivable, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID) (*openingreceivable.OpeningReceivable, error)
 }
 
 // ApprovalReadModel loads and lists approval requests.
 type ApprovalReadModel interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id approval.ID) (*approval.Request, error)
-	GetLatestForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (*approval.Request, error)
-	ListByFilter(ctx context.Context, tenantID tenant.ID, f approval.ListFilter) ([]*approval.Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id approval.ID) (*approval.Request, error)
+	GetLatestForRevision(ctx context.Context, tenantID tenancy.ID, quotationID string, revision int64) (*approval.Request, error)
+	ListByFilter(ctx context.Context, tenantID tenancy.ID, f approval.ListFilter) ([]*approval.Request, error)
 }
 
 // GateFacts are what an order's advance and dispatch gate are judged on, read together in one tenant transaction.
@@ -100,5 +100,5 @@ type GateFacts struct {
 
 // GateFactsReader reads an order's [GateFacts]; the pg adapter joins the transaction on ctx.
 type GateFactsReader interface {
-	GateFacts(ctx context.Context, tid tenant.ID, o *order.Order) (GateFacts, error)
+	GateFacts(ctx context.Context, tid tenancy.ID, o *order.Order) (GateFacts, error)
 }

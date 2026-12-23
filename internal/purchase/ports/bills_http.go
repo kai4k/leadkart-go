@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -40,7 +40,7 @@ func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validato
 	mux.Handle("POST /api/v1/purchase/bills/{billId}/cancellations", manage(http.HandlerFunc(s.cancelBill)))
 }
 
-func (s server) readBill(ctx context.Context, tid tenant.ID, id string) (BillDto, error) {
+func (s server) readBill(ctx context.Context, tid tenancy.ID, id string) (BillDto, error) {
 	v, err := s.a.Queries.GetBill.Handle(ctx, query.GetBillQuery{TenantID: tid, BillID: bill.ID(id)})
 	if err != nil {
 		return BillDto{}, err

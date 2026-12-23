@@ -1,0 +1,5 @@
+package domain
+
+import "errors"
+
+var ErrGood = errors.New("widget not found")

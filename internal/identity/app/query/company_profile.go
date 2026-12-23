@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // CompanyProfileQuery asks for a company as it is printed.
-type CompanyProfileQuery struct{ TenantID tenant.ID }
+type CompanyProfileQuery struct{ TenantID tenancy.ID }
 
 // CompanyProfileView is a company's names, address and statutory numbers as recorded; a part that
 // is not recorded is blank. StateCode is the GST state code its GSTIN names, as [CompanyGSTView].

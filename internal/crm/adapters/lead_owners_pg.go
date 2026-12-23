@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadOwners answers which members hold leads now (are the assignee of at least one): the
@@ -29,7 +29,7 @@ func NewLeadOwners(pool *pgxpool.Pool, tx *pg.Transactor) *LeadOwners {
 
 // Holding returns the members (of the ones asked) a lead is assigned to: one statement, one
 // index probe per member.
-func (r *LeadOwners) Holding(ctx context.Context, tenantID tenant.ID, members []string) (map[string]bool, error) {
+func (r *LeadOwners) Holding(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(members) == 0 {
 		return out, nil
@@ -42,7 +42,7 @@ func (r *LeadOwners) Holding(ctx context.Context, tenantID tenant.ID, members []
 	if err != nil {
 		return nil, err
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListMembersHoldingLeads(ctx, db.ListMembersHoldingLeadsParams{MemberIds: ms, TenantID: tid})
 		if qerr != nil {
 			return fmt.Errorf("crm lead owners: %w", qerr)

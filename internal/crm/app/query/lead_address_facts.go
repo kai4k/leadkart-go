@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadAddressFacts is what a dispatch needs of a customer lead's address: its name (to name the lead
@@ -21,12 +21,12 @@ type LeadAddressFacts struct {
 // LeadAddressReader reads the address facts of one lead, joining the transaction in ctx when there is
 // one; [ErrLeadNotFound] for a lead the company does not have.
 type LeadAddressReader interface {
-	LeadAddressFacts(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (LeadAddressFacts, error)
+	LeadAddressFacts(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (LeadAddressFacts, error)
 }
 
 // LeadAddressFactsQuery names the lead.
 type LeadAddressFactsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 }
 

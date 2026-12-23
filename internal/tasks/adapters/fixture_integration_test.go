@@ -27,9 +27,7 @@ var sharedPG *pgtest.Container
 // on the tasks + identity schemas (identity grants needed for the
 // hierarchy traversal bridge in cmd/api).
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		TruncateSchemas: []string{"identity", "tasks"},
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 

@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ADR 0076 L4: while a reminder's assignee has left, the nearest active manager is responsible for it,
@@ -48,7 +47,7 @@ func TestMatureLeadScan_ALeaversReminderIsWrittenToTheirManager(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
-	tid := tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	leaverLead := seedConvertedLead(t, leads, tid, leaverID)
 	activeLead := seedConvertedLead(t, leads, tid, activeID)
 	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
@@ -92,14 +91,14 @@ func (s *stubCustodyStore) PendingHolders(context.Context) ([]jobs.PendingHolder
 	return s.holders, s.err
 }
 
-func (s *stubCustodyStore) SetResponsible(_ context.Context, tid tenant.ID, assignee, responsible string) (int, error) {
+func (s *stubCustodyStore) SetResponsible(_ context.Context, tid tenancy.ID, assignee, responsible string) (int, error) {
 	s.set = append(s.set, jobs.PendingHolder{TenantID: tid, Assignee: assignee, Responsible: responsible})
 	return 1, nil
 }
 
 func TestReminderCustodySweep_KeepsStandInsCurrent(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	returned := "01923400-0000-7000-8000-aaaaaaaa00a4" // active again, still carries an old stand-in
 	settled := "01923400-0000-7000-8000-aaaaaaaa00a5"  // already stood in for correctly
 	newcomer := "01923400-0000-7000-8000-aaaaaaaa00a6" // left since the last sweep

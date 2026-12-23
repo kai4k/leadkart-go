@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -16,7 +16,7 @@ import (
 func TestCreateWorkItem_Success(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	actor := uuid.New().String()
 	assignee := uuid.New().String()
 	wid := workitem.ID(uuid.New().String())
@@ -53,7 +53,7 @@ func TestCreateWorkItem_Success(t *testing.T) {
 func TestCreateWorkItem_RejectsInactiveAssignee(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	actor := uuid.New().String()
 	assignee := uuid.New().String()
 
@@ -77,7 +77,7 @@ func TestCreateWorkItem_RejectsInactiveAssignee(t *testing.T) {
 func TestCreateWorkItem_RejectsMissingFields(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 
 	repo := workitemtest.NewFakeRepository()
 	memberships := newFakeMemberships()
@@ -86,7 +86,7 @@ func TestCreateWorkItem_RejectsMissingFields(t *testing.T) {
 		func() workitem.ID { return workitem.ID(uuid.New().String()) })
 
 	_, err := h.Handle(t.Context(), command.CreateWorkItemCommand{
-		TenantID:               tenant.ID(""),
+		TenantID:               tenancy.ID(""),
 		AssignedToMembershipID: "x",
 		AssignedByMembershipID: "y",
 	})
@@ -101,7 +101,7 @@ func TestCreateWorkItem_RejectsMissingFields(t *testing.T) {
 func TestStartCompleteCancel_FullCycle(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	actor := uuid.New().String()
 	assignee := uuid.New().String()
 	wid := workitem.ID(uuid.New().String())
@@ -133,7 +133,7 @@ func TestStartCompleteCancel_FullCycle(t *testing.T) {
 func TestCancel_RequiresReason(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	actor := uuid.New().String()
 	assignee := uuid.New().String()
 	wid := workitem.ID(uuid.New().String())
@@ -159,7 +159,7 @@ func TestCancel_RequiresReason(t *testing.T) {
 func TestMarkOverdue_NotFound(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	repo := workitemtest.NewFakeRepository()
 	h := command.NewMarkOverdueHandler(repo, func() time.Time { return now })
 	err := h.Handle(t.Context(), command.MarkOverdueCommand{

@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -28,7 +30,7 @@ import (
 // server decides whether to attach to an existing global Person or
 // mint a new one. No UI choice required.
 type CreateUserCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Email     email.Address
 	Password  string
 	FirstName string
@@ -41,19 +43,19 @@ type CreateUserCommand struct {
 	// means the call came from a system path with no human caller
 	// (currently only the bootstrap CLI; HTTP routes always have
 	// an authenticated caller, so HTTP callers always supply this).
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 
 	// ManagerID is the optional manager the new member reports to (ADR 0076 4.1): judged by the
 	// same rules as PUT /users/{id}/manager, and refused as a whole (nobody is created) when
 	// the manager is not eligible. Zero means no manager.
-	ManagerID membership.ID
+	ManagerID memberid.ID
 	// ManagerReason is the optional why, kept with the first reporting-line history row.
 	ManagerReason string
 	// Mobile is the member's optional mobile as typed (blank for none): stored in E.164, unique among
 	// the company's current members (lane OW).
 	Mobile string
 
-	// Actor is the caller, built once by the port (authn.AuthorityFrom); the zero
+	// Actor is the caller, built once by the port (query.AuthorityFrom); the zero
 	// value denies. Owner ruling 2026-11-21: only the Administrator tier or above,
 	// and platform operators, add users.
 	Actor authority.Actor
@@ -64,7 +66,7 @@ type CreateUserCommand struct {
 // amendment).
 type CreateUserResult struct {
 	PersonID     person.ID
-	MembershipID membership.ID
+	MembershipID memberid.ID
 }
 
 // CreateUserHandler orchestrates the find-or-create-Person +
@@ -84,7 +86,7 @@ type CreateUserHandler struct {
 	tenants         tenant.Repository
 	now             func() time.Time
 	newPersonID     func() person.ID
-	newMembershipID func() membership.ID
+	newMembershipID func() memberid.ID
 	gate            *argon2.Gate
 	lock            AuthorityLocker
 	roles           role.Repository
@@ -134,13 +136,13 @@ func NewCreateUserHandler(
 	memberships membership.Repository,
 	tenants tenant.Repository,
 	families refreshtoken.Repository,
-	logins login.Repository,
+	logins login.Repository, newStamp func() person.SecurityStamp,
 	attempts AttemptLimiter,
 	now func() time.Time,
 	newPersonID func() person.ID,
-	newMembershipID func() membership.ID,
+	newMembershipID func() memberid.ID,
 ) CreateUserHandler {
-	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil || logins == nil || attempts == nil {
+	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil || logins == nil || attempts == nil || newStamp == nil {
 		panic("command: NewCreateUserHandler all dependencies required, the attempt budget included")
 	}
 	if newPersonID == nil {
@@ -160,7 +162,7 @@ func NewCreateUserHandler(
 		now:             now,
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
-		joining:         joiningCredentials{logins: logins, families: families},
+		joining:         joiningCredentials{logins: logins, families: families, newStamp: newStamp},
 		attempts:        attempts,
 	}
 }
@@ -239,7 +241,7 @@ func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pw
 	case err != nil:
 		return CreateUserResult{}, fmt.Errorf("create user: lookup person: %w", err)
 	}
-	var staff tenant.ID
+	var staff tenancy.ID
 	if existing != nil {
 		if staff, err = staffTenantFor(ctx, h.tenants, cmd.Actor); err != nil {
 			return CreateUserResult{}, fmt.Errorf("create user: %w", err)
@@ -264,7 +266,7 @@ func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pw
 //
 // staff is LeadKart's own tenant: an existing person current in it is never attached
 // ([ErrStaffEmail]), decided under their row lock.
-func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand, existing *person.Person, staff tenant.ID, pwd person.PasswordHash, now time.Time) (CreateUserResult, error) {
+func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand, existing *person.Person, staff tenancy.ID, pwd person.PasswordHash, now time.Time) (CreateUserResult, error) {
 	actor, err := h.authorise(ctx, cmd, now)
 	if err != nil {
 		return CreateUserResult{}, err
@@ -330,8 +332,8 @@ func (h CreateUserHandler) authorise(ctx context.Context, cmd CreateUserCommand,
 // lockedAdder is the decision of a door that adds members (one member, a bulk import), asked
 // inside its transaction: the tenant authority lock FIRST (the one lock order), then the acting
 // member re-read ([authority.Actor.NeedsFreshFactsToCreate]), then may on that fresh actor.
-func lockedAdder(ctx context.Context, lock AuthorityLocker, facts authorityFacts, tenantID tenant.ID, token authority.Actor, now time.Time,
-	may func(authority.Actor, tenant.ID) error,
+func lockedAdder(ctx context.Context, lock AuthorityLocker, facts authorityFacts, tenantID tenancy.ID, token authority.Actor, now time.Time,
+	may func(authority.Actor, tenancy.ID) error,
 ) (authority.Actor, error) {
 	if err := lock.LockTenantAuthority(ctx, tenantID); err != nil {
 		return authority.Actor{}, fmt.Errorf("authority lock: %w", err)
@@ -444,8 +446,8 @@ func (h CreateUserHandler) addPerson(ctx context.Context, p *person.Person) erro
 
 func (h CreateUserHandler) newMembership(
 	personID person.ID,
-	tenantID tenant.ID,
-	createdBy membership.ID,
+	tenantID tenancy.ID,
+	createdBy memberid.ID,
 	now time.Time,
 ) (*membership.Membership, error) {
 	m, err := membership.New(h.newMembershipID(), personID, tenantID, createdBy, now)

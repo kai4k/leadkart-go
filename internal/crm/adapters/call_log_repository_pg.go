@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CallLogRepository is the pgx/sqlc-backed implementation of
@@ -43,7 +42,7 @@ func (r *CallLogRepository) Add(ctx context.Context, c *calllog.CallLog) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, c)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, c.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(c.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, c)
 	})
 }
@@ -86,13 +85,13 @@ func (r *CallLogRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *calllog.C
 
 // GetByID satisfies [calllog.Repository]. Tenant-scoped read — GUC
 // bound from the explicit tenantID parameter (TDL canon per ADR 0062).
-func (r *CallLogRepository) GetByID(ctx context.Context, tenantID tenant.ID, id calllog.ID) (*calllog.CallLog, error) {
+func (r *CallLogRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id calllog.ID) (*calllog.CallLog, error) {
 	cid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm call_log repo: parse id %q: %w", id, err)
 	}
 	var out *calllog.CallLog
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.GetCallLogByID(ctx, pgconv.PgUUID(cid))
 		if err != nil {
@@ -111,7 +110,7 @@ func (r *CallLogRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 }
 
 // ListPageByLead satisfies [calllog.Repository]: one keyset page, newest first.
-func (r *CallLogRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
+func (r *CallLogRepository) ListPageByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: %w", err)
@@ -153,7 +152,7 @@ func rowToCallLog(row db.CrmCallLog) *calllog.CallLog {
 	outcome := calllog.Outcome(row.Outcome)
 	return calllog.UnmarshalFromDB(calllog.Snapshot{
 		ID:                   calllog.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:             tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		LeadID:               crmlead.ID(pgconv.UUIDFromPg(row.LeadID).String()),
 		Outcome:              outcome,
 		Notes:                row.Notes,
@@ -176,7 +175,7 @@ const callKeyIndex = "uq_call_logs_source_key"
 // AddMany satisfies [calllog.Repository]: the calls of one import chunk in ONE multi-row INSERT ... SELECT FROM
 // unnest (InsertImportedCallLogs), joining the chunk's transaction when ctx carries one. An imported call records
 // no event, so nothing drains.
-func (r *CallLogRepository) AddMany(ctx context.Context, tenantID tenant.ID, calls []*calllog.CallLog) error {
+func (r *CallLogRepository) AddMany(ctx context.Context, tenantID tenancy.ID, calls []*calllog.CallLog) error {
 	if len(calls) == 0 {
 		return nil
 	}
@@ -231,12 +230,12 @@ func (r *CallLogRepository) AddMany(ctx context.Context, tenantID tenant.ID, cal
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // ListIDsBySourceKeys satisfies [calllog.Repository]: the keys among keys some call of tenantID carries, each
 // with its call id and import; it joins the transaction on ctx when there is one.
-func (r *CallLogRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]calllog.Keyed, error) {
+func (r *CallLogRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]calllog.Keyed, error) {
 	out := map[string]calllog.Keyed{}
 	if len(keys) == 0 {
 		return out, nil
@@ -258,5 +257,5 @@ func (r *CallLogRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return out, run(ctx, tx)
 	}
-	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return out, r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }

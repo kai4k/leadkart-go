@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -31,7 +31,7 @@ func newID() string { return ids.NewV7().String() }
 // Every fact a Purchase aggregate records has its own topic: no topic is shared by two facts.
 func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 	t.Parallel()
-	tid, sup := tenant.ID(newID()), newID()
+	tid, sup := tenancy.ID(newID()), newID()
 	for _, tc := range []struct {
 		event any
 		want  string
@@ -59,10 +59,10 @@ func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 		{bill.Debited{BillID: bill.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.bill_debited.v1"},
 		{bill.DebitReversed{BillID: bill.ID(newID()), TenantID: tid, SupplierID: sup, NoteID: newID(), AmountPaise: 5, At: at}, "purchase.bill_debit_reversed.v1"},
 		{purchaseorder.ReceiptReversed{OrderID: purchaseorder.ID(newID()), ReceiptID: newID(), TenantID: tid, SupplierID: sup, At: at}, "purchase.po_receipt_reversed.v1"},
-		{goodsreceipt.Recorded{ReceiptID: goodsreceipt.ID(newID()), TenantID: tid, NumberSeq: 7, SupplierID: sup, RecordedBy: membership.ID(newID()), At: at}, "purchase.goods_receipt_recorded.v1"},
-		{goodsreceipt.Failed{ReceiptID: goodsreceipt.ID(newID()), TenantID: tid, NumberSeq: 7, Failure: goodsreceipt.Failure{Code: goodsreceipt.FailureBatchExpired, LineNo: 1}, RequestedBy: membership.ID(newID()), At: at}, "purchase.goods_receipt_failed.v1"},
-		{debitnote.Recorded{NoteID: debitnote.ID(newID()), TenantID: tid, NumberSeq: 3, SupplierID: sup, RecordedBy: membership.ID(newID()), At: at}, "purchase.debit_note_recorded.v1"},
-		{debitnote.Failed{NoteID: debitnote.ID(newID()), TenantID: tid, NumberSeq: 3, Failure: debitnote.Failure{Code: debitnote.FailureBatchNotFound}, RequestedBy: membership.ID(newID()), At: at}, "purchase.debit_note_failed.v1"},
+		{goodsreceipt.Recorded{ReceiptID: goodsreceipt.ID(newID()), TenantID: tid, NumberSeq: 7, SupplierID: sup, RecordedBy: memberid.ID(newID()), At: at}, "purchase.goods_receipt_recorded.v1"},
+		{goodsreceipt.Failed{ReceiptID: goodsreceipt.ID(newID()), TenantID: tid, NumberSeq: 7, Failure: goodsreceipt.Failure{Code: goodsreceipt.FailureBatchExpired, LineNo: 1}, RequestedBy: memberid.ID(newID()), At: at}, "purchase.goods_receipt_failed.v1"},
+		{debitnote.Recorded{NoteID: debitnote.ID(newID()), TenantID: tid, NumberSeq: 3, SupplierID: sup, RecordedBy: memberid.ID(newID()), At: at}, "purchase.debit_note_recorded.v1"},
+		{debitnote.Failed{NoteID: debitnote.ID(newID()), TenantID: tid, NumberSeq: 3, Failure: debitnote.Failure{Code: debitnote.FailureBatchNotFound}, RequestedBy: memberid.ID(newID()), At: at}, "purchase.debit_note_failed.v1"},
 		{openingpayable.Registered{PayableID: openingpayable.ID(newID()), TenantID: tid, SupplierID: sup, OpenPaise: 5, At: at}, "purchase.opening_payables_posted.v1"},
 		{payment.Recorded{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.supplier_paid.v1"},
 		{debitnote.Issued{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.debit_note_issued.v1"},
@@ -85,14 +85,14 @@ func TestFromDomainEvent_PanicsOnUnmapped(t *testing.T) {
 
 func TestFromDomainEvent_BadID(t *testing.T) {
 	t.Parallel()
-	_, err := integrationevents.FromDomainEvent(bill.Paid{BillID: "nope", TenantID: tenant.ID(newID()), At: at})
+	_, err := integrationevents.FromDomainEvent(bill.Paid{BillID: "nope", TenantID: tenancy.ID(newID()), At: at})
 	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID)
 }
 
 // The Registered events of one write become one event of N items: a chunk is one event, by hand is one item.
 func TestFromDomainEvents_BatchesTheRegisteredSuppliersOfOneImport(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(newID())
+	tid := tenancy.ID(newID())
 	imp := uuid.New()
 	origin := func(key string) *bulkimport.Origin {
 		o, err := bulkimport.NewOrigin(imp, key)
@@ -122,7 +122,7 @@ func TestFromDomainEvents_BatchesTheRegisteredSuppliersOfOneImport(t *testing.T)
 
 func TestFromDomainEvents_BatchesTheOpeningPayablesOfOneImport(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(newID())
+	tid := tenancy.ID(newID())
 	imp := uuid.New()
 	posted := func(key string, paise int64) openingpayable.Registered {
 		o, err := bulkimport.NewOrigin(imp, key)
@@ -149,7 +149,7 @@ func TestFromDomainEvents_BatchesTheOpeningPayablesOfOneImport(t *testing.T) {
 // returns per batch, the number the movements keep, and the member who asked.
 func TestFromDomainEvent_TheRequestsCarryWhatInventoryDecidesOn(t *testing.T) {
 	t.Parallel()
-	tid, sup, by := tenant.ID(newID()), newID(), membership.ID(newID())
+	tid, sup, by := tenancy.ID(newID()), newID(), memberid.ID(newID())
 	product, batchA, batchB := newID(), newID(), newID()
 	mfg, exp := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), time.Date(2028, 8, 31, 0, 0, 0, 0, time.UTC)
 
@@ -197,7 +197,7 @@ func TestFromDomainEvent_TheRequestsCarryWhatInventoryDecidesOn(t *testing.T) {
 // fact, never purchase.bill_paid.v1.
 func TestMapping_CreditEvents(t *testing.T) {
 	t.Parallel()
-	tid, sup, src := tenant.ID(newID()), newID(), newID()
+	tid, sup, src := tenancy.ID(newID()), newID(), newID()
 	appA, appB, rev := creditapplication.ID(newID()), creditapplication.ID(newID()), creditapplication.ID(newID())
 	billID, openingID, payID := newID(), newID(), payment.ID(newID())
 
@@ -257,26 +257,26 @@ func TestMapping_GoodsReceiptCancelEvents(t *testing.T) {
 		want  integrationevents.Event
 	}{
 		{
-			goodsreceipt.CancelStarted{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, AttemptID: attempt,
-				Materials: materials, RequestedBy: membership.ID(member), At: at},
+			goodsreceipt.CancelStarted{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, AttemptID: attempt,
+				Materials: materials, RequestedBy: memberid.ID(member), At: at},
 			integrationevents.GoodsReceiptCancelStartedV1{AttemptID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
 				Materials: wantMaterials, RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
 		},
 		{
-			goodsreceipt.CancelRequested{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, AttemptID: attempt,
-				Batches: []goodsreceipt.ReversedBatch{{BatchID: batch, Quantity: 5}}, RequestedBy: membership.ID(member), At: at},
+			goodsreceipt.CancelRequested{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, AttemptID: attempt,
+				Batches: []goodsreceipt.ReversedBatch{{BatchID: batch, Quantity: 5}}, RequestedBy: memberid.ID(member), At: at},
 			integrationevents.GoodsReceiptCancelRequestedV1{RequestID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
 				Batches:               []integrationevents.ReversedBatch{{BatchID: uuid.MustParse(batch), Quantity: 5}},
 				RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
 		},
 		{
-			goodsreceipt.Cancelled{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, Reason: "wrong supplier",
-				CancelledBy: membership.ID(member), At: at},
+			goodsreceipt.Cancelled{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, Reason: "wrong supplier",
+				CancelledBy: memberid.ID(member), At: at},
 			integrationevents.GoodsReceiptCancelledV1{ReceiptID: uuid.MustParse(rid), Number: "GRN-0007", Reason: "wrong supplier",
 				CancelledByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
 		},
 		{
-			goodsreceipt.CancelFailed{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, AttemptID: attempt,
+			goodsreceipt.CancelFailed{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, AttemptID: attempt,
 				Code: "insufficient_stock", BatchID: batch, BatchNumber: "B1", ShortQty: 2, RestoreMaterials: true, Materials: materials, At: at},
 			integrationevents.GoodsReceiptCancelFailedV1{AttemptID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
 				Reason: "insufficient_stock", BatchID: uuid.MustParse(batch), BatchNumber: "B1", ShortQty: 2, RestoreMaterials: true,

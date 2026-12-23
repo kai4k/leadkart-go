@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — the receipt's cancel has no recorded order step.
@@ -20,7 +20,7 @@ type Repository interface {
 	// Add writes the outcome in the order's transaction on ctx; a second outcome for one receipt is [ErrAlreadyRecorded].
 	Add(ctx context.Context, e *Effect) error
 	// GetByID returns the outcome of the receipt's cancel, or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, receiptID ID) (*Effect, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, receiptID ID) (*Effect, error)
 }
 
 // DismissalWriter persists [Dismissal]s: a failed notice is dismissed once, the failed outcome never touched.

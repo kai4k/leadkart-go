@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
@@ -29,14 +29,14 @@ func TestFromDomainEvent_CreatedMaps(t *testing.T) {
 	eta := fixedNow().Add(48 * time.Hour)
 	domainEvt := consignmentnote.CreatedEvent{
 		ConsignmentNoteID:     consignmentnote.ID(cnID),
-		TenantID:              tenant.ID(tID),
+		TenantID:              tenancy.ID(tID),
 		OrderID:               consignmentnote.OrderID(oID),
 		CarrierName:           "BlueDart",
 		BoxCount:              3,
 		WeightGrams:           7500,
 		ExpectedDeliveryAt:    &eta,
 		CreatedAt:             fixedNow(),
-		CreatedByMembershipID: membership.ID(mID),
+		CreatedByMembershipID: memberid.ID(mID),
 	}
 	got, err := integrationevents.FromDomainEvent(domainEvt)
 	if err != nil {
@@ -92,12 +92,12 @@ func TestFromDomainEvent_StatusChangedFansOut(t *testing.T) {
 			mID := ids.NewV7().String()
 			domainEvt := consignmentnote.StatusChangedEvent{
 				ConsignmentNoteID:        consignmentnote.ID(cnID),
-				TenantID:                 tenant.ID(tID),
+				TenantID:                 tenancy.ID(tID),
 				OrderID:                  consignmentnote.OrderID(oID),
 				PriorStatus:              consignmentnote.StatusDispatched,
 				NewStatus:                c.newStatus,
 				TransitionedAt:           fixedNow(),
-				TransitionedByMembership: membership.ID(mID),
+				TransitionedByMembership: memberid.ID(mID),
 			}
 			got, err := integrationevents.FromDomainEvent(domainEvt)
 			if err != nil {
@@ -130,13 +130,13 @@ func TestFromDomainEvent_RejectsBadUUID(t *testing.T) {
 	t.Parallel()
 	domainEvt := consignmentnote.CreatedEvent{
 		ConsignmentNoteID:     "not-a-uuid",
-		TenantID:              tenant.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
 		OrderID:               consignmentnote.OrderID(ids.NewV7().String()),
 		CarrierName:           "BlueDart",
 		BoxCount:              1,
 		WeightGrams:           1,
 		CreatedAt:             fixedNow(),
-		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
+		CreatedByMembershipID: memberid.ID(ids.NewV7().String()),
 	}
 	_, err := integrationevents.FromDomainEvent(domainEvt)
 	if !errors.Is(err, integrationevents.ErrInvalidUUID) {
@@ -150,8 +150,8 @@ func TestFromDomainEvent_DispatchRequestedMaps(t *testing.T) {
 	cn, tn, ord, attempt, who := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
 
 	got, err := integrationevents.FromDomainEvent(consignmentnote.DispatchRequestedEvent{
-		ConsignmentNoteID: consignmentnote.ID(cn), TenantID: tenant.ID(tn), OrderID: consignmentnote.OrderID(ord),
-		AttemptID: attempt, DocketNumber: "BDX-1", RequestedBy: membership.ID(who), RequestedAt: fixedNow(),
+		ConsignmentNoteID: consignmentnote.ID(cn), TenantID: tenancy.ID(tn), OrderID: consignmentnote.OrderID(ord),
+		AttemptID: attempt, DocketNumber: "BDX-1", RequestedBy: memberid.ID(who), RequestedAt: fixedNow(),
 	})
 
 	require.NoError(t, err)
@@ -171,8 +171,8 @@ func TestFromDomainEvent_DispatchFailedMaps(t *testing.T) {
 	cn, tn, ord, attempt, who := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
 
 	got, err := integrationevents.FromDomainEvent(consignmentnote.DispatchFailedEvent{
-		ConsignmentNoteID: consignmentnote.ID(cn), TenantID: tenant.ID(tn), OrderID: consignmentnote.OrderID(ord),
-		AttemptID: attempt, Code: consignmentnote.FailureOrderStockExpired, RequestedBy: membership.ID(who), FailedAt: fixedNow(),
+		ConsignmentNoteID: consignmentnote.ID(cn), TenantID: tenancy.ID(tn), OrderID: consignmentnote.OrderID(ord),
+		AttemptID: attempt, Code: consignmentnote.FailureOrderStockExpired, RequestedBy: memberid.ID(who), FailedAt: fixedNow(),
 	})
 
 	require.NoError(t, err)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 )
@@ -65,7 +65,7 @@ func (h *ChequeSubscriber) HandleBounced(ctx context.Context, evt *ordersevents.
 	}
 	due := evt.MemoReceivedOn.UTC().AddDate(0, 0, demandNoticeWindowDays)
 	_, err := h.create.Handle(ctx, command.AutoCreateChequeFollowUpCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), SourceEntityType: sourceDemandNotice, ChequeID: returnSource(evt.ChequeID, evt.Presentation), LeadID: evt.CustomerLeadID,
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), SourceEntityType: sourceDemandNotice, ChequeID: returnSource(evt.ChequeID, evt.Presentation), LeadID: evt.CustomerLeadID,
 		AssignedTo:  evt.RecordedByMembershipID,
 		Title:       "Send the demand notice for a bounced cheque by " + due.Format(dateLayout),
 		Description: "The bank returned the cheque (" + evt.Reason + "). Section 138: the demand notice must go out within 30 days of the return memo.",
@@ -83,7 +83,7 @@ func (h *ChequeSubscriber) HandleNoticeSent(ctx context.Context, evt *orderseven
 	if evt.RecordedByMembershipID == "" {
 		return nil
 	}
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	source := returnSource(evt.ChequeID, evt.Presentation)
 	if _, err := h.autoComplete.Handle(ctx, command.AutoCompleteBySourceCommand{
 		TenantID: tid, SourceEntityType: sourceDemandNotice, SourceEntityID: source, ActorID: evt.RecordedByMembershipID,
@@ -108,7 +108,7 @@ func (h *ChequeSubscriber) HandleNoticeSent(ctx context.Context, evt *orderseven
 }
 
 // closeLegalFollowUps completes the open demand-notice and payment-window tasks of one bounce.
-func (h *ChequeSubscriber) closeLegalFollowUps(ctx context.Context, tenantID tenant.ID, chequeID string, presentation int, actor string) error {
+func (h *ChequeSubscriber) closeLegalFollowUps(ctx context.Context, tenantID tenancy.ID, chequeID string, presentation int, actor string) error {
 	for _, kind := range []string{sourceDemandNotice, sourcePaymentWindow} {
 		if _, err := h.autoComplete.Handle(ctx, command.AutoCompleteBySourceCommand{
 			TenantID: tenantID, SourceEntityType: kind, SourceEntityID: returnSource(chequeID, presentation), ActorID: actor,
@@ -125,7 +125,7 @@ func (h *ChequeSubscriber) HandleSettled(ctx context.Context, evt *ordersevents.
 	if evt.RecordedByMembershipID == "" {
 		return nil
 	}
-	if err := h.closeLegalFollowUps(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.ChequeID, evt.Presentation, evt.RecordedByMembershipID); err != nil {
+	if err := h.closeLegalFollowUps(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.ChequeID, evt.Presentation, evt.RecordedByMembershipID); err != nil {
 		return fmt.Errorf("tasks subscribers: cheque settled: %w", err)
 	}
 	return nil
@@ -137,7 +137,7 @@ func (h *ChequeSubscriber) HandleComplaintFiled(ctx context.Context, evt *orders
 	if evt.RecordedByMembershipID == "" {
 		return nil
 	}
-	if err := h.closeLegalFollowUps(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.ChequeID, evt.Presentation, evt.RecordedByMembershipID); err != nil {
+	if err := h.closeLegalFollowUps(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.ChequeID, evt.Presentation, evt.RecordedByMembershipID); err != nil {
 		return fmt.Errorf("tasks subscribers: cheque complaint filed: %w", err)
 	}
 	return nil
@@ -149,7 +149,7 @@ func (h *ChequeSubscriber) HandleRepresented(ctx context.Context, evt *orderseve
 	if evt.RecordedByMembershipID == "" {
 		return nil
 	}
-	if err := h.closeLegalFollowUps(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.ChequeID, evt.BouncedPresentation, evt.RecordedByMembershipID); err != nil {
+	if err := h.closeLegalFollowUps(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.ChequeID, evt.BouncedPresentation, evt.RecordedByMembershipID); err != nil {
 		return fmt.Errorf("tasks subscribers: cheque re-presented: %w", err)
 	}
 	return nil

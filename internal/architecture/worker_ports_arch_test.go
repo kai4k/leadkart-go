@@ -10,7 +10,7 @@ import (
 // ADR 0089 (list sort and filter) §4: list specs are sealed only where they are used. cmd/api serves
 // the lists and seals them; cmd/worker reads no list, so it links no module's HTTP ports package (a
 // module's `internal/<m>/ports`, which carries its list specs and handlers), directly or through
-// another package (cmd/internal/listregistry imports every one). Its event subscribers live in
+// another package (internal/host/listregistry imports every one). Its event subscribers live in
 // `internal/<m>/ports/subscribers` and are allowed. A future worker-side list reader (an async export)
 // seals in the worker when it lands, and changes this rule in the same commit.
 func TestArch_WorkerLinksNoPortsPackage(t *testing.T) {
@@ -25,7 +25,7 @@ func TestArch_WorkerLinksNoPortsPackage(t *testing.T) {
 func checkWorkerLinksNoPortsPackage(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	imports := map[string][]string{} // package dir -> module-internal import paths (relative)
-	for _, sub := range []string{"cmd", "internal", "api", "scripts"} {
+	for _, sub := range []string{"cmd", "internal", "internal/host", "api", "scripts"} {
 		walkSources(t, root, sub, ext, false, func(rel string, src []byte) {
 			f := parseSource(t, rel, src)
 			if f == nil {

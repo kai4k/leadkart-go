@@ -1,0 +1,5 @@
+package adapters
+
+type row struct{ Status string }
+
+func active(r row) bool { return r.Status == "active" }

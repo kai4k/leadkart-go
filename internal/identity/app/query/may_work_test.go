@@ -4,15 +4,16 @@ import (
 	"context"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-type workMembers map[membership.ID]query.WorkMember
+type workMembers map[memberid.ID]query.WorkMember
 
-func (w workMembers) GetWorkMember(_ context.Context, _ tenant.ID, id membership.ID) (query.WorkMember, error) {
+func (w workMembers) GetWorkMember(_ context.Context, _ tenancy.ID, id memberid.ID) (query.WorkMember, error) {
 	m, ok := w[id]
 	if !ok {
 		return query.WorkMember{}, membership.ErrNotFound
@@ -27,7 +28,7 @@ func TestMayWork_InactiveMayNot(t *testing.T) {
 		testMembershipID: {Active: true, Permissions: []string{p.Crm.Leads.Manage}},
 		testApproverID:   {Active: false, Permissions: []string{p.Crm.Leads.Manage}},
 	})
-	ask := func(id membership.ID, kind query.WorkKind) bool {
+	ask := func(id memberid.ID, kind query.WorkKind) bool {
 		ok, err := h.Handle(t.Context(), query.MayWorkQuery{TenantID: testTenantID, Member: id, Kind: kind})
 		if err != nil {
 			t.Fatal(err)

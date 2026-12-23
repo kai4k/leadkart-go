@@ -6,7 +6,7 @@ package debitnotetest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 )
 
@@ -31,7 +31,7 @@ func (r *FakeRepository) Add(_ context.Context, d *debitnote.DebitNote) error {
 }
 
 // GetByID returns the note of the tenant or debitnote.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id debitnote.ID) (*debitnote.DebitNote, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id debitnote.ID) (*debitnote.DebitNote, error) {
 	d, ok := r.Notes[id]
 	if !ok || d.TenantID() != tenantID {
 		return nil, debitnote.ErrNotFound
@@ -40,7 +40,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id debit
 }
 
 // ListLiveOfBill returns the bill's notes that have not failed.
-func (r *FakeRepository) ListLiveOfBill(_ context.Context, tenantID tenant.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
+func (r *FakeRepository) ListLiveOfBill(_ context.Context, tenantID tenancy.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
 	var out []*debitnote.DebitNote
 	for _, d := range r.Notes {
 		if d.TenantID() == tenantID && d.SupplierID() == supplierID && d.BillID() == billID && d.Status() != debitnote.StatusFailed {
@@ -51,7 +51,7 @@ func (r *FakeRepository) ListLiveOfBill(_ context.Context, tenantID tenant.ID, s
 }
 
 // UpdateByID runs the mutator on the stored note and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
 	d, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

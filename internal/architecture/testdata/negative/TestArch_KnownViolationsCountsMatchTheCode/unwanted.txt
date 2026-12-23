@@ -1,0 +1,7 @@
+internal/architecture/KNOWN_VIOLATIONS.md:arch
+internal/architecture/KNOWN_VIOLATIONS.md:meta
+internal/architecture/KNOWN_VIOLATIONS.md:support
+internal/architecture/KNOWN_VIOLATIONS.md:dirs
+internal/architecture/KNOWN_VIOLATIONS.md:live
+internal/architecture/KNOWN_VIOLATIONS.md:stubs
+internal/architecture/KNOWN_VIOLATIONS.md:sentences

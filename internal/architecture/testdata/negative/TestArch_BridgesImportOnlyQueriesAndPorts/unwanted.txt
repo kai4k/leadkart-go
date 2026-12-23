@@ -1,5 +1,5 @@
-cmd/internal/bridges/order_states.go:order.ID
-cmd/internal/bridges/order_states.go:order.Status
-cmd/internal/bridges/order_states.go:order.StatusShipped
-cmd/internal/bridges/order_states.go:order.ErrNotFound
-cmd/internal/bridges/order_states.go:orderscommand.ShipOrder
+internal/host/bridges/order_states.go:order.ID
+internal/host/bridges/order_states.go:order.Status
+internal/host/bridges/order_states.go:order.StatusShipped
+internal/host/bridges/order_states.go:order.ErrNotFound
+internal/host/bridges/order_states.go:orderscommand.ShipOrder

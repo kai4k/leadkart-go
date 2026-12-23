@@ -1,0 +1,2 @@
+internal/identity/app/command/good.go:LoginCommand.Password
+internal/identity/app/command/good.go:SessionRow.PasswordHash

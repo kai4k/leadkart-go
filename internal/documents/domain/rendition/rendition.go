@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid means a rendition cannot be built.
@@ -55,7 +55,7 @@ const (
 
 // Author is who asked for it: a member of the company, platform staff acting in it, or nobody.
 type Author struct {
-	MembershipID     membership.ID
+	MembershipID     memberid.ID
 	OperatorPersonID string
 }
 
@@ -71,7 +71,7 @@ type Key struct {
 // Rendition is the aggregate root.
 type Rendition struct {
 	id              ID
-	tenantID        tenant.ID
+	tenantID        tenancy.ID
 	key             Key
 	number          string
 	templateVersion int
@@ -84,7 +84,7 @@ type Rendition struct {
 }
 
 // New describes the archived copy of pdf.
-func New(id ID, tenantID tenant.ID, key Key, number string, templateVersion int, pdf []byte, pages int, trigger Trigger, by Author, now time.Time) (*Rendition, error) {
+func New(id ID, tenantID tenancy.ID, key Key, number string, templateVersion int, pdf []byte, pages int, trigger Trigger, by Author, now time.Time) (*Rendition, error) {
 	switch {
 	case id == "" || tenantID == "" || now.IsZero():
 		return nil, fmt.Errorf("%w: id, tenant and time required", ErrInvalid)
@@ -110,7 +110,7 @@ func New(id ID, tenantID tenant.ID, key Key, number string, templateVersion int,
 // Stored is a rendition as the database holds it.
 type Stored struct {
 	ID              ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	Key             Key
 	Number          string
 	TemplateVersion int
@@ -136,7 +136,7 @@ func UnmarshalFromDB(s Stored) *Rendition {
 func (r *Rendition) ID() ID { return r.id }
 
 // TenantID is the company that owns it.
-func (r *Rendition) TenantID() tenant.ID { return r.tenantID }
+func (r *Rendition) TenantID() tenancy.ID { return r.tenantID }
 
 // Key is what it is of.
 func (r *Rendition) Key() Key { return r.key }

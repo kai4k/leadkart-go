@@ -25,9 +25,7 @@ var sharedPG *pgtest.Container
 
 // TestMain bootstraps one container, applies every migration, then wraps m.Run() with goleak's leak check.
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		TruncateSchemas: []string{"imports"},
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 
@@ -43,5 +41,5 @@ func TestMain(m *testing.M) {
 // importsPool returns the shared package-scoped pool.
 func importsPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }

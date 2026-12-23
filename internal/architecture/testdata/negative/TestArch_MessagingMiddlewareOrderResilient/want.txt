@@ -1,0 +1,4 @@
+internal/common/messaging/router.go:order:Idempotency
+internal/common/messaging/router.go:global-recoverer
+internal/common/messaging/router.go:innermost
+internal/common/messaging/router.go:missing:Recoverer

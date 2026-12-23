@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 //
 // arch-test:no-synctest — the concurrency test parks a transaction on a channel against a real Postgres row lock; synctest cannot virtualise the wire.
@@ -22,8 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -33,6 +32,7 @@ import (
 // the company's waiting products only; the link clears the wait in the store, and the stored product
 // is then no longer found by it. A hand edit of the maker ends the wait too.
 func TestProductRepository_PendingMakerKey_RoundTripsAndRelinks(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	waiting := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-1"})
 	other := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-2"})
@@ -73,6 +73,7 @@ func TestProductRepository_PendingMakerKey_RoundTripsAndRelinks(t *testing.T) {
 // The link is audited by the outbox (ADR 0027): the product's own update event, naming the product and
 // the manufacturer, is written in the transaction of the link, under the importing member.
 func TestProductRepository_LinkMaker_WritesTheProductUpdatedEvent(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — drains the shared outbox
 	rig := newStockRig(t)
 	waiting := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-AUDIT"})
@@ -104,6 +105,7 @@ func TestProductRepository_LinkMaker_WritesTheProductUpdatedEvent(t *testing.T) 
 // read-modify-write locks the row, so the edit waits for the link and then lands on top of it (the maker
 // and the rename of the hand edit both stand). Without the lock the link wrote its stale copy over both.
 func TestProductRepository_LinkMaker_HandEditDuringTheLinkIsNotLost(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	waiting := rig.importedProduct(t, product.ImportSpec{Active: true, Name: "Orig Name", PendingMakerKey: "SUP-RACE"})
 	require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{waiting}))
@@ -162,6 +164,7 @@ const makerSupplierUUID = "00000000-0000-0000-0000-0000000000b2"
 // transaction, bumps the version and writes the batch's own filled event; a person naming the maker ends
 // the wait.
 func TestBatchRepository_PendingMakerKey_RoundTripsAndRelinks(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — drains the shared outbox
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
@@ -221,6 +224,7 @@ func TestBatchRepository_PendingMakerKey_RoundTripsAndRelinks(t *testing.T) {
 
 // UpdateByIDs is all or nothing: one failing aggregate rolls every other link of the call back.
 func TestProductRepository_UpdateByIDs_RollsBackAsAWhole(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	a := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-ROLL"})
 	b := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-ROLL"})
@@ -245,7 +249,7 @@ func TestProductRepository_UpdateByIDs_RollsBackAsAWhole(t *testing.T) {
 
 type factsByKey map[string]command.SupplierFact
 
-func (f factsByKey) Facts(_ context.Context, _ tenant.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
+func (f factsByKey) Facts(_ context.Context, _ tenancy.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
 	out := command.SupplierFactSet{ByKey: map[string]command.SupplierFact{}, ByName: map[string]command.SupplierFact{}}
 	for _, k := range ask.Keys {
 		if s, ok := f[k]; ok {
@@ -261,7 +265,7 @@ type countingProducts struct {
 	calls []int
 }
 
-func (c *countingProducts) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
+func (c *countingProducts) UpdateByIDs(ctx context.Context, tid tenancy.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
 	c.calls = append(c.calls, len(ids))
 	return c.Repository.UpdateByIDs(ctx, tid, ids, fn)
 }
@@ -271,7 +275,7 @@ type countingBatches struct {
 	calls []int
 }
 
-func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
+func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenancy.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
 	c.calls = append(c.calls, len(ids))
 	return c.Repository.UpdateByIDs(ctx, tid, ids, fn)
 }
@@ -279,10 +283,8 @@ func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []
 // A maker named by 2000 products and 2000 batches is linked in set-based chunks of one transaction each
 // (500 records at most), not one transaction per record, so it fits one handler attempt on any runner.
 func TestLinkMakers_TwoThousandProductsAndBatchesFitOneHandlerAttempt(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
-	company := pgtest.Rows{Where: "tenant_id = $1::uuid", Args: []any{rig.tid.String()}}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "inventory.batches", Where: company.Where, Args: company.Args},
-		pgtest.Rows{Table: "inventory.products", Where: company.Where, Args: company.Args})
 	const n = 2000
 	products := make([]*product.Product, 0, n)
 	for range n {

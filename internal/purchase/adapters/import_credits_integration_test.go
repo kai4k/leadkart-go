@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
 // is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gate seeds 27,000 opening payables in one statement as the schema owner
-// (foreign keys off: the plan, not the document graph, is under test), plans the SHIPPED statement text and gives
-// every row back.
 
 package adapters_test
 
@@ -20,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -55,6 +53,7 @@ func (b openingBooks) postImported(sup supplier.ID, importID string, withCredit 
 // credit are not read; a paid bill is not read; an import nobody posted is settlement.ErrImportNotFound; the party read
 // answers the one supplier.
 func TestPurchaseImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	reader := adapters.NewImportCredits(purchasePool(t), b.tx)
 	mine, other := uuid.NewString(), uuid.NewString()
@@ -101,24 +100,14 @@ func TestPurchaseImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
 func seedPurchaseImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	sharedPG.GiveBack(t, creditGateRows(seed, tail, "purchase.opening_payables")...)
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, open_paise,
-	        paid_paise, outstanding_paise, import_id, version, created_at, created_by_membership_id, updated_at)
-	   SELECT md5($1::text || 'op' || s.g)::uuid, md5($1::text || s.k)::uuid, md5($1::text || 'c' || s.k || '-' || s.j)::uuid,
-	          CASE WHEN s.m = 0 THEN 'on_account' ELSE 'bill' END, CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g,
-	          current_date - 200 + s.m, current_date - 200 + s.m + CASE WHEN s.m = 0 THEN 0 ELSE 30 END, CASE WHEN s.m = 0 THEN 0 ELSE 30 END,
-	          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, 0, CASE WHEN s.m = 0 THEN -1000 ELSE 600 END,
-	          md5($1::text || 'imp' || s.k || '-' || s.i)::uuid, 0, now(), gen_random_uuid(), now()
-	   FROM (SELECT g, g % 3 AS m, (g / 3) % 600 AS j, (g / 1800) % 3 AS i, g / 5400 AS k FROM generate_series(0, 26999) g) s`, seed)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE purchase.opening_payables`)
-	require.NoError(t, err)
+	seeds := ownerseed.New(owner)
+	require.NoError(t, seeds.SetSessionReplicaRole(ctx))
+	require.NoError(t, seeds.SeedOpeningPayables(ctx, seed))
+	pgtest.Analyze(t, owner, "purchase.opening_payables")
 	pgtest.SeedTail(t, owner, tail, "purchase.opening_payables") // and analysed
 	return owner, pgtest.Company(seed, 0)
 }
@@ -127,13 +116,16 @@ func seedPurchaseImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 // ImportCreditDocuments and ImportHasOpenings idx_purchase_opening_payables_import (company and import),
 // ImportPartyCreditDocuments one of the supplier indexes (company and supplier), never the import's. No Seq Scan, no Sort.
 func TestPurchaseImportCreditDocuments_UsesTheImportIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "picd"
 	owner, tid := seedPurchaseImportGate(t, seed)
-	var importID, party string
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5($1::text || 'imp0-0')::uuid::text, md5($1::text || 'c0-7')::uuid::text`, seed).Scan(&importID, &party))
-	var n int
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FROM purchase.opening_payables WHERE tenant_id = $1 AND import_id = $2`, tid, importID).Scan(&n))
-	require.Equal(t, 1800, n, "an import is 600 suppliers of three openings")
+	seeds := ownerseed.New(owner)
+	keys, err := seeds.OpeningPayableImportKeys(t.Context(), seed)
+	require.NoError(t, err)
+	importID, party := keys.ImportID, keys.SupplierID
+	n, err := seeds.CountOpeningPayablesOfImport(t.Context(), ownerseed.CountOpeningPayablesOfImportParams{TenantID: tid, ImportID: importID})
+	require.NoError(t, err)
+	require.EqualValues(t, 1800, n, "an import is 600 suppliers of three openings")
 
 	for _, tc := range []struct {
 		name  string

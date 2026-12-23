@@ -35,7 +35,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -118,11 +118,11 @@ func tiersFor(w batch.SaleWindow, productThreshold int) []int {
 // PolicyReader reads Inventory's replica of the company commerce policy (ADR 0070); the pg adapter
 // implements it.
 type PolicyReader interface {
-	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
+	ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error)
 }
 
 // saleWindow is the company's expiry rule at now.
-func saleWindow(ctx context.Context, p PolicyReader, tenantID tenant.ID, now time.Time) (batch.SaleWindow, error) {
+func saleWindow(ctx context.Context, p PolicyReader, tenantID tenancy.ID, now time.Time) (batch.SaleWindow, error) {
 	v, err := p.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return batch.SaleWindow{}, fmt.Errorf("read the company policy: %w", err)
@@ -152,7 +152,7 @@ func NewScanner(repo AlertScanRepo, policy PolicyReader, log *slog.Logger, now f
 
 // ScanExpiry raises the expiry alerts of one tenant and returns how many were new.
 func (s *Scanner) ScanExpiry(ctx context.Context, tid uuid.UUID) (int, error) {
-	w, err := saleWindow(ctx, s.policy, tenant.ID(tid.String()), s.now())
+	w, err := saleWindow(ctx, s.policy, tenancy.ID(tid.String()), s.now())
 	if err != nil {
 		return 0, fmt.Errorf("expiry scan: tenant %s window: %w", tid, err)
 	}
@@ -215,7 +215,7 @@ func (s *Scanner) scanBatch(ctx context.Context, w batch.SaleWindow, c ExpiryCan
 
 // ScanReorder raises the reorder alerts of one tenant, once per business day.
 func (s *Scanner) ScanReorder(ctx context.Context, tid uuid.UUID) (int, error) {
-	w, err := saleWindow(ctx, s.policy, tenant.ID(tid.String()), s.now())
+	w, err := saleWindow(ctx, s.policy, tenancy.ID(tid.String()), s.now())
 	if err != nil {
 		return 0, fmt.Errorf("reorder scan: tenant %s window: %w", tid, err)
 	}

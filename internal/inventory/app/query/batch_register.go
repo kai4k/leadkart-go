@@ -8,7 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -70,12 +70,12 @@ type BatchRegisterScan struct {
 
 // BatchRegisterReader reads the company's batches in one of the register's orders, at most limit.
 type BatchRegisterReader interface {
-	ListRegister(ctx context.Context, tenantID tenant.ID, f RegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (BatchRegisterScan, error)
+	ListRegister(ctx context.Context, tenantID tenancy.ID, f RegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (BatchRegisterScan, error)
 }
 
 // ListBatchRegisterQuery asks for one page of the company's batches.
 type ListBatchRegisterQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Sort     listquery.Sort
 	Cursor   pagination.Cursor
 	PageSize int

@@ -7,11 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
@@ -27,14 +26,14 @@ func retryRoute(log *slog.Logger, what string, retry bulkimporthttp.RetryFunc) h
 // retrySuppliers is the suppliers kind's retry: its command with the held row named.
 func retrySuppliers(h *command.ImportSuppliersHandler) bulkimporthttp.RetryFunc {
 	return func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-		return h.Handle(ctx, command.ImportSuppliersCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
+		return h.Handle(ctx, command.ImportSuppliersCommand{TenantID: tenancy.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
 	}
 }
 
 // retryOpeningPayables is the opening_payables kind's retry.
 func retryOpeningPayables(h *command.ImportOpeningPayablesHandler) bulkimporthttp.RetryFunc {
 	return func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-		return h.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
+		return h.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tenancy.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
 	}
 }
 

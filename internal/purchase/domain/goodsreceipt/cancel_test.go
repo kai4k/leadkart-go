@@ -7,11 +7,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
-func canceller() membership.ID { return membership.ID(ids.NewV7().String()) }
+func canceller() memberid.ID { return memberid.ID(ids.NewV7().String()) }
 
 // received is a receipt with one material line (500 cartons) and, when withMedicine, one medicine line
 // confirmed into the batch "batch-1".

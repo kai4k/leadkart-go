@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool internal conn
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool internal conn
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres planner; no time-dependent logic.
@@ -29,9 +29,10 @@ import (
 // revoked factor (spent or replaced) and ten live codes on every live one. Nearly every live factor
 // sits under the front key, a few under the one before it.
 func TestMfaReads_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	for _, stmt := range []string{
@@ -67,12 +68,6 @@ func TestMfaReads_UseTheirIndexes(t *testing.T) {
 		_, err = owner.Exec(ctx, stmt)
 		require.NoError(t, err)
 	}
-	persons := `id IN (SELECT md5('mfp' || g)::uuid FROM generate_series(1, 3000) g)`
-	factors := `person_id IN (SELECT md5('mfp' || g)::uuid FROM generate_series(1, 3000) g)`
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.mfa_recovery_codes", Where: `factor_id IN (SELECT id FROM identity.mfa_factors WHERE ` + factors + `)`},
-		pgtest.Rows{Table: "identity.mfa_factors", Where: factors},
-		pgtest.Rows{Table: "identity.persons", Where: persons})
 	sharedPG.Analyze(t, "identity.persons")
 	sharedPG.Analyze(t, "identity.mfa_factors")
 	sharedPG.Analyze(t, "identity.mfa_recovery_codes")

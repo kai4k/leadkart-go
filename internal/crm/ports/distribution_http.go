@@ -7,13 +7,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // DistributionRuleDto is one rule of a company's distribution rules. The rotation position of a rule is never on the wire.
@@ -85,7 +85,7 @@ func handleGetDistributionRules(log *slog.Logger, a app.Application) http.Handle
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		v, err := a.Queries.GetDistributionRules.Handle(r.Context(), query.GetDistributionRulesQuery{TenantID: tenant.ID(effTenant)})
+		v, err := a.Queries.GetDistributionRules.Handle(r.Context(), query.GetDistributionRulesQuery{TenantID: tenancy.ID(effTenant)})
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: get distribution rules", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
@@ -114,7 +114,7 @@ func handleSetDistributionRules(log *slog.Logger, a app.Application) http.Handle
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		err := a.Commands.SetDistributionRules.Handle(r.Context(), command.SetDistributionRulesCommand{TenantID: tid, By: c.MembershipID, Input: req.input(), Reason: req.Reason})
 		httpanswer.Answer(w, r, httpanswer.Mutation[DistributionRulesDto]{
 			Log: log, What: "read distribution rules after write", Status: http.StatusOK, Err: err, WriteJSON: httpanswer.WriteJSON,

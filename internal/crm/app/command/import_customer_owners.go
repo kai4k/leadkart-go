@@ -14,9 +14,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The row members that name a customer's owner, and the notes about them (lane OW).
@@ -50,8 +50,8 @@ func (m OwnerMatches) memberOf(k crmlead.OwnerKeys) string {
 // OwnerDirectory is Identity's answer to who owns an imported customer (lane OW), bound at the composition
 // root: the current (not left) members of the company holding owner keys, and the keys members hold.
 type OwnerDirectory interface {
-	MembersByOwnerKeys(ctx context.Context, tenantID tenant.ID, keys crmlead.OwnerKeySet) (OwnerMatches, error)
-	OwnerKeysOf(ctx context.Context, tenantID tenant.ID, members []string) (map[string]crmlead.OwnerKeys, error)
+	MembersByOwnerKeys(ctx context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet) (OwnerMatches, error)
+	OwnerKeysOf(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]crmlead.OwnerKeys, error)
 }
 
 // errOwnersNotWired is a row naming an owner on a handler built without [ImportCustomersHandler.WithOwners].
@@ -113,7 +113,7 @@ func readOwner(mobile, mail string) rowOwner {
 // member, with a note); a key nobody holds is the customer's wait ([crmlead.CrmLead.AwaitOwner]) with a
 // masked note. The row's gaps and state follow (a customer nobody owns misses its owner). The assignments
 // ride the import id as their batch. One directory read per chunk.
-func (h ownerStep) settleOwners(ctx context.Context, tenantID tenant.ID, importID uuid.UUID, ownerOf func(i int) (mobile, mail string), out []bulkimport.Landed, made []*crmlead.CrmLead, now time.Time) error {
+func (h ownerStep) settleOwners(ctx context.Context, tenantID tenancy.ID, importID uuid.UUID, ownerOf func(i int) (mobile, mail string), out []bulkimport.Landed, made []*crmlead.CrmLead, now time.Time) error {
 	byID := make(map[string]*crmlead.CrmLead, len(made))
 	for _, l := range made {
 		byID[l.ID().String()] = l
@@ -215,7 +215,7 @@ func maskEmail(e string) string {
 
 // recordOwners writes the assignment history of the customers the chunk gave to their owner, in the
 // chunk's transaction, after the customers (lane OW).
-func (h ownerStep) recordOwners(ctx context.Context, tenantID tenant.ID, made []*crmlead.CrmLead, batch uuid.UUID, now time.Time) error {
+func (h ownerStep) recordOwners(ctx context.Context, tenantID tenancy.ID, made []*crmlead.CrmLead, batch uuid.UUID, now time.Time) error {
 	var entries []*assignmenthistory.Entry
 	for _, l := range made {
 		if l.AssigneeMembershipID() == "" {

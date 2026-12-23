@@ -3,15 +3,15 @@ package sources
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // JobWorkChallanReader reads one job work challan ([query.ErrFactsNotFound]).
 type JobWorkChallanReader interface {
-	JobWorkChallan(ctx context.Context, tenantID tenant.ID, id string) (query.JobWorkChallanFacts, error)
+	JobWorkChallan(ctx context.Context, tenantID tenancy.ID, id string) (query.JobWorkChallanFacts, error)
 }
 
 // JobWorkChallanData is what the challan template reads: the particulars of CGST Rule 55.

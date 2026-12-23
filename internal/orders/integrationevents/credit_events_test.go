@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -37,8 +37,8 @@ func wireKeys(t *testing.T, e integrationevents.Event) map[string]any {
 func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	t.Parallel()
 	tid, id, lead, by, order := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
-	plain := receipt.Recorded{ReceiptID: receipt.ID(id), TenantID: tenant.ID(tid), Number: "RCT-0007", CustomerLeadID: lead,
-		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: membership.ID(by)}, At: creditAt}
+	plain := receipt.Recorded{ReceiptID: receipt.ID(id), TenantID: tenancy.ID(tid), Number: "RCT-0007", CustomerLeadID: lead,
+		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: memberid.ID(by)}, At: creditAt}
 	got, err := integrationevents.FromDomainEvent(plain)
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.ReceiptRecordedV2{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, Number: "RCT-0007", CustomerLeadID: lead,
@@ -52,7 +52,7 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	token.OrderID = order
 	_, err = integrationevents.FromDomainEvent(token)
 	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID, "a token names the actor its order moves with")
-	token.Actor = membership.ID(by)
+	token.Actor = memberid.ID(by)
 	got, err = integrationevents.FromDomainEvent(token)
 	require.NoError(t, err)
 	require.Equal(t, order, got.(integrationevents.ReceiptRecordedV2).OrderID)
@@ -73,7 +73,7 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	person := newUUID()
 	staff := plain
 	staff.By = creditapplication.Author{OperatorPersonID: person}
-	staff.OrderID, staff.Actor = order, membership.ID(by) // the session membership moves the order; it is not the author
+	staff.OrderID, staff.Actor = order, memberid.ID(by) // the session membership moves the order; it is not the author
 	got, err = integrationevents.FromDomainEvent(staff)
 	require.NoError(t, err)
 	ev := got.(integrationevents.ReceiptRecordedV2)
@@ -89,8 +89,8 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 	t.Parallel()
 	tid, id, lead, by, ord := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
-	e := receipt.Cancelled{ReceiptID: receipt.ID(id), TenantID: tenant.ID(tid), CustomerLeadID: lead, OrderID: ord, AmountPaise: 10000,
-		Reason: "entered twice", By: creditapplication.Author{MembershipID: membership.ID(by)}, Actor: membership.ID(by), At: creditAt}
+	e := receipt.Cancelled{ReceiptID: receipt.ID(id), TenantID: tenancy.ID(tid), CustomerLeadID: lead, OrderID: ord, AmountPaise: 10000,
+		Reason: "entered twice", By: creditapplication.Author{MembershipID: memberid.ID(by)}, Actor: memberid.ID(by), At: creditAt}
 	got, err := integrationevents.FromDomainEvent(e)
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.ReceiptCancelledV1{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, CustomerLeadID: lead, OrderID: ord,
@@ -111,7 +111,7 @@ func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 	person, session := newUUID(), newUUID()
 	on := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	operator := e
-	operator.By, operator.Actor = creditapplication.Author{OperatorPersonID: person}, membership.ID(session)
+	operator.By, operator.Actor = creditapplication.Author{OperatorPersonID: person}, memberid.ID(session)
 	operator.ForOrder = receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund,
 		Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, MoneySeenPaise: 5000, OrderStateSeen: order.StatePacked}
 	got, err = integrationevents.FromDomainEvent(operator)
@@ -134,9 +134,9 @@ func TestFromDomainEvent_OrderCancelledCarriesTheMoneyChoice(t *testing.T) {
 	t.Parallel()
 	tid, oid, actor, person := newUUID(), newUUID(), newUUID(), newUUID()
 	on := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
-	e := order.CancelledEvent{OrderID: order.ID(oid), TenantID: tenant.ID(tid), PriorState: order.StateConfirmed, Reason: "customer withdrew",
+	e := order.CancelledEvent{OrderID: order.ID(oid), TenantID: tenancy.ID(tid), PriorState: order.StateConfirmed, Reason: "customer withdrew",
 		Money: order.MoneyRefund, Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, CancelledAt: creditAt,
-		CancelledByMembership: membership.ID(actor), CancelledByOperatorPersonID: person}
+		CancelledByMembership: memberid.ID(actor), CancelledByOperatorPersonID: person}
 	got, err := integrationevents.FromDomainEvent(e)
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.OrderCancelledV1{OrderID: oid, TenantIDClaim: uuid.MustParse(tid), PriorState: "confirmed",
@@ -163,7 +163,7 @@ func TestFromDomainEvent_OrderCancelledCarriesTheMoneyChoice(t *testing.T) {
 func TestFromDomainEvent_CreditApplications(t *testing.T) {
 	t.Parallel()
 	tid, lead, src, a1, a2, t1, t2 := newUUID(), newUUID(), newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
-	got, err := integrationevents.FromDomainEvent(creditapplication.Applied{TenantID: tenant.ID(tid), PartyID: lead, SourceKind: creditapplication.SourceReceipt,
+	got, err := integrationevents.FromDomainEvent(creditapplication.Applied{TenantID: tenancy.ID(tid), PartyID: lead, SourceKind: creditapplication.SourceReceipt,
 		SourceID: src, Items: []creditapplication.AppliedItem{
 			{ApplicationID: creditapplication.ID(a1), TargetKind: creditapplication.TargetInvoice, TargetID: t1, AmountPaise: 3000},
 			{ApplicationID: creditapplication.ID(a2), TargetKind: creditapplication.TargetOpening, TargetID: t2, AmountPaise: 1000},
@@ -177,7 +177,7 @@ func TestFromDomainEvent_CreditApplications(t *testing.T) {
 	require.Equal(t, "orders.credit_applied.v1", got.Topic())
 
 	rev := newUUID()
-	got, err = integrationevents.FromDomainEvent(creditapplication.Reversed{TenantID: tenant.ID(tid), ApplicationID: creditapplication.ID(a1),
+	got, err = integrationevents.FromDomainEvent(creditapplication.Reversed{TenantID: tenancy.ID(tid), ApplicationID: creditapplication.ID(a1),
 		ReversalID: creditapplication.ID(rev), PartyID: lead, SourceKind: creditapplication.SourceOpening, SourceID: src,
 		TargetKind: creditapplication.TargetInvoice, TargetID: t1, AmountPaise: 3000, Reason: "wrong bill", At: creditAt})
 	require.NoError(t, err)
@@ -193,7 +193,7 @@ func TestFromDomainEvent_AdvanceRefunds(t *testing.T) {
 	t.Parallel()
 	tid, id, lead, rct, order := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
 	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
-	got, err := integrationevents.FromDomainEvent(advancerefund.Refunded{RefundID: advancerefund.ID(id), TenantID: tenant.ID(tid), Number: "RFD-0001",
+	got, err := integrationevents.FromDomainEvent(advancerefund.Refunded{RefundID: advancerefund.ID(id), TenantID: tenancy.ID(tid), Number: "RFD-0001",
 		CustomerLeadID: lead, ReceiptID: receipt.ID(rct), OrderID: order, AmountPaise: 4000, Method: payment.MethodNEFT, PaidOn: paidOn, At: creditAt})
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.AdvanceRefundedV1{TenantIDClaim: uuid.MustParse(tid), RefundID: id, Number: "RFD-0001", ReceiptID: rct,
@@ -203,7 +203,7 @@ func TestFromDomainEvent_AdvanceRefunds(t *testing.T) {
 
 	rev, person := newUUID(), newUUID()
 	got, err = integrationevents.FromDomainEvent(advancerefund.Reversed{RefundID: advancerefund.ID(id), ReversalID: advancerefund.ID(rev),
-		TenantID: tenant.ID(tid), CustomerLeadID: lead, ReceiptID: receipt.ID(rct), AmountPaise: 4000, Reason: "wrong account",
+		TenantID: tenancy.ID(tid), CustomerLeadID: lead, ReceiptID: receipt.ID(rct), AmountPaise: 4000, Reason: "wrong account",
 		By: creditapplication.Author{OperatorPersonID: person}, At: creditAt})
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.AdvanceRefundReversedV1{TenantIDClaim: uuid.MustParse(tid), ReversalID: rev, RefundID: id, ReceiptID: rct,

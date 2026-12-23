@@ -6,12 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -171,7 +171,7 @@ func handleListWriteOffs(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		page, err := a.Queries.ListWriteOffsByOrder.Handle(r.Context(), query.ListWriteOffsByOrderQuery{
-			TenantID: tenant.ID(effTenant), OrderID: id, Scope: scope, Cursor: cursor, PageSize: size,
+			TenantID: tenancy.ID(effTenant), OrderID: id, Scope: scope, Cursor: cursor, PageSize: size,
 		})
 		if errors.Is(err, query.ErrOrderNotFound) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
@@ -232,7 +232,7 @@ func handleListApprovals(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // readApprovalDto is the single read shared by GET approvals/{id} and the decide answers.
-func readApprovalDto(r *http.Request, a app.Application, tid tenant.ID, id approval.ID) (ApprovalDto, error) {
+func readApprovalDto(r *http.Request, a app.Application, tid tenancy.ID, id approval.ID) (ApprovalDto, error) {
 	v, err := a.Queries.GetApproval.Handle(r.Context(), query.GetApprovalQuery{TenantID: tid, ID: id, Caller: CallerOf(r)})
 	if err != nil {
 		return ApprovalDto{}, err

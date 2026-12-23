@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -15,7 +15,7 @@ import (
 // raised for LeadID that From holds now belong to To. By and Reason are the lead reassignment's
 // own actor and reason, so each moved task's own reassignment event reads as the same act.
 type MoveLeadWorkItemsCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   string
 	From     string // the lead's previous assignee; empty on a first assignment, which moves nothing
 	To       string

@@ -1,0 +1,12 @@
+package tasks
+
+import (
+	"testing"
+	"time"
+	"testing/synctest"
+)
+
+func TestA(t *testing.T) {
+	go func() {}()
+	<-time.After(time.Second)
+}

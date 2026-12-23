@@ -8,10 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
@@ -76,7 +76,7 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 }
 
 // GetByID returns the payment or [payment.ErrNotFound].
-func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id payment.ID) (*payment.Payment, error) {
+func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id payment.ID) (*payment.Payment, error) {
 	var out *payment.Payment
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("payment id", id.String())
@@ -96,7 +96,7 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 // UpdateByID row-locks the payment, runs mutator and persists what moved (the money on account, the
 // cancellation, the version) with its events. Every change of a payment is its supplier's money, so it is refused
 // unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
-func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
+func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
 	uid, err := parseID("payment id", id.String())
 	if err != nil {
 		return err
@@ -143,11 +143,11 @@ func paymentLookupErr(err error) error {
 
 func rowToPayment(row db.GetSupplierPaymentByIDRow) (*payment.Payment, error) {
 	return payment.UnmarshalFromDB(payment.Snapshot{
-		ID: payment.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: payment.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
 		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
 		OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		CreatedBy:   creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
+		CreatedBy:   creditapplication.Author{MembershipID: memberid.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
 		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
 		CancelledBy: creditapplication.Author{MembershipID: optionalMembership(row.CancelledByMembershipID), OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	}), nil

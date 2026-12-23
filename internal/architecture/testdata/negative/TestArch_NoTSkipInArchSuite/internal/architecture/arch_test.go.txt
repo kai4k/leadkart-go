@@ -1,0 +1,21 @@
+package architecture_test
+
+import "testing"
+
+// TestSkipsEvenWhenGuarded is the violation this gate exists for: TD13 reads
+// only unguarded skips, so `if testing.Short()` on the line above lets this one
+// through. Every subject the arch suite reads is committed to the repo, so a
+// guarded skip hides the same hole an unguarded one does.
+func TestSkipsEvenWhenGuarded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode skips the arch suite")
+	}
+}
+
+// TestClean is the case the gate must allow: a test that reads the tree and reports.
+func TestClean(t *testing.T) {
+	t.Parallel()
+	if got := 1 + 1; got != 2 {
+		t.Errorf("arithmetic: got %d", got)
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 )
 
@@ -35,12 +35,12 @@ type Search struct {
 
 // SupplierSearcher finds the suppliers whose name starts with prefix, at most limit of them.
 type SupplierSearcher interface {
-	SupplierIDsByName(ctx context.Context, tenantID tenant.ID, prefix string, limit int) ([]string, error)
+	SupplierIDsByName(ctx context.Context, tenantID tenancy.ID, prefix string, limit int) ([]string, error)
 }
 
 // resolveSearch reads p.Q for a list of documents of kind (kind "" = the supplier list, which has no
 // number) and returns p with its Search set.
-func resolveSearch(ctx context.Context, s SupplierSearcher, tenantID tenant.ID, p Page, kind docnumber.Kind) (Page, error) {
+func resolveSearch(ctx context.Context, s SupplierSearcher, tenantID tenancy.ID, p Page, kind docnumber.Kind) (Page, error) {
 	if p.Q == "" {
 		return p, nil
 	}

@@ -27,7 +27,7 @@ func KeysetPage[Row, Item any]( // arch-test:bare-any-generic — pure container
 ) (pagination.Page[Item], error) {
 	clamped := pagination.ClampPageSize(pageSize)
 	var rows []Row
-	err := t.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err := t.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := read(ctx, tx, int32(clamped)+1) //nolint:gosec // clamped ≤ 200 by ClampPageSize
 		if err != nil {
 			return err

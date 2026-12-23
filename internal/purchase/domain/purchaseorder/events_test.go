@@ -22,17 +22,27 @@ func TestPurchaseOrder_StepsRecordTheirFact(t *testing.T) {
 		name string
 		po   func(t *testing.T) *purchaseorder.PurchaseOrder
 		step func(*purchaseorder.PurchaseOrder) error
-		want purchaseorder.Event
+		want func(*purchaseorder.PurchaseOrder) purchaseorder.Event
 	}{
 		{"edit", draft,
 			func(po *purchaseorder.PurchaseOrder) error {
 				return po.Edit(purchaseorder.Details{SupplierID: po.SupplierID(), Lines: lines()[:1]}, now)
-			}, purchaseorder.Edited{}},
+			}, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+				return purchaseorder.Edited{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
+			}},
 		{"place", draft,
-			func(po *purchaseorder.PurchaseOrder) error { return po.Place(now) }, purchaseorder.Placed{}},
-		{"cancel", placed, func(po *purchaseorder.PurchaseOrder) error { return po.Cancel("ordered twice", now) }, purchaseorder.Cancelled{}},
-		{"receive", placed, func(po *purchaseorder.PurchaseOrder) error { return po.ApplyReceipt(full, 0, now) }, purchaseorder.Received{}},
-		{"short close", placed, func(po *purchaseorder.PurchaseOrder) error { return po.ShortClose("supplier out of stock", now) }, purchaseorder.ShortClosed{}},
+			func(po *purchaseorder.PurchaseOrder) error { return po.Place(now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+				return purchaseorder.Placed{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
+			}},
+		{"cancel", placed, func(po *purchaseorder.PurchaseOrder) error { return po.Cancel("ordered twice", now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+			return purchaseorder.Cancelled{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
+		}},
+		{"receive", placed, func(po *purchaseorder.PurchaseOrder) error { return po.ApplyReceipt(full, 0, now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+			return purchaseorder.Received{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
+		}},
+		{"short close", placed, func(po *purchaseorder.PurchaseOrder) error { return po.ShortClose("supplier out of stock", now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+			return purchaseorder.ShortClosed{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -43,7 +53,7 @@ func TestPurchaseOrder_StepsRecordTheirFact(t *testing.T) {
 			require.NoError(t, tc.step(po))
 			evs := po.PullEvents()
 			require.Len(t, evs, 1)
-			require.IsType(t, tc.want, evs[0])
+			require.Equal(t, tc.want(po), evs[0])
 		})
 	}
 }
@@ -53,5 +63,5 @@ func TestPurchaseOrder_NewRecordsDrafted(t *testing.T) {
 	po := draft(t)
 	evs := po.PullEvents()
 	require.Len(t, evs, 1)
-	require.IsType(t, purchaseorder.Drafted{}, evs[0])
+	require.Equal(t, purchaseorder.Drafted{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}, evs[0])
 }

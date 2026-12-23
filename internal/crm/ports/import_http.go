@@ -7,14 +7,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // The bulk import route this module serves (design 2026-12-12 §4.9); [AddBulkRoutes] registers it by a
@@ -62,7 +61,7 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 func handleImportCustomers(log *slog.Logger, h *command.ImportCustomersHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "crm: import customers", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportCustomerRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportCustomersCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportCustomersCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 
@@ -72,7 +71,7 @@ func handleImportCustomers(log *slog.Logger, h *command.ImportCustomersHandler, 
 func retryCustomers(log *slog.Logger, h *command.ImportCustomersHandler) http.Handler {
 	return bulkimporthttp.RetryHandler(log, retryCustomersWhat, authn.ImportCaller, authn.ImportableKinds,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportCustomersCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
+			return h.Handle(ctx, command.ImportCustomersCommand{TenantID: tenancy.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
 		})
 }
 
@@ -87,7 +86,7 @@ func BulkRoutes() []bulkimporthttp.Route {
 func handleImportLeads(log *slog.Logger, h *command.ImportLeadsHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "crm: import leads", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportLeadRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportLeadsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportLeadsCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 
@@ -95,7 +94,7 @@ func handleImportLeads(log *slog.Logger, h *command.ImportLeadsHandler, budget b
 func retryLeads(log *slog.Logger, h *command.ImportLeadsHandler) http.Handler {
 	return bulkimporthttp.RetryHandler(log, "crm: retry leads import row", authn.ImportCaller, authn.ImportableKinds,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportLeadsCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
+			return h.Handle(ctx, command.ImportLeadsCommand{TenantID: tenancy.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
 		})
 }
 
@@ -104,7 +103,7 @@ func retryLeads(log *slog.Logger, h *command.ImportLeadsHandler) http.Handler {
 func handleImportFollowUps(log *slog.Logger, h *command.ImportFollowUpsHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "crm: import follow-ups", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportFollowUpRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportFollowUpsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportFollowUpsCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 
@@ -112,6 +111,6 @@ func handleImportFollowUps(log *slog.Logger, h *command.ImportFollowUpsHandler, 
 func retryFollowUps(log *slog.Logger, h *command.ImportFollowUpsHandler) http.Handler {
 	return bulkimporthttp.RetryHandler(log, "crm: retry follow-ups import row", authn.ImportCaller, authn.ImportableKinds,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportFollowUpsCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
+			return h.Handle(ctx, command.ImportFollowUpsCommand{TenantID: tenancy.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
 		})
 }

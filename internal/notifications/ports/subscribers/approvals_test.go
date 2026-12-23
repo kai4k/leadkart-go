@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
@@ -23,12 +23,12 @@ import (
 
 // fixedApprover answers one approver and records what it was asked.
 type fixedApprover struct {
-	to    membership.ID
+	to    memberid.ID
 	err   error
 	asked *[]command.ApprovalAsk
 }
 
-func (f fixedApprover) NearestApprover(_ context.Context, ask command.ApprovalAsk) (membership.ID, error) {
+func (f fixedApprover) NearestApprover(_ context.Context, ask command.ApprovalAsk) (memberid.ID, error) {
 	if f.asked != nil {
 		*f.asked = append(*f.asked, ask)
 	}
@@ -40,9 +40,9 @@ func newApprovalSub(repo *notificationtest.FakeRepository, r command.ApproverRes
 	return subscribers.NewApprovalSubscriber(create, r, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-func inboxOf(t *testing.T, repo *notificationtest.FakeRepository, tid string, m membership.ID) []*notification.Notification {
+func inboxOf(t *testing.T, repo *notificationtest.FakeRepository, tid string, m memberid.ID) []*notification.Notification {
 	t.Helper()
-	page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+	page, err := repo.ListPageForRecipient(t.Context(), tenancy.ID(tid), m, notification.ListFilter{}, pagination.Cursor{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func inboxOf(t *testing.T, repo *notificationtest.FakeRepository, tid string, m 
 func TestApprovals_ARequestReachesTheNearestApproverOnce(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid, rep, lead := uuid.NewString(), membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tid, rep, lead := uuid.NewString(), memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	var asked []command.ApprovalAsk
 	sub := newApprovalSub(repo, fixedApprover{to: lead, asked: &asked})
 	evt := &ordersevents.ApprovalRequestedV1{
@@ -79,7 +79,7 @@ func TestApprovals_ARequestReachesTheNearestApproverOnce(t *testing.T) {
 	if len(inboxOf(t, repo, tid, rep)) != 0 {
 		t.Fatal("the requester is not told of their own request")
 	}
-	if a := asked[0]; a.Requester != rep || a.RequesterRank != 50 || a.Value != 850 || a.Kind != "discount" || a.TenantID != tenant.ID(tid) {
+	if a := asked[0]; a.Requester != rep || a.RequesterRank != 50 || a.Value != 850 || a.Kind != "discount" || a.TenantID != tenancy.ID(tid) {
 		t.Fatalf("the resolver was asked %+v", a)
 	}
 }
@@ -89,7 +89,7 @@ func TestApprovals_ARequestReachesTheNearestApproverOnce(t *testing.T) {
 func TestApprovals_AWriteOffRequestAndTheRefusals(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid, mgr := uuid.NewString(), membership.ID(ids.NewV7().String())
+	tid, mgr := uuid.NewString(), memberid.ID(ids.NewV7().String())
 	evt := &ordersevents.ApprovalRequestedV1{
 		RequestID: uuid.NewString(), TenantIDClaim: uuid.MustParse(tid), Kind: "write_off", RequestedValue: 4550, LimitAtRequest: 0,
 		Requester: ids.NewV7().String(), RequesterRank: 50, Ref: "SO-1042", RequestedAtUTC: alertNow,
@@ -104,7 +104,7 @@ func TestApprovals_AWriteOffRequestAndTheRefusals(t *testing.T) {
 	// rupees in the Indian grouping, whole rupees without paise (APR-M4)
 	big := *evt
 	big.RequestID, big.RequestedValue, big.Ref = uuid.NewString(), 12500000, "SO-1043"
-	other := membership.ID(ids.NewV7().String())
+	other := memberid.ID(ids.NewV7().String())
 	if err := newApprovalSub(repo, fixedApprover{to: other}).HandleRequested(t.Context(), &big); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestApprovals_AWriteOffRequestAndTheRefusals(t *testing.T) {
 func TestApprovals_TheRequesterHearsTheDecision(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid, rep, lead := uuid.NewString(), membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tid, rep, lead := uuid.NewString(), memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	sub := newApprovalSub(repo, fixedApprover{})
 	decided := func(id, state, reason string) *ordersevents.ApprovalDecidedV1 {
 		return &ordersevents.ApprovalDecidedV1{

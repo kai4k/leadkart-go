@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AddLeadNoteCommand writes one note on a lead.
 type AddLeadNoteCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	LeadID                crmlead.ID
 	Body                  string
 	CreatedByMembershipID string

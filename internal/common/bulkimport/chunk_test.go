@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 type row struct {
@@ -29,7 +30,7 @@ func newChunkRig() *chunkRig {
 	r := &chunkRig{held: map[uuid.UUID]bulkimport.HeldRowView{}}
 	r.steps = bulkimport.ChunkSteps[row]{
 		Kind: bulkimport.KindCustomers,
-		InTenantTx: func(ctx context.Context, _ string, fn func(context.Context) error) error {
+		InTenantTx: func(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 			r.txs++
 			return fn(ctx)
 		},

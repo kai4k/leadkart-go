@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -146,12 +146,12 @@ func mapSlipError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op s
 	}
 }
 
-func readSlip(ctx context.Context, a app.Application, tid tenant.ID, id depositslip.ID) (DepositSlipDto, error) {
+func readSlip(ctx context.Context, a app.Application, tid tenancy.ID, id depositslip.ID) (DepositSlipDto, error) {
 	v, err := a.Queries.GetDepositSlip.Handle(ctx, query.GetDepositSlipQuery{TenantID: tid, SlipID: id})
 	return slipToDto(v), err
 }
 
-func answerSlip(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id depositslip.ID, op string, status int, cmdErr error) {
+func answerSlip(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id depositslip.ID, op string, status int, cmdErr error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[DepositSlipDto]{
 		Log: log, What: "orders: read deposit slip after " + op, Status: status, CreatedID: id.String(), Err: cmdErr,
 		MapErr: func(w http.ResponseWriter, err error) { mapSlipError(w, log, r, op, err) },
@@ -230,7 +230,7 @@ func handleCreateDepositSlip(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // slipWrite is the shell the writes on one slip share: caller, slip id, body.
-func slipWrite[Req any](log *slog.Logger, a app.Application, op string, run func(ctx context.Context, w http.ResponseWriter, tid tenant.ID, id depositslip.ID, by membership.ID, req Req) error) http.Handler {
+func slipWrite[Req any](log *slog.Logger, a app.Application, op string, run func(ctx context.Context, w http.ResponseWriter, tid tenancy.ID, id depositslip.ID, by memberid.ID, req Req) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, ok := actorTenant(w, r)
 		if !ok {
@@ -253,7 +253,7 @@ func slipWrite[Req any](log *slog.Logger, a app.Application, op string, run func
 }
 
 func handleSetDepositSlipCheques(log *slog.Logger, a app.Application) http.Handler {
-	return slipWrite(log, a, "set deposit slip cheques", func(ctx context.Context, w http.ResponseWriter, tid tenant.ID, id depositslip.ID, _ membership.ID, req SetDepositSlipChequesRequest) error {
+	return slipWrite(log, a, "set deposit slip cheques", func(ctx context.Context, w http.ResponseWriter, tid tenancy.ID, id depositslip.ID, _ memberid.ID, req SetDepositSlipChequesRequest) error {
 		cheques, ok := canonicalIDs(w, "cheque_ids", req.ChequeIDs)
 		if !ok {
 			return errAnswered
@@ -263,7 +263,7 @@ func handleSetDepositSlipCheques(log *slog.Logger, a app.Application) http.Handl
 }
 
 func handleDepositSlip(log *slog.Logger, a app.Application) http.Handler {
-	return slipWrite(log, a, "deposit slip", func(ctx context.Context, w http.ResponseWriter, tid tenant.ID, id depositslip.ID, _ membership.ID, req DepositSlipDayRequest) error {
+	return slipWrite(log, a, "deposit slip", func(ctx context.Context, w http.ResponseWriter, tid tenancy.ID, id depositslip.ID, _ memberid.ID, req DepositSlipDayRequest) error {
 		on, ok := parseDate(w, "deposit_on", req.DepositOn)
 		if !ok {
 			return errAnswered
@@ -273,7 +273,7 @@ func handleDepositSlip(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleClearDepositSlip(log *slog.Logger, a app.Application) http.Handler {
-	return slipWrite(log, a, "clear deposit slip", func(ctx context.Context, w http.ResponseWriter, tid tenant.ID, id depositslip.ID, by membership.ID, req DepositSlipDayRequest) error {
+	return slipWrite(log, a, "clear deposit slip", func(ctx context.Context, w http.ResponseWriter, tid tenancy.ID, id depositslip.ID, by memberid.ID, req DepositSlipDayRequest) error {
 		on, ok := parseDate(w, "cleared_on", strings.TrimSpace(req.ClearedOn))
 		if !ok {
 			return errAnswered

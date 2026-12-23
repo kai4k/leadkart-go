@@ -1,18 +1,14 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped reads over a few seeded rows.
-// arch-test:parallel-safe — a fresh tenant id, RLS isolation.
-// arch-test:raw-sql-justified — every seeded product carries the same name; the owner renames them so the name order is visible.
+// arch-test:no-timeout-needed — per-test clone database; a handful of short tenant-scoped reads over a few seeded rows.
 
 package adapters_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
@@ -44,13 +40,11 @@ func TestListProductsSorted_OrderAndPagesAgree(t *testing.T) {
 	e := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	rig.recompute(t, a, b, c, d, e)
 
-	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	// every seeded product carries the same name; rename them through the write path so the name order is visible.
 	for id, name := range map[product.ID]string{a: "delta", b: "Alpha", c: "charlie", d: "bravo", e: "Echo"} {
-		_, err = owner.Exec(ctx, `UPDATE inventory.products SET name = $2 WHERE id = $1`, id.String(), name)
-		require.NoError(t, err)
+		require.NoError(t, rig.products.UpdateByID(rig.ctx, rig.tid, id, func(p *product.Product) (bool, error) {
+			return true, p.Update(rig.actor, product.UpdateSpec{Name: &name}, fixedNow)
+		}))
 	}
 
 	// walk reads the whole list a page of size at a time, the way the handler does.

@@ -7,13 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // handleAddLeadNote is POST /api/v1/crm/leads/{leadId}/notes: one note on a lead in the caller's scope, in any
@@ -44,7 +44,7 @@ func handleAddLeadNote(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.AddLeadNote.Handle(r.Context(), command.AddLeadNoteCommand{
-			TenantID: tenant.ID(effTenant), LeadID: id, Body: req.Body, CreatedByMembershipID: c.MembershipID, OnlyAssignedTo: scope,
+			TenantID: tenancy.ID(effTenant), LeadID: id, Body: req.Body, CreatedByMembershipID: c.MembershipID, OnlyAssignedTo: scope,
 		})
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):

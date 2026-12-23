@@ -47,7 +47,7 @@ var fingerprintSeed = maphash.MakeSeed()
 // Seal marks s live (ADR 0089 §4): it records s's own address and a fingerprint of its content, and
 // every parser of a list's query (the *ListSpec methods: the sort, filter, range, owner, member and
 // search parsers) refuses any spec but the sealed instance, unchanged. cmd/api seals every registered
-// spec through cmd/internal/listregistry while it wires, before it serves. Sealing the same instance
+// spec through internal/host/listregistry while it wires, before it serves. Sealing the same instance
 // again is a no-op; a copy of a sealed spec, a sealed spec changed since, and a second instance with a
 // sealed key are refused.
 func Seal(s *ListSpec) error {
@@ -155,7 +155,7 @@ func writeStrings(h *maphash.Hash, ss []string) {
 	}
 }
 
-// SealedKeys is a snapshot of every sealed key, sorted: what cmd/internal/listregistry holds to exactly
+// SealedKeys is a snapshot of every sealed key, sorted: what internal/host/listregistry holds to exactly
 // the registered keys once it has sealed them, so a spec sealed anywhere else refuses the binary's
 // start. It hands out no spec and no way to unseal one.
 func SealedKeys() []string {

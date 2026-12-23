@@ -10,13 +10,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RenditionRepository is the pgx/sqlc-backed [rendition.Repository]. Every call runs tenant-scoped,
@@ -37,11 +37,11 @@ var _ rendition.Repository = (*RenditionRepository)(nil)
 
 // runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one (TxScopeTenant
 // semantics: the GUC is bound from the explicit tenant id).
-func (r *RenditionRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries) error) error {
+func (r *RenditionRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, q *db.Queries) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, db.New(tx))
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, db.New(tx))
 	})
 }
@@ -99,7 +99,7 @@ func insertParams(x *rendition.Rendition) (db.InsertRenditionParams, error) {
 }
 
 // GetByKey answers the company's rendition of key or [rendition.ErrNotFound].
-func (r *RenditionRepository) GetByKey(ctx context.Context, tenantID tenant.ID, key rendition.Key) (*rendition.Rendition, error) {
+func (r *RenditionRepository) GetByKey(ctx context.Context, tenantID tenancy.ID, key rendition.Key) (*rendition.Rendition, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("rendition repo: parse tenant id: %w", err)
@@ -118,7 +118,7 @@ func (r *RenditionRepository) GetByKey(ctx context.Context, tenantID tenant.ID, 
 }
 
 // GetByID answers the company's rendition of id or [rendition.ErrNotFound].
-func (r *RenditionRepository) GetByID(ctx context.Context, tenantID tenant.ID, id rendition.ID) (*rendition.Rendition, error) {
+func (r *RenditionRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id rendition.ID) (*rendition.Rendition, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("rendition repo: parse tenant id: %w", err)
@@ -132,7 +132,7 @@ func (r *RenditionRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 	})
 }
 
-func (r *RenditionRepository) one(ctx context.Context, tenantID tenant.ID, read func(context.Context, *db.Queries) (db.DocumentsRendition, error)) (*rendition.Rendition, error) {
+func (r *RenditionRepository) one(ctx context.Context, tenantID tenancy.ID, read func(context.Context, *db.Queries) (db.DocumentsRendition, error)) (*rendition.Rendition, error) {
 	var out *rendition.Rendition
 	err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
 		row, err := read(ctx, q)
@@ -151,14 +151,14 @@ func (r *RenditionRepository) one(ctx context.Context, tenantID tenant.ID, read 
 func rowToRendition(row db.DocumentsRendition) *rendition.Rendition {
 	var by rendition.Author
 	if row.CreatedByMembershipID.Valid {
-		by.MembershipID = membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())
+		by.MembershipID = memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())
 	}
 	if row.CreatedByOperatorPersonID.Valid {
 		by.OperatorPersonID = pgconv.UUIDFromPg(row.CreatedByOperatorPersonID).String()
 	}
 	return rendition.UnmarshalFromDB(rendition.Stored{
 		ID:       rendition.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Key: rendition.Key{
 			Kind: kind.Slug(row.Kind), SourceID: pgconv.UUIDFromPg(row.SourceID).String(), SourceVersion: int64(row.SourceVersion),
 			Variant: rendition.Variant(row.Variant), ParamsKey: row.ParamsKey,

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MaxFactProducts bounds one facts or names read (a page of lines, a bill's products).
@@ -27,7 +27,7 @@ type ProductFact struct {
 
 // ProductFactsReader reads the facts of products by id; an id that is not the company's is absent.
 type ProductFactsReader interface {
-	ProductFacts(ctx context.Context, tenantID tenant.ID, ids []string) ([]ProductFact, error)
+	ProductFacts(ctx context.Context, tenantID tenancy.ID, ids []string) ([]ProductFact, error)
 }
 
 // ProductFactsHandler answers the provider question of Purchase and Orders bridges: what is this product.
@@ -45,7 +45,7 @@ func NewProductFactsHandler(reader ProductFactsReader) ProductFactsHandler {
 
 // ProductFactsQuery names the products asked about.
 type ProductFactsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	IDs      []string
 }
 

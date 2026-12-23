@@ -1,0 +1,5 @@
+package app
+
+func TestB(t *testing.T) {
+	t.Log("x")
+}

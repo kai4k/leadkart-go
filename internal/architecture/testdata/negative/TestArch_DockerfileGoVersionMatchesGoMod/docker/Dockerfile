@@ -1,0 +1,2 @@
+ARG GO_VERSION=1.20
+FROM golang:${GO_VERSION}

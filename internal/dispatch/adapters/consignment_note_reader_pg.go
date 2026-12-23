@@ -14,9 +14,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 //go:generate go run ./notesqlgen/gen
@@ -47,7 +47,7 @@ type noteBounds struct {
 	leadIDs                          []pgtype.UUID
 }
 
-func boundsOf(tenantID tenant.ID, f query.NoteListFilter, sort listquery.Sort, c pagination.Cursor) (noteBounds, error) {
+func boundsOf(tenantID tenancy.ID, f query.NoteListFilter, sort listquery.Sort, c pagination.Cursor) (noteBounds, error) {
 	var b noteBounds
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
@@ -86,14 +86,14 @@ func boundsOf(tenantID tenant.ID, f query.NoteListFilter, sort listquery.Sort, c
 // ListNotes satisfies [query.NoteReader]. A lead-bound list reads each lead's notes; a company-wide docket
 // search reads the docket index; every other company-wide list is a walk of the sort's index under
 // the list scan budget ([pagination.ScanBudget]), then the page's rows by id.
-func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenant.ID, f query.NoteListFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.NoteScan, error) {
+func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenancy.ID, f query.NoteListFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.NoteScan, error) {
 	b, err := boundsOf(tenantID, f, sort, cursor)
 	if err != nil {
 		return query.NoteScan{}, fmt.Errorf("dispatch list: %w", err)
 	}
 	rowLimit := int32(limit) //nolint:gosec // a clamped page size + 1 (at most 201)
 	var scan query.NoteScan
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		var rows []db.DispatchConsignmentNote
 		var qerr error

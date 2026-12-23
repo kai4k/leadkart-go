@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxReasonChars is the longest reason a manager change may carry: the character limit of the
@@ -36,7 +37,7 @@ func newReportingLog(ctor string, h membership.ReportingHistory) reportingLog {
 // change builds the row for one member whose manager moved from prev to next. Platform staff
 // (an operator in a foreign company, an impersonation session) are not members of the company:
 // the row then carries the operator's person and no member.
-func reportingChange(actor authority.Actor, tenantID tenant.ID, id, prev, next membership.ID, reason, batchID string, now time.Time) membership.ReportingChange {
+func reportingChange(actor authority.Actor, tenantID tenancy.ID, id, prev, next memberid.ID, reason, batchID string, now time.Time) membership.ReportingChange {
 	c := membership.ReportingChange{
 		TenantID: tenantID, MembershipID: id, PreviousManagerID: prev, ManagerID: next,
 		Reason: reason, BatchID: batchID, ChangedAt: now,

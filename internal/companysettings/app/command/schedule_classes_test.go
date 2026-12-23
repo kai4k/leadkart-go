@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings/commercesettingstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fakeUsage answers the schedule usage question from a fixed count.
@@ -19,7 +19,7 @@ type fakeUsage struct {
 	scheduled int64
 }
 
-func (f fakeUsage) ProductsWithSchedule(_ context.Context, _ tenant.ID) (int64, error) {
+func (f fakeUsage) ProductsWithSchedule(_ context.Context, _ tenancy.ID) (int64, error) {
 	return f.scheduled, nil
 }
 

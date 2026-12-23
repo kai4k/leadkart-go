@@ -1,0 +1,2 @@
+internal/demo/domain/widget/widget.go:Widget.Rename
+internal/demo/domain/widget/widget.go:Widget.Validate

@@ -3,7 +3,7 @@ package workitem
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // LeadOwnerTracker is the Tasks side's per-lead watermark of the lead-assigned events it has applied
@@ -17,5 +17,5 @@ type LeadOwnerTracker interface {
 	// unless a newer one is already recorded, and returns who holds the lead now by the watermark:
 	// assignee when this event is the newest, the newer holder when it is stale. An equal version
 	// keeps the recorded holder (a redelivery changes nothing).
-	Advance(ctx context.Context, tenantID tenant.ID, leadID, assignee string, version int64) (current string, err error)
+	Advance(ctx context.Context, tenantID tenancy.ID, leadID, assignee string, version int64) (current string, err error)
 }

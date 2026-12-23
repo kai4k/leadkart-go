@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrConsignmentNoteNotFound surfaces when no note exists in the
@@ -98,7 +98,7 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 
 // GetConsignmentNoteQuery selects a single note by ID under tenant scope.
 type GetConsignmentNoteQuery struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ConsignmentNoteID consignmentnote.ID
 }
 
@@ -143,7 +143,7 @@ func (h GetConsignmentNoteHandler) Handle(ctx context.Context, q GetConsignmentN
 // GetConsignmentNoteByOrderQuery selects the (zero or one) note attached
 // to an order under tenant scope.
 type GetConsignmentNoteByOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  consignmentnote.OrderID
 }
 

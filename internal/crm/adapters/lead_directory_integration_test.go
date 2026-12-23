@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 300,000 leads (6 companies x 50,000, so a scan of a company would be
-// expensive enough to rule out) in one statement as the schema owner and reads the plans of the SHIPPED
-// statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -24,27 +21,30 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LB-7 and LB-10 on a real database: one read names a page of leads, a name search finds leads by a
 // starts-with, case-insensitive match (wildcard characters are literal), and neither crosses a company.
 func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
 	dir := adapters.NewLeadDirectory(pool, tx)
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	actor := uuid.NewString()
 
 	rep, peer := uuid.NewString(), uuid.NewString()
-	add := func(tid tenant.ID, name, phone, assignee string) crmlead.ID {
+	add := func(tid tenancy.ID, name, phone, assignee string) crmlead.ID {
 		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, City: "Indore", Pincode: "452001"}, actor, now)
 		require.NoError(t, err)
 		if assignee != "" {
@@ -96,18 +96,22 @@ func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
 // the statement), the stored key ignores the spaces around a name, and a typed name that ends in the
 // last character before the surrogates (U+D7FF) does not widen into a range of unrelated names.
 func TestLeadDirectory_SearchKeyAndBoundsAgree(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	dir := adapters.NewLeadDirectory(pool, pg.NewTransactor(pool))
 	tid := ids.NewV7().String()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	seq := 0
 	add := func(name string) string {
 		id := ids.NewV7().String()
-		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
-			VALUES ($1, $2, 'new', 'warm', $3, '+9198' || lpad((floor(random() * 1e8))::bigint::text, 8, '0'), now())`, id, tid, name)
-		require.NoError(t, err)
+		seq++
+		phone := fmt.Sprintf("+9198%08d", seq)
+		require.NoError(t, seeddb.New(owner).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{
+			ID: id, TenantID: tid, Stage: "new", Temperature: "warm", ContactName: name, PhoneE164: &phone, CreatedAt: pgconv.PgRequiredTimestamp(time.Now()),
+		}))
 		return id
 	}
 	padded := add("  Mahesh Agarwal ")
@@ -140,47 +144,30 @@ var leadByIDKeys = []string{"crm_leads_pkey", "uq_crm_leads_id_tenant"}
 // company. A trigram index could not serve this behind row-level security (lower() and LIKE are not
 // leakproof: measured on this schema, the plan fell back to a bitmap scan of the whole company).
 func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx))
 	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
 	// away with the test, and the statistics are gathered again without them.
 	tail := crmTail("dt", 6)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`}, tail.Rows("crm.crm_leads"))
 	// 6 companies x 50,000 leads, each company's leads spread over its 50 members (member k works in
 	// company k % 6), so a rep holds about 1,000 leads and a sixteenth of them start with "store a".
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
-		SELECT gen_random_uuid(), md5('dt' || (g % 6))::uuid, 'new', 'warm', 'Store ' || md5(g::text),
-		       '+9197' || lpad(g::text, 8, '0'), md5('dm' || (g % 300))::uuid, now() - (g || ' minutes')::interval
-		FROM generate_series(1, 300000) g`)
-	require.NoError(t, err)
+	require.NoError(t, q.SeedDirectoryLeads(ctx))
 	// and company 0's unassigned pool: 5,000 leads no member holds, so the pool searches are priced on a real pool
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
-		SELECT gen_random_uuid(), md5('dt0')::uuid, 'new', 'warm', 'Pool ' || md5(g::text), '+9196' || lpad(g::text, 8, '0'), now() - (g || ' seconds')::interval
-		FROM generate_series(1, 5000) g`)
-	require.NoError(t, err)
+	require.NoError(t, q.SeedDirectoryPool(ctx))
 	// beside the long tail of one-lead companies (crmTail), which also gathers the statistics
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads")
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid`).Scan(&tenantID))
+	tenantID := crmtest.SeedUUID("dt0")
 	// a page's worth of customers (the orders and notes lists name 50 rows with one read)
-	var page []string
-	rows, err := owner.Query(ctx, `SELECT id::text FROM crm.crm_leads WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50`, tenantID)
+	page, err := q.NewestLeadIDsOf(ctx, tenantID.String())
 	require.NoError(t, err)
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		page = append(page, id)
-	}
-	require.NoError(t, rows.Err())
 	var team []string // eight members of company 0
 	for k := 0; k < 48; k += 6 {
-		var m uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dm' || $1::text)::uuid`, strconv.Itoa(k)).Scan(&m))
-		team = append(team, m.String())
+		team = append(team, crmtest.SeedUUID("dm"+strconv.Itoa(k)).String())
 	}
 
 	contacts := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadContactsByIDs")
@@ -213,7 +200,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		return named
 	}
 	// the contacts read each asked lead by a probe of one of its keys, never the company's leads
-	leadKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "crm.crm_leads", "id")
+	leadKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "crm.crm_leads", "id")
 	probes := func(t *testing.T, plan, what string) { t.Helper(); leadKeys.RequireProbes(t, plan, what) }
 	// the relink's locked reads also lock each customer where they probe it, in id order (one lock order with
 	// every batch writer)
@@ -276,9 +263,9 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 			"custom":  func(tx pgx.Tx) (string, error) { return tc.st.Plan(ctx, tx, tc.args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return tc.st.GenericPlan(ctx, tx, tc.args...) },
 		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
+			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+			rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
@@ -295,15 +282,16 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 
 // A phone is found by its whole number or its first digits, however it is typed; a lead of another company or outside the scope never.
 func TestLeadDirectory_PhoneSearch(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
 	dir := adapters.NewLeadDirectory(pool, tx)
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, rep := uuid.NewString(), uuid.NewString()
-	add := func(tid tenant.ID, name, phone, gstin, assignee string) crmlead.ID {
+	add := func(tid tenancy.ID, name, phone, gstin, assignee string) crmlead.ID {
 		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, GSTIN: gstin, City: "Indore", Pincode: "452001"}, actor, now)
 		require.NoError(t, err)
 		if assignee != "" {
@@ -351,12 +339,13 @@ func TestLeadDirectory_PhoneSearch(t *testing.T) {
 // A scoped search finds only the scope's leads (its members' and, when the scope names it, the pool), by name and by
 // phone, and its cap counts only those: a company full of the same name never makes a rep's search too broad.
 func TestLeadDirectory_ScopedSearchCountsOnlyTheScope(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
 	dir := adapters.NewLeadDirectory(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, rep, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	n := 0

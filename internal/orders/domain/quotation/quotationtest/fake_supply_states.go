@@ -3,7 +3,7 @@ package quotationtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -33,7 +33,7 @@ type SupplyStates struct {
 }
 
 // Seller answers the company.
-func (s SupplyStates) Seller(_ context.Context, tenantID tenant.ID) (quotation.Seller, error) {
+func (s SupplyStates) Seller(_ context.Context, tenantID tenancy.ID) (quotation.Seller, error) {
 	out := quotation.Seller{ID: tenantID.String(), Name: CompanyName, GSTState: orHome(s.Company), HasState: !s.NoCompanyState}
 	if s.NoGSTIN {
 		out.GSTState = ""
@@ -42,7 +42,7 @@ func (s SupplyStates) Seller(_ context.Context, tenantID tenant.ID) (quotation.S
 }
 
 // Buyer answers the customer lead.
-func (s SupplyStates) Buyer(_ context.Context, _ tenant.ID, leadID string) (quotation.Buyer, error) {
+func (s SupplyStates) Buyer(_ context.Context, _ tenancy.ID, leadID string) (quotation.Buyer, error) {
 	out := quotation.Buyer{LeadID: leadID, Name: CustomerName, State: orHome(s.Customer)}
 	if s.NoCustomerState {
 		out.State = ""

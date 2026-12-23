@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadNoteView is one note on a lead. A note stays visible after its author leaves (ADR 0076 section 5.3),
@@ -25,7 +25,7 @@ type LeadNoteView struct {
 
 // ListLeadNotesQuery selects a lead's notes, newest first, one page.
 type ListLeadNotesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	Cursor   pagination.Cursor
 	PageSize int

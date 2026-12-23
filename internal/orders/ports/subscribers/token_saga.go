@@ -7,9 +7,9 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -48,22 +48,22 @@ func (s *TokenSagaSubscriber) HandleReceiptRecorded(ctx context.Context, evt *in
 		return nil
 	}
 	return tokenSagaError("accept", s.accept.Handle(ctx, command.AcceptTokenReceiptCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
-		By: membership.ID(evt.ByMembershipID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
+		By: memberid.ID(evt.ByMembershipID),
 	}))
 }
 
 // HandleAccepted is the typed cqrs handler for `orders.order_token_accepted.v1`.
 func (s *TokenSagaSubscriber) HandleAccepted(ctx context.Context, evt *integrationevents.OrderTokenAcceptedV1) error {
 	return tokenSagaError("hold", s.hold.Handle(ctx, command.HoldEarmarkCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
 	}))
 }
 
 // HandleRefused is the typed cqrs handler for `orders.order_token_refused.v1`.
 func (s *TokenSagaSubscriber) HandleRefused(ctx context.Context, evt *integrationevents.OrderTokenRefusedV1) error {
 	return tokenSagaError("release", s.release.Handle(ctx, command.ReleaseEarmarkCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
 		Reason: receipt.ReleaseReason(evt.Reason),
 	}))
 }

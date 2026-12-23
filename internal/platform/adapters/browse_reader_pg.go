@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -52,7 +53,7 @@ func (r *BrowseReader) BrowseMarketplace(
 	}
 	a := browseArgsOf(tid, f, limit)
 	var out []query.MarketplaceLead
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		var err error
 		switch sort.String() {
@@ -99,7 +100,7 @@ func (r *BrowseReader) GetMarketplaceLead(ctx context.Context, tenant platformle
 		detail  query.MarketplaceLeadDetail
 		contact pgtype.UUID
 	)
-	err = r.tx.JoinTxPgxTenant(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		row, err = r.q.WithTx(tx).GetMarketplaceLead(ctx, db.GetMarketplaceLeadParams{Tenant: pgconv.PgUUID(tid), ID: pgconv.PgUUID(lid)})
 		switch {
@@ -294,7 +295,7 @@ func (r *BrowseReader) MarketplaceLeadVisible(ctx context.Context, tenant platfo
 		return false, nil //nolint:nilerr // an id that is no UUID names no lead
 	}
 	var visible bool
-	err = r.tx.JoinTxPgxTenant(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		visible, err = r.q.WithTx(tx).MarketplaceLeadVisible(ctx, pgconv.PgUUID(lid))
 		return err

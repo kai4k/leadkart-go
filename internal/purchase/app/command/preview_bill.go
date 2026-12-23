@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -14,7 +14,7 @@ import (
 // PreviewBillCommand is the input of POST /purchase/bill-previews: the money part of an unsaved bill. It
 // may be half filled; a line or charge not yet complete is left out. It changes nothing.
 type PreviewBillCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	SupplierID  string
 	ITCEligible bool
 	// InvoiceTotalPaise is nil until the supplier's total is typed.
@@ -77,7 +77,7 @@ func (h PreviewBillHandler) Handle(ctx context.Context, cmd PreviewBillCommand) 
 		return PreviewBillResult{}, err
 	}
 	var out PreviewBillResult
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
 		if err != nil {
 			return err

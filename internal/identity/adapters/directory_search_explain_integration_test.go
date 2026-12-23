@@ -4,9 +4,6 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — seeds rows shared by every subtest.
-// arch-test:raw-sql-justified — seeds tens of thousands of rows in a few statements as the schema owner and
-// reads the plans of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
-// aggregate at a time.
 
 package adapters_test
 
@@ -21,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // C3-2: the directory search is bounded by the company's own members: under a custom and a generic plan the
@@ -28,21 +26,15 @@ import (
 // never a scan of the persons table. (A trigram or lower() index cannot serve it behind row-level security:
 // those operators are not leakproof, so the search stays a filter over the company's members.)
 func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	// The rows land in the package's shared tables, whose pages, B-tree heights and statistics every later
-	// plan gate reads: they go back with the test.
-	companies := "tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)"
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
 	tail := pgtest.Tail{Seed: "dt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("dt", 0)}
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.role_assignments", Where: companies}, tail.Rows("identity.role_assignments"),
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies}, tail.Rows("identity.tenant_memberships"),
-		pgtest.Rows{Table: "identity.persons", Where: "id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)"})
 	// 6 companies x 600 members, among 300,000 people of the platform (a person is global: most have no
 	// membership here, which is what makes a scan of the persons table the thing to rule out)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
@@ -75,9 +67,9 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)

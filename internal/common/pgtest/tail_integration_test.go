@@ -1,17 +1,18 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-justified — builds the template tables a tail copies, then reads the copy back: the copy is under test.
 
 package pgtest_test
 
 import (
-	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 // tailRow is one row of the template table, read back by its company.
@@ -24,26 +25,15 @@ type tailRow struct {
 
 // The tail copies the template company's rows into every tail company: Each rows per company, taken in
 // turn over the template (never one row repeated), every uuid but tenant_id renamed per company, NULLs
-// kept, identity columns left to their defaults; its give-back takes exactly those rows back.
+// kept, identity columns left to their defaults.
 func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
+	t.Parallel()
 	owner := ownerConn(t)
 	ctx := t.Context()
 	const table = "pgtest_tail.rows"
-	for _, stmt := range []string{
-		`CREATE SCHEMA IF NOT EXISTS pgtest_tail`,
-		`CREATE TABLE ` + table + ` (
-			seq       bigint GENERATED ALWAYS AS IDENTITY,
-			id        uuid PRIMARY KEY,
-			tenant_id uuid NOT NULL,
-			parent_id uuid,
-			name      text NOT NULL,
-			note      text)`,
-	} {
-		if _, err := owner.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
-	}
-	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_tail CASCADE`) })
+	runFixture(t, owner, "tail_rows")
+	runFixtureAfter(t, owner, "tail_drop")
+	q := pgtestdb.New(owner)
 
 	like := pgtest.Company("tt-like", 0)
 	parent := pgtest.Company("tt-parent", 0)
@@ -56,8 +46,9 @@ func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
 		{pgtest.Company("tt-row", 2), new("third")},
 	}
 	for i, r := range template {
-		if _, err := owner.Exec(ctx, `INSERT INTO `+table+` (id, tenant_id, parent_id, name, note) VALUES ($1, $2, $3, $4, $5)`,
-			r.id, like, parent, []string{"a", "b", "c"}[i], r.note); err != nil {
+		if err := q.InsertTailTemplateRow(ctx, pgtestdb.InsertTailTemplateRowParams{
+			ID: tailUUID(r.id), TenantID: tailUUID(like), ParentID: tailUUID(parent), Name: []string{"a", "b", "c"}[i], Note: r.note,
+		}); err != nil {
 			t.Fatalf("template row %d: %v", i, err)
 		}
 	}
@@ -68,7 +59,7 @@ func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
 	// Company k takes the template's rows (k*2 + g) mod 3, g in {0, 1}, in their physical order.
 	for k := tail.From; k <= tail.To; k++ {
 		company := pgtest.Company(tail.Seed, k)
-		got := readTailRows(t, owner, table, company)
+		got := readTailRows(t, owner, company)
 		if len(got) != tail.Each {
 			t.Fatalf("company %d holds %d rows, want %d", k, len(got), tail.Each)
 		}
@@ -100,35 +91,25 @@ func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
 		}
 	}
 
-	var total, outside int64
-	if err := owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE tenant_id <> ALL($1::uuid[])) FROM `+table+` WHERE tenant_id <> $2`,
-		companies(tail), like).Scan(&total, &outside); err != nil {
+	count, err := q.CountTailRows(ctx, pgtestdb.CountTailRowsParams{Companies: tailUUIDs(companies(tail)), TemplateCompany: tailUUID(like)})
+	if err != nil {
 		t.Fatalf("count: %v", err)
 	}
+	total, outside := count.Total, count.Outside
 	if total != int64(tail.Each*(tail.To-tail.From+1)) || outside != 0 {
 		t.Fatalf("tail rows %d (%d outside the tail's companies), want %d", total, outside, tail.Each*(tail.To-tail.From+1))
 	}
-
-	// The tail's Rows name exactly the rows SeedTail wrote.
-	r := tail.Rows(table)
-	tag, err := owner.Exec(ctx, `DELETE FROM `+r.Table+` WHERE `+r.Where, r.Args...)
-	if err != nil {
-		t.Fatalf("give back: %v", err)
-	}
-	if tag.RowsAffected() != total {
-		t.Fatalf("Rows deleted %d rows, want the tail's %d", tag.RowsAffected(), total)
-	}
 }
 
-func readTailRows(t *testing.T, owner *pgx.Conn, table, company string) []tailRow {
+func readTailRows(t *testing.T, owner *pgx.Conn, company string) []tailRow {
 	t.Helper()
-	rows, err := owner.Query(t.Context(), `SELECT id::text, tenant_id::text, parent_id::text, name, note, seq FROM `+table+` WHERE tenant_id = $1 ORDER BY seq`, company)
+	rows, err := pgtestdb.New(owner).ListTailRows(t.Context(), tailUUID(company))
 	if err != nil {
 		t.Fatalf("read company %s: %v", company, err)
 	}
-	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[tailRow])
-	if err != nil {
-		t.Fatalf("read company %s: %v", company, err)
+	got := make([]tailRow, 0, len(rows))
+	for _, r := range rows {
+		got = append(got, tailRow{ID: r.ID, TenantID: r.TenantID, ParentID: r.ParentID, Name: r.Name, Note: r.Note, Seq: *r.Seq})
 	}
 	return got
 }
@@ -136,11 +117,21 @@ func readTailRows(t *testing.T, owner *pgx.Conn, table, company string) []tailRo
 // tailName is the tail's name of the uuid value in company k, computed by the database.
 func tailName(t *testing.T, owner *pgx.Conn, seed string, k int, value string) string {
 	t.Helper()
-	var name string
-	if err := owner.QueryRow(t.Context(), `SELECT md5($1::text || $2::int || '-' || $3::uuid::text)::uuid::text`, seed, k, value).Scan(&name); err != nil {
+	name, err := pgtestdb.New(owner).TailName(t.Context(), pgtestdb.TailNameParams{Seed: seed, K: int32(k), Value: tailUUID(value)})
+	if err != nil {
 		t.Fatalf("tail name: %v", err)
 	}
 	return name
+}
+
+func tailUUID(s string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(s), Valid: true} }
+
+func tailUUIDs(ss []string) []pgtype.UUID {
+	out := make([]pgtype.UUID, len(ss))
+	for i, s := range ss {
+		out[i] = tailUUID(s)
+	}
+	return out
 }
 
 func companies(tail pgtest.Tail) []string {

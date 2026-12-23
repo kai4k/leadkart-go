@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -27,6 +27,7 @@ import (
 // SQL-contract: ListBatchesByProductPage (both walks and their merge), and the cursor of a batch without
 // an expiry (no date).
 func TestBatchRepository_ListByProductPage_PagesAcrossTheNoExpiryRegion(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	var none, dated []*batch.Batch

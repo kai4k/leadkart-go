@@ -11,7 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
@@ -36,13 +36,13 @@ func NewProductFactsReader(pool *pgxpool.Pool, tx *pg.Transactor) *ProductFactsR
 
 // ProductFacts answers the facts of the company's products among ids; an id that is not a product of the
 // company (or not a UUID) is absent.
-func (r *ProductFactsReader) ProductFacts(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.ProductFact, error) {
+func (r *ProductFactsReader) ProductFacts(ctx context.Context, tenantID tenancy.ID, ids []string) ([]query.ProductFact, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
 	}
 	var out []query.ProductFact
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductFacts(ctx, db.ListProductFactsParams{TenantID: tid, Ids: uuidsOf(ids)})
 		if qerr != nil {
 			return fmt.Errorf("product facts reader: %w", qerr)
@@ -57,7 +57,7 @@ func (r *ProductFactsReader) ProductFacts(ctx context.Context, tenantID tenant.I
 }
 
 // ProductNames answers the names of the company's products among ids.
-func (r *ProductFactsReader) ProductNames(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.ProductName, error) {
+func (r *ProductFactsReader) ProductNames(ctx context.Context, tenantID tenancy.ID, ids []string) ([]query.ProductName, error) {
 	facts, err := r.ProductFacts(ctx, tenantID, ids)
 	if err != nil {
 		return nil, err

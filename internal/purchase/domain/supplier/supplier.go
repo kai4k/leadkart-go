@@ -20,9 +20,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for constructor and mutator invariant violations (HTTP 422).
@@ -126,11 +126,11 @@ type Details struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID       ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Actor is the member who created the supplier. An import run by LeadKart staff inside operator
 	// scope has none (ADR 0080, preflight H1): Actor is then empty and Operator names the staff person.
 	// [New] takes a member only; [NewImported] exactly one of the two.
-	Actor    membership.ID
+	Actor    memberid.ID
 	Operator uuid.UUID
 	Details  Details
 	Now      time.Time
@@ -142,13 +142,13 @@ type NewInput struct {
 // Supplier is the aggregate root.
 type Supplier struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	d         Details
 	active    bool
 	version   int64
 	createdAt time.Time
 	updatedAt time.Time
-	createdBy membership.ID
+	createdBy memberid.ID
 	// operatorPersonID is the LeadKart staff person who imported the supplier inside operator scope;
 	// uuid.Nil otherwise (then createdBy is set).
 	operatorPersonID uuid.UUID
@@ -385,13 +385,13 @@ func (s *Supplier) touch(now time.Time) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Details   Details
 	Active    bool
 	Version   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	CreatedBy membership.ID
+	CreatedBy memberid.ID
 	// OperatorPersonID is the LeadKart staff person who imported the supplier; uuid.Nil otherwise.
 	OperatorPersonID uuid.UUID
 	// Origin is the import and key the supplier landed under; nil for one made by hand.
@@ -408,7 +408,7 @@ func UnmarshalFromDB(sn Snapshot) *Supplier {
 func (s *Supplier) ID() ID { return s.id }
 
 // TenantID returns the owning company.
-func (s *Supplier) TenantID() tenant.ID { return s.tenantID }
+func (s *Supplier) TenantID() tenancy.ID { return s.tenantID }
 
 // Details returns the editable facts.
 func (s *Supplier) Details() Details { return s.d }
@@ -426,7 +426,7 @@ func (s *Supplier) CreatedAt() time.Time { return s.createdAt }
 func (s *Supplier) UpdatedAt() time.Time { return s.updatedAt }
 
 // CreatedBy returns the member that created the supplier; empty when LeadKart staff imported it.
-func (s *Supplier) CreatedBy() membership.ID { return s.createdBy }
+func (s *Supplier) CreatedBy() memberid.ID { return s.createdBy }
 
 // OperatorPersonID returns the LeadKart staff person who imported the supplier inside operator scope;
 // uuid.Nil when a member created it.

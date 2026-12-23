@@ -20,7 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -75,7 +75,7 @@ func requireMoneyLocks(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, lea
 	tid := pgconv.UUIDFromPg(tenantID).String()
 	held := moneyLocksOf(tx)
 	for _, lead := range slices.Compact(ids) {
-		if held.holds(tenant.ID(tid), lead) {
+		if held.holds(tenancy.ID(tid), lead) {
 			continue
 		}
 		ok, err := db.New(tx).MoneyLockHeld(ctx, db.MoneyLockHeldParams{TenantID: tid, CustomerLeadID: lead})
@@ -85,14 +85,14 @@ func requireMoneyLocks(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, lea
 		if !ok {
 			return fmt.Errorf("%w: customer %s", ErrMoneyLockNotHeld, lead)
 		}
-		held.record(tenant.ID(tid), lead)
+		held.record(tenancy.ID(tid), lead)
 	}
 	return nil
 }
 
 // RefreshReceivable satisfies [command.ReceivableRefresher]: the order's invoice receivable recomputed (an upsert) in the
 // transaction on ctx ([ErrNoTx] outside one), under the customer's money lock the caller holds.
-func (s *ReceivableStore) RefreshReceivable(ctx context.Context, tenantID tenant.ID, orderID order.ID) error {
+func (s *ReceivableStore) RefreshReceivable(ctx context.Context, tenantID tenancy.ID, orderID order.ID) error {
 	tid, oid, err := tenantAndID(tenantID, orderID.String())
 	if err != nil {
 		return err

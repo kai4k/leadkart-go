@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 60,000 leads and their assignment history in single statements as the
-// schema owner and reads the plans of the SHIPPED statement text (read out of the sqlc file); the repository
-// inserts one aggregate at a time and the history is written by the command layer.
 
 package adapters_test
 
@@ -21,9 +18,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // seedBatchBook seeds 6 companies x 10,000 leads, each lead with the history row of its one single
@@ -33,39 +32,29 @@ import (
 // of about 100 leads each, as in a company that has run for a while: with one batch id in the whole
 // table, a generic plan priced any batch at every batched row, and read the company's leads first
 // in about one run in eight. It returns company 0 and the batch id. The owner comes from
-// crmSeedOwner(seed, crm.crm_leads, crm.assignment_history): one give-back takes both tables back,
-// the tail's rows with them.
-func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUID, batch uuid.UUID) {
+// crmSeedOwner(seed, crm.crm_leads, crm.assignment_history); the test's clone database takes both tables
+// and the tail's rows away when it ends.
+func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, assignee_membership_id, created_at)
-		SELECT md5($1::text || 'lead' || g)::uuid, md5($1::text || (g % 6))::uuid, 'new', 'warm', 'Lead ' || g, '+9196' || lpad(g::text, 8, '0'),
-		       gen_random_uuid(), md5($1::text || 'assignee' || (g % 40))::uuid, now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`, seed)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.assignment_history (id, tenant_id, lead_id, previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id, reason, assigned_at, batch_id)
-		SELECT gen_random_uuid(), md5($1::text || (g % 6))::uuid, md5($1::text || 'lead' || g)::uuid, NULL, md5($1::text || 'assignee' || (g % 40))::uuid,
-		       md5($1::text || 'admin')::uuid, 'assigned', now() - (g || ' minutes')::interval,
-		       CASE WHEN g % 6 = 0 AND g % 30 = 0 THEN md5($1::text || 'handover')::uuid
-		            WHEN g % 6 = 1 AND g % 600 = 1 THEN md5($1::text || 'handover')::uuid
-		            WHEN g % 3 = 0 THEN md5($1::text || 'bulk' || (g / 300))::uuid END
-		FROM generate_series(1, 60000) g`, seed)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedBatchLeads(ctx, seed))
+	require.NoError(t, q.SeedBatchHistory(ctx, seed))
 	// beside the long tail of one-lead companies (crmTail), which also gathers both tables' statistics
 	pgtest.SeedTail(t, owner, crmTail(seed, 6), "crm.crm_leads", "crm.assignment_history")
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'handover')::uuid`, seed).Scan(&company, &batch))
-	return company, batch
+	return crmtest.SeedUUID(seed + "0"), crmtest.SeedUUID(seed + "handover")
 }
 
 // "The book X left" on a real database: the lead list narrowed by a handover id returns exactly the
 // leads of that batch in that company, newest first without skipping or repeating a row across pages,
 // and still honours the other filters.
 func TestLeadRepository_ListByBatch(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	owner := crmSeedOwner(t, "lb", "crm.crm_leads", "crm.assignment_history")
 	company, batch := seedBatchBook(t, owner, "lb")
-	tid := tenant.ID(company.String())
+	tid := tenancy.ID(company.String())
 	tctx := withTenantCtxFromString(t.Context(), tid.String())
 
 	var got []crmlead.ID
@@ -104,6 +93,7 @@ func TestLeadRepository_ListByBatch(t *testing.T) {
 // never a scan of the company's leads or of the whole history table, in a company of 10,000 leads
 // whose history is mostly single assignments.
 func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "bt", "crm.crm_leads", "crm.assignment_history")
 	company, batch := seedBatchBook(t, owner, "bt")
@@ -113,9 +103,9 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom": func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, company.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(company.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)

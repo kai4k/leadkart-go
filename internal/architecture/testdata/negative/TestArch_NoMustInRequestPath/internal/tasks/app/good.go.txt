@@ -1,0 +1,9 @@
+package app
+
+import "regexp"
+
+var re = regexp.MustCompile("x")
+
+func init() { MustParseThing() }
+
+func MustParseThing() {}

@@ -5,23 +5,24 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CompanyReader is the read model of one company as recorded: its profile, statutory identifiers
 // and address, which the company questions below ask about ([tenant.ErrNotFound] when it is gone).
 type CompanyReader interface {
-	GetByID(ctx context.Context, id tenant.ID) (*tenant.Tenant, error)
+	GetByID(ctx context.Context, id tenancy.ID) (*tenant.Tenant, error)
 }
 
 // CompanyGSTQuery asks for a company's GST facts.
-type CompanyGSTQuery struct{ TenantID tenant.ID }
+type CompanyGSTQuery struct{ TenantID tenancy.ID }
 
 // CompanyGSTView is a company as taxes see it: its name, the GST state code its GSTIN names (blank
 // when it has none: the answer never fills a state from another field, and the asking module
 // refuses a sale or purchase with a party's field missing) and whether its address records a state.
 type CompanyGSTView struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	Name            string
 	StateCode       string
 	HasAddressState bool

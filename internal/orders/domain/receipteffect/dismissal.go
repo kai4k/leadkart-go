@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
@@ -29,7 +29,7 @@ var ErrAlreadyDismissed = errors.New("receipteffect: already dismissed")
 // notice; the receipt's own history still shows both.
 type Dismissal struct {
 	receiptID ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	at        time.Time
 	by        creditapplication.Author
 	reason    string
@@ -67,7 +67,7 @@ func Dismiss(e *Effect, in DismissInput) (Dismissal, error) {
 // DismissalSnapshot is the persistence DTO consumed by [UnmarshalDismissal].
 type DismissalSnapshot struct {
 	ReceiptID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	At        time.Time
 	By        creditapplication.Author
 	Reason    string
@@ -82,7 +82,7 @@ func UnmarshalDismissal(s DismissalSnapshot) Dismissal {
 func (d Dismissal) ReceiptID() ID { return d.receiptID }
 
 // TenantID returns the company.
-func (d Dismissal) TenantID() tenant.ID { return d.tenantID }
+func (d Dismissal) TenantID() tenancy.ID { return d.tenantID }
 
 // At returns when it was dismissed.
 func (d Dismissal) At() time.Time { return d.at }

@@ -1,0 +1,7 @@
+package query
+
+import "time"
+
+type GoodHandler struct{ now func() time.Time }
+
+func (h *GoodHandler) Handle() time.Time { return h.now() }

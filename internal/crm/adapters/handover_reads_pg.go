@@ -16,7 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // HandoverReadsPG is the pgx/sqlc implementation of [command.HandoverLeadReads]: each read is one
@@ -34,7 +33,7 @@ func NewHandoverReadsPG(pool *pgxpool.Pool, tx *pg.Transactor) *HandoverReadsPG 
 	return &HandoverReadsPG{tx: tx, q: db.New(pool)}
 }
 
-func (r *HandoverReadsPG) run(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
+func (r *HandoverReadsPG) run(ctx context.Context, tenantID tenancy.ID, fn func(q *db.Queries) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(r.q.WithTx(tx))
 	}
@@ -63,7 +62,7 @@ func idString(id pgtype.UUID) string {
 }
 
 // LeadLoads satisfies [command.HandoverLeadReads].
-func (r *HandoverReadsPG) LeadLoads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]handover.Load, error) {
+func (r *HandoverReadsPG) LeadLoads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]handover.Load, error) {
 	ids, err := pgIDs(append([]string{tenantID.String()}, members...)...)
 	if err != nil {
 		return nil, err
@@ -83,7 +82,7 @@ func (r *HandoverReadsPG) LeadLoads(ctx context.Context, tenantID tenant.ID, mem
 }
 
 // LeadBatch satisfies [command.HandoverLeadReads].
-func (r *HandoverReadsPG) LeadBatch(ctx context.Context, tenantID tenant.ID, batchID, from string, receivers []string) (handover.Batch, error) {
+func (r *HandoverReadsPG) LeadBatch(ctx context.Context, tenantID tenancy.ID, batchID, from string, receivers []string) (handover.Batch, error) {
 	ids, err := pgIDs(tenantID.String(), batchID, from)
 	if err != nil {
 		return handover.Batch{}, err
@@ -105,7 +104,7 @@ func (r *HandoverReadsPG) LeadBatch(ctx context.Context, tenantID tenant.ID, bat
 }
 
 // LeadsLeftWith satisfies [command.HandoverLeadReads].
-func (r *HandoverReadsPG) LeadsLeftWith(ctx context.Context, tenantID tenant.ID, member string) (int, error) {
+func (r *HandoverReadsPG) LeadsLeftWith(ctx context.Context, tenantID tenancy.ID, member string) (int, error) {
 	ids, err := pgIDs(tenantID.String(), member)
 	if err != nil {
 		return 0, err
@@ -130,7 +129,7 @@ func (r *HandoverReadsPG) LeadsLeftWith(ctx context.Context, tenantID tenant.ID,
 }
 
 // RemindersOnOthersLeads satisfies [command.HandoverLeadReads].
-func (r *HandoverReadsPG) RemindersOnOthersLeads(ctx context.Context, tenantID tenant.ID, member string, limit int) ([]command.HeldReminder, error) {
+func (r *HandoverReadsPG) RemindersOnOthersLeads(ctx context.Context, tenantID tenancy.ID, member string, limit int) ([]command.HeldReminder, error) {
 	ids, err := pgIDs(tenantID.String(), member)
 	if err != nil {
 		return nil, err

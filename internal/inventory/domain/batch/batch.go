@@ -32,9 +32,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -209,7 +209,7 @@ type Spec struct {
 type Batch struct {
 	id                         ID
 	productID                  product.ID
-	tenantID                   tenant.ID
+	tenantID                   tenancy.ID
 	batchNumber                string
 	manufactureDate            time.Time
 	expiryDate                 time.Time
@@ -234,7 +234,7 @@ type Batch struct {
 	committedAt time.Time
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
-	createdBy        membership.ID
+	createdBy        memberid.ID
 	operatorPersonID uuid.UUID
 	// origin is the import and source key the batch landed from; zero for one made by hand.
 	origin              bulkimport.Origin
@@ -258,7 +258,7 @@ type Batch struct {
 // aggregate carries NO temporal dependency — time flows in at every
 // call site so multiple aggregates touched in one handler share the
 // same instant for audit consistency.
-func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.Time) (*Batch, error) {
+func New(id ID, productID product.ID, tenantID tenancy.ID, actorID memberid.ID, spec Spec, now time.Time) (*Batch, error) {
 	if err := validateUUID("id", id.String()); err != nil {
 		return nil, err
 	}
@@ -364,7 +364,7 @@ func (b *Batch) Origin() (o bulkimport.Origin, ok bool) {
 func (b *Batch) ProductID() product.ID { return b.productID }
 
 // TenantID returns the FK to [tenant.Tenant].
-func (b *Batch) TenantID() tenant.ID { return b.tenantID }
+func (b *Batch) TenantID() tenancy.ID { return b.tenantID }
 
 // BatchNumber returns the manufacturer-supplied batch identifier; "" only on an imported batch that
 // landed without one.
@@ -397,7 +397,7 @@ func (b *Batch) HasExpiry() bool { return !b.expiryDate.IsZero() }
 
 // CreatedBy is the member who created the batch (by hand, by a goods receipt or by import); zero
 // only when LeadKart staff imported it ([Batch.OperatorPersonID]).
-func (b *Batch) CreatedBy() membership.ID { return b.createdBy }
+func (b *Batch) CreatedBy() memberid.ID { return b.createdBy }
 
 // OperatorPersonID is the LeadKart staff person who imported the batch inside operator scope;
 // uuid.Nil otherwise.
@@ -533,64 +533,37 @@ func (b *Batch) IsPastPrintedExpiry(today time.Time) bool {
 // StockMovement.New so the ledger row + the batch row share one moment
 // in audit / reconciliation queries.
 func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today time.Time) error {
-	if !movement.IsValid() {
-		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
-	}
-	if err := b.saleGap(movement); err != nil {
+	next, err := afterMovement(b, movement, quantity, today)
+	if err != nil {
 		return err
 	}
-	switch movement {
-	case MovementInbound:
-		if quantity <= 0 {
-			return fmt.Errorf("%w: inbound quantity must be > 0 (got %d)", ErrInvalid, quantity)
-		}
-		if b.IsPastPrintedExpiry(today) {
-			return fmt.Errorf("%w: printed expiry %s", ErrExpired, expiry.PrintedMonth(b.expiryDate))
-		}
-		b.quantityOnHand += quantity
-	case MovementOutbound:
-		if err := b.applyOutbound(quantity, today); err != nil {
-			return err
-		}
-	case MovementAdjustment:
-		if quantity == 0 {
-			return fmt.Errorf("%w: adjustment quantity must be non-zero", ErrInvalid)
-		}
-		next := b.quantityOnHand + quantity
-		// Adjustment-down cannot drop on-hand below the held units.
-		if next < b.quantityReserved+b.quantityQuarantined {
-			return fmt.Errorf("%w: adjustment would drive on-hand (%d) below reserved (%d), delta %d",
-				ErrInsufficientStock, b.quantityOnHand, b.quantityReserved, quantity)
-		}
-		b.quantityOnHand = next
-	case MovementReservation:
-		if quantity <= 0 {
-			return fmt.Errorf("%w: reservation quantity must be > 0 (got %d)", ErrInvalid, quantity)
-		}
-		// True-hold oversell guard: cannot reserve beyond available.
-		if quantity > b.AvailableQuantity() {
-			return fmt.Errorf("%w: requested %d, available %d (on-hand %d, reserved %d)",
-				ErrInsufficientAvailable, quantity, b.AvailableQuantity(), b.quantityOnHand, b.quantityReserved)
-		}
-		b.quantityReserved += quantity
-	case MovementRelease:
-		if quantity <= 0 {
-			return fmt.Errorf("%w: release quantity must be > 0 (got %d)", ErrInvalid, quantity)
-		}
-		if quantity > b.quantityReserved {
-			return fmt.Errorf("%w: requested %d, reserved %d", ErrReleaseExceedsReserved, quantity, b.quantityReserved)
-		}
-		b.quantityReserved -= quantity
-	default:
-		if err := b.applyQuarantineMovement(movement, quantity, today); err != nil {
-			return err
-		}
+	b.commitLevels(next, movement, now)
+	return nil
+}
+
+// afterMovement is the pure derivation: the levels the batch would hold once movement applies, or
+// the rule it breaks. It changes nothing.
+func afterMovement(b *Batch, movement MovementType, quantity int64, today time.Time) (stockLevels, error) {
+	if !movement.IsValid() {
+		return stockLevels{}, fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
 	}
+	if err := b.saleGap(movement); err != nil {
+		return stockLevels{}, err
+	}
+	printed := ""
+	if b.HasExpiry() {
+		printed = expiry.PrintedMonth(b.expiryDate)
+	}
+	return b.levels().after(movement, quantity, b.IsPastPrintedExpiry(today), printed)
+}
+
+// commitLevels stores levels derived by [Batch.afterMovement] and stamps the batch.
+func (b *Batch) commitLevels(next stockLevels, movement MovementType, now time.Time) {
+	b.quantityOnHand, b.quantityReserved, b.quantityQuarantined = next.onHand, next.reserved, next.quarantined
 	b.openingStockPending = "" // the stock is counted now: an import's uncounted opening stock is no longer a gap
 	b.commitOn(movement, now)
 	b.version++
 	b.updatedAt = now.UTC()
-	return nil
 }
 
 // ReceivePurchase takes purchased units in at their landed rate (the cost of one unit with the free units
@@ -669,59 +642,111 @@ func weightedCost(cost, onHand, rate, qty int64) int64 {
 	return (cost*onHand*2 + rate*qty*2 + total) / (total * 2)
 }
 
-// applyOutbound ships free units. Nothing leaves as a sale or shipment past the
-// PRINTED expiry, whoever calls: expired stock may only be set apart, returned to
-// the maker or written off. That also stops units reserved before the expiry from
-// shipping after it (the consume path releases the hold, then ships).
-func (b *Batch) applyOutbound(quantity int64, today time.Time) error {
-	if quantity <= 0 {
-		return fmt.Errorf("%w: outbound quantity must be > 0 (got %d)", ErrInvalid, quantity)
-	}
-	if b.IsPastPrintedExpiry(today) {
-		return fmt.Errorf("%w: printed expiry %s: expired stock cannot be shipped", ErrExpired, expiry.PrintedMonth(b.expiryDate))
-	}
-	// Outbound may only ship UNRESERVED stock: reserved units are held for confirmed
-	// orders and leave via consume (Release + Outbound).
-	if quantity > b.AvailableQuantity() {
-		return fmt.Errorf("%w: requested %d, available %d (on-hand %d, reserved %d)",
-			ErrInsufficientStock, quantity, b.AvailableQuantity(), b.quantityOnHand, b.quantityReserved)
-	}
-	b.quantityOnHand -= quantity
-	return nil
+// stockLevels is the three counters a movement moves. [stockLevels.after] derives the next
+// levels without touching the batch, so the movement rules are a pure function of the numbers.
+type stockLevels struct{ onHand, reserved, quarantined int64 }
+
+func (b *Batch) levels() stockLevels {
+	return stockLevels{b.quantityOnHand, b.quantityReserved, b.quantityQuarantined}
 }
 
-// applyQuarantineMovement applies quarantine, release_quarantine and write_off.
-func (b *Batch) applyQuarantineMovement(movement MovementType, quantity int64, today time.Time) error {
+func (l stockLevels) available() int64 { return l.onHand - l.reserved - l.quarantined }
+
+// after is the levels once movement of quantity applies. pastExpiry says the batch is past its
+// printed expiry (shown as printed); nothing leaves as a sale or shipment past it, whoever
+// calls: expired stock may only be set apart, returned to the maker or written off. That also
+// stops units reserved before the expiry from shipping after it.
+func (l stockLevels) after(movement MovementType, quantity int64, pastExpiry bool, printed string) (stockLevels, error) {
+	expired := fmt.Errorf("%w: printed expiry %s", ErrExpired, printed)
+	switch movement {
+	case MovementInbound:
+		if quantity <= 0 {
+			return l, fmt.Errorf("%w: inbound quantity must be > 0 (got %d)", ErrInvalid, quantity)
+		}
+		if pastExpiry {
+			return l, expired
+		}
+		l.onHand += quantity
+	case MovementOutbound:
+		if quantity <= 0 {
+			return l, fmt.Errorf("%w: outbound quantity must be > 0 (got %d)", ErrInvalid, quantity)
+		}
+		if pastExpiry {
+			return l, fmt.Errorf("%w: printed expiry %s: expired stock cannot be shipped", ErrExpired, printed)
+		}
+		// Outbound may only ship UNRESERVED stock: reserved units are held for confirmed
+		// orders and leave via consume (Release + Outbound).
+		if quantity > l.available() {
+			return l, fmt.Errorf("%w: requested %d, available %d (on-hand %d, reserved %d)",
+				ErrInsufficientStock, quantity, l.available(), l.onHand, l.reserved)
+		}
+		l.onHand -= quantity
+	case MovementAdjustment:
+		if quantity == 0 {
+			return l, fmt.Errorf("%w: adjustment quantity must be non-zero", ErrInvalid)
+		}
+		// Adjustment-down cannot drop on-hand below the held units.
+		if l.onHand+quantity < l.reserved+l.quarantined {
+			return l, fmt.Errorf("%w: adjustment would drive on-hand (%d) below reserved (%d), delta %d",
+				ErrInsufficientStock, l.onHand, l.reserved, quantity)
+		}
+		l.onHand += quantity
+	case MovementReservation:
+		if quantity <= 0 {
+			return l, fmt.Errorf("%w: reservation quantity must be > 0 (got %d)", ErrInvalid, quantity)
+		}
+		// True-hold oversell guard: cannot reserve beyond available.
+		if quantity > l.available() {
+			return l, fmt.Errorf("%w: requested %d, available %d (on-hand %d, reserved %d)",
+				ErrInsufficientAvailable, quantity, l.available(), l.onHand, l.reserved)
+		}
+		l.reserved += quantity
+	case MovementRelease:
+		if quantity <= 0 {
+			return l, fmt.Errorf("%w: release quantity must be > 0 (got %d)", ErrInvalid, quantity)
+		}
+		if quantity > l.reserved {
+			return l, fmt.Errorf("%w: requested %d, reserved %d", ErrReleaseExceedsReserved, quantity, l.reserved)
+		}
+		l.reserved -= quantity
+	default:
+		return l.afterQuarantine(movement, quantity, pastExpiry, expired)
+	}
+	return l, nil
+}
+
+// afterQuarantine applies quarantine, release_quarantine, write_off and return_to_maker.
+func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, pastExpiry bool, expired error) (stockLevels, error) {
 	if quantity <= 0 {
-		return fmt.Errorf("%w: %s quantity must be > 0 (got %d)", ErrInvalid, movement, quantity)
+		return l, fmt.Errorf("%w: %s quantity must be > 0 (got %d)", ErrInvalid, movement, quantity)
 	}
 	switch movement {
 	case MovementQuarantine:
-		if quantity > b.AvailableQuantity() {
-			return fmt.Errorf("%w: requested %d, free %d (on-hand %d, reserved %d, quarantined %d)",
-				ErrInsufficientFree, quantity, b.AvailableQuantity(), b.quantityOnHand, b.quantityReserved, b.quantityQuarantined)
+		if quantity > l.available() {
+			return l, fmt.Errorf("%w: requested %d, free %d (on-hand %d, reserved %d, quarantined %d)",
+				ErrInsufficientFree, quantity, l.available(), l.onHand, l.reserved, l.quarantined)
 		}
-		b.quantityQuarantined += quantity
+		l.quarantined += quantity
 	case MovementReleaseQuarantine:
-		if quantity > b.quantityQuarantined {
-			return fmt.Errorf("%w: requested %d, quarantined %d", ErrInsufficientQuarantined, quantity, b.quantityQuarantined)
+		if quantity > l.quarantined {
+			return l, fmt.Errorf("%w: requested %d, quarantined %d", ErrInsufficientQuarantined, quantity, l.quarantined)
 		}
 		// Stock past its printed expiry may only stay apart, go back to the
 		// maker or be written off (Rule 65(17)).
-		if b.IsPastPrintedExpiry(today) {
-			return fmt.Errorf("%w: printed expiry %s", ErrExpired, expiry.PrintedMonth(b.expiryDate))
+		if pastExpiry {
+			return l, expired
 		}
-		b.quantityQuarantined -= quantity
+		l.quarantined -= quantity
 	case MovementWriteOff, MovementReturnToMaker:
-		if quantity > b.quantityQuarantined {
-			return fmt.Errorf("%w: requested %d, quarantined %d", ErrInsufficientQuarantined, quantity, b.quantityQuarantined)
+		if quantity > l.quarantined {
+			return l, fmt.Errorf("%w: requested %d, quarantined %d", ErrInsufficientQuarantined, quantity, l.quarantined)
 		}
-		b.quantityQuarantined -= quantity
-		b.quantityOnHand -= quantity
+		l.quarantined -= quantity
+		l.onHand -= quantity
 	default:
-		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
+		return l, fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
 	}
-	return nil
+	return l, nil
 }
 
 // ----- Persistence DTO ------------------------------------------------------
@@ -730,7 +755,7 @@ func (b *Batch) applyQuarantineMovement(movement MovementType, quantity int64, t
 type Snapshot struct {
 	ID                         ID
 	ProductID                  product.ID
-	TenantID                   tenant.ID
+	TenantID                   tenancy.ID
 	BatchNumber                string
 	ManufactureDate            time.Time
 	ExpiryDate                 time.Time
@@ -747,7 +772,7 @@ type Snapshot struct {
 	// CommittedAt is zero for a batch not yet reserved, sold or returned to its maker.
 	CommittedAt time.Time
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
-	CreatedBy        membership.ID
+	CreatedBy        memberid.ID
 	OperatorPersonID uuid.UUID
 	// Origin is the import and source key the batch landed from; zero for one made by hand.
 	Origin              bulkimport.Origin

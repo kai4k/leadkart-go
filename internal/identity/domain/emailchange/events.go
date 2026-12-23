@@ -3,9 +3,9 @@ package emailchange
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Event is the sealed marker of the request's domain events. They carry no address: the
@@ -15,8 +15,8 @@ type Event interface{ isEmailChangeEvent() }
 // RequestedEvent records that a request was made.
 type RequestedEvent struct {
 	RequestID             ID
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	PersonID              person.ID
 	Approver              Approver
 	// RequesterRank is the requester's rank when they asked (not stored on the request):
@@ -28,7 +28,7 @@ type RequestedEvent struct {
 // ApprovedEvent records that a request was approved (the person's email changed with it).
 type ApprovedEvent struct {
 	RequestID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	PersonID  person.ID
 	DecidedBy Decider
 	At        time.Time
@@ -37,8 +37,8 @@ type ApprovedEvent struct {
 // DeniedEvent records that a request was denied, with the reason the requester is told.
 type DeniedEvent struct {
 	RequestID             ID
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	PersonID              person.ID
 	DecidedBy             Decider
 	Reason                string
@@ -48,10 +48,10 @@ type DeniedEvent struct {
 // CancelledEvent records that a request was cancelled, and why; By is who caused it (zero for staff).
 type CancelledEvent struct {
 	RequestID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	PersonID  person.ID
 	Cause     CancelCause
-	By        membership.ID
+	By        memberid.ID
 	At        time.Time
 }
 
@@ -59,8 +59,8 @@ type CancelledEvent struct {
 // came to hold a rank only staff decide. Staff are told it waits.
 type ReroutedEvent struct {
 	RequestID             ID
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	PersonID              person.ID
 	At                    time.Time
 }

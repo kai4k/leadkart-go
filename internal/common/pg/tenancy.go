@@ -60,11 +60,11 @@ func SetTenantOnTx(ctx context.Context, tx pgx.Tx) error {
 //
 // Empty tenantID returns an error (use [SetPlatformOnTx] for cross-
 // tenant flows; fail-closed per multi-tenancy.md).
-func SetTenantOnTxExplicit(ctx context.Context, tx pgx.Tx, tenantID string) error {
+func SetTenantOnTxExplicit(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID) error {
 	if tenantID == "" {
 		return errors.New("pg: explicit tenantID required (use SetPlatformOnTx for cross-tenant flows)")
 	}
-	if _, err := tx.Exec(ctx, `SELECT set_config($1, $2, true)`, GUCTenantID, tenantID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config($1, $2, true)`, GUCTenantID, tenantID.String()); err != nil {
 		return fmt.Errorf("pg: bind tenant_id GUC: %w", err)
 	}
 	return nil
@@ -73,11 +73,11 @@ func SetTenantOnTxExplicit(ctx context.Context, tx pgx.Tx, tenantID string) erro
 // SetTenantAndCustomPlansOnTx is [SetTenantOnTxExplicit] plus plan_cache_mode =
 // force_custom_plan, both transaction-local and in one round trip (see
 // [Transactor.JoinTxPgxTenantCustomPlans] for why a list read plans custom).
-func SetTenantAndCustomPlansOnTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+func SetTenantAndCustomPlansOnTx(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID) error {
 	if tenantID == "" {
 		return errors.New("pg: explicit tenantID required (use SetPlatformOnTx for cross-tenant flows)")
 	}
-	if _, err := tx.Exec(ctx, `SELECT set_config($1, $2, true), set_config('plan_cache_mode', 'force_custom_plan', true)`, GUCTenantID, tenantID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config($1, $2, true), set_config('plan_cache_mode', 'force_custom_plan', true)`, GUCTenantID, tenantID.String()); err != nil {
 		return fmt.Errorf("pg: bind tenant_id GUC and custom plans: %w", err)
 	}
 	return nil

@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -19,7 +19,7 @@ import (
 // RefundAdvanceCommand is the input of POST /receipts/{id}/advance-refunds: pay money on a receipt's account back to
 // the customer (an advance refund, RFD-0001).
 type RefundAdvanceCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who refunds it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author      creditapplication.Author
 	ReceiptID   receipt.ID

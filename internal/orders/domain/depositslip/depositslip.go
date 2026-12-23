@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a refused value. Map to HTTP 422.
@@ -51,14 +51,14 @@ type Line struct {
 // Slip is the aggregate root.
 type Slip struct {
 	id            ID
-	tenantID      tenant.ID
+	tenantID      tenancy.ID
 	numberSeq     int64
 	bankAccountID string
 	bankLabel     string
 	state         State
 	depositOn     *time.Time
 	lines         []Line
-	createdBy     membership.ID
+	createdBy     memberid.ID
 	createdAt     time.Time
 	updatedAt     time.Time
 }
@@ -66,11 +66,11 @@ type Slip struct {
 // NewInput is the [NewSlip] input.
 type NewInput struct {
 	ID            ID
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	NumberSeq     int64
 	BankAccountID string
 	BankLabel     string
-	CreatedBy     membership.ID
+	CreatedBy     memberid.ID
 	Now           time.Time
 }
 
@@ -94,14 +94,14 @@ func NewSlip(in NewInput) (*Slip, error) {
 // Snapshot is the stored shape of a slip, for [UnmarshalFromDB].
 type Snapshot struct {
 	ID            ID
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	NumberSeq     int64
 	BankAccountID string
 	BankLabel     string
 	State         State
 	DepositOn     *time.Time
 	Lines         []Line
-	CreatedBy     membership.ID
+	CreatedBy     memberid.ID
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -153,7 +153,7 @@ func (s *Slip) Deposit(on, now time.Time) error {
 func (s *Slip) ID() ID { return s.id }
 
 // TenantID is the company.
-func (s *Slip) TenantID() tenant.ID { return s.tenantID }
+func (s *Slip) TenantID() tenancy.ID { return s.tenantID }
 
 // NumberSeq is the slip's place in the company's deposit-slip sequence (DS-0007 is 7).
 func (s *Slip) NumberSeq() int64 { return s.numberSeq }
@@ -183,7 +183,7 @@ func (s *Slip) TotalPaise() int64 {
 }
 
 // CreatedBy is the member who made it.
-func (s *Slip) CreatedBy() membership.ID { return s.createdBy }
+func (s *Slip) CreatedBy() memberid.ID { return s.createdBy }
 
 // CreatedAt is when it was made.
 func (s *Slip) CreatedAt() time.Time { return s.createdAt }

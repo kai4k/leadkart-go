@@ -7,15 +7,15 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LicenceReadModel reads drug licences: a company's own (at most [companylicence.MaxPerCompany]), and which
 // companies hold an active licence in force on a day.
 type LicenceReadModel interface {
-	ListByTenant(ctx context.Context, tenantID tenant.ID) ([]*companylicence.Licence, error)
-	LicensedCompanies(ctx context.Context, tenantIDs []tenant.ID, day time.Time) (map[tenant.ID]bool, error)
+	ListByTenant(ctx context.Context, tenantID tenancy.ID) ([]*companylicence.Licence, error)
+	LicensedCompanies(ctx context.Context, tenantIDs []tenancy.ID, day time.Time) (map[tenancy.ID]bool, error)
 }
 
 // The status of a licence on the day it is read.
@@ -39,7 +39,7 @@ type LicenceView struct {
 }
 
 // CompanyLicencesQuery asks for every licence a company keeps.
-type CompanyLicencesQuery struct{ TenantID tenant.ID }
+type CompanyLicencesQuery struct{ TenantID tenancy.ID }
 
 // CompanyLicencesHandler lists a company's licences.
 type CompanyLicencesHandler struct {
@@ -71,7 +71,7 @@ func (h CompanyLicencesHandler) Handle(ctx context.Context, q CompanyLicencesQue
 
 // ValidLicencesQuery asks which licences are in force on Day (a date-only value).
 type ValidLicencesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Day      time.Time
 }
 
@@ -104,7 +104,7 @@ func (h ValidLicencesHandler) Handle(ctx context.Context, q ValidLicencesQuery) 
 	return views, nil
 }
 
-func readLicences(ctx context.Context, m LicenceReadModel, tid tenant.ID) ([]*companylicence.Licence, error) {
+func readLicences(ctx context.Context, m LicenceReadModel, tid tenancy.ID) ([]*companylicence.Licence, error) {
 	if tid.IsZero() {
 		return nil, errors.New("tenant id required")
 	}
@@ -112,7 +112,7 @@ func readLicences(ctx context.Context, m LicenceReadModel, tid tenant.ID) ([]*co
 }
 
 // hasValidLicence reports whether the company has a licence in force on the business day of now.
-func hasValidLicence(ctx context.Context, m LicenceReadModel, tid tenant.ID, now time.Time) (bool, error) {
+func hasValidLicence(ctx context.Context, m LicenceReadModel, tid tenancy.ID, now time.Time) (bool, error) {
 	licences, err := readLicences(ctx, m, tid)
 	if err != nil {
 		return false, err

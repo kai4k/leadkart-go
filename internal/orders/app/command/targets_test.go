@@ -12,18 +12,17 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan/targetplantest"
 )
 
 const (
-	tTenant  = tenant.ID("11111111-1111-1111-1111-111111111111")
+	tTenant  = tenancy.ID("11111111-1111-1111-1111-111111111111")
 	tOwner   = "66666666-6666-6666-6666-666666666666"
 	tSenior  = "77777777-7777-7777-7777-777777777777"
 	tManager = "22222222-2222-2222-2222-222222222222"
@@ -53,7 +52,7 @@ var people = map[string]targetplan.Member{
 
 type fakePeople struct{}
 
-func (fakePeople) Members(_ context.Context, _ tenant.ID, ids []string, all bool) ([]targetplan.Member, error) {
+func (fakePeople) Members(_ context.Context, _ tenancy.ID, ids []string, all bool) ([]targetplan.Member, error) {
 	var out []targetplan.Member
 	for _, m := range people {
 		if all || slices.Contains(ids, m.MembershipID) {
@@ -63,7 +62,7 @@ func (fakePeople) Members(_ context.Context, _ tenant.ID, ids []string, all bool
 	return out, nil
 }
 
-func (fakePeople) Sellers(_ context.Context, _ tenant.ID, ids []string) (map[string]bool, error) {
+func (fakePeople) Sellers(_ context.Context, _ tenancy.ID, ids []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, id := range ids {
 		out[id] = id == tRep || id == tOutside || id == tManager
@@ -73,10 +72,10 @@ func (fakePeople) Sellers(_ context.Context, _ tenant.ID, ids []string) (map[str
 
 type fakeProducts struct{ active map[string]bool }
 
-func (fakeProducts) ProductNames(context.Context, tenant.ID, []string) (map[string]string, error) {
+func (fakeProducts) ProductNames(context.Context, tenancy.ID, []string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
-func (f fakeProducts) ActiveProducts(context.Context, tenant.ID, []string) (map[string]bool, error) {
+func (f fakeProducts) ActiveProducts(context.Context, tenancy.ID, []string) (map[string]bool, error) {
 	return f.active, nil
 }
 
@@ -117,7 +116,7 @@ func newSetTargets(plans *targetplantest.FakeRepository, opened *int, active ...
 	// the company's today is 2026-11-15
 	now := func() time.Time { return time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC) }
 	return command.NewSetTargetsHandler(fakeUoWCount{opened: opened}, plans, fakePeople{}, fakeProducts{active: act},
-		func(context.Context, tenant.ID) (int, error) { return 330, nil }, now)
+		func(context.Context, tenancy.ID) (int, error) { return 330, nil }, now)
 }
 
 func i64(v int64) *int64 { return &v }
@@ -135,7 +134,7 @@ func TestSetTargets(t *testing.T) {
 	admin := leadscope.ReachInput{MembershipID: tSenior, Company: true, Rank: 15}
 	base := func(in leadscope.ReachInput) command.SetTargetsCommand {
 		return command.SetTargetsCommand{
-			TenantID: tTenant, Actor: membership.ID(in.MembershipID),
+			TenantID: tTenant, Actor: memberid.ID(in.MembershipID),
 			Plans: []command.TargetPlanInput{{MembershipID: tRep, Period: "2026-12", ValuePaise: i64(650000000)}},
 		}
 	}

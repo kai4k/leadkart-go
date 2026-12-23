@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
@@ -57,7 +56,7 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	for i, r := range evt.Rows {
 		retry.Rows[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	// The chunk is the release's: a redelivery is the same chunk to the import log.
 	chunkID := bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
 	// A row gone stale since the release (dismissed, edited, landed, no longer a row) is skipped and told

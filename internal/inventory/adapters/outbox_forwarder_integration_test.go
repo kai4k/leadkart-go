@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -28,8 +28,7 @@ import (
 // creating a product writes one enveloped row to common.outbox with the
 // inventory topic, correct event_type, tenant metadata, and V1 payload.
 func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
@@ -39,7 +38,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	products := adapters.NewProductRepository(pool, tx)
 
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	p, err := product.New(
 		product.ID(ids.NewV7().String()),
 		tid, actor,
@@ -95,8 +94,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 // producer writes exactly one row per create. Drain idempotency is the
 // library forwarder's concern (ADR 0064).
 func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
@@ -106,7 +104,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	products := adapters.NewProductRepository(pool, tx)
 
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	p, _ := product.New(product.ID(ids.NewV7().String()), tid, actor,
 		product.Spec{SKU: "IDEM-1", Name: "Idem", DosageForm: "Tablet",
 			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)

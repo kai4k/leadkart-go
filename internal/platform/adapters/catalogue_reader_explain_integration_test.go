@@ -1,8 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-justified — seeds 5,000 leads and their contacts in a few statements as the schema owner, copied from one
-//   real row each, for realistic statistics; the repositories write one lead at a time.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 
 package adapters_test
 
@@ -23,6 +21,7 @@ import (
 // platform's scope), beside a realistic table (5,000 leads, a third sold out, a tenth unlisted): each of the three sorts walks its
 // own plain index in order, with no filter and with each filter alone, with no Seq Scan and no Sort.
 func TestCatalogueStatements_WalkTheirSortIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	seedBrowseGate(t)
 	// a third of the leads were verified by batch, as a staff call or an approved upload both exist in the table

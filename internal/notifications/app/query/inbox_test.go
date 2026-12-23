@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/query"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
@@ -16,7 +16,7 @@ import (
 
 var fixedNow = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 
-func seed(t *testing.T, repo *notificationtest.FakeRepository, tid tenant.ID, recipient membership.ID, n int) {
+func seed(t *testing.T, repo *notificationtest.FakeRepository, tid tenancy.ID, recipient memberid.ID, n int) {
 	t.Helper()
 	for i := range n {
 		notif, err := notification.New(notification.NewInput{
@@ -38,9 +38,9 @@ func seed(t *testing.T, repo *notificationtest.FakeRepository, tid tenant.ID, re
 func TestListInbox_ReturnsRecipientViewsOnly(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid := tenant.ID(ids.NewV7().String())
-	mine := membership.ID(ids.NewV7().String())
-	other := membership.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
+	mine := memberid.ID(ids.NewV7().String())
+	other := memberid.ID(ids.NewV7().String())
 	seed(t, repo, tid, mine, 2)
 	seed(t, repo, tid, other, 3)
 
@@ -61,8 +61,8 @@ func TestListInbox_ReturnsRecipientViewsOnly(t *testing.T) {
 func TestListInbox_LeavesDismissedOutUnlessAskedAndNamesTheTarget(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid := tenant.ID(ids.NewV7().String())
-	mine := membership.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
+	mine := memberid.ID(ids.NewV7().String())
 	seed(t, repo, tid, mine, 3)
 	var gone *notification.Notification
 	for _, n := range repo.Store {
@@ -95,8 +95,8 @@ func TestListInbox_LeavesDismissedOutUnlessAskedAndNamesTheTarget(t *testing.T) 
 func TestUnreadCount_CountsOnlyUnreadForRecipient(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid := tenant.ID(ids.NewV7().String())
-	mine := membership.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
+	mine := memberid.ID(ids.NewV7().String())
 	seed(t, repo, tid, mine, 4)
 
 	h := query.NewUnreadCountHandler(repo)
@@ -111,8 +111,8 @@ func TestUnreadCount_CountsOnlyUnreadForRecipient(t *testing.T) {
 func TestListInbox_ZeroPageSizeReturnsFirstPage(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tid := tenant.ID(ids.NewV7().String())
-	mine := membership.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
+	mine := memberid.ID(ids.NewV7().String())
 	seed(t, repo, tid, mine, 3)
 
 	h := query.NewListInboxHandler(repo)

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReportingChange is one row of the reporting-line history (ADR 0076 L12): who a member
@@ -14,7 +14,7 @@ import (
 type ReportingChange struct {
 	// ID is assigned by the store when the row is appended; the zero value is fine on input.
 	ID           string
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	MembershipID ID
 	// PreviousManagerID is zero when the member had no manager.
 	PreviousManagerID ID
@@ -47,5 +47,5 @@ type ReportingHistory interface {
 	// ListForMember returns the member's rows, newest first (changed_at DESC, id DESC), strictly
 	// older than the keyset boundary (beforeAt, beforeID), at most limit rows (the caller asks for
 	// page_size+1 and drops the extra). tenantID is explicit (ADR 0062).
-	ListForMember(ctx context.Context, tenantID tenant.ID, id ID, beforeAt time.Time, beforeID string, limit int) ([]ReportingChange, error)
+	ListForMember(ctx context.Context, tenantID tenancy.ID, id ID, beforeAt time.Time, beforeID string, limit int) ([]ReportingChange, error)
 }

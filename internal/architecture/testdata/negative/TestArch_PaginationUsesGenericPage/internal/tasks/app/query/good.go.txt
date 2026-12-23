@@ -1,0 +1,6 @@
+package query
+
+func (h H) Handle() (*TaskPage, error) {
+	var _ pagination.Page[int]
+	return nil, nil
+}

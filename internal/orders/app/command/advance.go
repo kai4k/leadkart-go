@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -13,7 +13,7 @@ import (
 // AdvanceRulesReader reads the company's advance mode and value, from the Orders replica of the commerce policy; the pg
 // adapter joins the transaction on ctx.
 type AdvanceRulesReader interface {
-	AdvanceRules(ctx context.Context, tid tenant.ID) (commercepolicy.Payment, error)
+	AdvanceRules(ctx context.Context, tid tenancy.ID) (commercepolicy.Payment, error)
 }
 
 // ConfirmRules are the company rules a confirm is judged by.

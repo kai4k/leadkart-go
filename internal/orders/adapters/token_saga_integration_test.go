@@ -1,11 +1,9 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every step is one short transaction on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; every step is one short transaction on t.Context().
 // arch-test:sql-contract — the token saga on real Postgres: a receipt recorded for an order, the order's answer in its
 // own transaction, the money side's hold or release under the customer's money lock, and the held token applied to the
 // invoice by the invoice's money step.
-// arch-test:raw-sql-justified — reads orders.customer_credit_to_apply_paise, the one statement of what stands to a
-// customer's credit, which no repository exposes yet (Task 11 reads it for the routes).
 
 package adapters_test
 
@@ -19,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
@@ -68,7 +67,9 @@ func (b moneyBooks) creditToApply(lead string) int64 {
 	var got int64
 	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		tx, _ := pg.TxFromContext(ctx)
-		return tx.QueryRow(ctx, `SELECT orders.customer_credit_to_apply_paise($1, $2)`, b.tid.String(), lead).Scan(&got)
+		var err error
+		got, err = ownerseed.New(tx).OrdersIZCustomerCreditToApply(ctx, ownerseed.OrdersIZCustomerCreditToApplyParams{TenantID: b.tid.String(), CustomerLeadID: lead})
+		return err
 	}))
 	return got
 }
@@ -78,6 +79,7 @@ func (b moneyBooks) creditToApply(lead string) int64 {
 // the settlement releases it with that reason, kept as the person chose: the receipt's money is the customer's credit to
 // apply.
 func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -109,6 +111,7 @@ func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 // bounced and the order went back to waiting for its token; the order never takes it. The answer is written once (the
 // key refuses a second).
 func TestTokenSaga_ARefusalSurvivesTheChequeBounce(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -157,6 +160,7 @@ func TestTokenSaga_ARefusalSurvivesTheChequeBounce(t *testing.T) {
 // by the invoice's issuer (an operator person here), dated the invoice's business day; the step handled again applies
 // nothing more.
 func TestTokenSaga_HeldTokenAppliedOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)

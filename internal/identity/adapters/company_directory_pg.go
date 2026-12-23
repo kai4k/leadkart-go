@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CompanyDirectoryPG implements [query.CompanyNamer] with one primary-key read for the page.
@@ -34,7 +34,7 @@ func NewCompanyDirectoryPG(pool *pgxpool.Pool) *CompanyDirectoryPG {
 var _ query.CompanyNamer = (*CompanyDirectoryPG)(nil)
 
 // Companies satisfies [query.CompanyNamer]: a company that does not exist is absent.
-func (d *CompanyDirectoryPG) Companies(ctx context.Context, ids []tenant.ID) ([]query.CompanyRef, error) {
+func (d *CompanyDirectoryPG) Companies(ctx context.Context, ids []tenancy.ID) ([]query.CompanyRef, error) {
 	asked := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
 		u, err := uuid.Parse(id.String())
@@ -49,7 +49,7 @@ func (d *CompanyDirectoryPG) Companies(ctx context.Context, ids []tenant.ID) ([]
 	}
 	out := make([]query.CompanyRef, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, query.CompanyRef{ID: tenant.ID(pgconv.UUIDFromPg(r.ID).String()), Slug: r.Slug, DisplayName: r.DisplayName})
+		out = append(out, query.CompanyRef{ID: tenancy.ID(pgconv.UUIDFromPg(r.ID).String()), Slug: r.Slug, DisplayName: r.DisplayName})
 	}
 	return out, nil
 }

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
@@ -17,7 +17,7 @@ const MaxBulkApprovals = 50
 
 // BulkApproveCommand approves the selected requests.
 type BulkApproveCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	RequestIDs []approval.ID
 	Note       string // optional, kept on every request approved
 	Caller     Caller

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -83,7 +83,7 @@ func (r FailureReason) IsValid() bool {
 
 // Settlement is the recorded outcome of one order's cancel settlement.
 type Settlement struct {
-	tenantID      tenant.ID
+	tenantID      tenancy.ID
 	orderID       ID
 	money         Money
 	kept          int64
@@ -96,7 +96,7 @@ type Settlement struct {
 
 // NewInput is the input of [New].
 type NewInput struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  ID
 	Money    Money
 	// KeptPaise is the money kept as an advance (a transfer included); RefundedPaise the money paid back.
@@ -162,7 +162,7 @@ func checkAmounts(in NewInput) error {
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	OrderID       ID
 	Money         Money
 	KeptPaise     int64
@@ -180,7 +180,7 @@ func UnmarshalFromDB(s Snapshot) *Settlement {
 }
 
 // TenantID returns the company.
-func (s *Settlement) TenantID() tenant.ID { return s.tenantID }
+func (s *Settlement) TenantID() tenancy.ID { return s.tenantID }
 
 // OrderID returns the cancelled order.
 func (s *Settlement) OrderID() ID { return s.orderID }

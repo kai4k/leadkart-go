@@ -44,7 +44,7 @@ func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([
 	}
 	var products db.CompletenessProductCountsRow
 	var batches db.CompletenessBatchCountsRow
-	err = c.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = c.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := c.q.WithTx(tx)
 		pol, qerr := policyOn(ctx, q, tid)
 		if qerr != nil {

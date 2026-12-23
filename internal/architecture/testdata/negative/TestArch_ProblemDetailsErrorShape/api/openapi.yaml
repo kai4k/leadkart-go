@@ -1,0 +1,7 @@
+openapi: 3.0.3
+info: {title: demo, version: "1"}
+paths:
+  /api/v1/widgets:
+    get: {responses: {"404": {description: nf, content: {application/json: {schema: {$ref: "#/components/schemas/Other"}}}}}}
+  /api/v1/gadgets:
+    get: {responses: {"404": {description: nf, content: {application/json: {schema: {$ref: "#/components/schemas/ErrorResponse"}}}}}}

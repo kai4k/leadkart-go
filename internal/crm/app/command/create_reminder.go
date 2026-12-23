@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrReminderAlreadyExists surfaces when the partial unique index on
@@ -39,7 +39,7 @@ var ErrReminderTerminal = errors.New("crm: reminder is in a terminal state")
 //   - [reminder.TypeManual]     — CreatedByMembershipID REQUIRED.
 //   - [reminder.TypeFirstCall]  — system-created; no creator, no source call.
 type CreateReminderCommand struct {
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
 	// ResponsibleMembershipID names who stands in while the assignee has left (ADR 0076 L4): the
@@ -151,7 +151,7 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 	// A typo'd lead_id surfaces as 404 rather than as a hard FK error.
 	var r *reminder.Reminder
 	var leadOwner string
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound

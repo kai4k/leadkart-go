@@ -1,0 +1,1 @@
+internal/demo/domain/widget/widgettest/fake_repository.go

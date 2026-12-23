@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 )
 
@@ -26,7 +26,7 @@ func TestParseTermsDays_BoundIsMaxTermsDays(t *testing.T) {
 
 	// Change takes the same bound.
 	a := newAccount(t)
-	in := customeraccount.ChangeInput{Hold: customeraccount.HoldAuto, Reason: "x", By: membership.ID("m1"), Now: day("2026-12-10")}
+	in := customeraccount.ChangeInput{Hold: customeraccount.HoldAuto, Reason: "x", By: memberid.ID("m1"), Now: day("2026-12-10")}
 	in.TermsDays = ptr(customeraccount.MaxTermsDays)
 	require.NoError(t, a.Change(in))
 	in.TermsDays = ptr(customeraccount.MaxTermsDays + 1)

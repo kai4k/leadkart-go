@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // RecordWrittenEvents starts a copy of the type of every event committed to the outbox from now on, for
@@ -15,20 +17,20 @@ import (
 // owner is a connection of the database owner to the test's own database.
 func RecordWrittenEvents(ctx context.Context, t testing.TB, owner *pgx.Conn) {
 	t.Helper()
-	if _, err := owner.Exec(ctx, `CREATE TABLE public.zz_written_events (event_type text);
-		CREATE FUNCTION public.zz_note_written_event() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $f$
-			BEGIN INSERT INTO public.zz_written_events VALUES (NEW.payload->'metadata'->>'event_type'); RETURN NULL; END $f$;
-		CREATE TRIGGER zz_note_written_event AFTER INSERT ON common.outbox FOR EACH ROW EXECUTE FUNCTION public.zz_note_written_event()`); err != nil {
-		t.Fatalf("messagingtest: record written events: %v", err)
+	q := tsdb.New(owner)
+	for _, create := range []func(context.Context) error{q.CreateWrittenEventsTable, q.CreateWrittenEventsFunction, q.CreateWrittenEventsTrigger} {
+		if err := create(ctx); err != nil {
+			t.Fatalf("messagingtest: record written events: %v", err)
+		}
 	}
 }
 
 // WrittenEvents counts the events of eventType committed since [RecordWrittenEvents].
 func WrittenEvents(ctx context.Context, t testing.TB, owner *pgx.Conn, eventType string) int {
 	t.Helper()
-	var n int
-	if err := owner.QueryRow(ctx, `SELECT count(*) FROM public.zz_written_events WHERE event_type = $1`, eventType).Scan(&n); err != nil {
+	n, err := tsdb.New(owner).CountWrittenEvents(ctx, &eventType)
+	if err != nil {
 		t.Fatalf("messagingtest: count written events: %v", err)
 	}
-	return n
+	return int(n)
 }

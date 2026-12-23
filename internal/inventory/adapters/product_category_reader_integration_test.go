@@ -17,10 +17,11 @@ import (
 // order. The reader moved here from common/refdata (conformance L0 fix round 1): Inventory is its one
 // consumer. The rows asserted are the BRD Appendix C.5 seed of migration 20260605000002.
 func TestProductCategoryReader_ListsTheReferenceTableInCategoryOrder(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	got, err := inventoryadapters.NewProductCategoryReader(sharedPG.Pool()).ListProductCategories(ctx)
+	got, err := inventoryadapters.NewProductCategoryReader(sharedPG.Pool(t)).ListProductCategories(ctx)
 	require.NoError(t, err)
 
 	seen := make(map[string]bool, len(got))

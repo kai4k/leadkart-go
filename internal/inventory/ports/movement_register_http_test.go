@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
@@ -21,7 +21,7 @@ func parseMovements(t *testing.T, rawQuery string) (query.ListMovementRegisterQu
 	t.Helper()
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?"+rawQuery, http.NoBody)
-	lq, ok := parseMovementRegisterQuery(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), r, tenant.ID(uuid.NewString()))
+	lq, ok := parseMovementRegisterQuery(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), r, tenancy.ID(uuid.NewString()))
 	return lq, rec, ok
 }
 

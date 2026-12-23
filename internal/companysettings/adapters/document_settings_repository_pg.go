@@ -11,12 +11,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // DocumentSettingsRepository is the pgx/sqlc-backed [documentsettings.Repository]. Tenant-scoped:
@@ -35,15 +35,15 @@ func NewDocumentSettingsRepository(pool *pgxpool.Pool, tx *pg.Transactor) *Docum
 var _ documentsettings.Repository = (*DocumentSettingsRepository)(nil)
 
 // runInTx joins the surrounding UoW tx when ctx carries one, else opens a tenant-scoped tx.
-func (r *DocumentSettingsRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *DocumentSettingsRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // GetByID satisfies [documentsettings.Repository].
-func (r *DocumentSettingsRepository) GetByID(ctx context.Context, tenantID tenant.ID) (*documentsettings.Settings, error) {
+func (r *DocumentSettingsRepository) GetByID(ctx context.Context, tenantID tenancy.ID) (*documentsettings.Settings, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("document settings repo: parse tenant id: %w", err)
@@ -70,7 +70,7 @@ func (r *DocumentSettingsRepository) GetByID(ctx context.Context, tenantID tenan
 // UpdateByID satisfies [documentsettings.Repository].
 func (r *DocumentSettingsRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	mutator func(*documentsettings.Settings) (bool, error),
 ) error {
 	tid, err := uuid.Parse(tenantID.String())
@@ -118,7 +118,7 @@ func loadDocumentSettings(ctx context.Context, q *db.Queries, pt pgtype.UUID) (d
 	return row, err
 }
 
-func hydrateDocumentSettings(tenantID tenant.ID, row db.CompanysettingsDocumentSetting) (*documentsettings.Settings, error) {
+func hydrateDocumentSettings(tenantID tenancy.ID, row db.CompanysettingsDocumentSetting) (*documentsettings.Settings, error) {
 	// The version-0 row only exists to be locked: it reads as never saved.
 	if row.Version == 0 {
 		return documentsettings.New(tenantID)
@@ -128,7 +128,7 @@ func hydrateDocumentSettings(tenantID tenant.ID, row db.CompanysettingsDocumentS
 		return nil, fmt.Errorf("document settings repo: stored copy labels: %w", err)
 	}
 	by := documentsettings.Author{OperatorID: uuidText(row.UpdatedByOperatorPersonID)}
-	by.MembershipID = membership.ID(uuidText(row.UpdatedByMembershipID))
+	by.MembershipID = memberid.ID(uuidText(row.UpdatedByMembershipID))
 	return documentsettings.UnmarshalFromDB(documentsettings.Snapshot{
 		TenantID: tenantID,
 		Fields: documentsettings.Fields{

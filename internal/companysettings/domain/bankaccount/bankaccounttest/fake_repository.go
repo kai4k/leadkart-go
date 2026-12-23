@@ -4,8 +4,8 @@ package bankaccounttest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is a map-backed repository, one instance per test. Rows are stored as snapshots, so a
@@ -35,7 +35,7 @@ func (r *FakeRepository) Add(_ context.Context, a *bankaccount.Account) error {
 }
 
 // GetByID returns the account.
-func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id bankaccount.ID) (*bankaccount.Account, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tid tenancy.ID, id bankaccount.ID) (*bankaccount.Account, error) {
 	s, ok := r.rows[id]
 	if !ok || s.TenantID != tid {
 		return nil, bankaccount.ErrNotFound
@@ -44,7 +44,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id bankaccoun
 }
 
 // UpdateByID runs fn on a copy and stores it when fn says so.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, id bankaccount.ID, fn func(*bankaccount.Account) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenancy.ID, id bankaccount.ID, fn func(*bankaccount.Account) (bool, error)) error {
 	a, err := r.GetByID(ctx, tid, id)
 	if err != nil {
 		return err

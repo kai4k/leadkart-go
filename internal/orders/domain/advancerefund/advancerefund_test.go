@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund/advancerefundtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -26,11 +26,11 @@ var (
 func newID() string { return ids.NewV7().String() }
 
 func member() creditapplication.Author {
-	return creditapplication.Author{MembershipID: membership.ID(newID())}
+	return creditapplication.Author{MembershipID: memberid.ID(newID())}
 }
 
 func input() advancerefund.NewInput {
-	return advancerefund.NewInput{ID: advancerefund.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 1, CustomerLeadID: newID(),
+	return advancerefund.NewInput{ID: advancerefund.ID(newID()), TenantID: tenancy.ID(newID()), NumberSeq: 1, CustomerLeadID: newID(),
 		ReceiptID: receipt.ID(newID()), AmountPaise: 4000, Method: payment.MethodNEFT, Reference: "UTR-R1", PaidOn: paidOn, Author: member(), Now: now}
 }
 
@@ -179,7 +179,7 @@ func TestFakeRepository_OneReversalPerRefund(t *testing.T) {
 	byOrder, err := repo.ListByOrder(t.Context(), in.TenantID, in.OrderID)
 	require.NoError(t, err)
 	require.Len(t, byOrder, 2)
-	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), in.ID)
+	_, err = repo.GetByID(t.Context(), tenancy.ID(newID()), in.ID)
 	require.ErrorIs(t, err, advancerefund.ErrNotFound)
 }
 

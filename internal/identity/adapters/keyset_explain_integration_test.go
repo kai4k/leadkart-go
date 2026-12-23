@@ -24,6 +24,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -43,6 +44,7 @@ import (
 // prices as a coin flip, so a statement that leaned on it alone was served by whichever index happened
 // to be cheapest.
 func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 
@@ -54,7 +56,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 
 	addr, _ := email.New("admin@keyset-test.com")
 	s, _ := slug.New("keyset-test-tenant")
-	tn, _ := tenant.New(tenant.ID(ids.NewV7().String()), s, "Keyset Test Ltd", "Keyset", addr, testNow)
+	tn, _ := tenant.New(tenancy.ID(ids.NewV7().String()), s, "Keyset Test Ltd", "Keyset", addr, testNow)
 	if err := tenants.Add(ctx, tn); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -66,7 +68,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 		if err := persons.Add(ctx, p); err != nil {
 			t.Fatalf("seed person %d: %v", i, err)
 		}
-		m, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		ctxWithTenant := tenancy.WithID(ctx, tenancy.ID(tn.ID().String()))
 		if err := memberships.Add(ctxWithTenant, m); err != nil {
 			t.Fatalf("seed membership %d: %v", i, err)
@@ -76,7 +78,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	// Real statistics: the owner gathers them (the application role does not own the table, and PostgreSQL
 	// then skips it with only a warning). Twenty other companies of 200 stand beside this one, so its
 	// share of the table is the small slice a company's is; they go away with the test.
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -93,9 +95,6 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	require.NoError(t, err)
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
 	tail := pgtest.Tail{Seed: "kt", From: 20, To: 5019, Each: 1, Like: pgtest.Company("kt", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenant_memberships", Where: `tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`},
-		tail.Rows("identity.tenant_memberships"))
 	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships") // and analysed
 
 	// EXPLAIN under RLS scope --------------------------------------------
@@ -110,7 +109,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	} {
 		dbtx, err := pool.Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tn.ID().String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tn.ID().String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

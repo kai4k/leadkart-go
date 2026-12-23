@@ -6,15 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // documentSettingsFields is what a company chooses to print, as both the read and the save carry it.
@@ -108,7 +108,7 @@ func handleGetDocumentSettings(log *slog.Logger, a app.Application) http.Handler
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
-		v, err := a.Queries.GetDocumentSettings.Handle(r.Context(), query.GetDocumentSettingsQuery{TenantID: tenant.ID(effTenant)})
+		v, err := a.Queries.GetDocumentSettings.Handle(r.Context(), query.GetDocumentSettingsQuery{TenantID: tenancy.ID(effTenant)})
 		if err != nil {
 			mapDocumentSettingsError(w, log, r, "get document settings", err)
 			return

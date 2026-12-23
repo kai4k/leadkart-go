@@ -11,11 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -41,7 +41,7 @@ var (
 
 // ListCreditApplications satisfies [query.CreditApplicationReader]: the statement of the filter set (the handler admits
 // exactly one), each on its own index.
-func (r *CreditReader) ListCreditApplications(ctx context.Context, tenantID tenant.ID, f query.CreditApplicationFilter, cursor pagination.Cursor,
+func (r *CreditReader) ListCreditApplications(ctx context.Context, tenantID tenancy.ID, f query.CreditApplicationFilter, cursor pagination.Cursor,
 	limit int) ([]query.CreditApplicationRow, error) {
 	key, list, err := creditApplicationList(f)
 	if err != nil {
@@ -58,7 +58,7 @@ func (r *CreditReader) ListCreditApplications(ctx context.Context, tenantID tena
 	//nolint:gosec // limit is a clamped page size + 1 (at most 201)
 	page := creditApplicationPage{tid: tid, id: id, at: pgconv.PgRequiredTimestamp(curAt), cur: pgconv.PgUUID(curID), n: int32(limit)}
 	out := []query.CreditApplicationRow{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := list(ctx, r.q.WithTx(tx), page)
 		if qerr != nil {
 			return fmt.Errorf("orders credit reads: list applications: %w", qerr)
@@ -142,12 +142,12 @@ func creditApplicationListRow(x db.ListCreditApplicationsByPartyRow) query.Credi
 		TargetKind: creditapplication.TargetKind(x.TargetKind), TargetID: optionalID(x.TargetID), AmountPaise: x.AmountPaise,
 		AppliedOn: pgconv.TimeFromPgDate(x.AppliedOn), ReversesID: optionalID(x.ReversesID), ReversedByID: optionalID(x.ReversedByID), Reason: x.Reason,
 		CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
-		Author:    creditapplication.Author{MembershipID: membership.ID(optionalID(x.CreatedByMembershipID)), OperatorPersonID: optionalID(x.OperatorPersonID)},
+		Author:    creditapplication.Author{MembershipID: memberid.ID(optionalID(x.CreatedByMembershipID)), OperatorPersonID: optionalID(x.OperatorPersonID)},
 	}
 }
 
 // CreditDocumentNumbers satisfies [query.CreditApplicationReader]: one statement, one key probe per document named.
-func (r *CreditReader) CreditDocumentNumbers(ctx context.Context, tenantID tenant.ID, docs []query.CreditDocument) (map[query.CreditDocument]string, error) {
+func (r *CreditReader) CreditDocumentNumbers(ctx context.Context, tenantID tenancy.ID, docs []query.CreditDocument) (map[query.CreditDocument]string, error) {
 	tid, err := pgconv.ParseUUID("orders credit reads: tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -161,7 +161,7 @@ func (r *CreditReader) CreditDocumentNumbers(ctx context.Context, tenantID tenan
 		kinds[i], ids[i] = d.Kind, id
 	}
 	out := make(map[query.CreditDocument]string, len(docs))
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListCreditDocumentNumbers(ctx, db.ListCreditDocumentNumbersParams{TenantID: tid, Kinds: kinds, Ids: ids})
 		if qerr != nil {
 			return fmt.Errorf("orders credit reads: document numbers: %w", qerr)
@@ -184,13 +184,13 @@ func (r *CreditReader) CreditDocumentNumbers(ctx context.Context, tenantID tenan
 }
 
 // CustomerCredits satisfies [query.CustomerCreditReader]: the customer's live credits, through the partial indexes.
-func (r *CreditReader) CustomerCredits(ctx context.Context, tenantID tenant.ID, customerLeadID string) ([]query.CustomerCredit, error) {
+func (r *CreditReader) CustomerCredits(ctx context.Context, tenantID tenancy.ID, customerLeadID string) ([]query.CustomerCredit, error) {
 	tid, lead, err := tenantAndID(tenantID, customerLeadID)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.CustomerCredit{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListCustomerCredits(ctx, db.ListCustomerCreditsParams{TenantID: tid, CustomerLeadID: lead})
 		if qerr != nil {
 			return fmt.Errorf("orders credit reads: customer credits: %w", qerr)

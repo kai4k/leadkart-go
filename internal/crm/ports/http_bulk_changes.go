@@ -10,15 +10,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // errCodeCommandIDRequired is a bulk reminder call sent without X-Command-Id: each reminder's id is derived from it.
@@ -75,7 +75,7 @@ func bulkChange[Req any](log *slog.Logger, a app.Application, what string,
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		sel := command.BulkLeadsSelection{TenantID: tenant.ID(effTenant), ChangedBy: c.MembershipID}
+		sel := command.BulkLeadsSelection{TenantID: tenancy.ID(effTenant), ChangedBy: c.MembershipID}
 		raw := ids(req)
 		if len(raw) == 0 {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidSelection, "name at least one lead")

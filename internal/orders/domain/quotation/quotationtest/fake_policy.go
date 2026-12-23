@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Policy is a fixed commerce policy for the quotation handlers: the zero value reads the defaults.
@@ -14,7 +14,7 @@ type Policy struct {
 }
 
 // ReadPolicy answers the defaults, edited by Set.
-func (p Policy) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (p Policy) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	v := commercepolicy.Initial()
 	if p.Set != nil {
 		p.Set(&v.Policy)

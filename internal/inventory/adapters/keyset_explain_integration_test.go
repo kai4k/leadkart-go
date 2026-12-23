@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 //   package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds thousands of rows in a few statements as the schema owner and
-//   reads the plan of the shipped statement; the repositories insert one aggregate at a time.
 
 package adapters_test
 
@@ -52,6 +50,7 @@ var readBack = map[string]string{"custom": "batches_pkey", "generic": "uq_batche
 // the gate with -run "Keyset|SourceKey": the last analyse had counted 3 rows, the planner priced the product
 // at 1 row, and a Seq Scan was the cheaper plan).
 func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "kt", 206, "inventory.batches")
 	// 6 companies x 4 products, one of each size: a region (without an expiry, dated) holds that many
@@ -105,7 +104,7 @@ func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 				"product_id": productID, "no_expiry_cursor_id": c.after, "min_expiry": min,
 				"cursor_expiry_date": c.expiry, "cursor_id": c.id, "limit": page,
 			})
-			for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid.String(), args...) {
+			for mode, plan := range st.PlanBoth(t, sharedPG.Pool(t), tid.String(), args...) {
 				t.Run(fmt.Sprintf("%d per region/%s/%s", size, name, mode), func(t *testing.T) { // arch-test:serial — shares the seeded tenant and one pooled connection
 					pgtest.RequireSeekWalk(t, plan, "idx_batches_product", []string{c.noExpiryKey, c.datedKey}, readBack[mode])
 				})

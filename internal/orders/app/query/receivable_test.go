@@ -6,13 +6,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 type receivableRows map[string]*query.OrderReceivableView
 
-func (r receivableRows) ReceivableOf(_ context.Context, _ tenant.ID, invoiceID string) (*query.OrderReceivableView, error) {
+func (r receivableRows) ReceivableOf(_ context.Context, _ tenancy.ID, invoiceID string) (*query.OrderReceivableView, error) {
 	if v, ok := r[invoiceID]; ok {
 		return v, nil
 	}

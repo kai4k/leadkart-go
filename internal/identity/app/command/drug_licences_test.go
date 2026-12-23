@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestDrugLicences_LimitAndDuplicate(t *testing.T) {
@@ -24,11 +24,11 @@ func TestDrugLicences_LimitAndDuplicate(t *testing.T) {
 	edit := command.NewEditDrugLicenceHandler(repo, clock)
 	setActive := command.NewSetDrugLicenceActiveHandler(repo, clock)
 
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	cmd := func(n int) command.AddDrugLicenceCommand {
 		return command.AddDrugLicenceCommand{
 			TenantID: tid,
-			By:       companylicence.Author{MembershipID: membership.ID(uuid.NewString())},
+			By:       companylicence.Author{MembershipID: memberid.ID(uuid.NewString())},
 			Fields: companylicence.Fields{
 				Forms: []string{"20B"}, Number: fmt.Sprintf("MH-20B-%05d", n), IssuingStateCode: "27",
 				ValidFrom: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),

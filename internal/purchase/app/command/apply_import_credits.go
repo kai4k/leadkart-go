@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
 // SupplierNamer names the suppliers a confirm skipped.
 type SupplierNamer interface {
-	SupplierNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error)
+	SupplierNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
 }
 
 // The reasons a supplier is left out of a confirm.
@@ -28,7 +28,7 @@ const (
 // ApplyImportCreditsCommand is the input of POST /purchase/imports/{importId}/credit-applications: the credits of one
 // import applied oldest first for every supplier the fingerprint's preview covered.
 type ApplyImportCreditsCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	ImportID    string
 	Fingerprint string
 	// Author is the confirmer: a member, or LeadKart's operator person inside the company's operator scope.
@@ -143,7 +143,7 @@ func (h ApplyImportCreditsHandler) named(ctx context.Context, cmd ApplyImportCre
 // then each batch written. It answers the entries and the amount written.
 func (h ApplyImportCreditsHandler) applyParty(ctx context.Context, cmd ApplyImportCreditsCommand, partyID string, want [8]byte) (work settlement.PartyWork, err error) {
 	now := h.apply.now()
-	err = h.apply.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.apply.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		work = settlement.PartyWork{} // a retried transaction counts again
 		if err := h.apply.money.LockMoney(ctx, cmd.TenantID, partyID); err != nil {
 			return fmt.Errorf("lock the supplier's money: %w", err)

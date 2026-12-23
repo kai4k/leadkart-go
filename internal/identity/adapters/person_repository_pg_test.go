@@ -23,10 +23,8 @@
 //   - GetByEmail resolves through the same email_lc GENERATED column
 //     (SQL-specific — the fake doesn't have generated-column semantics).
 //
-// PARALLELISM POLICY: tests that read outbox emissions via the
-// per-package subscriber fixture (newOutboxFixture) are SERIAL + use
-// sharedPG.TruncateAll(t). Tests that only touch person/tenant rows
-// stay t.Parallel() under RLS isolation.
+// PARALLELISM POLICY: every test is t.Parallel() on its own clone database,
+// the ones reading outbox emissions via newOutboxFixture included.
 
 package adapters_test
 
@@ -36,6 +34,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -67,14 +66,13 @@ func newPerson(t *testing.T, addr string) *person.Person {
 // same tx as the person row, verified end-to-end via the production
 // forwarder + an in-process Watermill subscriber.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	repo := adapters.NewPersonRepository(fix.pool, pg.NewTransactor(fix.pool))
 
-	p := newPerson(t, "alice@example.test")
+	p := newPerson(t, faketest.New(t).Email("alice"))
 	if err := repo.Add(t.Context(), p); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
@@ -101,10 +99,7 @@ func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
 // Case-insensitive uniqueness is enforced at the SQL layer (the fake
 // approximates it but the generated-column behavior is Postgres-specific).
 //
-// arch-test:parallel-safe — shared pgtest container; persons are written
-// under the platform-tenant sentinel but each test uses a unique email
-// (the test owns its address); the duplicate collision is self-contained.
-// No TruncateAll, no cross-tenant scan, no process-global mutation.
+// No cross-tenant scan, no process-global mutation.
 func TestPersonRepository_Add_DuplicateEmail_ReturnsErrEmailTaken(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -126,10 +121,6 @@ func TestPersonRepository_Add_DuplicateEmail_ReturnsErrEmailTaken(t *testing.T) 
 // SQL-contract: GetByEmail resolves through the email_lc GENERATED
 // ALWAYS column index — the lookup path is SQL-specific (the fake
 // approximates by normalising in-memory).
-//
-// arch-test:parallel-safe — shared pgtest container; each test owns a
-// unique email so the lookup is self-contained. No TruncateAll, no
-// cross-tenant scan, no process-global mutation.
 func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -154,10 +145,6 @@ func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
 // SQL-contract (ADR 0078): an email change is written by UpdateByID and found by the
 // new address only; a change to an address another person holds is the unique index's
 // refusal, translated to person.ErrEmailTaken, and writes nothing.
-//
-// arch-test:parallel-safe — shared pgtest container; the test owns its two persons
-// (unique emails) and touches no other row. No TruncateAll, no cross-tenant scan, no
-// process-global mutation.
 func TestPersonRepository_UpdateByID_EmailChangeRoundTripAndTakenAddress(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -211,10 +198,6 @@ func mustEmailAddr(t *testing.T, s string) email.Address {
 // per login) are written by StartSession, read back by every load (the login's email lookup
 // included); a start replaces only the same company's entry, and EndSession removes it; a new
 // person has none ('{}').
-//
-// arch-test:parallel-safe — shared pgtest container; the test owns its person (a
-// unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
-// process-global mutation.
 func TestPersonRepository_UpdateByID_CurrentSessionsRoundTrip(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)

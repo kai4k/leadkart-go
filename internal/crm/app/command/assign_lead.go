@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrLeadNotFound surfaces when the lead ID does not exist in the
@@ -35,7 +34,7 @@ var ErrLeadMoved = errors.New("crm: lead moved to another assignee")
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062 —
 // flows through as an explicit value, not via ctx-tenancy).
 type AssignLeadCommand struct {
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	LeadID                 crmlead.ID
 	AssigneeMembershipID   string
 	AssignedByMembershipID string
@@ -81,7 +80,7 @@ type CurrentMemberChecker interface {
 // caller's team who has not left; for the whole company any member who has not left. An inactive
 // member stays assignable (ADR 0079). The zero scope assigns to
 // nobody, and a nil members answers an error, never "eligible": the rule fails closed.
-func assigneeRule(members CurrentMemberChecker, scope leadscope.Scope, tid tenant.ID) assigneeEligibility {
+func assigneeRule(members CurrentMemberChecker, scope leadscope.Scope, tid tenancy.ID) assigneeEligibility {
 	return func(ctx context.Context, member string) (bool, error) {
 		if !scope.Unrestricted() {
 			return scope.MayAssignTo(member), nil

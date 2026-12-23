@@ -6,17 +6,18 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // OwnerMemberReader is what the owner directory reads of a company's members: who holds a mobile (current
 // members only, on the partial unique index), who signs in with an email, and members by id.
 type OwnerMemberReader interface {
-	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error)
-	ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]membership.MemberByEmail, error)
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []membership.ID) ([]*membership.Membership, error)
+	ListCurrentByMobiles(ctx context.Context, tenantID tenancy.ID, mobiles []string) (map[string]membership.MobileHolder, error)
+	ListByEmails(ctx context.Context, tenantID tenancy.ID, es []email.Address) ([]membership.MemberByEmail, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID) ([]*membership.Membership, error)
 }
 
 // OwnerKeys are the keys a member holds that an import names an owner by: their mobile (E.164) and their
@@ -28,14 +29,14 @@ type OwnerKeys struct {
 
 // OwnerMatches are the current members holding owner keys, by mobile and by email.
 type OwnerMatches struct {
-	ByMobile map[string]membership.ID
-	ByEmail  map[string]membership.ID
+	ByMobile map[string]memberid.ID
+	ByEmail  map[string]memberid.ID
 }
 
 // CurrentMembersByOwnerKeysQuery asks which current member of TenantID holds each of Mobiles (E.164) and
 // signs in with each of Emails.
 type CurrentMembersByOwnerKeysQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Mobiles  []string
 	Emails   []string
 }
@@ -58,7 +59,7 @@ func NewCurrentMembersByOwnerKeysHandler(m OwnerMemberReader) CurrentMembersByOw
 // Handle answers the holder of each key that has one, keyed as stored (E.164; the lower-case address). A
 // key that is no mobile or no address names nobody and is never asked.
 func (h CurrentMembersByOwnerKeysHandler) Handle(ctx context.Context, q CurrentMembersByOwnerKeysQuery) (OwnerMatches, error) {
-	out := OwnerMatches{ByMobile: map[string]membership.ID{}, ByEmail: map[string]membership.ID{}}
+	out := OwnerMatches{ByMobile: map[string]memberid.ID{}, ByEmail: map[string]memberid.ID{}}
 	if q.TenantID.IsZero() {
 		return out, errors.New("current_members_by_owner_keys: tenant id required")
 	}
@@ -102,8 +103,8 @@ func (h CurrentMembersByOwnerKeysHandler) Handle(ctx context.Context, q CurrentM
 
 // OwnerKeysOfMembersQuery asks which owner keys each of Members (of TenantID) holds.
 type OwnerKeysOfMembersQuery struct {
-	TenantID tenant.ID
-	Members  []membership.ID
+	TenantID tenancy.ID
+	Members  []memberid.ID
 }
 
 // OwnerKeysOfMembersHandler serves CRM the keys of members who just joined or changed their profile (lane
@@ -124,8 +125,8 @@ func NewOwnerKeysOfMembersHandler(m OwnerMemberReader, p PersonBatchReader) Owne
 
 // Handle answers the keys of each current member among Members; a member of another company, one who
 // left, or one unknown is absent.
-func (h OwnerKeysOfMembersHandler) Handle(ctx context.Context, q OwnerKeysOfMembersQuery) (map[membership.ID]OwnerKeys, error) {
-	out := map[membership.ID]OwnerKeys{}
+func (h OwnerKeysOfMembersHandler) Handle(ctx context.Context, q OwnerKeysOfMembersQuery) (map[memberid.ID]OwnerKeys, error) {
+	out := map[memberid.ID]OwnerKeys{}
 	if q.TenantID.IsZero() {
 		return out, errors.New("owner_keys_of_members: tenant id required")
 	}
@@ -189,7 +190,7 @@ func NewCurrentMembershipsOfPersonHandler(m PersonMembershipReader) CurrentMembe
 }
 
 // Handle answers the person's current memberships by company; a person in no company answers none.
-func (h CurrentMembershipsOfPersonHandler) Handle(ctx context.Context, q CurrentMembershipsOfPersonQuery) (map[tenant.ID][]membership.ID, error) {
+func (h CurrentMembershipsOfPersonHandler) Handle(ctx context.Context, q CurrentMembershipsOfPersonQuery) (map[tenancy.ID][]memberid.ID, error) {
 	if q.PersonID.IsZero() {
 		return nil, errors.New("current_memberships_of_person: person id required")
 	}
@@ -197,7 +198,7 @@ func (h CurrentMembershipsOfPersonHandler) Handle(ctx context.Context, q Current
 	if err != nil {
 		return nil, fmt.Errorf("current_memberships_of_person: %w", err)
 	}
-	out := map[tenant.ID][]membership.ID{}
+	out := map[tenancy.ID][]memberid.ID{}
 	for _, m := range ms {
 		if m.PersonID() == q.PersonID && m.Status() != membership.StatusLeft {
 			out[m.TenantID()] = append(out[m.TenantID()], m.ID())

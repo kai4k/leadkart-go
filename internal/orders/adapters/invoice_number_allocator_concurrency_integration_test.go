@@ -1,11 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the racers run
+// arch-test:no-timeout-needed — per-test clone database; the racers run
 // millisecond row-locked UPDATEs, total wall time well under a second.
-
-// arch-test:parallel-safe — concurrency is INTERNAL to the test (goroutines
-// against one fresh tenant); the test itself stays serial like every other
-// integration test in this package.
 
 package adapters_test
 
@@ -22,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
@@ -34,6 +29,7 @@ import (
 // duplicate and no gap. Mirrors the inventory stock-contention precedent
 // (log_stock_movement_contention_integration_test.go).
 func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *testing.T) {
+	t.Parallel()
 	const (
 		racers     = 8
 		perRacer   = 5
@@ -41,7 +37,7 @@ func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *test
 	)
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	at := time.Date(2026, time.June, 1, 6, 30, 0, 0, time.UTC)
 
 	results := make(chan int64, totalAlloc)
@@ -91,11 +87,12 @@ func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *test
 // commits, A's number (the next serial) prints the new prefix, never the one it could have read before
 // it waited: INV/…/00001 then TAX/…/00002, never TAX then INV.
 func TestInvoiceNumberAllocator_ThePrefixIsReadAfterTheCounterLock(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	alloc := adapters.NewInvoiceNumberAllocator(pool)
 	replica := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	at := time.Date(2026, time.June, 1, 6, 30, 0, 0, time.UTC)
 	p := commercepolicy.Default()
@@ -140,7 +137,7 @@ func TestInvoiceNumberAllocator_ThePrefixIsReadAfterTheCounterLock(t *testing.T)
 		aDone <- answer{got, err}
 	}()
 	// A is queued on B's counter row lock (Postgres reports it waiting on B's pid).
-	require.NoError(t, pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%invoice_number_sequences%", pid, aProceeded))
+	require.NoError(t, pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%invoice_number_sequences%", pid, aProceeded))
 
 	p.Doc.InvoicePrefix = "TAX"
 	stored, err := replica.StoreIfNewer(t.Context(), tid, commercepolicy.Versioned{Version: 2, Policy: p})

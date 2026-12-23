@@ -25,8 +25,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
@@ -75,7 +75,7 @@ func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k 
 // NewInput is the constructor input.
 type NewInput struct {
 	ID         ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	Kind       Kind
 	Number     string
@@ -92,7 +92,7 @@ type NewInput struct {
 	// Actor is the member who posted it; OperatorPersonID the LeadKart operator's person instead, when
 	// staff import inside the company's operator scope without a membership there (ADR 0080). Exactly
 	// one is set.
-	Actor            membership.ID
+	Actor            memberid.ID
 	OperatorPersonID string
 	Now              time.Time
 }
@@ -100,7 +100,7 @@ type NewInput struct {
 // OpeningPayable is the aggregate root.
 type OpeningPayable struct {
 	id              ID
-	tenantID        tenant.ID
+	tenantID        tenancy.ID
 	supplierID      string
 	kind            Kind
 	number          string
@@ -116,7 +116,7 @@ type OpeningPayable struct {
 	version         int64
 	createdAt       time.Time
 	updatedAt       time.Time
-	createdBy       membership.ID
+	createdBy       memberid.ID
 	operatorPerson  string
 	origin          *bulkimport.Origin
 	events          []Event
@@ -197,7 +197,7 @@ func checkOnAccount(in NewInput) error {
 }
 
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
-func checkAuthor(actor membership.ID, operatorPersonID string) error {
+func checkAuthor(actor memberid.ID, operatorPersonID string) error {
 	author := actor.String()
 	if (author == "") == (operatorPersonID == "") {
 		return fmt.Errorf("%w: exactly one of the actor and the operator person", ErrInvalid)
@@ -327,7 +327,7 @@ func (o *OpeningPayable) touch(now time.Time) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID               ID
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	SupplierID       string
 	Kind             Kind
 	Number           string
@@ -343,7 +343,7 @@ type Snapshot struct {
 	Version          int64
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
-	CreatedBy        membership.ID
+	CreatedBy        memberid.ID
 	OperatorPerson   string
 	// Origin is the import and key the entry landed under; nil when it carries no key.
 	Origin *bulkimport.Origin
@@ -367,7 +367,7 @@ func (o *OpeningPayable) IsCredit() bool { return o.Balance().IsCredit() }
 func (o *OpeningPayable) ID() ID { return o.id }
 
 // TenantID returns the owning company.
-func (o *OpeningPayable) TenantID() tenant.ID { return o.tenantID }
+func (o *OpeningPayable) TenantID() tenancy.ID { return o.tenantID }
 
 // SupplierID returns the supplier owed.
 func (o *OpeningPayable) SupplierID() string { return o.supplierID }
@@ -422,7 +422,7 @@ func (o *OpeningPayable) CreatedAt() time.Time { return o.createdAt }
 func (o *OpeningPayable) UpdatedAt() time.Time { return o.updatedAt }
 
 // CreatedBy returns the member who posted it ("" when an operator did).
-func (o *OpeningPayable) CreatedBy() membership.ID { return o.createdBy }
+func (o *OpeningPayable) CreatedBy() memberid.ID { return o.createdBy }
 
 // OperatorPersonID returns the LeadKart operator's person who posted it ("" when a member did).
 func (o *OpeningPayable) OperatorPersonID() string { return o.operatorPerson }

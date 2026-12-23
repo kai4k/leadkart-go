@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // NumberSeriesReader is what Orders knows about the company's invoice and credit-note series in the
@@ -12,7 +12,7 @@ import (
 // interface to an Orders query (the schedule-usage bridge precedent).
 type NumberSeriesReader interface {
 	// SeriesThisYear is the last serial and every printed prefix of each series this financial year.
-	SeriesThisYear(ctx context.Context, tenantID tenant.ID) (commercepolicy.IssuedSeries, error)
+	SeriesThisYear(ctx context.Context, tenantID tenancy.ID) (commercepolicy.IssuedSeries, error)
 }
 
 // changesDocPrefix reports whether the patch names a document prefix.

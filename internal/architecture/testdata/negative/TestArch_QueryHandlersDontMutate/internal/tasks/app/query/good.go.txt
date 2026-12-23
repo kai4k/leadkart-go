@@ -1,0 +1,6 @@
+package query
+
+func f() {
+	// repo.Add(x) is the command side
+	repo.GetByID(x)
+}

@@ -11,7 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -31,7 +31,7 @@ func receiptIDsToEnd(t *testing.T, reader *adapters.ReceiptReader, tid string, f
 	var got []string
 	cursor := pagination.Cursor{}
 	for range 10_000 {
-		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid), f, sort, cursor, page)
+		scan, err := reader.ListReceiptsPage(t.Context(), tenancy.ID(tid), f, sort, cursor, page)
 		require.NoError(t, err)
 		for _, r := range scan.Rows {
 			got = append(got, r.ID)

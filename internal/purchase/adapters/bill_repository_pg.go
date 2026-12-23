@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 )
@@ -104,7 +104,7 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 }
 
 // GetByID returns the bill or [bill.ErrNotFound].
-func (r *BillRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bill.ID) (*bill.Bill, error) {
+func (r *BillRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id bill.ID) (*bill.Bill, error) {
 	var out *bill.Bill
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("bill id", id.String())
@@ -126,7 +126,7 @@ func (r *BillRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bil
 }
 
 // ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
-func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
+func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenancy.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
 	var entered bool
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -147,7 +147,7 @@ func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenant.ID, 
 // UpdateByID row-locks the bill, runs mutator and persists the settlement with its events. The row lock keeps a
 // write of the review and a write of the money from losing each other's change; a change of the bill's money (paid,
 // debited, outstanding) is refused unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
-func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
+func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
 	uid, err := parseID("bill id", id.String())
 	if err != nil {
 		return err
@@ -221,8 +221,8 @@ func billLookupErr(err error) error {
 }
 
 // optionalMembership is a nullable membership column as the domain holds an optional author: "" for NULL.
-func optionalMembership(p pgtype.UUID) membership.ID {
-	return membership.ID(optionalID(p))
+func optionalMembership(p pgtype.UUID) memberid.ID {
+	return memberid.ID(optionalID(p))
 }
 
 func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
@@ -235,7 +235,7 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		return nil, fmt.Errorf("bill repo: charges: %w", err)
 	}
 	return bill.UnmarshalFromDB(bill.Snapshot{
-		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), InvoiceNo: row.InvoiceNo,
 		InvoiceKey: row.InvoiceKey, FiscalYear: row.FiscalYear, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), Review: bill.Review(row.Review), ITCEligible: row.ItcEligible,
@@ -245,7 +245,7 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		ChargesTaxable: row.ChargesTaxablePaise, ChargesExempt: row.ChargesExemptPaise, TCS: row.TcsPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		VarianceAcceptedBy: optionalMembership(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		Status:    bill.Status(row.Status), Cancellation: bill.Cancellation{Reason: row.CancelReason,
 			By: optionalMembership(row.CancelledByMembershipID), At: pgconv.TimeFromPg(row.CancelledAt)},
 	}), nil

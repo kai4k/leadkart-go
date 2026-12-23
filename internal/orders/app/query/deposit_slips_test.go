@@ -10,14 +10,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 )
 
 type slipRows struct{ n int }
 
-func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ query.DepositSlipFilter, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+func (s slipRows) ListPage(_ context.Context, _ tenancy.ID, _ query.DepositSlipFilter, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	out := make([]query.DepositSlipView, 0, min(s.n, limit))
 	for range min(s.n, limit) {
 		out = append(out, query.DepositSlipView{ID: uuid.NewString(), CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)})
@@ -25,7 +25,7 @@ func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ query.DepositSlipFi
 	return out, nil
 }
 
-func (slipRows) Cheques(context.Context, tenant.ID, depositslip.ID) ([]query.DepositSlipChequeView, error) {
+func (slipRows) Cheques(context.Context, tenancy.ID, depositslip.ID) ([]query.DepositSlipChequeView, error) {
 	return nil, nil
 }
 
@@ -34,7 +34,7 @@ type noPolicy struct{ query.PolicyReader }
 
 type noSlips struct{}
 
-func (noSlips) GetByID(context.Context, tenant.ID, depositslip.ID) (*depositslip.Slip, error) {
+func (noSlips) GetByID(context.Context, tenancy.ID, depositslip.ID) (*depositslip.Slip, error) {
 	return nil, depositslip.ErrNotFound
 }
 

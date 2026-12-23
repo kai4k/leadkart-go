@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -24,7 +24,7 @@ const linkChunk = 500
 // LinkMakersCommand is the suppliers Purchase landed (their import source keys) and the member or
 // LeadKart staff who imported them, for the products and batches an import left waiting on those makers.
 type LinkMakersCommand struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Actor        bulkimport.Actor
 	SupplierKeys []string
 }
@@ -32,7 +32,7 @@ type LinkMakersCommand struct {
 // LinkWaitingCommand names the products and batches a committed chunk of Inventory's own import landed:
 // the keys they wait on are linked when their supplier landed meanwhile.
 type LinkWaitingCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	Actor      bulkimport.Actor
 	ProductIDs []product.ID
 	BatchIDs   []batch.ID
@@ -149,7 +149,7 @@ func (h LinkMakersHandler) Handle(ctx context.Context, cmd LinkMakersCommand) (L
 	return out, nil
 }
 
-func (h LinkMakersHandler) linkProducts(ctx context.Context, tid tenant.ID, ids []product.ID, key string, fact SupplierFact, by membership.ID) (linked []product.ID, refused []string, err error) {
+func (h LinkMakersHandler) linkProducts(ctx context.Context, tid tenancy.ID, ids []product.ID, key string, fact SupplierFact, by memberid.ID) (linked []product.ID, refused []string, err error) {
 	now := h.now()
 	err = h.products.UpdateByIDs(ctx, tid, ids, func(p *product.Product) (bool, error) {
 		changed, err := p.LinkMaker(key, fact.Name, by, now)
@@ -171,7 +171,7 @@ func (h LinkMakersHandler) linkProducts(ctx context.Context, tid tenant.ID, ids 
 	return linked, refused, nil
 }
 
-func (h LinkMakersHandler) linkBatches(ctx context.Context, tid tenant.ID, ids []batch.ID, key string, fact SupplierFact, by membership.ID) (linked []batch.ID, refused []string, err error) {
+func (h LinkMakersHandler) linkBatches(ctx context.Context, tid tenancy.ID, ids []batch.ID, key string, fact SupplierFact, by memberid.ID) (linked []batch.ID, refused []string, err error) {
 	now := h.now()
 	maker := batch.MakerFacts{Link: batch.MakerLanded, SupplierID: fact.ID, Name: fact.Name, MfgLicence: fact.MfgLicence}
 	err = h.batches.UpdateByIDs(ctx, tid, ids, func(b *batch.Batch) (bool, error) {
@@ -195,9 +195,9 @@ func (h LinkMakersHandler) linkBatches(ctx context.Context, tid tenant.ID, ids [
 }
 
 // linkAuthor is the member the link is recorded under: the importer, none for LeadKart staff.
-func linkAuthor(a bulkimport.Actor) membership.ID {
+func linkAuthor(a bulkimport.Actor) memberid.ID {
 	if a.MembershipID == uuid.Nil {
 		return ""
 	}
-	return membership.ID(a.MembershipID.String())
+	return memberid.ID(a.MembershipID.String())
 }

@@ -8,13 +8,13 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -91,7 +91,7 @@ func targetsDto(v query.TargetsView) SalesTargetsResponse {
 
 // readTargets is the one read behind the GET and both saves' answers: the caller's orders
 // scope decides the members, their reach which of them they may set.
-func readTargets(ctx context.Context, a app.Application, tid tenant.ID, from, to string, onlyMe bool) (SalesTargetsResponse, error) {
+func readTargets(ctx context.Context, a app.Application, tid tenancy.ID, from, to string, onlyMe bool) (SalesTargetsResponse, error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return SalesTargetsResponse{}, err
@@ -270,12 +270,12 @@ func periodSpan(plans []SetSalesTargetMonthPlan) (string, string) {
 }
 
 // setTargetsCommand maps the plans; a malformed id is answered 400 and reported as !ok.
-func setTargetsCommand(w http.ResponseWriter, r *http.Request, tid tenant.ID, reason string, plans []SetSalesTargetMonthPlan) (command.SetTargetsCommand, bool) {
+func setTargetsCommand(w http.ResponseWriter, r *http.Request, tid tenancy.ID, reason string, plans []SetSalesTargetMonthPlan) (command.SetTargetsCommand, bool) {
 	cmd := command.SetTargetsCommand{TenantID: tid, Reason: reason}
 	// An impersonation token's membership is the session's, not a member of the company:
 	// the operator is named by the act claim and the plan keeps no member as its author.
 	if m := authn.ActorMembershipID(r.Context()); m != "" {
-		cmd.Actor = membership.ID(m)
+		cmd.Actor = memberid.ID(m)
 	} else if c, ok := authn.ClaimsFromContext(r.Context()); ok && c.Act != nil {
 		cmd.ActSub = c.Act.Sub
 	}

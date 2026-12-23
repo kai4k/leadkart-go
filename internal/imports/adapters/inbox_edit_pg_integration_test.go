@@ -5,12 +5,11 @@
 // edit that repeats another open row is ErrOpenTwin (the open-twin index), and a claim of an
 // incomplete row resolves its inbox row incomplete. A row's retry is its owning module's route.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:no-synctest — real Postgres round trips; virtual time cannot model them.
 //
-// arch-test:parallel-safe — every test mints FRESH tenant and import ids and every table is
 // RLS-scoped, so tests are isolated by tenant.
 
 package adapters_test

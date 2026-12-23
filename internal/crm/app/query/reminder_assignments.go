@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderAssignmentView is one row of a lead's reminder-move history (ADR 0076 W7): a pending
@@ -31,7 +31,7 @@ type ReminderAssignmentView struct {
 // ListReminderAssignmentsQuery selects a lead's reminder moves, newest first, one page. Who may read
 // them is the lead's scope, checked by the caller before this runs.
 type ListReminderAssignmentsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	Cursor   pagination.Cursor
 	PageSize int

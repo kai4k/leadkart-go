@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
@@ -17,8 +17,8 @@ var now = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 
 // input is a payment of amount of which applied was set against bills and openings at entry.
 func input(amount, applied int64) payment.NewInput {
-	return payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), NumberSeq: 1,
-		Actor: membership.ID(ids.NewV7().String()), SupplierID: ids.NewV7().String(), AmountPaise: amount,
+	return payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), NumberSeq: 1,
+		Actor: memberid.ID(ids.NewV7().String()), SupplierID: ids.NewV7().String(), AmountPaise: amount,
 		Method: payment.MethodNEFT, Reference: "UTR1", PaidOn: now, AppliedPaise: applied, Now: now}
 }
 
@@ -83,7 +83,7 @@ func TestPayment_Cancel(t *testing.T) {
 	p, err := payment.New(input(10000, 6000))
 	require.NoError(t, err)
 	p.PullEvents()
-	by := creditapplication.Author{MembershipID: membership.ID(ids.NewV7().String())}
+	by := creditapplication.Author{MembershipID: memberid.ID(ids.NewV7().String())}
 	later := now.Add(time.Hour)
 
 	require.ErrorIs(t, p.Cancel("entered twice", by, later), payment.ErrInvalid, "reverse its applications first")

@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -41,7 +41,7 @@ func (r *OrderRepository) Add(ctx context.Context, o *order.Order) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, o)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, o.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(o.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, o)
 	})
 }
@@ -59,13 +59,13 @@ func (r *OrderRepository) addOnTx(ctx context.Context, tx pgx.Tx, o *order.Order
 
 // GetByID returns the order or [order.ErrNotFound], tenant-scoped. Joins the transaction in
 // ctx when there is one.
-func (r *OrderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id order.ID) (*order.Order, error) {
+func (r *OrderRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id order.ID) (*order.Order, error) {
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse order id %q: %w", id, err)
 	}
 	var out *order.Order
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, gerr := r.q.WithTx(tx).GetOrderByID(ctx, pgconv.PgUUID(lid))
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {
@@ -88,7 +88,7 @@ func (r *OrderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id or
 
 // GetByIDs returns the orders of ids in the tenant, in id order, in one read. Joins the transaction in
 // ctx when there is one.
-func (r *OrderRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []order.ID) ([]*order.Order, error) {
+func (r *OrderRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []order.ID) ([]*order.Order, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -105,7 +105,7 @@ func (r *OrderRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids 
 		list = append(list, u)
 	}
 	var out []*order.Order
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, gerr := r.q.WithTx(tx).GetOrdersByIDs(ctx, db.GetOrdersByIDsParams{TenantID: tid, Ids: list})
 		if gerr != nil {
 			return fmt.Errorf("orders repo: get orders: %w", gerr)
@@ -124,7 +124,7 @@ func (r *OrderRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids 
 
 // UpdateByID runs the UpdateFn against a row-locked order.
 func (r *OrderRepository) UpdateByID(
-	ctx context.Context, tenantID tenant.ID, id order.ID,
+	ctx context.Context, tenantID tenancy.ID, id order.ID,
 	mutator func(*order.Order) (bool, error),
 ) error {
 	lid, err := uuid.Parse(id.String())
@@ -163,7 +163,7 @@ func (r *OrderRepository) UpdateByID(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // ----- mappers --------------------------------------------------------------
@@ -387,7 +387,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		TaxBasis:              basis,
 		Totals:                totals,
 		ID:                    order.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:              tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		ApprovedQuotationID:   quotation.ID(pgconv.UUIDFromPg(row.ApprovedQuotationID).String()),
 		CustomerLeadID:        quotation.CustomerLeadID(pgconv.UUIDFromPg(row.CustomerLeadID).String()),
 		State:                 order.State(row.State),
@@ -403,11 +403,11 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CancelledAt:           pgconv.TimePtrFromPg(row.CancelledAt),
 		CancellationReason:    row.CancellationReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
-		CreatedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
-		SellerMembershipID:    membership.ID(pgconv.UUIDFromPg(row.SellerMembershipID).String()),
+		CreatedByMembershipID: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		SellerMembershipID:    memberid.ID(pgconv.UUIDFromPg(row.SellerMembershipID).String()),
 		NumberSeq:             row.NumberSeq,
 		CreditTermsDays:       termsFromPg(row.CreditTermsDays),
-		CreditOverrideBy:      membership.ID(stringFromPgUUID(row.CreditOverrideByMembershipID)),
+		CreditOverrideBy:      memberid.ID(stringFromPgUUID(row.CreditOverrideByMembershipID)),
 		CreditOverrideReason:  strFromPtr(row.CreditOverrideReason),
 		CreditOverrideAt:      pgconv.TimePtrFromPg(row.CreditOverrideAt),
 		TokenRef:              tokenRefFromPg(row.TokenReceiptID, row.TokenPaymentID),
@@ -415,7 +415,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		AdvanceWaived:         row.AdvanceWaived,
 		StockState:            order.StockState(row.StockState),
 		StockRequestedAt:      pgconv.TimePtrFromPg(row.StockRequestedAt),
-		StockRequestedBy:      membership.ID(stringFromPgUUID(row.StockRequestedByMembershipID)),
+		StockRequestedBy:      memberid.ID(stringFromPgUUID(row.StockRequestedByMembershipID)),
 		StockShortfalls:       shortfalls,
 		StockGap:              gap,
 
@@ -486,7 +486,7 @@ func cancelRequestFromPg(row db.OrdersOrder) order.CancelRequest {
 	if row.CancelPriorState == nil {
 		return order.CancelRequest{}
 	}
-	req := order.CancelRequest{PriorState: order.State(*row.CancelPriorState), By: membership.ID(stringFromPgUUID(row.CancelledByMembershipID)),
+	req := order.CancelRequest{PriorState: order.State(*row.CancelPriorState), By: memberid.ID(stringFromPgUUID(row.CancelledByMembershipID)),
 		OperatorPersonID: stringFromPgUUID(row.CancelledByOperatorPersonID)}
 	if t := pgconv.TimePtrFromPg(row.CancelRequestedAt); t != nil {
 		req.RequestedAt = *t
@@ -507,6 +507,6 @@ func stockReleaseAskFromPg(row db.OrdersOrder) order.StockReleaseAsk {
 		PriorState:           order.State(*row.StockReleasePriorState),
 		ReservationRequestID: stringFromPgUUID(row.StockReleaseReservationRequestID),
 		ReopenedAt:           pgconv.TimeFromPg(row.StockReleaseReopenedAt),
-		By:                   membership.ID(stringFromPgUUID(row.StockReleaseReopenedByMembershipID)),
+		By:                   memberid.ID(stringFromPgUUID(row.StockReleaseReopenedByMembershipID)),
 	}
 }

@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestA(t *testing.T) {
+	_ = fmt.Sprintf("hello %s", "x")
+}

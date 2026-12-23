@@ -10,22 +10,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsevents "github.com/leadkart/leadkart-go/internal/companysettings/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
 type tenantUoW struct{}
 
-func (tenantUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (tenantUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
 type recordingStore struct {
-	stored map[tenant.ID]commercepolicy.Versioned
+	stored map[tenancy.ID]commercepolicy.Versioned
 }
 
-func (s *recordingStore) StoreIfNewer(_ context.Context, id tenant.ID, p commercepolicy.Versioned) (bool, error) {
+func (s *recordingStore) StoreIfNewer(_ context.Context, id tenancy.ID, p commercepolicy.Versioned) (bool, error) {
 	if cur, ok := s.stored[id]; ok && cur.Version >= p.Version {
 		return false, nil
 	}
@@ -35,7 +34,7 @@ func (s *recordingStore) StoreIfNewer(_ context.Context, id tenant.ID, p commerc
 
 func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *testing.T) {
 	t.Parallel()
-	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &recordingStore{stored: map[tenancy.ID]commercepolicy.Versioned{}}
 	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store))
 	tid := uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -48,13 +47,13 @@ func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *tes
 			t.Fatalf("Handle: %v", err)
 		}
 	}
-	got := store.stored[tenant.ID(tid.String())]
+	got := store.stored[tenancy.ID(tid.String())]
 	if got.Version != 5 || got.Policy.Expiry.StopMonthsBefore != 4 {
 		t.Fatalf("stored = %+v", got)
 	}
 
 	older := &companysettingsevents.PolicyChangedV1{TenantIDClaim: tid, Version: 4, Policy: commercepolicy.Default(), OccurredAtUTC: now()}
-	if err := sub.Handle(ctx, older); err != nil || store.stored[tenant.ID(tid.String())].Version != 5 {
+	if err := sub.Handle(ctx, older); err != nil || store.stored[tenancy.ID(tid.String())].Version != 5 {
 		t.Fatalf("an older event must acknowledge and change nothing: %v", err)
 	}
 
@@ -77,7 +76,7 @@ func TestHandlers_RegistersThePolicyChangedHandlerUnderItsStableName(t *testing.
 // refused and nothing is stored under either.
 func TestPolicyChangedSubscriber_RefusesAPayloadThatNamesAnotherTenant(t *testing.T) {
 	t.Parallel()
-	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &recordingStore{stored: map[tenancy.ID]commercepolicy.Versioned{}}
 	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store))
 	envelope, payload := uuid.New(), uuid.New()
 	evt := &companysettingsevents.PolicyChangedV1{TenantIDClaim: payload, Version: 1 << 62, Policy: commercepolicy.Default(), OccurredAtUTC: now()}
@@ -96,14 +95,14 @@ func TestPolicyChangedSubscriber_RefusesAPayloadThatNamesAnotherTenant(t *testin
 
 func TestPolicyChangedSubscriber_AppliesARepublishUnderItsOwnHandler(t *testing.T) {
 	t.Parallel()
-	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &recordingStore{stored: map[tenancy.ID]commercepolicy.Versioned{}}
 	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store))
 	tid := uuid.New()
 	evt := &companysettingsevents.PolicyRepublishedV1{TenantIDClaim: tid, Version: 3, Policy: commercepolicy.Default(), OccurredAtUTC: now()}
 	if err := sub.HandleRepublished(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), evt); err != nil {
 		t.Fatal(err)
 	}
-	if store.stored[tenant.ID(tid.String())].Version != 3 {
+	if store.stored[tenancy.ID(tid.String())].Version != 3 {
 		t.Fatalf("stored = %+v", store.stored)
 	}
 }

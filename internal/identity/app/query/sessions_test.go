@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type stubFamilyRepo struct {
@@ -31,7 +32,7 @@ func (s *stubFamilyRepo) GetByTokenHash(_ context.Context, _ refreshtoken.TokenH
 func (s *stubFamilyRepo) ListActiveForPerson(_ context.Context, _ person.ID) ([]*refreshtoken.Family, error) {
 	return s.families, s.listErr
 }
-func (s *stubFamilyRepo) ListActiveForTenant(_ context.Context, _ tenant.ID, _ int) ([]*refreshtoken.Family, error) {
+func (s *stubFamilyRepo) ListActiveForTenant(_ context.Context, _ tenancy.ID, _ int) ([]*refreshtoken.Family, error) {
 	return nil, nil
 }
 func (s *stubFamilyRepo) CountForPerson(context.Context, person.ID) (int, error) { return 0, nil }
@@ -47,9 +48,9 @@ func TestListSessions_ReturnsViews(t *testing.T) {
 		t.Fatalf("NewTokenHash: %v", err)
 	}
 	f, err := refreshtoken.NewFamily(
-		refreshtoken.FamilyID("11111111-1111-1111-1111-111111111111"),
+		refreshtoken.FamilyID("11111111-1111-1111-1111-111111111111"), refreshtoken.TokenID(ids.NewV7().String()),
 		person.ID("p1"),
-		tenant.ID("22222222-2222-2222-2222-222222222222"),
+		tenancy.ID("22222222-2222-2222-2222-222222222222"),
 		"iphone-15",
 		hash,
 		14*24*time.Hour,
@@ -87,8 +88,8 @@ func TestListSessions_MarksOnlyTheCallersOwnSession(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewTokenHash: %v", err)
 		}
-		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(id), person.ID("p1"),
-			tenant.ID("22222222-2222-2222-2222-222222222222"), "dev", hash, 14*24*time.Hour, fixedAt)
+		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(id), refreshtoken.TokenID(ids.NewV7().String()), person.ID("p1"),
+			tenancy.ID("22222222-2222-2222-2222-222222222222"), "dev", hash, 14*24*time.Hour, fixedAt)
 		if err != nil {
 			t.Fatalf("NewFamily: %v", err)
 		}
@@ -140,12 +141,9 @@ func TestListSessions_PropagatesRepoError(t *testing.T) {
 	}
 }
 
-func TestNewListSessionsHandler_PanicsOnNilRepo(t *testing.T) {
+func TestNewListSessionsHandler_PanicsOnNilDependencies(t *testing.T) {
 	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListSessionsHandler(nil) // arch-test:ignore-err - test fixture setup
+	requirePanics(t, map[string]func(){
+		"ListSessions": func() { query.NewListSessionsHandler(nil) },
+	})
 }

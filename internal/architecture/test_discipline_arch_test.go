@@ -18,7 +18,7 @@
 //   - Brandur Leach "Crunchy Bridge testing infra" — testcontainers reuse
 //   - Khorikov *Unit Testing* §8 — hidden inputs (time, randomness, network)
 //
-// Tests in this file (TD1-TD24):
+// Tests in this file (TD1-TD25):
 //
 //	TD1.  TestArch_TestFuncsCallTParallelOrCiteReason
 //	TD2.  TestArch_SubtestsCallTParallelOrCiteReason
@@ -32,7 +32,7 @@
 //	TD10. TestArch_NoNetListenInTests                     (use httptest)
 //	TD11. TestArch_NoOutboundHTTPInUnitTests              (no real http.Get/Post)
 //	TD12. TestArch_NoPgxImportInUnitTests                 (DB only in integration)
-//	TD13. TestArch_NoUnconditionalTSkipWithoutMarker
+//	TD13. TestArch_NoUnconditionalTSkip
 //	TD14. TestArch_NoTestRetryLoops                       (no for-sleep-assert)
 //	TD15. TestArch_IntegrationTestsHaveTimeout
 //	TD16. TestArch_IntegrationHTTPViaHttptest
@@ -44,10 +44,12 @@
 //	TD22. TestArch_RequireAfterFatalNotReached            (no t.Error after t.Fatal)
 //	TD23. TestArch_NoFmtPrintlnInTests                    (use t.Logf)
 //	TD24. TestArch_TestFilesPairWithProductionFile
+//	TD25. TestArch_NoTSkipInArchSuite
 
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -66,6 +68,13 @@ import (
 // them, which would self-flag.
 func archTestFile(slash string) bool {
 	return strings.Contains(slash, "/internal/architecture/")
+}
+
+// tdWalk is walkGoFiles for a gate driven by runGate: tests included, fn gets "/"+rel (ext replaced
+// by ".go"), so the "/internal/..." substring checks read the same on the repo and in a fixture.
+func tdWalk(t *testing.T, root, ext string, fn func(slash string, src []byte)) {
+	t.Helper()
+	fxaWalk(t, ext, root, true, func(path string, src []byte) { fn("/"+fxaKey(root, path), src) })
 }
 
 // isTestFile is true for any *_test.go.
@@ -95,12 +104,8 @@ func isIntegrationTestFile(src []byte) bool {
 // trivially. Serializing them wastes CPU; the canonical Go shape is
 // `t.Parallel()` at the top of every unit Test func.
 //
-// **Integration tests are HANDLED BY TD1b**, which keeps them serial
-// by default (per Brandur "Postgres at scale" + TDL Wild Workouts —
-// integration tests share testcontainers + DB rows + process globals
-// like goose's dialect register; opting them all into parallel
-// surfaces process-global races (e.g. `goose.SetDialect` mutation
-// without a mutex).
+// **Integration tests are HANDLED BY TestArch_IntegrationTestsParallelByDefault**
+// (integration_parallel_arch_test.go): each owns a clone database, so they run in parallel too.
 //
 // Allow-list: TestMain; benchmarks; helpers (TD5); `arch-test:serial`
 // godoc with cited rationale (e.g. `t.Setenv` callers — env vars are
@@ -108,6 +113,11 @@ func isIntegrationTestFile(src []byte) bool {
 // makes this a `t.Setenv` runtime panic).
 func TestArch_UnitTestsCallTParallel(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_UnitTestsCallTParallel", checkUnitTestsCallTParallel)
+}
+
+func checkUnitTestsCallTParallel(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -116,8 +126,7 @@ func TestArch_UnitTestsCallTParallel(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -125,7 +134,7 @@ func TestArch_UnitTestsCallTParallel(t *testing.T) {
 		if isIntegrationTestFile(src) || strings.HasSuffix(slash, "_integration_test.go") {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		body := string(src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
@@ -171,151 +180,11 @@ func TestArch_UnitTestsCallTParallel(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d UNIT-test func(s) missing t.Parallel() — every unit Test* must call t.Parallel() OR carry an `arch-test:serial — <reason>` godoc (Cheney 'Prefer table-driven tests'; Russ Cox 'Subtests and Sub-benchmarks'). For integration tests see TD1b:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/") + ":" + v.fn, msg: fmt.Sprintf("line %d — %s", v.line, v.fn)})
 	}
-}
-
-// ----------------------------------------------------------------------------
-// TD1b: TestArch_IntegrationTestsSerialByDefault
-// ----------------------------------------------------------------------------
-//
-// **Scope: INTEGRATION TESTS ONLY** (files with `//go:build integration`
-// OR `_integration_test.go` suffix).
-//
-// Integration tests share infrastructure: testcontainers Postgres
-// instances, connection pools, DB rows, AND process-global state
-// (goose.SetDialect's dialect register, the testcontainers reaper,
-// OTel global TracerProvider if set, etc.). Forcing `t.Parallel()`
-// on them exposes latent process-global races (Brandur "Postgres at
-// scale" + TDL Wild Workouts — integration tests run SERIAL within
-// a package; parallelism is at the PACKAGE level via Go's default
-// `go test ./...` which runs packages in parallel).
-//
-// Default state: **integration test Test* funcs MUST NOT call
-// `t.Parallel()`**. Opt-in per-test via `arch-test:parallel-safe —
-// <audited rationale>` godoc, which signals the author audited:
-//
-//  1. The fixture owns its own testcontainer (no shared DB)
-//  2. No process-global mutations occur during setup
-//  3. The test doesn't depend on any other test's side effects
-//
-// Most integration tests do NOT meet bar #1+#2+#3 simultaneously, so
-// the canonical default is serial.
-func TestArch_IntegrationTestsSerialByDefault(t *testing.T) {
-	t.Parallel()
-
-	type violation struct {
-		file string
-		fn   string
-		line int
-	}
-	var violations []violation
-
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
-			return
-		}
-		// SCOPE: integration tests only.
-		if !isIntegrationTestFile(src) && !strings.HasSuffix(slash, "_integration_test.go") {
-			return
-		}
-		body := string(src)
-		// File-level opt-in: a single `arch-test:parallel-safe` marker
-		// anywhere in the file (typically at the top, alongside the
-		// build tag) covers every Test* in the file. Used by the
-		// shared-pgtest-container + RLS-tenant-partition canon shape
-		// where the same rationale applies to every test in the file.
-		// Per-test markers (within 400 chars of the func decl) are also
-		// accepted, below — useful for files with mixed parallel + serial.
-		if strings.Contains(body, "arch-test:parallel-safe") &&
-			fileLevelParallelSafe(body) {
-			return
-		}
-		fset, f := parseFile(t, path, src)
-		for _, decl := range f.Decls {
-			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
-			name := fd.Name.Name
-			if name == "TestMain" {
-				continue
-			}
-			if !strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "TestArch_") || strings.HasPrefix(name, "TestMeta_") {
-				continue
-			}
-			// Only flag t.Parallel() at the TOP-LEVEL of the function
-			// body (not inside `t.Run("...", func(t *testing.T) {
-			// t.Parallel() ... })` subtests — subtest parallelism
-			// doesn't make the PARENT test run concurrently with other
-			// top-level tests).
-			hasParallel := false
-			for _, stmt := range fd.Body.List {
-				exprStmt, ok := stmt.(*ast.ExprStmt)
-				if !ok {
-					continue
-				}
-				call, ok := exprStmt.X.(*ast.CallExpr)
-				if !ok {
-					continue
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					continue
-				}
-				if id, ok := sel.X.(*ast.Ident); ok && (id.Name == "t" || id.Name == "tt") && sel.Sel.Name == "Parallel" {
-					hasParallel = true
-					break
-				}
-			}
-			if !hasParallel {
-				continue
-			}
-			// Opt-in escape hatch.
-			start := int(fd.Pos()) - 1
-			ctx := body[max0(start-400):start]
-			if strings.Contains(ctx, "arch-test:parallel-safe") {
-				continue
-			}
-			violations = append(violations, violation{
-				file: slash, fn: name, line: fset.Position(fd.Pos()).Line,
-			})
-		}
-	})
-
-	if len(violations) > 0 {
-		t.Errorf("%d INTEGRATION-test func(s) call t.Parallel() without an `arch-test:parallel-safe — <audited rationale>` godoc — integration tests are SERIAL by default per canon (Brandur 'Postgres at scale'; TDL Wild Workouts). t.Parallel exposes latent process-global races (e.g. goose.SetDialect). Add the marker only after auditing for: (1) own testcontainer, (2) no process-global mutations, (3) no inter-test side effects:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-		}
-	}
-}
-
-// fileLevelParallelSafe reports whether the body carries a file-level
-// `arch-test:parallel-safe` marker that's positioned BEFORE any
-// top-level `func Test...` declaration. This is the "the whole file
-// shares the same parallel rationale" shape; per-test markers (within
-// 400 chars of the func decl) are checked separately by the caller.
-//
-// Requires the marker to come BEFORE the first Test* func so it can't
-// be sneaked in mid-file to cover only tests below — file-level means
-// file-level.
-func fileLevelParallelSafe(body string) bool {
-	markerIdx := strings.Index(body, "arch-test:parallel-safe")
-	if markerIdx < 0 {
-		return false
-	}
-	firstTestRE := regexp.MustCompile(`(?m)^func Test[A-Z]\w*\(`)
-	loc := firstTestRE.FindStringIndex(body)
-	if loc == nil {
-		return true // no Test* funcs anywhere; vacuously safe
-	}
-	return markerIdx < loc[0]
+	return out
 }
 
 // max0 — go 1.21's builtin max() returns nondeterministic types under
@@ -341,6 +210,11 @@ func max0(a int) int {
 // comment.
 func TestArch_SubtestsCallTParallelOrCiteReason(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SubtestsCallTParallelOrCiteReason", checkSubtestsCallTParallelOrCiteReason)
+}
+
+func checkSubtestsCallTParallelOrCiteReason(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -348,12 +222,11 @@ func TestArch_SubtestsCallTParallelOrCiteReason(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -417,12 +290,11 @@ func TestArch_SubtestsCallTParallelOrCiteReason(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d t.Run subtest(s) missing t.Parallel() — sibling subtests must run in parallel OR carry inline `// arch-test:serial` comment with rationale (Russ Cox 'Subtests and Sub-benchmarks'; Cheney):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -439,6 +311,11 @@ func TestArch_SubtestsCallTParallelOrCiteReason(t *testing.T) {
 // genuinely time-bounded deadline (still preferred to wrap t.Context).
 func TestArch_TestsUseTContext(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestsUseTContext", checkTestsUseTContext)
+}
+
+func checkTestsUseTContext(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -448,8 +325,7 @@ func TestArch_TestsUseTContext(t *testing.T) {
 
 	bgRE := regexp.MustCompile(`\bcontext\.Background\(\)`)
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -479,12 +355,11 @@ func TestArch_TestsUseTContext(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test file(s) use context.Background() — prefer t.Context() (Go 1.24+ canon; auto-canceled on test end). Wrap in context.WithTimeout when a deadline is needed. Annotate with `// arch-test:context-background` if intentional:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -496,6 +371,11 @@ func TestArch_TestsUseTContext(t *testing.T) {
 // table-driven tests + skipped on `t.Fatal`.
 func TestArch_NoOsMkdirTempInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoOsMkdirTempInTests", checkNoOsMkdirTempInTests)
+}
+
+func checkNoOsMkdirTempInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -503,8 +383,7 @@ func TestArch_NoOsMkdirTempInTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -521,12 +400,11 @@ func TestArch_NoOsMkdirTempInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test file(s) use os.MkdirTemp / ioutil.TempDir — prefer t.TempDir() (Go 1.15+, auto-cleanup on test end):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -541,6 +419,11 @@ func TestArch_NoOsMkdirTempInTests(t *testing.T) {
 // call site.
 func TestArch_TestHelpersCallTHelper(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestHelpersCallTHelper", checkTestHelpersCallTHelper)
+}
+
+func checkTestHelpersCallTHelper(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -549,15 +432,14 @@ func TestArch_TestHelpersCallTHelper(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) && !strings.Contains(slash, "/test/") && !strings.Contains(slash, "test/") {
 			return
 		}
 		if archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok || fd.Body == nil || fd.Type.Params == nil {
@@ -615,12 +497,11 @@ func TestArch_TestHelpersCallTHelper(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test-helper(s) missing t.Helper() — failures report caller line only when helpers mark themselves (Go testing docs §Helpers):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/") + ":" + v.fn, msg: fmt.Sprintf("line %d — %s", v.line, v.fn)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -632,6 +513,11 @@ func TestArch_TestHelpersCallTHelper(t *testing.T) {
 // tests + breaks parallel runs (Chdir is process-global).
 func TestArch_NoOsChdirInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoOsChdirInTests", checkNoOsChdirInTests)
+}
+
+func checkNoOsChdirInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -639,8 +525,7 @@ func TestArch_NoOsChdirInTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -652,12 +537,11 @@ func TestArch_NoOsChdirInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test file(s) use os.Chdir — prefer t.Chdir (Go 1.24+; auto-restores + safe with t.Parallel):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -676,6 +560,11 @@ func TestArch_NoOsChdirInTests(t *testing.T) {
 //   - inline `// arch-test:wall-clock` annotation
 func TestArch_NoTimeNowInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTimeNowInTests", checkNoTimeNowInTests)
+}
+
+func checkNoTimeNowInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -683,8 +572,7 @@ func TestArch_NoTimeNowInTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -703,12 +591,11 @@ func TestArch_NoTimeNowInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d unit-test line(s) call time.Now() — pin time via fixedNow / inject (clock-injection refactor; Khorikov 'Unit Testing' §8). Annotate with `// arch-test:wall-clock` if intentional:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -723,6 +610,11 @@ func TestArch_NoTimeNowInTests(t *testing.T) {
 // Allow-list: inline `// arch-test:wait-justified` comment.
 func TestArch_NoTimeSleepInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTimeSleepInTests", checkNoTimeSleepInTests)
+}
+
+func checkNoTimeSleepInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -730,8 +622,7 @@ func TestArch_NoTimeSleepInTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -747,12 +638,11 @@ func TestArch_NoTimeSleepInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test line(s) call time.Sleep — prefer testing/synctest (Go 1.24+) or ticker + ctx.Done() wait-until pattern. Annotate with `// arch-test:wait-justified` if measured + necessary:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -769,6 +659,11 @@ func TestArch_NoTimeSleepInTests(t *testing.T) {
 //   - inline `// arch-test:non-deterministic` annotation
 func TestArch_NoMathRandWithoutSeed(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoMathRandWithoutSeed", checkNoMathRandWithoutSeed)
+}
+
+func checkNoMathRandWithoutSeed(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -780,8 +675,7 @@ func TestArch_NoMathRandWithoutSeed(t *testing.T) {
 	// `rand.New(...).IntN(...)`) is what we flag.
 	pkgLevelRE := regexp.MustCompile(`\brand\.(Int|Float|Shuffle|Read|Perm|Uint)\w*\(`)
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -801,12 +695,11 @@ func TestArch_NoMathRandWithoutSeed(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test line(s) call package-level math/rand without explicit seed — pin via rand.New(rand.NewSource(SEED)) or rand.NewChaCha8(SEED) (Go 1.22+ v2). Annotate `// arch-test:non-deterministic` if measured:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -818,6 +711,11 @@ func TestArch_NoMathRandWithoutSeed(t *testing.T) {
 // `httptest.NewServer` does all three correctly.
 func TestArch_NoNetListenInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoNetListenInTests", checkNoNetListenInTests)
+}
+
+func checkNoNetListenInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -825,8 +723,7 @@ func TestArch_NoNetListenInTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -838,12 +735,11 @@ func TestArch_NoNetListenInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test line(s) use net.Listen — use httptest.NewServer (race-safe port + auto-cleanup):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -858,6 +754,11 @@ func TestArch_NoNetListenInTests(t *testing.T) {
 // HTTP transport for upstream-call tests.
 func TestArch_NoOutboundHTTPInUnitTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoOutboundHTTPInUnitTests", checkNoOutboundHTTPInUnitTests)
+}
+
+func checkNoOutboundHTTPInUnitTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -865,8 +766,7 @@ func TestArch_NoOutboundHTTPInUnitTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -884,12 +784,11 @@ func TestArch_NoOutboundHTTPInUnitTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d unit-test line(s) make outbound HTTP — use httptest.NewServer + Client() roundtripper:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -910,6 +809,11 @@ func TestArch_NoOutboundHTTPInUnitTests(t *testing.T) {
 //     unit tests that exercise pgx-typed fields via interfaces).
 func TestArch_NoPgxImportInUnitTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoPgxImportInUnitTests", checkNoPgxImportInUnitTests)
+}
+
+func checkNoPgxImportInUnitTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -917,8 +821,7 @@ func TestArch_NoPgxImportInUnitTests(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -948,12 +851,11 @@ func TestArch_NoPgxImportInUnitTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d unit-test file(s) import pgx/pgxpool — DB access belongs in *_integration_test.go (with build tag, goleak, testcontainers):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s — %s", v.file, v.hit)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: v.hit})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1109,6 +1011,11 @@ func isNumeric(c constant.Value) bool {
 // break/return/assertion call.
 func TestArch_NoTestRetryLoops(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTestRetryLoops", checkNoTestRetryLoops)
+}
+
+func checkNoTestRetryLoops(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -1116,12 +1023,11 @@ func TestArch_NoTestRetryLoops(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		lines := strings.Split(string(src), "\n")
 		ast.Inspect(f, func(n ast.Node) bool {
 			fs, ok := n.(*ast.ForStmt)
@@ -1172,12 +1078,11 @@ func TestArch_NoTestRetryLoops(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test retry-loop(s) — replace `for { sleep; if check { break } }` with synctest (Go 1.24+) or ctx-aware wait-until. Annotate `// arch-test:wait-justified — <reason>` if measured + necessary:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1194,15 +1099,20 @@ func TestArch_NoTestRetryLoops(t *testing.T) {
 // constant.
 func TestArch_IntegrationTestsHaveTimeout(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IntegrationTestsHaveTimeout", checkIntegrationTestsHaveTimeout)
+}
 
+func checkIntegrationTestsHaveTimeout(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	fxaWalk(t, ext, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if !isTestFile(slash) || archTestFile("/"+fxaKey(root, path)) {
 			return
 		}
 		if !isIntegrationTestFile(src) {
@@ -1241,12 +1151,10 @@ func TestArch_IntegrationTestsHaveTimeout(t *testing.T) {
 		violations = append(violations, violation{file: slash})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d integration test file(s) without context.WithTimeout — every integration Test* must bound execution via t.Context() + WithTimeout. Annotate `// arch-test:no-timeout-needed` if not applicable:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s", v.file)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1261,15 +1169,20 @@ func TestArch_IntegrationTestsHaveTimeout(t *testing.T) {
 // — must also reference `httptest.NewServer`.
 func TestArch_IntegrationHTTPViaHttptest(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IntegrationHTTPViaHttptest", checkIntegrationHTTPViaHttptest)
+}
 
+func checkIntegrationHTTPViaHttptest(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	fxaWalk(t, ext, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if !isTestFile(slash) || archTestFile("/"+fxaKey(root, path)) {
 			return
 		}
 		if !isIntegrationTestFile(src) {
@@ -1291,12 +1204,10 @@ func TestArch_IntegrationHTTPViaHttptest(t *testing.T) {
 		violations = append(violations, violation{file: slash})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d integration test file(s) use raw http.Client without httptest — wire the real mux via httptest.NewServer to exercise the full middleware chain:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s", v.file)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1313,7 +1224,12 @@ func TestArch_IntegrationHTTPViaHttptest(t *testing.T) {
 // patterns appear (currently set to 0 — strict).
 func TestArch_BenchmarksUseBLoop(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_BenchmarksUseBLoop", checkBenchmarksUseBLoop)
+}
 
+func checkBenchmarksUseBLoop(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -1324,9 +1240,9 @@ func TestArch_BenchmarksUseBLoop(t *testing.T) {
 	// is OK on 1.23+ but Loop() is preferred 1.24+).
 	bnRE := regexp.MustCompile(`for\s+\w*\s*:?=?\s*0?\s*;?\s*\w*\s*<\s*b\.N`)
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	fxaWalk(t, ext, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if !isTestFile(slash) || archTestFile("/"+fxaKey(root, path)) {
 			return
 		}
 		text := string(src)
@@ -1338,12 +1254,10 @@ func TestArch_BenchmarksUseBLoop(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d benchmark line(s) use legacy `for ... < b.N` — prefer b.Loop() (Go 1.24+; auto resets timer + foils compiler dead-code elim):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1359,14 +1273,18 @@ func TestArch_BenchmarksUseBLoop(t *testing.T) {
 // `time.NewTimer` without importing `testing/synctest`.
 func TestArch_PreferSynctestForGoroutineTiming(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PreferSynctestForGoroutineTiming", checkPreferSynctestForGoroutineTiming)
+}
+
+func checkPreferSynctestForGoroutineTiming(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
@@ -1386,12 +1304,11 @@ func TestArch_PreferSynctestForGoroutineTiming(t *testing.T) {
 		violations = append(violations, violation{file: slash})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test file(s) spawn goroutines + use real time without testing/synctest — prefer synctest (Go 1.24+) for deterministic virtual time. Annotate `// arch-test:no-synctest` if measured + necessary:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s", v.file)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: "flagged"})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1408,6 +1325,11 @@ func TestArch_PreferSynctestForGoroutineTiming(t *testing.T) {
 // (the helper is presumed to assert; flagged elsewhere by TD5).
 func TestArch_TestsHaveAtLeastOneAssertion(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestsHaveAtLeastOneAssertion", checkTestsHaveAtLeastOneAssertion)
+}
+
+func checkTestsHaveAtLeastOneAssertion(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -1422,14 +1344,13 @@ func TestArch_TestsHaveAtLeastOneAssertion(t *testing.T) {
 	// project's canonical sync-helper pattern; e.g. `waitFor(t, ...)`
 	// internally calls t.Fatal on timeout — TD5 already gates t.Helper
 	// presence on those).
-	assertionRE := regexp.MustCompile(`(require|assert)\.(\w+)\(|t\.(Error|Fatal|Fail)\w*\(|cmp\.Diff\(|\b(wait|expect|assert|require)[A-Z]\w*\(`)
+	assertionRE := regexp.MustCompile(`(require|assert)\.(\w+)\(|t\.(Error|Fatal|Fail)\w*\(|cmp\.Diff\(|\b([wW]ait|[eE]xpect|[aA]ssert|[rR]equire)[A-Z]\w*\(`)
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		body := string(src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
@@ -1461,12 +1382,11 @@ func TestArch_TestsHaveAtLeastOneAssertion(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test func(s) without any assertion — every Test* must call require.X / assert.X / t.Error* / t.Fatal* / cmp.Diff:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/") + ":" + v.fn, msg: fmt.Sprintf("line %d — %s", v.line, v.fn)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1483,7 +1403,12 @@ func TestArch_TestsHaveAtLeastOneAssertion(t *testing.T) {
 //   - `defer x.Close()` patterns (return value handled by defer)
 func TestArch_NoErrorIgnoredInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoErrorIgnoredInTests", checkNoErrorIgnoredInTests)
+}
 
+func checkNoErrorIgnoredInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -1500,9 +1425,9 @@ func TestArch_NoErrorIgnoredInTests(t *testing.T) {
 	// (e.g. `c.Terminate(ctx)` vs `c.Close()`).
 	skipRE := regexp.MustCompile(`\.(Close|Terminate|Shutdown|Stop|Disconnect|Cleanup|Cancel|Release|Reset|PullEvents)\(|\.Write(Header)?\(|\.Encode\(`)
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	fxaWalk(t, ext, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if !isTestFile(slash) || archTestFile("/"+fxaKey(root, path)) {
 			return
 		}
 		text := string(src)
@@ -1520,12 +1445,10 @@ func TestArch_NoErrorIgnoredInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test line(s) ignore return value with `_ = call()` — handle the error explicitly via require.NoError. Annotate `// arch-test:ignore-err` if intentional:", len(violations))
-		for _, v := range violations[:min0(len(violations), 30)] {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // min0 — companion to max0 (stdlib min would inflate imports).
@@ -1546,7 +1469,12 @@ func min0(a, b int) int {
 // reproducibility; deriving from Now() defeats it.
 func TestArch_FixedNowVarsAreDateLiterals(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_FixedNowVarsAreDateLiterals", checkFixedNowVarsAreDateLiterals)
+}
 
+func checkFixedNowVarsAreDateLiterals(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -1557,9 +1485,9 @@ func TestArch_FixedNowVarsAreDateLiterals(t *testing.T) {
 	dateRE := regexp.MustCompile(`time\.Date\(`)
 	nowRE := regexp.MustCompile(`time\.Now\(\)`)
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	fxaWalk(t, ext, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if !isTestFile(slash) || archTestFile("/"+fxaKey(root, path)) {
 			return
 		}
 		text := string(src)
@@ -1583,12 +1511,10 @@ func TestArch_FixedNowVarsAreDateLiterals(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d fixedNow/testNow/nowFunc declaration(s) derived from time.Now() — must use time.Date literal (reproducibility):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1611,16 +1537,21 @@ func TestArch_FixedNowVarsAreDateLiterals(t *testing.T) {
 // Sister rule to TestArch_NoFmtPrintInProduction (observability).
 func TestArch_NoFmtPrintlnInTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoFmtPrintlnInTests", checkNoFmtPrintlnInTests)
+}
 
+func checkNoFmtPrintlnInTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	fxaWalk(t, ext, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if !isTestFile(slash) || archTestFile("/"+fxaKey(root, path)) {
 			return
 		}
 		text := string(src)
@@ -1633,24 +1564,25 @@ func TestArch_NoFmtPrintlnInTests(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test line(s) use fmt.Print* — prefer t.Log / t.Logf (routes through test reporter):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
 // TD24: TestArch_TestFilesPairWithProductionFile
 // ----------------------------------------------------------------------------
 //
-// Every `<name>_test.go` (NOT _integration_test.go) under
-// `internal/<mod>/{domain,app,ports,adapters}/` should have a paired
-// `<name>.go` in the same dir. Catches orphan tests from deleted
-// production files + tests-for-tests.
+// Every `<name>_test.go` under `internal/<mod>/{domain,app,ports,adapters}/`
+// (sub-packages included) should have a paired `<name>.go` in the same dir.
+// Catches orphan tests from deleted production files + tests-for-tests.
 //
 // Allow-list:
+//   - integration / end-to-end / architecture suites (`*_integration_test.go`,
+//     `*_e2e_test.go`, `arch_test.go`, `*_arch_test.go`): they exercise a
+//     package or a flow, not one file
+//   - `export_test.go` (Go's test-only export file; no production twin by design)
 //   - helpers files (`helpers_test.go`, `*_helpers_test.go`)
 //   - fakes files (`fakes_test.go`, `*_fakes_test.go`)
 //   - testmain (`testmain*_test.go`)
@@ -1659,7 +1591,14 @@ func TestArch_NoFmtPrintlnInTests(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TestFilesPairWithProductionFile(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestFilesPairWithProductionFile", checkTestFilesPairWithProductionFile)
+}
 
+// moduleLayerRE is the scope of TD24: a module's domain, app, ports and adapters trees.
+var moduleLayerRE = regexp.MustCompile(`^/internal/[a-z]+/(domain|app|ports|adapters)/`)
+
+func checkTestFilesPairWithProductionFile(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	type violation struct {
 		file string
 	}
@@ -1667,6 +1606,9 @@ func TestArch_TestFilesPairWithProductionFile(t *testing.T) {
 
 	skipSuffix := []string{
 		"_integration_test.go",
+		"_e2e_test.go",
+		"arch_test.go",
+		"export_test.go",
 		"helpers_test.go",
 		"fakes_test.go",
 		"main_test.go", // cmd/api/main_test.go etc.
@@ -1678,10 +1620,8 @@ func TestArch_TestFilesPairWithProductionFile(t *testing.T) {
 		"e2e_",
 	}
 
-	root := filepath.Join(repoRoot(t), "internal")
-	walkGoFiles(t, root, false, func(path string, _ []byte) {
-		slash := pathToSlash(path)
-		if !isTestFile(slash) {
+	tdWalk(t, root, ext, func(slash string, _ []byte) {
+		if !isTestFile(slash) || !moduleLayerRE.MatchString(slash) {
 			return
 		}
 		base := filepath.Base(slash)
@@ -1696,18 +1636,86 @@ func TestArch_TestFilesPairWithProductionFile(t *testing.T) {
 			}
 		}
 		// Determine paired production file.
-		prodBase := strings.TrimSuffix(base, "_test.go") + ".go"
-		prodPath := filepath.Join(filepath.Dir(path), prodBase)
+		prodPath := filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(slash, "_test.go")+ext))
 		if _, err := readFileBytes(prodPath); err == nil {
 			return
 		}
 		violations = append(violations, violation{file: slash})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d orphan test file(s) without paired production file — delete the test or rename. Allow-list via filename prefix (testmain/flow/contract/e2e) or suffix (_helpers_test.go / _fakes_test.go):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s", v.file)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: "flagged"})
 	}
+	return out
+}
+
+// ----------------------------------------------------------------------------
+// TD25: TestArch_NoTSkipInArchSuite
+// ----------------------------------------------------------------------------
+//
+// The arch suite does not test the machine it runs on. Every subject it reads is
+// committed here — Taskfile.yml, .github/workflows/ci.yml, docker/Dockerfile,
+// docs/adr/, internal/orders/domain, the tree itself — so a `t.Skip` in this
+// package can only mean the subject was missing on the machine that ran it, and
+// a green run then proves nothing about the tree. TD13 bans the unguarded kind;
+// this bans the guarded kind too, inside internal/architecture only: fix the
+// subject, or delete the test.
+//
+// Scope: test files — the subject is this suite's own sources, not production code.
+func TestArch_NoTSkipInArchSuite(t *testing.T) {
+	t.Parallel()
+	runGate(t, "TestArch_NoTSkipInArchSuite", checkNoTSkipInArchSuite)
+}
+
+func checkNoTSkipInArchSuite(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal/architecture", ext, true, func(rel string, src []byte) {
+		if !strings.HasSuffix(rel, "_test.go") {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		examined++
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			// One finding per function, keyed rel:Func, so the key stays stable
+			// however many skips the function holds.
+			at := 0
+			ast.Inspect(fd.Body, func(c ast.Node) bool {
+				if at != 0 {
+					return false
+				}
+				if call, ok := c.(*ast.CallExpr); ok {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && isSkipMethod(sel.Sel.Name) {
+						at = lineAt(f, src, call.Pos())
+					}
+				}
+				return true
+			})
+			if at != 0 {
+				out = append(out, finding{key: rel + ":" + fd.Name.Name, msg: "line " + itoa(at) + ": the arch suite skips nothing — every subject it reads is committed; fix the subject or delete the test"})
+			}
+		}
+	})
+	if examined == 0 {
+		t.Fatalf("walked no test file under internal/architecture — the scope moved; a gate that reads nothing passes nothing")
+	}
+	return out
+}
+
+// isSkipMethod reports whether name is one of testing.T's skip methods.
+func isSkipMethod(name string) bool {
+	switch name {
+	case "Skip", "Skipf", "SkipNow":
+		return true
+	}
+	return false
 }

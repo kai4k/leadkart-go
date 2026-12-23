@@ -46,7 +46,6 @@ type seedSpec struct {
 
 func newBrowseFixture(t *testing.T) *browseFixture {
 	t.Helper()
-	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	reader := adapters.NewBrowseReader(pool, tx)
@@ -157,6 +156,7 @@ func contains(rows []query.MarketplaceLead, id platformlead.ID) bool {
 }
 
 func TestBrowse_OwnedLeadsLeftOut(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	owned, _ := f.seed(seedSpec{})
 	other, _ := f.seed(seedSpec{})
@@ -172,6 +172,7 @@ func TestBrowse_OwnedLeadsLeftOut(t *testing.T) {
 }
 
 func TestBrowse_UnlistedLeadIsNotBrowsable(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	id, _ := f.seed(seedSpec{})
 	owner, other := newTenant(), newTenant()
@@ -198,6 +199,7 @@ func TestBrowse_UnlistedLeadIsNotBrowsable(t *testing.T) {
 }
 
 func TestBrowse_SoldOutNotOwnedIsNotFound(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	pub := platformleadtest.Publish()
 	pub.SaleLimit = 1
@@ -214,6 +216,7 @@ func TestBrowse_SoldOutNotOwnedIsNotFound(t *testing.T) {
 
 // The browse answers the mask, never the raw name or pincode, and no search arm confirms a raw value.
 func TestBrowse_IdentityMaskedAndNotSearchable(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	id, _ := f.seed(seedSpec{name: "Ramesh Kumar Medical Stores", mobile: "+919812345678", gst: "27AAAAA0000A1Z5", pincode: "411057"})
 	rows := f.browse(newTenant(), newestDesc, query.MarketplaceFilter{})
@@ -253,6 +256,7 @@ func TestBrowse_IdentityMaskedAndNotSearchable(t *testing.T) {
 }
 
 func TestBrowse_Filters(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	prem := platformleadtest.Publish()
 	prem.Tier, prem.SaleLimit, prem.BasePricePaisa = platformlead.TierPremium, 1, 90000
@@ -294,6 +298,7 @@ func TestBrowse_Filters(t *testing.T) {
 
 // Every offered sort walks the whole set in pages without a row twice or missing, ties on the sort value included.
 func TestBrowse_EachSortPagesWithNoRowTwice(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	const n = 8
 	for i := range n {
@@ -343,6 +348,7 @@ func TestBrowse_EachSortPagesWithNoRowTwice(t *testing.T) {
 }
 
 func TestLeadDetail_ShowsTheCallsWithoutNotes(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	id, cid := f.seed(seedSpec{})
 	calls := adapters.NewVerificationCallRepository(platformPool(t), f.tx)
@@ -369,6 +375,7 @@ func TestLeadDetail_ShowsTheCallsWithoutNotes(t *testing.T) {
 // The light existence probe agrees with the detail read: a listed lead is visible, an unlisted one is not (to a company that does not
 // hold it), a sold-out one is visible only to its buyer, and an id that names nothing is not.
 func TestBrowse_TheVisibilityProbeAgreesWithTheDetailRead(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	listed, _ := f.seed(seedSpec{})
 	pub := platformleadtest.Publish()

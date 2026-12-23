@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — deposit slips, their cheques and the one-open-slip rule on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds 100,000 slips in one statement as the schema owner (FK triggers off: the plan, not the
-// slip graph, is under test) and plans the SHIPPED list statement.
 
 package adapters_test
 
@@ -19,14 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/adapterstest"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
@@ -37,7 +35,7 @@ import (
 
 type fixedBank struct{ id string }
 
-func (f fixedBank) BankAccount(_ context.Context, _ tenant.ID, id string) (command.BankAccountInfo, error) {
+func (f fixedBank) BankAccount(_ context.Context, _ tenancy.ID, id string) (command.BankAccountInfo, error) {
 	if id != f.id {
 		return command.BankAccountInfo{}, command.ErrBankAccountNotFound
 	}
@@ -47,6 +45,7 @@ func (f fixedBank) BankAccount(_ context.Context, _ tenant.ID, id string) (comma
 // A slip is made, changed while draft, deposited with its cheques and cleared but one, all in single
 // transactions; a cheque is on one open slip; a slip with a cheque that cannot be deposited changes nothing.
 func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
@@ -54,8 +53,8 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	bank := uuid.NewString()
@@ -135,12 +134,12 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	require.Len(t, cheq, 2)
 }
 
-// seedSlipLists seeds 5 companies of 20,000 slips each and analyses them; account is the SQL giving a slip's
-// bank account id. It returns one of the five.
-func seedSlipLists(t *testing.T, account string) uuid.UUID {
+// seedSlipLists seeds 5 companies of 20,000 slips each and analyses them; splitAccounts gives each company three
+// bank accounts, else every slip has its own. It returns one of the five.
+func seedSlipLists(t *testing.T, splitAccounts bool) uuid.UUID {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one deposit slip.
@@ -149,31 +148,19 @@ func seedSlipLists(t *testing.T, account string) uuid.UUID {
 	// been analysed (the 10-page default made the key probe cheapest); analysed empty, a Seq Scan of no pages won.
 	tail := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ds", 0)}
 	cheques := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 3, Like: pgtest.Company("ds", 0)}
-	seeded := "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slip_cheques", Where: seeded}, cheques.Rows("orders.deposit_slip_cheques"),
-		pgtest.Rows{Table: "orders.deposit_slips", Where: seeded}, tail.Rows("orders.deposit_slips"))
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slips (id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on, created_by_membership_id, created_at, updated_at)
-		SELECT md5('ds-s' || g)::uuid, md5('ds' || (g % 5))::uuid, g, `+account+`, 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
-		FROM generate_series(1, 100000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slip_cheques (tenant_id, slip_id, cheque_id, amount_paise, draft, created_by_membership_id)
-		SELECT md5('ds' || (g % 5))::uuid, md5('ds-s' || g)::uuid, md5('ds-c' || g || '-' || k)::uuid, 35000, true, gen_random_uuid()
-		FROM generate_series(1, 100000) g CROSS JOIN generate_series(1, 3) k`)
-	require.NoError(t, err)
+	require.NoError(t, adapterstest.ReplicaRole(ctx, owner))
+	require.NoError(t, adapterstest.SeedDepositSlips(ctx, owner, splitAccounts))
 	pgtest.SeedTail(t, owner, tail, "orders.deposit_slips")           // and analysed
 	pgtest.SeedTail(t, owner, cheques, "orders.deposit_slip_cheques") // and analysed
-	var tid uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ds1')::uuid`).Scan(&tid))
-	return tid
+	return uuid.MustParse(pgtest.Company("ds", 1))
 }
 
 // The slip list walks idx_orders_deposit_slips_list in order with no sort and a primary-key probe per
 // row for its count, under a custom and a generic plan, with realistic statistics (5 companies, 20,000 slips each).
 func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	// every slip its own account
-	tid := seedSlipLists(t, "gen_random_uuid()")
+	tid := seedSlipLists(t, false)
 
 	st := pgtest.ShippedStatement(t, "sql/deposit_slips.sql", "ListDepositSlipsPage")
 	args := st.Args(t, nil, map[string]any{
@@ -185,7 +172,8 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 // The filtered slip page (ADR 0089) walks the same index, every filter only thinning the walk, for a company
 // that banks with three accounts. The reader plans it custom.
 func TestDepositSlipList_FiltersWalkItsIndex(t *testing.T) {
-	tid := seedSlipLists(t, "md5('ds-a' || (g % 5) || '-' || (g / 5 % 3))::uuid")
+	t.Parallel()
+	tid := seedSlipLists(t, true)
 	st := pgtest.ShippedStatement(t, "sql/deposit_slips.sql", "ListDepositSlipsFilteredPage")
 	var account uuid.UUID
 	sum := md5.Sum([]byte("ds-a1-0"))
@@ -218,7 +206,7 @@ func requireSlipWalk(t *testing.T, shape string, tid uuid.UUID, st pgtest.Statem
 	for mode, plan := range plans {
 		dbtx, err := ordersPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

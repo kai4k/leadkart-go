@@ -1,9 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — the shared pgtest container (per package); pgxpool timeouts and
+// arch-test:no-timeout-needed — the per-test clone database; pgxpool timeouts and
 //   the package-level test timeout bound execution.
 //
-// arch-test:parallel-safe — fresh tenants and a fresh person per test; nothing shared is written.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062): the sign-in lookups of AuthRouterPG (ADR 0079) — the person by
 // email with every CURRENT membership and its login (one round trip, LEFT JOINs, ordered by the
@@ -20,6 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -41,7 +41,7 @@ func seedNamedTenant(t *testing.T, repo *adapters.TenantRepository, name string,
 		t.Fatal(err)
 	}
 	addr, _ := email.New("admin@example.test")
-	tn, err := tenant.New(tenant.ID(ids.NewV7().String()), s, name+" Pvt Ltd", name, addr, testNow)
+	tn, err := tenant.New(tenancy.ID(ids.NewV7().String()), s, name+" Pvt Ltd", name, addr, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestResolveByEmail_EveryCurrentMembershipWithItsLogin(t *testing.T) {
 	off := seedNamedTenant(t, tenants, "Middle Co", tenant.StatusActive)
 	p := seedPerson(t, persons, "several-"+ids.NewV7().String()+"@example.test")
 	add := func(tn *tenant.Tenant) *membership.Membership {
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestResolveByEmail_EveryCurrentMembershipWithItsLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := logins.UpdateByID(t.Context(), login.OwnerOf(mZeta), func(l *login.Login) (bool, error) {
-		return true, l.ChangePassword(hash, testNow)
+		return true, l.ChangePassword(hash, person.NewSecurityStamp(ids.NewV7()), testNow)
 	}); err != nil {
 		t.Fatalf("zeta's login: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestResolveByEmail_EveryCurrentMembershipWithItsLogin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), p.ID(), zeta.ID(), "unit", pair.Hash, time.Hour, testNow)
+		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), refreshtoken.TokenID(ids.NewV7().String()), p.ID(), zeta.ID(), "unit", pair.Hash, time.Hour, testNow)
 		if err != nil {
 			t.Fatal(err)
 		}

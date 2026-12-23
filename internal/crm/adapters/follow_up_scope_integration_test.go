@@ -3,7 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 60,000 reminders as the schema owner (seedReminderCompanies) and counts what the SHIPPED statements read.
 package adapters_test
 
 import (
@@ -21,30 +20,25 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // seedScopedReminders is a company of pending reminders over 20 assignees (500 each in company 0): the seed the follow-ups path and budget tests read.
 func seedScopedReminders(t *testing.T, prefix string) uuid.UUID {
 	t.Helper()
-	seedReminderCompanies(t, prefix, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || ((g / 6) % 20))::uuid,
-		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
-		FROM generate_series(1, 60000) g`)
-	var tenantID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(t.Context(), `SELECT md5($1::text || 't0')::uuid`, prefix).Scan(&tenantID))
-	return tenantID
+	seedReminderCompanies(t, prefix, (*seeddb.Queries).SeedRemindersScoped)
+	return crmtest.SeedUUID(prefix + "t0")
 }
 
 func ownerIDs(t *testing.T, prefix string, n int) []string {
 	t.Helper()
 	out := make([]string, n)
 	for i := range n {
-		var id uuid.UUID
-		require.NoError(t, sharedPG.Pool().QueryRow(t.Context(), `SELECT md5($1::text)::uuid`, fmt.Sprint(prefix, "a", i)).Scan(&id))
-		out[i] = id.String()
+		out[i] = crmtest.SeedUUID(fmt.Sprint(prefix, "a", i)).String()
 	}
 	return out
 }
@@ -57,9 +51,10 @@ func ownerIDs(t *testing.T, prefix string, n int) []string {
 //
 // Both sides of every boundary.
 func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
+	t.Parallel()
 	tenantID := seedScopedReminders(t, "fp")
 	counter := pgtest.NewQueryCounter()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -87,7 +82,7 @@ func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 		counter.Reset()
 		f := reminder.FollowUpFilter{Owners: ownerIDs(t, "fp", tc.owners), Types: tc.types}
 		started := time.Now()
-		page, err := repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), f, sort, pagination.Cursor{}, tc.page)
+		page, err := repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenancy.ID(tenantID.String()), f, sort, pagination.Cursor{}, tc.page)
 		require.NoError(t, err, tc.name)
 		t.Logf("%s: %s", tc.name, time.Since(started).Round(time.Millisecond))
 		counts := counter.Counts()
@@ -107,8 +102,9 @@ func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 // Follow-ups review I1: ONE request never reads more than the scan budget and one look-ahead step, however many walks it makes. 20 named owners at a page of
 // 200 with a type nothing has (every walk spends its whole share) read 20 x 202 = 4,040 index entries when each walk was its own share of at least a page.
 func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T) {
+	t.Parallel()
 	tenantID := seedScopedReminders(t, "fb")
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.MaxConns = 1
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -133,7 +129,7 @@ func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T)
 				var page pagination.Page[*reminder.Reminder]
 				got := pgtest.RequestReads(t, pool, "crm.reminders", func() {
 					var err error
-					page, err = repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), f, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, tc.page)
+					page, err = repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenancy.ID(tenantID.String()), f, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, tc.page)
 					require.NoError(t, err, tc.name)
 				})
 				require.Empty(t, page.Items, "%s: nothing matches", tc.name)
@@ -150,9 +146,10 @@ func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T)
 // one request take (the rows the walk statements return, one per index entry read, counted by the tracer: exact, and no other backend's reads in it) are at most
 // owners x (page + 1), past the budget by design (an exact page is not cut short), and the page is full.
 func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testing.T) {
+	t.Parallel()
 	tenantID := seedScopedReminders(t, "fe")
 	counter := pgtest.NewQueryCounter()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -168,7 +165,7 @@ func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testin
 		{"50 owners, a page of 200", 50, 200},
 	} {
 		counter.Reset()
-		page, err := repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), reminder.FollowUpFilter{Owners: ownerIDs(t, "fe", tc.owners)},
+		page, err := repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenancy.ID(tenantID.String()), reminder.FollowUpFilter{Owners: ownerIDs(t, "fe", tc.owners)},
 			listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, tc.page)
 		require.NoError(t, err, tc.name)
 		require.Len(t, page.Items, tc.page, "%s: a full page", tc.name)

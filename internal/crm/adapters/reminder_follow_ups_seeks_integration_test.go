@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — sets responsible_membership_id (the stand-in an assignee's leaver gets, written by the leaver
-// flow in another test) directly on stored reminders.
-
 package adapters_test
 
 import (
@@ -19,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -57,6 +54,7 @@ func (w *ownerWorld) assigned(t *testing.T, lead crmlead.ID, member string, due 
 // "Mine" is the reminders assigned to the member and the ones held for them as a stand-in: read as two seeks (each its own
 // partial index, in due order) and merged, a reminder that is both once, in the company's order, both ways, at every page size.
 func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	ctx := t.Context()
 	me, other := uuid.NewString(), uuid.NewString()
@@ -67,12 +65,10 @@ func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
 	both := w.assigned(t, lead, me, at(3))
 	w.assigned(t, lead, other, at(4)) // not mine
 	w.assigned(t, lead, other, at(3)) // not mine, and ties with `both` on the due time
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: "tenant_id = $1", Args: []any{w.tid.String()}}, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{w.tid.String()}})
-	_, err = owner.Exec(ctx, `UPDATE crm.reminders SET responsible_membership_id = $2 WHERE id = ANY($1)`, []string{stoodIn.String(), both.String()}, me)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedRemindersResponsible(ctx, seeddb.SeedRemindersResponsibleParams{Responsible: me, Ids: []string{stoodIn.String(), both.String()}}))
 
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
 		want := []reminder.ID{assigned, stoodIn, both}
@@ -89,6 +85,7 @@ func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
 // A search that found leads reads each lead on its own seek and merges them: only those leads' reminders, once, in the
 // order of the whole read, whatever the page size; a scoped caller's units are the leads, never the scope's members.
 func TestFollowUps_ALeadSetIsOneSeekPerLead(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	ann, bob := uuid.NewString(), uuid.NewString()
 	a, b, c := w.lead(t, ann, 1), w.lead(t, bob, 2), w.lead(t, ann, 3)

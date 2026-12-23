@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: postgresql
+    gen:
+      go:
+        out: a
+        sql_package: pgx/v5
+  - engine: postgresql
+    gen:
+      go:
+        out: b

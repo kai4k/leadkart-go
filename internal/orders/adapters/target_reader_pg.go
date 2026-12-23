@@ -36,7 +36,7 @@ func (r *TargetReader) run(ctx context.Context, tenantID tenancy.ID, fn func(ctx
 	if err != nil {
 		return fmt.Errorf("orders targets: parse tenant id: %w", err)
 	}
-	return r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, r.q.WithTx(tx), pgconv.PgUUID(t))
 	})
 }

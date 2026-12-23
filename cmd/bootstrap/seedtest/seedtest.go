@@ -6,46 +6,38 @@
 // typed-helper discipline as production (sqlc + adapters); no raw
 // SQL in test files".
 //
-// The bootstrap test reads from a *sql.DB (rather than pgxpool)
-// because cmd/bootstrap itself runs as the database owner via
-// database/sql + the goose driver — these helpers mirror that
-// shape so the test doesn't have to swap connection types just to
-// verify state.
+// The helpers run on any pgx DBTX (a pool or a pgx.Tx), as the owning superuser.
 //
 // The companion arch test TestArch_NoRawSQLInTests enforces it.
 package seedtest
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
+	stddb "github.com/leadkart/leadkart-go/internal/common/testsupport/stddb"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
 
 // GetTenantBySlug returns the tenant row identified by slug. Used
 // by the bootstrap test to verify the seed wrote the canonical
 // platform-tenant shape.
-func GetTenantBySlug(t testing.TB, ctx context.Context, db *sql.DB, slug string) (id, gotSlug, status, legalName string) {
+func GetTenantBySlug(t testing.TB, ctx context.Context, db DB, slug string) (id, gotSlug, status, legalName string) {
 	t.Helper()
-	const q = `
-		SELECT id, slug, status, legal_name
-		FROM   identity.tenants WHERE slug = $1
-	`
-	if err := db.QueryRowContext(ctx, q, slug).Scan(&id, &gotSlug, &status, &legalName); err != nil {
+	r, err := stddb.New(db).GetTenantBySlug(ctx, slug)
+	if err != nil {
 		t.Fatalf("seedtest.GetTenantBySlug(%s): %v", slug, err)
 	}
-	return id, gotSlug, status, legalName
+	return r.ID, r.Slug, r.Status, r.LegalName
 }
 
 // CountTenantsBySlug returns the number of identity.tenants rows
 // matching the supplied slug. Used by the re-seed idempotency
 // assertion ("re-run leaves row count at 1").
-func CountTenantsBySlug(t testing.TB, ctx context.Context, db *sql.DB, slug string) int64 {
+func CountTenantsBySlug(t testing.TB, ctx context.Context, db DB, slug string) int64 {
 	t.Helper()
-	var n int64
-	const q = `SELECT count(*) FROM identity.tenants WHERE slug = $1`
-	if err := db.QueryRowContext(ctx, q, slug).Scan(&n); err != nil {
+	n, err := stddb.New(db).CountTenantsBySlug(ctx, slug)
+	if err != nil {
 		t.Fatalf("seedtest.CountTenantsBySlug(%s): %v", slug, err)
 	}
 	return n
@@ -55,44 +47,32 @@ func CountTenantsBySlug(t testing.TB, ctx context.Context, db *sql.DB, slug stri
 // the seeded super-admin email and the password hash of their platform login (ADR 0079
 // amendment: a login is (company, email); "" when there is none). Used by the bootstrap test to
 // verify Argon2 hash + first/last name persisted.
-func GetSeededSuperAdminPerson(t testing.TB, ctx context.Context, db *sql.DB, email string) (id, gotEmail, passwordHash, firstName, lastName string) {
+func GetSeededSuperAdminPerson(t testing.TB, ctx context.Context, db DB, email string) (id, gotEmail, passwordHash, firstName, lastName string) {
 	t.Helper()
-	const q = `
-		SELECT p.id, p.email, COALESCE((
-		           SELECT l.password_hash
-		           FROM   identity.membership_logins l
-		           JOIN   identity.tenant_memberships m ON m.id = l.membership_id
-		           JOIN   identity.tenants t ON t.id = m.tenant_id AND t.slug = 'platform'
-		           WHERE  m.person_id = p.id), ''), p.first_name, p.last_name
-		FROM   identity.persons p WHERE p.email = $1
-	`
-	if err := db.QueryRowContext(ctx, q, email).Scan(&id, &gotEmail, &passwordHash, &firstName, &lastName); err != nil {
+	r, err := stddb.New(db).GetSeededSuperAdminPerson(ctx, email)
+	if err != nil {
 		t.Fatalf("seedtest.GetSeededSuperAdminPerson(%s): %v", email, err)
 	}
-	return id, gotEmail, passwordHash, firstName, lastName
+	return r.ID, r.Email, r.PasswordHash, r.FirstName, r.LastName
 }
 
 // GetSuperAdminRole returns the (id, name, is_super_admin,
 // is_system_default) tuple for the super-admin role under the
 // supplied tenant + role-name.
-func GetSuperAdminRole(t testing.TB, ctx context.Context, db *sql.DB, tenantID, roleName string) (id, name string, isSuperAdmin, isSystemDefault bool) {
+func GetSuperAdminRole(t testing.TB, ctx context.Context, db DB, tenantID, roleName string) (id, name string, isSuperAdmin, isSystemDefault bool) {
 	t.Helper()
-	const q = `
-		SELECT id, name, is_super_admin, is_system_default
-		FROM   identity.roles
-		WHERE  tenant_id = $1 AND name = $2 AND is_active
-	`
-	if err := db.QueryRowContext(ctx, q, tenantID, roleName).Scan(&id, &name, &isSuperAdmin, &isSystemDefault); err != nil {
+	r, err := stddb.New(db).GetActiveRoleByName(ctx, stddb.GetActiveRoleByNameParams{TenantID: tenantID, Name: roleName})
+	if err != nil {
 		t.Fatalf("seedtest.GetSuperAdminRole(%s, %s): %v", tenantID, roleName, err)
 	}
-	return id, name, isSuperAdmin, isSystemDefault
+	return r.ID, r.Name, r.IsSuperAdmin, r.IsSystemDefault
 }
 
 // DeactivateRole marks the role inactive (roles go inactive, never deleted, ADR 0073), freeing
 // its name among active roles. Used to prove the seed never returns an inactive same-name role.
-func DeactivateRole(t testing.TB, ctx context.Context, db *sql.DB, roleID string) {
+func DeactivateRole(t testing.TB, ctx context.Context, db DB, roleID string) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, `UPDATE identity.roles SET is_active = false WHERE id = $1`, roleID); err != nil {
+	if err := stddb.New(db).DeactivateRole(ctx, roleID); err != nil {
 		t.Fatalf("seedtest.DeactivateRole(%s): %v", roleID, err)
 	}
 }
@@ -100,11 +80,10 @@ func DeactivateRole(t testing.TB, ctx context.Context, db *sql.DB, roleID string
 // CountSuperAdminRoles returns the number of identity.roles rows
 // flagged as super-admin (active ones: a role is never deleted, ADR 0073). Used by the
 // row-count assertion ("seed wrote exactly one super-admin role").
-func CountSuperAdminRoles(t testing.TB, ctx context.Context, db *sql.DB) int64 {
+func CountSuperAdminRoles(t testing.TB, ctx context.Context, db DB) int64 {
 	t.Helper()
-	var n int64
-	const q = `SELECT count(*) FROM identity.roles WHERE is_super_admin AND is_active`
-	if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
+	n, err := stddb.New(db).CountActiveSuperAdminRoles(ctx)
+	if err != nil {
 		t.Fatalf("seedtest.CountSuperAdminRoles: %v", err)
 	}
 	return n
@@ -112,41 +91,34 @@ func CountSuperAdminRoles(t testing.TB, ctx context.Context, db *sql.DB) int64 {
 
 // GetMembershipForPerson returns the (id, status) for the membership
 // row linking the supplied (personID, tenantID) pair.
-func GetMembershipForPerson(t testing.TB, ctx context.Context, db *sql.DB, personID, tenantID string) (id, status string) {
+func GetMembershipForPerson(t testing.TB, ctx context.Context, db DB, personID, tenantID string) (id, status string) {
 	t.Helper()
-	const q = `
-		SELECT id, status FROM identity.tenant_memberships
-		WHERE  person_id = $1 AND tenant_id = $2
-	`
-	if err := db.QueryRowContext(ctx, q, personID, tenantID).Scan(&id, &status); err != nil {
+	r, err := stddb.New(db).GetMembershipForPerson(ctx, stddb.GetMembershipForPersonParams{PersonID: personID, TenantID: tenantID})
+	if err != nil {
 		t.Fatalf("seedtest.GetMembershipForPerson(%s, %s): %v", personID, tenantID, err)
 	}
-	return id, status
+	return r.ID, r.Status
 }
 
 // CountRoleAssignmentsForMembershipAndRole returns the number of
 // identity.role_assignments rows linking the supplied
 // (membershipID, roleID). Used to confirm the role-assignment seed
 // landed exactly once.
-func CountRoleAssignmentsForMembershipAndRole(t testing.TB, ctx context.Context, db *sql.DB, membershipID, roleID string) int64 {
+func CountRoleAssignmentsForMembershipAndRole(t testing.TB, ctx context.Context, db DB, membershipID, roleID string) int64 {
 	t.Helper()
-	var n int64
-	const q = `
-		SELECT count(*) FROM identity.role_assignments
-		WHERE  membership_id = $1 AND role_id = $2
-	`
-	if err := db.QueryRowContext(ctx, q, membershipID, roleID).Scan(&n); err != nil {
+	n, err := stddb.New(db).CountRoleAssignmentsForMembershipAndRole(ctx,
+		stddb.CountRoleAssignmentsForMembershipAndRoleParams{MembershipID: membershipID, RoleID: roleID})
+	if err != nil {
 		t.Fatalf("seedtest.CountRoleAssignmentsForMembershipAndRole(%s, %s): %v", membershipID, roleID, err)
 	}
 	return n
 }
 
 // CountAllPersons returns the total identity.persons row count.
-func CountAllPersons(t testing.TB, ctx context.Context, db *sql.DB) int64 {
+func CountAllPersons(t testing.TB, ctx context.Context, db DB) int64 {
 	t.Helper()
-	var n int64
-	const q = `SELECT count(*) FROM identity.persons`
-	if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
+	n, err := stddb.New(db).CountAllPersons(ctx)
+	if err != nil {
 		t.Fatalf("seedtest.CountAllPersons: %v", err)
 	}
 	return n
@@ -154,11 +126,10 @@ func CountAllPersons(t testing.TB, ctx context.Context, db *sql.DB) int64 {
 
 // CountAllMemberships returns the total identity.tenant_memberships
 // row count.
-func CountAllMemberships(t testing.TB, ctx context.Context, db *sql.DB) int64 {
+func CountAllMemberships(t testing.TB, ctx context.Context, db DB) int64 {
 	t.Helper()
-	var n int64
-	const q = `SELECT count(*) FROM identity.tenant_memberships`
-	if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
+	n, err := stddb.New(db).CountAllMemberships(ctx)
+	if err != nil {
 		t.Fatalf("seedtest.CountAllMemberships: %v", err)
 	}
 	return n
@@ -166,63 +137,58 @@ func CountAllMemberships(t testing.TB, ctx context.Context, db *sql.DB) int64 {
 
 // CountAllRoleAssignments returns the total identity.role_assignments
 // row count.
-func CountAllRoleAssignments(t testing.TB, ctx context.Context, db *sql.DB) int64 {
+func CountAllRoleAssignments(t testing.TB, ctx context.Context, db DB) int64 {
 	t.Helper()
-	var n int64
-	const q = `SELECT count(*) FROM identity.role_assignments`
-	if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
+	n, err := stddb.New(db).CountAllRoleAssignments(ctx)
+	if err != nil {
 		t.Fatalf("seedtest.CountAllRoleAssignments: %v", err)
 	}
 	return n
 }
 
 // GetRoleHierarchyLevel returns the stored hierarchy_level of a role.
-func GetRoleHierarchyLevel(t testing.TB, ctx context.Context, db *sql.DB, roleID string) int {
+func GetRoleHierarchyLevel(t testing.TB, ctx context.Context, db DB, roleID string) int {
 	t.Helper()
-	var level int
-	if err := db.QueryRowContext(ctx, `SELECT hierarchy_level FROM identity.roles WHERE id = $1`, roleID).Scan(&level); err != nil {
+	level, err := stddb.New(db).GetRoleHierarchyLevel(ctx, roleID)
+	if err != nil {
 		t.Fatalf("seedtest.GetRoleHierarchyLevel(%s): %v", roleID, err)
 	}
-	return level
+	return int(level)
 }
 
 // InsertPerson stores a person with the address, as the api would have made one (a company's
 // member who is nobody's SuperAdmin). The password hash is their company login's, which this
 // person has none of here (ADR 0079 amendment): it is ignored.
-func InsertPerson(t testing.TB, ctx context.Context, db *sql.DB, id, email, _ string) {
+func InsertPerson(t testing.TB, ctx context.Context, db DB, id, email, _ string) {
 	t.Helper()
-	const q = `
-		INSERT INTO identity.persons (id, email, first_name, last_name, is_active, created_at)
-		VALUES ($1, $2, 'Company', 'Member', true, now())
-	`
-	if _, err := db.ExecContext(ctx, q, id, email); err != nil {
+	if err := stddb.New(db).InsertCompanyMemberPerson(ctx, stddb.InsertCompanyMemberPersonParams{ID: id, Email: email}); err != nil {
 		t.Fatalf("seedtest.InsertPerson(%s): %v", email, err)
 	}
 }
+
+// DB is what a pgx pool and a pgx.Tx both are: the helpers run on either, so a test can make a
+// change inside a transaction it holds open.
+type DB = stddb.DBTX
+
+// Execer is the same as DB, kept for the helpers that only change state.
+type Execer = DB
 
 // DeactivateMembership marks the membership as left (a leaver: memberships end left, never
 // deleted), keeping its role assignments. Used to prove bootstrap never adopts a deactivated
 // SuperAdmin.
 func DeactivateMembership(t testing.TB, ctx context.Context, db Execer, membershipID string) {
 	t.Helper()
-	const q = `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`
-	if _, err := db.ExecContext(ctx, q, membershipID); err != nil {
+	if err := stddb.New(db).LeaveMembership(ctx, membershipID); err != nil {
 		t.Fatalf("seedtest.DeactivateMembership(%s): %v", membershipID, err)
 	}
 }
 
-// Execer is what a *sql.DB and a *sql.Tx both are: the helpers that change state run on either,
-// so a test can make the change inside a transaction it holds open.
-type Execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
 // BackendPID answers the Postgres backend pid of the connection tx runs on: the holder a lock
 // test names to pgtest.RequireQueued.
-func BackendPID(t testing.TB, ctx context.Context, tx *sql.Tx) uint32 {
+func BackendPID(t testing.TB, ctx context.Context, tx DB) uint32 {
 	t.Helper()
-	var pid int64
-	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+	pid, err := stddb.New(tx).BackendPID(ctx)
+	if err != nil {
 		t.Fatalf("seedtest.BackendPID: %v", err)
 	}
 	return uint32(pid) //nolint:gosec // a backend pid is a small positive integer
@@ -233,7 +199,7 @@ func BackendPID(t testing.TB, ctx context.Context, tx *sql.Tx) uint32 {
 // SuperAdmin who cannot sign in.
 func SuspendPerson(t testing.TB, ctx context.Context, db Execer, personID string) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, `UPDATE identity.persons SET is_globally_suspended = true WHERE id = $1`, personID); err != nil {
+	if err := stddb.New(db).SuspendPerson(ctx, personID); err != nil {
 		t.Fatalf("seedtest.SuspendPerson(%s): %v", personID, err)
 	}
 }
@@ -243,31 +209,63 @@ func SuspendPerson(t testing.TB, ctx context.Context, db Execer, personID string
 // cannot sign in.
 func DeactivatePerson(t testing.TB, ctx context.Context, db Execer, personID string) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, `UPDATE identity.persons SET is_active = false WHERE id = $1`, personID); err != nil {
+	if err := stddb.New(db).DeactivatePerson(ctx, personID); err != nil {
 		t.Fatalf("seedtest.DeactivatePerson(%s): %v", personID, err)
 	}
 }
 
-// PlatformTenantInsertLike is the LIKE pattern of bootstrap's platform-tenant insert, the
-// statement that waits behind another first run's uncommitted row (pgtest.RequireQueued).
-const PlatformTenantInsertLike = "%INSERT INTO identity.tenants%"
+// PlatformTenantInsertLike is the LIKE pattern that finds bootstrap's platform-tenant insert, the
+// statement that waits behind another first run's uncommitted row (pgtest.RequireQueued). It names
+// the table only: the lock wait on the holder's pid is what singles out the insert.
+const PlatformTenantInsertLike = "%identity.tenants%"
 
 // InsertPlatformTenant inserts the platform tenant row on db (a transaction the test holds open
 // to stand for another bootstrap's first run), with the columns bootstrap writes.
 func InsertPlatformTenant(t testing.TB, ctx context.Context, db Execer, id string) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, `INSERT INTO identity.tenants (id, slug, legal_name, display_name, status, created_at, activated_at)
-		VALUES ($1, 'platform', 'LeadKart Platform', 'LeadKart', 'active', now(), now())`, id); err != nil {
+	if err := stddb.New(db).InsertPlatformTenant(ctx, id); err != nil {
 		t.Fatalf("seedtest.InsertPlatformTenant(%s): %v", id, err)
 	}
+}
+
+// PlatformSuperAdminIDs returns the ids of the person, membership and platform tenant of the Super Admin
+// registered under email.
+func PlatformSuperAdminIDs(t testing.TB, ctx context.Context, db DB, email string) (personID, membershipID, tenantID string) {
+	t.Helper()
+	r, err := stddb.New(db).FindPlatformSuperAdminIDs(ctx, email)
+	if err != nil {
+		t.Fatalf("seedtest.PlatformSuperAdminIDs(%s): %v", email, err)
+	}
+	return r.PersonID, r.MembershipID, r.TenantID
+}
+
+// AuditRow is an audit row of one action as the bootstrap test reads it: "" stands for NULL ids.
+type AuditRow struct {
+	UserID, TenantID string
+	Succeeded        bool
+	Payload          string
+}
+
+// AuditRowsByAction returns every audit row written for action.
+func AuditRowsByAction(t testing.TB, ctx context.Context, db DB, action string) []AuditRow {
+	t.Helper()
+	rows, err := stddb.New(db).ListAuditRowsByAction(ctx, action)
+	if err != nil {
+		t.Fatalf("seedtest.AuditRowsByAction(%s): %v", action, err)
+	}
+	out := make([]AuditRow, len(rows))
+	for i, r := range rows {
+		out[i] = AuditRow{UserID: r.UserID, TenantID: r.TenantID, Succeeded: r.Succeeded, Payload: r.Payload}
+	}
+	return out
 }
 
 // LockTenantAuthority takes the tenant's authority advisory lock on tx, as every authority
 // command (revoke, deactivate, reactivate) does first: the statement is the one
 // cmd/bootstrap uses ([adapters.LockTenantAuthoritySQL]).
-func LockTenantAuthority(t testing.TB, ctx context.Context, tx *sql.Tx, tenantID string) {
+func LockTenantAuthority(t testing.TB, ctx context.Context, tx DB, tenantID string) {
 	t.Helper()
-	if _, err := tx.ExecContext(ctx, adapters.LockTenantAuthoritySQL, tenantID); err != nil {
+	if _, err := tx.Exec(ctx, adapters.LockTenantAuthoritySQL, tenantID); err != nil {
 		t.Fatalf("seedtest.LockTenantAuthority(%s): %v", tenantID, err)
 	}
 }

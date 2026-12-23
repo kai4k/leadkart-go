@@ -7,8 +7,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
 // ErrNothingToCorrect is a correction that names no change.
@@ -25,7 +25,7 @@ type Correction struct {
 // filled ([Product.Fill]), not corrected: naming one is [completeness.ErrNotSet]. The values meet the
 // rules [New] applies. Only fields that differ change; none differing is [ErrNothingToCorrect].
 // Records [CorrectedEvent].
-func (p *Product) Correct(actorID membership.ID, c Correction, reason string, now time.Time) error {
+func (p *Product) Correct(actorID memberid.ID, c Correction, reason string, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}

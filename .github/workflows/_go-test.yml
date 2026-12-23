@@ -47,6 +47,10 @@ on:
         description: 'Pre-pull postgres:17-alpine for testcontainers-based jobs.'
         type: boolean
         default: false
+      needs-postgres:
+        description: 'Start the permanent test server (docker/compose.testdb.yml) and point LK_TEST_DATABASE_URL at it.'
+        type: boolean
+        default: false
       coverage-path:
         description: 'Path to the coverage profile the task emits. Empty = no upload.'
         type: string
@@ -71,6 +75,10 @@ on:
         description: 'SLICES env var: how many jobs the package is dealt across (empty = the whole package).'
         type: string
         default: ''
+      race:
+        description: 'Go race flag for the task ("-race" or empty). The race detector roughly triples test time, so ci.yml sets it on the push to main only.'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -93,6 +101,16 @@ jobs:
         if: inputs.needs-docker
         run: docker pull postgres:17-alpine
 
+      # The same server `task testdb:up` starts locally, flags and all (fsync
+      # off, autovacuum off, max_connections=1000 — the harness's own contract
+      # on a permanent server, and the reason this is not a `services:` block,
+      # which cannot pass postgres arguments). Every test binary in the job then
+      # copies one migrated template instead of booting a container of its own
+      # and replaying all 320 migrations. --wait blocks on the healthcheck.
+      - name: Start the permanent test server
+        if: inputs.needs-postgres
+        run: docker compose -f docker/compose.testdb.yml up -d --wait
+
       # The actual work. Taskfile owns the test command + flags + package
       # list. Job is a thin wrapper that just invokes the task with the
       # right env vars (for matrix-sharded variants).
@@ -102,6 +120,10 @@ jobs:
           PKG: ${{ inputs.env-pkg }}
           SLICE: ${{ inputs.env-slice }}
           SLICES: ${{ inputs.env-slices }}
+          RACE: ${{ inputs.race }}
+          # The server the step above starts, named as the Taskfile names it.
+          # Empty for the jobs that never touch Postgres.
+          LK_TEST_DATABASE_URL: ${{ inputs.needs-postgres && 'postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable' || '' }}
         run: task ${{ inputs.task-name }}
 
       - name: Upload coverage artifact

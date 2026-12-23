@@ -30,7 +30,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink/sharelinktest"
 	"github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type claimsVerifier struct{ claims *jwt.Claims }
@@ -96,7 +95,7 @@ func (a archive) Get(_ context.Context, key string) (io.ReadCloser, int64, error
 
 type noLabels struct{}
 
-func (noLabels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) { return nil, nil }
+func (noLabels) CopyLabels(context.Context, tenancy.ID, kind.Slug) ([]string, error) { return nil, nil }
 
 type routeRig struct {
 	app     app.Application

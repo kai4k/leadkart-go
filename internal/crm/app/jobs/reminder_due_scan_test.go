@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type dueScanner struct {
@@ -25,7 +25,7 @@ func (s *dueScanner) DueReminders(_ context.Context, cutoff time.Time, _ int) ([
 	return s.candidates, nil
 }
 
-func seedDueReminder(t *testing.T, repo *remindertest.FakeRepository, tid tenant.ID, due time.Time) reminder.ID {
+func seedDueReminder(t *testing.T, repo *remindertest.FakeRepository, tid tenancy.ID, due time.Time) reminder.ID {
 	t.Helper()
 	const lead, assignee, creator = "01923400-0000-7000-8000-aaaaaaaa0003", "01923400-0000-7000-8000-aaaaaaaa0004", "01923400-0000-7000-8000-aaaaaaaa0005"
 	id := reminder.ID(ids.NewV7().String())
@@ -47,7 +47,7 @@ func dueEvents(repo *remindertest.FakeRepository, id reminder.ID) int {
 
 func TestReminderDueScan_NotifiesDueOnceAndSkipsDone(t *testing.T) {
 	t.Parallel()
-	const tid = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	const tid = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0002")
 	now := pinnedNow()
 	repo := remindertest.NewFakeRepository()
 	due := seedDueReminder(t, repo, tid, now.Add(5*time.Minute)) // inside the notice lead
@@ -86,7 +86,7 @@ func (s *queueScanner) DueReminders(_ context.Context, _ time.Time, limit int) (
 
 func TestReminderDueScan_DrainsEveryBatchInOneRun(t *testing.T) {
 	t.Parallel()
-	const tid = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	const tid = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0002")
 	now := pinnedNow()
 	repo := remindertest.NewFakeRepository()
 	total := jobs.ReminderDueScanLimit*2 + 200
@@ -105,7 +105,7 @@ func TestReminderDueScan_DrainsEveryBatchInOneRun(t *testing.T) {
 
 func TestReminderDueScan_StopsWhenACancelledContextEndsTheRun(t *testing.T) {
 	t.Parallel()
-	const tid = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	const tid = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0002")
 	repo := remindertest.NewFakeRepository()
 	scan := &queueScanner{}
 	for range jobs.ReminderDueScanLimit * 2 {

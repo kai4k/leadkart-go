@@ -1,2 +1,2 @@
-cmd/internal/bridges/orders_wiring.go:wired
-cmd/internal/bridges/orders.go:OrderShipper
+internal/host/bridges/orders_wiring.go:wired
+internal/host/bridges/orders.go:OrderShipper

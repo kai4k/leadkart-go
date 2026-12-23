@@ -1,0 +1,5 @@
+package app
+
+import "log/slog"
+
+type S struct{ log *slog.Logger }

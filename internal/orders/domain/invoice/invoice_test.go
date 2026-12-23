@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
@@ -41,7 +41,7 @@ func sampleNewInput(t *testing.T) invoice.NewInput {
 	t.Helper()
 	return invoice.NewInput{
 		ID:        invoice.ID(ids.NewV7().String()),
-		TenantID:  tenant.ID(ids.NewV7().String()),
+		TenantID:  tenancy.ID(ids.NewV7().String()),
 		OrderID:   order.ID(ids.NewV7().String()),
 		Number:    sampleNumber(),
 		LineItems: []quotation.LineItem{sampleItem()},
@@ -49,7 +49,7 @@ func sampleNewInput(t *testing.T) invoice.NewInput {
 		Totals:    quotation.Totals{SubtotalPaise: 650000, Tax: quotation.Tax{CGST: 16250, SGST: 16250}, GrandTotalPaise: 682500},
 		TaxRule:   gsttax.Sales{},
 		IssuedAt:  fixedNow(),
-		Issuer:    invoice.Issuer{MembershipID: membership.ID(ids.NewV7().String())},
+		Issuer:    invoice.Issuer{MembershipID: memberid.ID(ids.NewV7().String())},
 		TermsDays: 30,
 		DueOn:     time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
 		Buyer:     invoice.Buyer{LeadID: ids.NewV7().String(), Name: "City Medicos", GSTIN: "29ABCDE1234F1Z5"},

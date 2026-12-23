@@ -9,12 +9,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
@@ -38,13 +38,13 @@ func (f *fakeResults) Insert(context.Context, command.HandoverRecord) error { re
 
 func (f *fakeResults) InsertRetry(context.Context, command.HandoverRetry) error { return nil }
 
-func (f *fakeResults) Latest(context.Context, tenant.ID, membership.ID) (*query.HandoverView, error) {
+func (f *fakeResults) Latest(context.Context, tenancy.ID, memberid.ID) (*query.HandoverView, error) {
 	return f.view, nil
 }
 
 type fakeNames struct{}
 
-func (fakeNames) NamesOf(_ context.Context, _ tenant.ID, ids []membership.ID) ([]query.MemberName, error) {
+func (fakeNames) NamesOf(_ context.Context, _ tenancy.ID, ids []memberid.ID) ([]query.MemberName, error) {
 	return []query.MemberName{{ID: ids[0].String(), DisplayName: "Ravi Sharma"}}, nil
 }
 
@@ -67,8 +67,8 @@ func TestHandoverResults_TheLastKindCompletesTheHandoverOnce(t *testing.T) {
 	t.Parallel()
 	tid, leaver, admin, lead, receiver, report, handover := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	store := &fakeResults{kinds: map[string]bool{}, view: &query.HandoverView{
-		ID: handover.String(), RequestedBy: membership.ID(admin.String()), Lead: membership.ID(lead.String()),
-		ReportsTo: membership.ID(lead.String()), MovedReports: []membership.ID{membership.ID(report.String())}, RequestsWaiting: 3,
+		ID: handover.String(), RequestedBy: memberid.ID(admin.String()), Lead: memberid.ID(lead.String()),
+		ReportsTo: memberid.ID(lead.String()), MovedReports: []memberid.ID{memberid.ID(report.String())}, RequestsWaiting: 3,
 	}}
 	out := &recordedEvents{}
 	h := subscribers.NewHandoverResults(store, store, fakeNames{}, out, inlineUoW{}, slog.New(slog.NewTextHandler(io.Discard, nil)))

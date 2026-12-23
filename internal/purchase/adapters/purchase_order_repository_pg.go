@@ -9,10 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 )
@@ -66,7 +66,7 @@ func (r *PurchaseOrderRepository) Add(ctx context.Context, po *purchaseorder.Pur
 }
 
 // GetByID returns the order or [purchaseorder.ErrNotFound].
-func (r *PurchaseOrderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id purchaseorder.ID) (*purchaseorder.PurchaseOrder, error) {
+func (r *PurchaseOrderRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id purchaseorder.ID) (*purchaseorder.PurchaseOrder, error) {
 	var out *purchaseorder.PurchaseOrder
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("purchase order id", id.String())
@@ -84,7 +84,7 @@ func (r *PurchaseOrderRepository) GetByID(ctx context.Context, tenantID tenant.I
 }
 
 // UpdateByID row-locks the order, runs mutator and persists the change with its events.
-func (r *PurchaseOrderRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id purchaseorder.ID, mutator func(*purchaseorder.PurchaseOrder) (bool, error)) error {
+func (r *PurchaseOrderRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id purchaseorder.ID, mutator func(*purchaseorder.PurchaseOrder) (bool, error)) error {
 	uid, err := parseID("purchase order id", id.String())
 	if err != nil {
 		return err
@@ -131,10 +131,10 @@ func rowToPurchaseOrder(row db.PurchasePurchaseOrder) (*purchaseorder.PurchaseOr
 		return nil, fmt.Errorf("purchase order repo: lines: %w", err)
 	}
 	return purchaseorder.UnmarshalFromDB(purchaseorder.Snapshot{
-		ID: purchaseorder.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: purchaseorder.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), State: purchaseorder.State(row.State),
 		ExpectedOn: dateOrNil(row.ExpectedOn), Notes: row.Notes, Reason: row.Reason, Lines: lines, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

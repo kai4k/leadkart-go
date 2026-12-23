@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // nonZeroCounts is the counted fields some record misses.
@@ -40,6 +39,7 @@ func nonZeroCounts(counts []completeness.Count) map[string]int64 {
 // SQL-contract: CompletenessCustomerCounts against CrmLead.MissingFields and ListCustomerCrmLeadsPage's
 // missing filter.
 func TestCompletenessCounts_Crm_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	pool := crmRepoFixture(t)
 	counter := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool))
@@ -48,7 +48,7 @@ func TestCompletenessCounts_Crm_MatchTheDomain(t *testing.T) {
 		// arch-test:serial — integration cases run one at a time (ADR 0062); each seeds a company of its own.
 		t.Run(field, func(t *testing.T) {
 			ctx := t.Context()
-			tid := tenant.ID(ids.NewV7().String())
+			tid := tenancy.ID(ids.NewV7().String())
 			p := crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919876500011", Pincode: "411001", AddressLine1: "Shop 4", StateCode: "27"}
 			switch field {
 			case crmlead.FieldPhone:
@@ -88,10 +88,11 @@ func TestCompletenessCounts_Crm_MatchTheDomain(t *testing.T) {
 //
 // SQL-contract: CompletenessCustomerCounts' stage = 'converted' filter.
 func TestCompletenessCounts_Crm_CountsCustomersOnly(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	prospect, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Prospect", PhoneE164: "+919876500012"},
 		uuid.NewString(), importedAt)
 	require.NoError(t, err)
@@ -109,10 +110,11 @@ func TestCompletenessCounts_Crm_CountsCustomersOnly(t *testing.T) {
 //
 // SQL-contract: CompletenessCustomerCounts' incomplete against its per-field counts.
 func TestCompletenessCounts_Crm_CountRecordsNotGaps(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	full := crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919876500013", Pincode: "411001", AddressLine1: "Shop 4", StateCode: "27"}
 	complete := importedCustomer(t, tid, full, ids.NewV7().String(), "", uuid.New())
 	ownedBy(t, complete, uuid.NewString())

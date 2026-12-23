@@ -19,6 +19,7 @@ import (
 
 // The round-off a note carries is written with it, inside the amount the table checks, and read back.
 func TestDebitNoteRepo_RoundOffRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)

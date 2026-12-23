@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -18,7 +18,7 @@ type fakeStockFacts struct {
 	err   error
 }
 
-func (s *fakeStockFacts) Recompute(context.Context, tenant.ID, []product.ID, []batch.ID) error {
+func (s *fakeStockFacts) Recompute(context.Context, tenancy.ID, []product.ID, []batch.ID) error {
 	s.calls++
 	return s.err
 }

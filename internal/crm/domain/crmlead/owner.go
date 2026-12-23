@@ -7,7 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // FieldOwner is the gap of a customer nobody owns (lane OW, owner 2026-12-14): it is counted in
@@ -102,15 +102,15 @@ func (s OwnerKeySet) IsEmpty() bool { return len(s.Mobiles) == 0 && len(s.Emails
 type OwnerWaits interface {
 	// ListIDsByPendingOwners answers the customers of tenantID waiting on one of keys, oldest first, at
 	// most limit of them.
-	ListIDsByPendingOwners(ctx context.Context, tenantID tenant.ID, keys OwnerKeySet, limit int) ([]ID, error)
+	ListIDsByPendingOwners(ctx context.Context, tenantID tenancy.ID, keys OwnerKeySet, limit int) ([]ID, error)
 	// ListPendingOwners locks the customers of tenantID among ids that still wait on an owner (in id order)
 	// and answers the keys each waits on; a customer that waits on nobody is absent.
-	ListPendingOwners(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]OwnerKeys, error)
+	ListPendingOwners(ctx context.Context, tenantID tenancy.ID, ids []ID) (map[ID]OwnerKeys, error)
 	// UpdateByIDs locks the leads of tenantID among ids (in id order), calls updateFn on each, and
 	// persists the ones that answer (true, nil) in one statement, draining their events together. Only
 	// the owner may change: the assignee and the keys waited on (any other event is refused). (_, err)
 	// rolls back all; an id that is not the tenant's is skipped.
-	UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []ID, updateFn func(*CrmLead) (bool, error)) error
+	UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID, updateFn func(*CrmLead) (bool, error)) error
 }
 
 // OnlyAssignmentsPending reports whether every event the lead recorded since it was loaded is an

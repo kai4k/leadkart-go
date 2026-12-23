@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
@@ -94,7 +94,7 @@ func TestCompanyChoices_ListsTheOfferedCompaniesStillOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if len(got.Companies) != 2 || got.Companies[0].MembershipID != membership.ID("m-alpha") || got.Companies[1].MembershipID != membership.ID("m-zeta") {
+	if len(got.Companies) != 2 || got.Companies[0].MembershipID != memberid.ID("m-alpha") || got.Companies[1].MembershipID != memberid.ID("m-zeta") {
 		t.Fatalf("companies %+v, want alpha then zeta (offered and still open, in order)", got.Companies)
 	}
 	if got.Companies[0].DisplayName != "alpha labs" || got.Companies[0].TenantID != "t-alpha" || !got.ExpiresAt.Equal(expires) {

@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -23,7 +24,7 @@ import (
 
 // UpdateTenantProfileCommand carries new legal + display names.
 type UpdateTenantProfileCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// ExpectedVersion, when set, is the company version the edit was made against (C5-1); a stale one
 	// is [tenant.ErrVersionConflict]. nil = no check. The same on the four commands below.
 	ExpectedVersion *int64
@@ -78,7 +79,7 @@ func (h UpdateTenantProfileHandler) Handle(ctx context.Context, cmd UpdateTenant
 // aggregate so the handler stays thin.
 type UpdateTenantStatutoryCommand struct {
 	ExpectedVersion *int64
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	GSTNumber       string
 	PANNumber       string
 }
@@ -147,7 +148,7 @@ func (h UpdateTenantStatutoryHandler) Handle(ctx context.Context, cmd UpdateTena
 // UpdateTenantAdminContactCommand replaces admin phone + postal address.
 type UpdateTenantAdminContactCommand struct {
 	ExpectedVersion  *int64
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	Phone            string
 	AddressStreet    string
 	AddressCity      string
@@ -221,7 +222,7 @@ func (h UpdateTenantAdminContactHandler) Handle(ctx context.Context, cmd UpdateT
 // UpdateTenantSettingsCommand replaces the password policy block.
 type UpdateTenantSettingsCommand struct {
 	ExpectedVersion   *int64
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	MinLength         int
 	RequireUppercase  bool
 	RequireLowercase  bool
@@ -281,7 +282,7 @@ func (h UpdateTenantSettingsHandler) Handle(ctx context.Context, cmd UpdateTenan
 // UpdateTenantDisplayPreferencesCommand replaces locale/tz/format/currency.
 type UpdateTenantDisplayPreferencesCommand struct {
 	ExpectedVersion *int64
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	Locale          string
 	TimeZone        string
 	DateFormat      string

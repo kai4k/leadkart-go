@@ -9,15 +9,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ApplyImportedLeadStepsCommand names the leads of one imported chunk (crm.leads_imported.v1).
 type ApplyImportedLeadStepsCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadIDs  []uuid.UUID
 }
 
@@ -64,7 +64,7 @@ func (h ApplyImportedLeadStepsHandler) Handle(ctx context.Context, cmd ApplyImpo
 	return nil
 }
 
-func (h ApplyImportedLeadStepsHandler) apply(ctx context.Context, tid tenant.ID, s PendingStep) error {
+func (h ApplyImportedLeadStepsHandler) apply(ctx context.Context, tid tenancy.ID, s PendingStep) error {
 	author := s.Importer
 	if author == "" {
 		author = s.Owner

@@ -38,13 +38,9 @@
 package architecture_test
 
 import (
-	"cmp"
+	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -74,54 +70,27 @@ import (
 // Scope: production — applies to non-test files only. Test fixtures
 // freely construct ctx with tenancy.WithID, so test-side discipline is
 // out of scope here (and would produce only false positives).
-//
-// arch-test:no-negative-fixture — guards the live tree.
 func TestArch_TDL_NoTenancyFromContextInApp(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TDL_NoTenancyFromContextInApp", checkNoTenancyFromContextInApp)
+}
 
-	root := internalDir(t)
-
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(root, mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
-			text := string(src)
-			lines := strings.Split(text, "\n")
-			for i, line := range lines {
-				if !strings.Contains(line, "tenancy.FromContext") {
-					continue
-				}
-				if strings.Contains(line, "// arch-test:tdl-ctx-tenancy-allowed") {
-					continue
-				}
-				violations = append(violations, violation{
-					file: pathToSlash(path),
-					line: i + 1,
-				})
+func checkNoTenancyFromContextInApp(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "app") {
+			return
+		}
+		examined++
+		for i, line := range strings.Split(string(src), "\n") {
+			if strings.Contains(line, "tenancy.FromContext") && !strings.Contains(line, "// arch-test:tdl-ctx-tenancy-allowed") {
+				out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: tenancy.FromContext inside app/ — forbidden per TDL canon §4 (explicit tenant.ID parameter; docs/doctrine/tdl_canon.md, ADR 0062)", i+1)})
 			}
-		})
-	}
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b violation) int {
-		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
+		}
 	})
-	t.Errorf("%d tenancy.FromContext call(s) inside app/ — forbidden per TDL canon §4:", len(violations))
-	t.Logf("  Position: domain values (tenant.ID) flow as EXPLICIT parameters,")
-	t.Logf("  not via context.Context. ports/ middleware does the boundary")
-	t.Logf("  extraction; app/ handlers receive cmd.TenantID / q.TenantID.")
-	t.Logf("  Reference: docs/doctrine/tdl_canon.md §4, ADR 0062.")
-	for _, v := range violations {
-		t.Logf("  %s:%d", v.file, v.line)
-	}
+	return append(out, vacuous(examined, "app/ file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -143,50 +112,28 @@ func TestArch_TDL_NoTenancyFromContextInApp(t *testing.T) {
 // Scope: production — applies to non-test files only. Test fixtures
 // may construct synthetic structs for negative-fixture validation
 // of the rule itself.
-//
-// arch-test:no-negative-fixture.
 func TestArch_TDL_NoValidateTagsInDomain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TDL_NoValidateTagsInDomain", checkNoValidateTagsInDomain)
+}
 
-	root := internalDir(t)
+func checkNoValidateTagsInDomain(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	validateTagRE := regexp.MustCompile("`[^`]*validate:\"[^\"]+\"[^`]*`")
-
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(root, mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			text := stripGoComments(string(src))
-			lines := strings.Split(text, "\n")
-			for i, line := range lines {
-				if validateTagRE.MatchString(line) {
-					violations = append(violations, violation{
-						file: pathToSlash(path),
-						line: i + 1,
-					})
-				}
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "domain") {
+			return
+		}
+		examined++
+		for i, line := range strings.Split(stripGoComments(string(src)), "\n") {
+			if validateTagRE.MatchString(line) {
+				out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: validate:\"…\" tag inside domain/ — forbidden per TDL canon §11", i+1)})
 			}
-		})
-	}
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b violation) int {
-		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
+		}
 	})
-	t.Errorf("%d validate:\"…\" tag(s) inside domain/ — forbidden per TDL canon §11:", len(violations))
-	t.Logf("  Position: business invariants live in aggregate ctors + mutators,")
-	t.Logf("  not struct tags. validate: tags belong on ports/ DTO types only.")
-	t.Logf("  Reference: docs/doctrine/tdl_canon.md §11.")
-	for _, v := range violations {
-		t.Logf("  %s:%d", v.file, v.line)
-	}
+	return append(out, vacuous(examined, "domain/ file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -201,50 +148,28 @@ func TestArch_TDL_NoValidateTagsInDomain(t *testing.T) {
 //
 // Scope: production — applies to non-test files only. Same rationale
 // as TestArch_TDL_NoValidateTagsInDomain.
-//
-// arch-test:no-negative-fixture.
 func TestArch_TDL_NoValidateTagsOnCommandsOrQueries(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TDL_NoValidateTagsOnCommandsOrQueries", checkNoValidateTagsOnCommandsOrQueries)
+}
 
-	root := internalDir(t)
+func checkNoValidateTagsOnCommandsOrQueries(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	validateTagRE := regexp.MustCompile("`[^`]*validate:\"[^\"]+\"[^`]*`")
-
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(root, mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
-			text := stripGoComments(string(src))
-			lines := strings.Split(text, "\n")
-			for i, line := range lines {
-				if validateTagRE.MatchString(line) {
-					violations = append(violations, violation{
-						file: pathToSlash(path),
-						line: i + 1,
-					})
-				}
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "app") {
+			return
+		}
+		examined++
+		for i, line := range strings.Split(stripGoComments(string(src)), "\n") {
+			if validateTagRE.MatchString(line) {
+				out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: validate:\"…\" tag inside app/ — forbidden per TDL canon §11", i+1)})
 			}
-		})
-	}
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b violation) int {
-		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
+		}
 	})
-	t.Errorf("%d validate:\"…\" tag(s) inside app/ — forbidden per TDL canon §11:", len(violations))
-	t.Logf("  Position: Command + Query structs carry plain data only.")
-	t.Logf("  Business validation lives in domain methods; structural")
-	t.Logf("  validation lives on the DTO at the HTTP boundary.")
-	for _, v := range violations {
-		t.Logf("  %s:%d", v.file, v.line)
-	}
+	return append(out, vacuous(examined, "app/ file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -260,58 +185,31 @@ func TestArch_TDL_NoValidateTagsOnCommandsOrQueries(t *testing.T) {
 //
 // Allow `testify/require` + `testify/assert` (assertion sugar, not
 // mocks). Forbid `testify/mock`, `gomock`, `mockery`-generated stubs.
-//
-// arch-test:no-negative-fixture.
 func TestArch_TDL_NoMockGenerationTools(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TDL_NoMockGenerationTools", checkNoMockGenerationTools)
+}
 
-	root := internalDir(t)
-
+func checkNoMockGenerationTools(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	forbidden := map[string]string{
-		"github.com/stretchr/testify/mock": "testify/mock — use a hand-written FakeRepository per TDL canon §6",
-		"go.uber.org/mock":                 "gomock — use a hand-written FakeRepository per TDL canon §6",
-		"go.uber.org/mock/gomock":          "gomock — use a hand-written FakeRepository per TDL canon §6",
-		"github.com/golang/mock/gomock":    "gomock — use a hand-written FakeRepository per TDL canon §6",
-		"github.com/vektra/mockery":        "mockery — use a hand-written FakeRepository per TDL canon §6",
+		"github.com/stretchr/testify/mock": "testify/mock",
+		"go.uber.org/mock":                 "gomock",
+		"go.uber.org/mock/gomock":          "gomock",
+		"github.com/golang/mock/gomock":    "gomock",
+		"github.com/vektra/mockery":        "mockery",
 	}
-
-	type violation struct {
-		file       string
-		importPath string
-	}
-	var violations []violation
-
-	walkGoFiles(t, root, true, func(path string, src []byte) {
-		fset := token.NewFileSet()
-		f, perr := parser.ParseFile(fset, path, src, parser.ImportsOnly)
-		if perr != nil {
-			return
-		}
-		for _, imp := range f.Imports {
-			pathLit := strings.Trim(imp.Path.Value, `"`)
-			if _, banned := forbidden[pathLit]; banned {
-				violations = append(violations, violation{
-					file:       pathToSlash(path),
-					importPath: pathLit,
-				})
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
+		examined++
+		for _, imp := range importPaths(parseSource(t, rel, src)) {
+			if tool, banned := forbidden[imp]; banned {
+				out = append(out, finding{key: rel, msg: fmt.Sprintf("imports %q (%s) — use a hand-written FakeRepository per TDL canon §6", imp, tool)})
 			}
 		}
 	})
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b violation) int {
-		return cmp.Compare(a.file, b.file)
-	})
-	t.Errorf("%d mock-generation tool import(s) — forbidden per TDL canon §6:", len(violations))
-	t.Logf("  Position: TDL prefers FAKES (faithful contract impls in")
-	t.Logf("  <aggregate>test/) over mocks (snapshot-frozen call expectations).")
-	t.Logf("  Reference: docs/doctrine/tdl_canon.md §6.")
-	for _, v := range violations {
-		t.Logf("  %s — imports %q (%s)", v.file, v.importPath, forbidden[v.importPath])
-	}
+	return append(out, vacuous(examined, "Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -331,102 +229,59 @@ func TestArch_TDL_NoMockGenerationTools(t *testing.T) {
 // Scope: production — applies to non-test files only. Tests construct
 // handler instances + invoke Handle directly; they do not declare new
 // Handler types.
-//
-// arch-test:no-negative-fixture.
 func TestArch_TDL_HandlerSignatureStrict(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TDL_HandlerSignatureStrict", checkHandlerSignatureStrict)
+}
 
-	root := internalDir(t)
-
-	type violation struct {
-		file  string
-		typ   string
-		issue string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		for _, sub := range []string{"command", "query"} {
-			dir := filepath.Join(root, mod, "app", sub)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
-				fset := token.NewFileSet()
-				f, perr := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
-				if perr != nil {
-					return
-				}
-				// Collect Handler types declared in this file.
-				handlerTypes := map[string]bool{}
-				for _, decl := range f.Decls {
-					gd, ok := decl.(*ast.GenDecl)
-					if !ok {
-						continue
-					}
-					for _, spec := range gd.Specs {
-						ts, ok := spec.(*ast.TypeSpec)
-						if !ok {
-							continue
-						}
-						if !strings.HasSuffix(ts.Name.Name, "Handler") {
-							continue
-						}
-						handlerTypes[ts.Name.Name] = true
-					}
-				}
-				if len(handlerTypes) == 0 {
-					return
-				}
-				// Track which handler types have a Handle method.
-				hasHandle := map[string]bool{}
-				for _, decl := range f.Decls {
-					fd, ok := decl.(*ast.FuncDecl)
-					if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-						continue
-					}
-					recvType := receiverTypeName(fd.Recv.List[0].Type)
-					if !handlerTypes[recvType] {
-						continue
-					}
-					if fd.Name.Name != "Handle" {
-						continue
-					}
-					hasHandle[recvType] = true
-					if !handlerHasCanonicalSignature(fd) {
-						violations = append(violations, violation{
-							file:  pathToSlash(path),
-							typ:   recvType,
-							issue: "Handle signature deviates from Handle(ctx, X) error / Handle(ctx, X) (Y, error)",
-						})
-					}
-				}
-				// Handlers with no Handle method at all are also a
-				// violation (the type isn't a usable handler).
-				for typ := range handlerTypes {
-					if !hasHandle[typ] {
-						violations = append(violations, violation{
-							file:  pathToSlash(path),
-							typ:   typ,
-							issue: "no exported Handle method",
-						})
-					}
-				}
-			})
+func checkHandlerSignatureStrict(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		parts := strings.Split(rel, "/")
+		if !inModuleLayer(rel, "app") || len(parts) < 5 || (parts[3] != "command" && parts[3] != "query") {
+			return
 		}
-	}
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b violation) int {
-		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.typ, b.typ))
+		examined++
+		f := parseSource(t, rel, src)
+		// Collect Handler types declared in this file.
+		handlerTypes := map[string]bool{}
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				if ts, ok := spec.(*ast.TypeSpec); ok && strings.HasSuffix(ts.Name.Name, "Handler") {
+					handlerTypes[ts.Name.Name] = true
+				}
+			}
+		}
+		// Track which handler types have a Handle method.
+		hasHandle := map[string]bool{}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 || fd.Name.Name != "Handle" {
+				continue
+			}
+			recvType := receiverTypeName(fd.Recv.List[0].Type)
+			if !handlerTypes[recvType] {
+				continue
+			}
+			hasHandle[recvType] = true
+			if !handlerHasCanonicalSignature(fd) {
+				out = append(out, finding{key: rel + ":" + recvType, msg: "Handle signature deviates from Handle(ctx, X) error / Handle(ctx, X) (Y, error)"})
+			}
+		}
+		// A handler with no Handle method is not a usable handler.
+		for typ := range handlerTypes {
+			if !hasHandle[typ] {
+				out = append(out, finding{key: rel + ":" + typ, msg: "no exported Handle method"})
+			}
+		}
 	})
-	t.Errorf("%d handler signature violation(s) — per TDL canon §5:", len(violations))
-	t.Logf("  Position: every *Handler exposes Handle(ctx, X) error")
-	t.Logf("  OR Handle(ctx, X) (Y, error). Uniformity lets generic")
-	t.Logf("  decorators wrap every handler.")
-	for _, v := range violations {
-		t.Logf("  %s — %s: %s", v.file, v.typ, v.issue)
-	}
+	return append(out, vacuous(examined, "app/command or app/query file")...)
 }
 
 func receiverTypeName(e ast.Expr) string {
@@ -506,72 +361,34 @@ func typeIsError(e ast.Expr) bool {
 // Scope: production — applies to non-test files only. Domain aggregate
 // methods are declared in production .go files; tests don't extend
 // aggregate APIs.
-//
-// arch-test:no-negative-fixture.
 func TestArch_TDL_NoSetterMethodsOnAggregates(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TDL_NoSetterMethodsOnAggregates", checkNoSetterMethodsOnAggregates)
+}
 
-	root := internalDir(t)
-
-	type violation struct {
-		file   string
-		method string
-		line   int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(root, mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			fset := token.NewFileSet()
-			f, perr := parser.ParseFile(fset, path, src, parser.ParseComments)
-			if perr != nil {
-				return
+func checkNoSetterMethodsOnAggregates(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "domain") {
+			return
+		}
+		examined++
+		fset, f := parseFile(t, rel, src)
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || !ast.IsExported(fd.Name.Name) {
+				continue
 			}
-			for _, decl := range f.Decls {
-				fd, ok := decl.(*ast.FuncDecl)
-				if !ok || fd.Recv == nil {
-					continue
-				}
-				name := fd.Name.Name
-				if !ast.IsExported(name) {
-					continue
-				}
-				// True setter pattern: "Set" followed by an uppercase
-				// letter. `Settings()` / `Setup()` are NOT setters
-				// (they're nouns/verbs that happen to start with the
-				// letters "Set").
-				if !looksLikeSetter(name) {
-					continue
-				}
-				// Allow `// arch-test:tdl-setter-allowed` next to method.
-				if hasNearbyDirective(f, fd, "tdl-setter-allowed") {
-					continue
-				}
-				violations = append(violations, violation{
-					file:   pathToSlash(path),
-					method: name,
-					line:   fset.Position(fd.Pos()).Line,
-				})
+			// True setter pattern only: `Settings()` / `Setup()` are not setters.
+			if !looksLikeSetter(fd.Name.Name) || hasNearbyDirective(f, fd, "tdl-setter-allowed") {
+				continue
 			}
-		})
-	}
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b violation) int {
-		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
+			out = append(out, finding{key: rel + ":" + fd.Name.Name, msg: fmt.Sprintf("line %d: Set* method on a domain aggregate — forbidden per TDL canon §2; use a domain verb", fset.Position(fd.Pos()).Line)})
+		}
 	})
-	t.Errorf("%d Set* method(s) on domain aggregates — forbidden per TDL canon §2:", len(violations))
-	t.Logf("  Position: aggregates expose behaviour methods, not setters.")
-	t.Logf("  Setters bypass invariants; use domain verbs (Schedule, Cancel,")
-	t.Logf("  Approve, etc.) instead.")
-	t.Logf("  Allowlist directive: // arch-test:tdl-setter-allowed reason:…")
-	for _, v := range violations {
-		t.Logf("  %s:%d — %s", v.file, v.line, v.method)
-	}
+	return append(out, vacuous(examined, "domain/ file")...)
 }
 
 // looksLikeSetter reports whether name matches the true setter

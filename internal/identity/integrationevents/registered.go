@@ -10,6 +10,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
+// MembersRegisteredSourceImport is the Source of a registration that came from a bulk import.
+const MembersRegisteredSourceImport = string(membership.SourceImport)
+
 // MembersRegisteredV1 — members joined a company, one event per source, import and creator in a
 // transaction whatever the path (design 2026-12-12 §4.8): a manual add carries one item, a team
 // import chunk its N. Source is `manual` or `import`; ImportID names the import (zero for manual).

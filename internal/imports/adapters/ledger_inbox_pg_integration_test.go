@@ -6,12 +6,11 @@
 // inbox lists, and the import log's per-row and retry chunks. The grants (no DELETE on the inbox) are
 // pinned by internal/common/pg's privilege matrix.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:no-synctest — real Postgres round trips; virtual time cannot model them.
 //
-// arch-test:parallel-safe — every test mints FRESH tenant and import ids and every table is
 // RLS-scoped, so tests are isolated by tenant.
 
 package adapters_test
@@ -28,10 +27,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -41,7 +40,7 @@ import (
 // ledgerRig is the imports module's inbox side over the shared pool, for one fresh company: chunks
 // are applied as the subscribers do.
 type ledgerRig struct {
-	tid   tenant.ID
+	tid   tenancy.ID
 	tx    *pg.Transactor
 	rows  *adapters.InboxRepository
 	apply command.ApplyChunkHandler
@@ -53,7 +52,7 @@ func newLedgerRig(t *testing.T) *ledgerRig {
 	p := importsPool(t)
 	tx := pg.NewTransactor(p)
 	return &ledgerRig{
-		tid: tenant.ID(uuid.NewString()), tx: tx, rows: adapters.NewInboxRepository(p, tx),
+		tid: tenancy.ID(uuid.NewString()), tx: tx, rows: adapters.NewInboxRepository(p, tx),
 		apply: newApplyHandler(p, tx, adapters.NewImportLogRepository(p, tx)),
 		actor: bulkimport.Actor{OperatorPersonID: uuid.New()},
 	}
@@ -62,7 +61,7 @@ func newLedgerRig(t *testing.T) *ledgerRig {
 // inTx runs fn in one tenant transaction of the rig's company: a chunk's.
 func (r *ledgerRig) inTx(t *testing.T, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return r.tx.WithinTenantTx(t.Context(), r.tid.String(), fn)
+	return r.tx.WithinTenantTx(t.Context(), tenancy.ID(r.tid), fn)
 }
 
 // applyChunk applies one chunk event of kind: its claims and its holds.
@@ -169,7 +168,7 @@ func TestInbox_ListByKindsAndStatus(t *testing.T) {
 	r.holdRows(t, second, bulkimport.KindSuppliers, held("S1", `{"source_key":"S1"}`))
 	dismissed := r.open(t, bulkimport.KindProducts, "P2")[0]
 	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, dismissed.ID(), func(row *inbox.Row) (bool, error) {
-		return true, row.Dismiss("Duplicate of NEMOCIN 500", importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, t0.Add(time.Minute))
+		return true, row.Dismiss("Duplicate of NEMOCIN 500", importlog.Actor{MembershipID: memberid.ID(uuid.NewString())}, t0.Add(time.Minute))
 	}))
 
 	list := func(f inbox.Filter) []string {
@@ -311,7 +310,7 @@ func TestInbox_ConcurrentHoldsInOppositeOrderNeverDeadlock(t *testing.T) {
 func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	h := command.NewRecordChunkHandler(repo.Chunks(), repo)
 	imp := uuid.New()
 	base := bulkimport.ChunkFacts{ImportID: imp, Kind: bulkimport.KindBatches, FileName: "import.xlsx", OperatorPersonID: uuid.New()}

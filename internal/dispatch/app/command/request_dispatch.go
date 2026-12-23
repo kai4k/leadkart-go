@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AddressFacts is what goods leaving need of the customer lead: its name (to name it in a refusal) and
@@ -47,16 +47,16 @@ func (f AddressFacts) require(leadID string) error {
 // note's customer lead. It is a plain read (a query bridge): the handler asks it before the note's own
 // transaction, never inside one.
 type CustomerAddressReader interface {
-	AddressFacts(ctx context.Context, tenantID tenant.ID, leadID string) (AddressFacts, error)
+	AddressFacts(ctx context.Context, tenantID tenancy.ID, leadID string) (AddressFacts, error)
 }
 
 // RequestDispatchCommand asks to dispatch a consignment note. DocketNumber is required (the dispatch
 // exists to capture it).
 type RequestDispatchCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ConsignmentNoteID consignmentnote.ID
 	DocketNumber      string
-	RequestedBy       membership.ID
+	RequestedBy       memberid.ID
 }
 
 // RequestDispatchHandler starts the dispatch saga: the note is its initiator (design X4E §2). It records

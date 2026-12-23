@@ -9,13 +9,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // testNow is the deterministic instant test fixtures pass to domain
@@ -28,11 +29,11 @@ var testNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 // pg.TxFromContext + outbox event drain — see ADR 0047) lives in the
 // adapter integration tests.
 type fakeMembershipRepo struct {
-	memberships map[membership.ID]*membership.Membership
+	memberships map[memberid.ID]*membership.Membership
 	getErr      error
 }
 
-func (f *fakeMembershipRepo) GetByID(_ context.Context, tenantID tenant.ID, id membership.ID) (*membership.Membership, error) {
+func (f *fakeMembershipRepo) GetByID(_ context.Context, tenantID tenancy.ID, id memberid.ID) (*membership.Membership, error) {
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
@@ -49,51 +50,51 @@ func (f *fakeMembershipRepo) GetByID(_ context.Context, tenantID tenant.ID, id m
 func (f *fakeMembershipRepo) Add(context.Context, *membership.Membership) error {
 	return errors.New("fake: Add unused")
 }
-func (f *fakeMembershipRepo) AddMany(context.Context, tenant.ID, []*membership.Membership) error {
+func (f *fakeMembershipRepo) AddMany(context.Context, tenancy.ID, []*membership.Membership) error {
 	return errors.New("fake: AddMany unused")
 }
-func (f *fakeMembershipRepo) ListByEmails(context.Context, tenant.ID, []email.Address) ([]membership.MemberByEmail, error) {
+func (f *fakeMembershipRepo) ListByEmails(context.Context, tenancy.ID, []email.Address) ([]membership.MemberByEmail, error) {
 	return nil, errors.New("fake: ListByEmails unused")
 }
 func (f *fakeMembershipRepo) ListCurrentRefsForPersons(context.Context, []person.ID) (map[person.ID][]membership.Ref, error) {
 	return nil, errors.New("fake: ListCurrentRefsForPersons unused")
 }
-func (f *fakeMembershipRepo) UpdateByID(context.Context, tenant.ID, membership.ID, func(*membership.Membership) (bool, error)) error {
+func (f *fakeMembershipRepo) UpdateByID(context.Context, tenancy.ID, memberid.ID, func(*membership.Membership) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")
 }
-func (f *fakeMembershipRepo) GetActiveForPersonInTenant(context.Context, tenant.ID, person.ID) (*membership.Membership, error) {
+func (f *fakeMembershipRepo) GetActiveForPersonInTenant(context.Context, tenancy.ID, person.ID) (*membership.Membership, error) {
 	return nil, errors.New("fake: GetActiveForPersonInTenant unused")
 }
 func (f *fakeMembershipRepo) ListActiveForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListActiveForPerson unused")
 }
-func (f *fakeMembershipRepo) ListForTenant(context.Context, tenant.ID) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListForTenant(context.Context, tenancy.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenant unused")
 }
-func (f *fakeMembershipRepo) GetByIDs(context.Context, tenant.ID, []membership.ID) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) GetByIDs(context.Context, tenancy.ID, []memberid.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: GetByIDs unused")
 }
-func (f *fakeMembershipRepo) ListHoldingRole(context.Context, tenant.ID, role.ID) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListHoldingRole(context.Context, tenancy.ID, role.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListHoldingRole unused")
 }
 
-func (f *fakeMembershipRepo) ListReportingLinks(context.Context, tenant.ID, []membership.ID) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListReportingLinks(context.Context, tenancy.ID, []memberid.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListReportingLinks unused")
 }
 
-func (f *fakeMembershipRepo) ListDirectReports(context.Context, tenant.ID, membership.ID) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListDirectReports(context.Context, tenancy.ID, memberid.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListDirectReports unused")
 }
 
-func (f *fakeMembershipRepo) GetSubtreeHeight(context.Context, tenant.ID, membership.ID) (int, error) {
+func (f *fakeMembershipRepo) GetSubtreeHeight(context.Context, tenancy.ID, memberid.ID) (int, error) {
 	return 0, errors.New("fake: GetSubtreeHeight unused")
 }
 
-func (f *fakeMembershipRepo) GetDepths(context.Context, tenant.ID, []membership.ID) (map[membership.ID]int, error) {
+func (f *fakeMembershipRepo) GetDepths(context.Context, tenancy.ID, []memberid.ID) (map[memberid.ID]int, error) {
 	return nil, errors.New("fake: GetDepths unused")
 }
 
-func (f *fakeMembershipRepo) ListCurrentByMobiles(context.Context, tenant.ID, []string) (map[string]membership.MobileHolder, error) {
+func (f *fakeMembershipRepo) ListCurrentByMobiles(context.Context, tenancy.ID, []string) (map[string]membership.MobileHolder, error) {
 	return nil, errors.New("fake: ListCurrentByMobiles unused")
 }
 
@@ -103,19 +104,19 @@ func (f *fakeMembershipRepo) ListAllForPerson(context.Context, person.ID) ([]*me
 func (f *fakeMembershipRepo) ListCurrentRefsForPersonInTx(context.Context, person.ID) ([]membership.Ref, error) {
 	return nil, errors.New("fake: ListCurrentRefsForPersonInTx unused")
 }
-func (f *fakeMembershipRepo) ListForTenantPage(context.Context, tenant.ID, time.Time, string, int) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListForTenantPage(context.Context, tenancy.ID, time.Time, string, int) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenantPage unused")
 }
-func (f *fakeMembershipRepo) ListForTenantPageByStatus(context.Context, tenant.ID, membership.StatusFilter, time.Time, string, int) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListForTenantPageByStatus(context.Context, tenancy.ID, membership.StatusFilter, time.Time, string, int) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenantPageByStatus unused")
 }
-func (f *fakeMembershipRepo) ListForTenantPageFiltered(context.Context, tenant.ID, membership.ListFilter, time.Time, string, int) ([]*membership.Membership, error) {
+func (f *fakeMembershipRepo) ListForTenantPageFiltered(context.Context, tenancy.ID, membership.ListFilter, time.Time, string, int) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenantPageFiltered unused")
 }
-func (f *fakeMembershipRepo) CountByStatus(context.Context, tenant.ID) (membership.StatusCounts, error) {
+func (f *fakeMembershipRepo) CountByStatus(context.Context, tenancy.ID) (membership.StatusCounts, error) {
 	return membership.StatusCounts{}, errors.New("fake: CountByStatus unused")
 }
-func (f *fakeMembershipRepo) ExistsActiveSuperAdmin(context.Context, tenant.ID) (bool, error) {
+func (f *fakeMembershipRepo) ExistsActiveSuperAdmin(context.Context, tenancy.ID) (bool, error) {
 	return false, nil
 }
 
@@ -123,7 +124,7 @@ type fakeRoleRepo struct {
 	roles map[role.ID]*role.Role
 }
 
-func (f *fakeRoleRepo) GetByIDs(_ context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error) {
+func (f *fakeRoleRepo) GetByIDs(_ context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 	out := make([]*role.Role, 0, len(ids))
 	for _, id := range ids {
 		if r, ok := f.roles[id]; ok && r.IsActive() && r.TenantID() == tenantID {
@@ -133,38 +134,38 @@ func (f *fakeRoleRepo) GetByIDs(_ context.Context, tenantID tenant.ID, ids []rol
 	return out, nil
 }
 
-func (f *fakeRoleRepo) GetByIDsIncludingInactive(context.Context, tenant.ID, []role.ID) ([]*role.Role, error) {
+func (f *fakeRoleRepo) GetByIDsIncludingInactive(context.Context, tenancy.ID, []role.ID) ([]*role.Role, error) {
 	return nil, errors.New("fake: GetByIDsIncludingInactive unused")
 }
 
 func (f *fakeRoleRepo) Add(context.Context, *role.Role) error {
 	return errors.New("fake: Add unused")
 }
-func (f *fakeRoleRepo) UpdateByID(context.Context, tenant.ID, role.ID, func(*role.Role) (bool, error)) error {
+func (f *fakeRoleRepo) UpdateByID(context.Context, tenancy.ID, role.ID, func(*role.Role) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")
 }
-func (f *fakeRoleRepo) GetByID(context.Context, tenant.ID, role.ID) (*role.Role, error) {
+func (f *fakeRoleRepo) GetByID(context.Context, tenancy.ID, role.ID) (*role.Role, error) {
 	return nil, errors.New("fake: GetByID unused")
 }
-func (f *fakeRoleRepo) GetByTenantAndName(context.Context, tenant.ID, string) (*role.Role, error) {
+func (f *fakeRoleRepo) GetByTenantAndName(context.Context, tenancy.ID, string) (*role.Role, error) {
 	return nil, errors.New("fake: GetByTenantAndName unused")
 }
-func (f *fakeRoleRepo) ListByTenant(context.Context, tenant.ID) ([]*role.Role, error) {
+func (f *fakeRoleRepo) ListByTenant(context.Context, tenancy.ID) ([]*role.Role, error) {
 	return nil, errors.New("fake: ListByTenant unused")
 }
 
 // ----- helpers --------------------------------------------------------------
 
-func freshTenantID(t *testing.T) tenant.ID {
+func freshTenantID(t *testing.T) tenancy.ID {
 	t.Helper()
-	return tenant.ID(ids.NewV7().String())
+	return tenancy.ID(ids.NewV7().String())
 }
 
-func newMembership(t *testing.T, tid tenant.ID) *membership.Membership {
+func newMembership(t *testing.T, tid tenancy.ID) *membership.Membership {
 	t.Helper()
 	pid := person.ID(ids.NewV7().String())
-	mid := membership.ID(ids.NewV7().String())
-	m, err := membership.New(mid, pid, tid, membership.ID(""), testNow)
+	mid := memberid.ID(ids.NewV7().String())
+	m, err := membership.New(mid, pid, tid, memberid.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
@@ -173,7 +174,7 @@ func newMembership(t *testing.T, tid tenant.ID) *membership.Membership {
 
 func newRoleWith(
 	t *testing.T,
-	tid tenant.ID,
+	tid tenancy.ID,
 	name string,
 	perms ...*permission.Permission,
 ) *role.Role {
@@ -207,7 +208,7 @@ func TestResolve_NoRoles_NoOverlay_ReturnsEmpty(t *testing.T) {
 	t.Parallel()
 	tid := freshTenantID(t)
 	m := newMembership(t, tid)
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{}}
 	r := permissions.NewResolver(mems, roles, time.Now)
 
@@ -236,7 +237,7 @@ func TestResolve_UnionsRolePermissions(t *testing.T) {
 		t.Fatalf("AssignRole r2: %v", err)
 	}
 
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{r1.ID(): r1, r2.ID(): r2}}
 	res := permissions.NewResolver(mems, roles, time.Now)
 
@@ -267,7 +268,7 @@ func TestResolve_OverlayGrantedExtendsBaseline(t *testing.T) {
 		t.Fatalf("GrantPermission overlay: %v", err)
 	}
 
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{r1.ID(): r1}}
 	res := permissions.NewResolver(mems, roles, time.Now)
 
@@ -299,7 +300,7 @@ func TestResolve_OverlayRevokedSuppressesRoleGrant(t *testing.T) {
 		t.Fatalf("RevokePermission overlay: %v", err)
 	}
 
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{r1.ID(): r1}}
 	res := permissions.NewResolver(mems, roles, time.Now)
 
@@ -316,11 +317,11 @@ func TestResolve_PropagatesGetByIDError(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("repo down")
 	mems := &fakeMembershipRepo{
-		memberships: map[membership.ID]*membership.Membership{},
+		memberships: map[memberid.ID]*membership.Membership{},
 		getErr:      sentinel,
 	}
 	res := permissions.NewResolver(mems, &fakeRoleRepo{}, time.Now)
-	_, err := res.Resolve(t.Context(), freshTenantID(t), membership.ID(ids.NewV7().String()))
+	_, err := res.Resolve(t.Context(), freshTenantID(t), memberid.ID(ids.NewV7().String()))
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("Resolve: got %v want sentinel", err)
 	}
@@ -339,7 +340,7 @@ func TestResolveForLoaded_SkipsMembershipFetch(t *testing.T) {
 	// No GetByID needed — pass mems=nil-equivalent (would panic if used).
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{r1.ID(): r1}}
 	res := permissions.NewResolver(&fakeMembershipRepo{
-		memberships: map[membership.ID]*membership.Membership{},
+		memberships: map[memberid.ID]*membership.Membership{},
 	}, roles, time.Now)
 
 	got, err := res.ResolveForLoaded(t.Context(), m)
@@ -366,7 +367,7 @@ func TestResolveForLoaded_RejectsNil(t *testing.T) {
 // Mirror of role.New's constructor — only platform-tenant seed code
 // minted these; the test fakes that out to assert the flag flows
 // through ResolveAuth.
-func newSuperAdminRole(t *testing.T, tid tenant.ID) *role.Role {
+func newSuperAdminRole(t *testing.T, tid tenancy.ID) *role.Role {
 	t.Helper()
 	r, err := role.New(
 		role.ID(ids.NewV7().String()), tid,
@@ -392,7 +393,7 @@ func TestResolveAuth_NoSuperRole_IsSuperUserFalse(t *testing.T) {
 		t.Fatalf("AssignRole: %v", err)
 	}
 
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{r1.ID(): r1}}
 	res := permissions.NewResolver(mems, roles, time.Now)
 
@@ -422,7 +423,7 @@ func TestResolveAuth_AnySuperRoleAssigned_IsSuperUserTrue(t *testing.T) {
 		t.Fatalf("AssignRole super: %v", err)
 	}
 
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{regular.ID(): regular, super.ID(): super}}
 	res := permissions.NewResolver(mems, roles, time.Now)
 
@@ -465,7 +466,7 @@ func TestResolve_NoParent_FallsBackToFlatBehavior(t *testing.T) {
 		t.Fatalf("AssignRole: %v", err)
 	}
 
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{flat.ID(): flat}}
 	res := permissions.NewResolver(mems, roles, time.Now)
 
@@ -493,7 +494,7 @@ func TestResolveAuth_Rank_MostSeniorLiveRole(t *testing.T) {
 		return r
 	}
 	r50, r20 := mk("Exec", 50), mk("Mgr", 20)
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	roles := &fakeRoleRepo{roles: map[role.ID]*role.Role{r50.ID(): r50, r20.ID(): r20}}
 	got, err := permissions.NewResolver(mems, roles, time.Now).ResolveAuth(t.Context(), m)
 	if err != nil {
@@ -508,7 +509,7 @@ func TestResolveAuth_Rank_NoRolesIsNone(t *testing.T) {
 	t.Parallel()
 	tid := freshTenantID(t)
 	m := newMembership(t, tid)
-	mems := &fakeMembershipRepo{memberships: map[membership.ID]*membership.Membership{m.ID(): m}}
+	mems := &fakeMembershipRepo{memberships: map[memberid.ID]*membership.Membership{m.ID(): m}}
 	got, err := permissions.NewResolver(mems, &fakeRoleRepo{roles: map[role.ID]*role.Role{}}, time.Now).ResolveAuth(t.Context(), m)
 	if err != nil {
 		t.Fatalf("ResolveAuth: %v", err)

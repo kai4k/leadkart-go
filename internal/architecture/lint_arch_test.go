@@ -16,43 +16,50 @@ import (
 // default: standard and explicit revive + gosec + depguard.
 func TestArch_GolangciLintConfigCanonical(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_GolangciLintConfigCanonical", checkGolangciLintConfigCanonical)
+}
 
-	path := filepath.Join(repoRoot(t), ".golangci.yml")
+func checkGolangciLintConfigCanonical(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var out []finding
+	path := filepath.Join(root, ".golangci.yml")
 	src, err := readFileBytes(path)
 	if err != nil {
 		t.Fatalf("read .golangci.yml: %v", err)
 	}
 	body := string(src)
+	add := func(m string) { out = append(out, finding{".golangci.yml", m}) }
 	if !strings.Contains(body, "version: \"2\"") && !strings.Contains(body, "version: '2'") {
-		t.Error(".golangci.yml does not declare version: \"2\" (v2 schema)")
+		add(".golangci.yml does not declare version: \"2\" (v2 schema)")
 	}
 	if !strings.Contains(body, "default: standard") {
-		t.Error(".golangci.yml does not enable default standard set (errcheck/govet/ineffassign/staticcheck/unused)")
+		add(".golangci.yml does not enable default standard set (errcheck/govet/ineffassign/staticcheck/unused)")
 	}
 	required := []string{"revive", "gosec", "depguard"}
 	for _, l := range required {
 		if !strings.Contains(body, l) {
-			t.Errorf(".golangci.yml does not enable %s", l)
+			add(".golangci.yml does not enable " + l)
 		}
 	}
 	if !strings.Contains(body, "github.com/jackc/pgx") {
-		t.Error(".golangci.yml depguard does not deny the pgx driver in domain/app (ADR 0047/0066)")
+		add(".golangci.yml depguard does not deny the pgx driver in domain/app (ADR 0047/0066)")
 	}
+	return out
 }
 
 // TestArch_NoNolintWithoutReason asserts every //nolint: directive has a
 // trailing reason comment.
 func TestArch_NoNolintWithoutReason(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoNolintWithoutReason", checkNoNolintWithoutReason)
+}
 
-	root := repoRoot(t)
+func checkNoNolintWithoutReason(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	nolintRE := regexp.MustCompile(`//\s*nolint(?::[\w,]+)?(\s|$)`)
-	var bad []string
-
-	walkGoFiles(t, filepath.Join(root, "internal"), true, func(path string, src []byte) {
-		body := string(src)
-		lines := strings.Split(body, "\n")
-		for i, ln := range lines {
+	var out []finding
+	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
+		for i, ln := range strings.Split(string(src), "\n") {
 			if !nolintRE.MatchString(ln) {
 				continue
 			}
@@ -60,19 +67,14 @@ func TestArch_NoNolintWithoutReason(t *testing.T) {
 			if len(tail) < 2 {
 				continue
 			}
+			// Empty, or only a stub comment: no reason was given.
 			rest := strings.TrimSpace(tail[1])
-			// If rest is empty OR is just additional nolint params,
-			// no reason was provided.
 			if rest == "" || strings.HasPrefix(rest, "//") && len(strings.TrimSpace(strings.TrimPrefix(rest, "//"))) < 5 {
-				bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+				out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": //nolint directive missing reason comment"})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("//nolint directive missing reason comment:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // P3 (TestArch_NoFmtPrintInProduction) — already shipped in

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 )
 
@@ -60,16 +61,6 @@ func (f *fakeSearchIndex) SearchTenants(_ context.Context, q string, _ int32) ([
 var _ query.SearchIndex = (*fakeSearchIndex)(nil)
 
 // ----- SearchHandler -------------------------------------------------------
-
-func TestNewSearchHandler_PanicsOnNilIndex(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewSearchHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestSearch_RejectsShortQuery(t *testing.T) {
 	t.Parallel()
@@ -128,7 +119,7 @@ func TestSearch_NoCategoriesEnabled_ReturnsEmptyView(t *testing.T) {
 func TestSearch_PersonsOnly(t *testing.T) {
 	t.Parallel()
 	idx := &fakeSearchIndex{
-		personsRows: []query.SearchPersonHit{{ID: "p1", Email: "a@b.test", FirstName: "A", LastName: "B"}},
+		personsRows: []query.SearchPersonHit{{ID: "p1", Email: faketest.New(t).Email("a"), FirstName: "A", LastName: "B"}},
 	}
 	h := query.NewSearchHandler(idx)
 	view, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true})
@@ -252,17 +243,6 @@ func TestSearch_LimitClampMax(t *testing.T) {
 
 // ----- CachedSearchHandler ------------------------------------------------
 
-func TestNewCachedSearchHandler_PanicsOnNilCache(t *testing.T) {
-	t.Parallel()
-	inner := query.NewSearchHandler(&fakeSearchIndex{})
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewCachedSearchHandler(inner, nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestCachedSearch_RejectsShortQuery(t *testing.T) {
 	t.Parallel()
 	inner := query.NewSearchHandler(&fakeSearchIndex{})
@@ -325,3 +305,12 @@ func TestCachedSearch_LimitClampNegativeAndMax(t *testing.T) {
 }
 
 var _ = time.Second // keeps time import alive
+
+func TestNewSearchHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	searchInner := query.NewSearchHandler(&fakeSearchIndex{})
+	requirePanics(t, map[string]func(){
+		"Search":       func() { query.NewSearchHandler(nil) },
+		"CachedSearch": func() { query.NewCachedSearchHandler(searchInner, nil) },
+	})
+}

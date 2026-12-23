@@ -21,16 +21,20 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryAuthnEventAudited(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryAuthnEventAudited", checkEveryAuthnEventAudited)
+}
 
+func checkEveryAuthnEventAudited(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	authChangeNames := []string{
 		"change_password", "admin_password_reset", "email_change",
 		"impersonation",
 	}
-	root := internalDir(t)
-	var bad []string
+	internalRoot := filepath.Join(root, "internal")
 
-	cmdDir := filepath.Join(root, "identity", "app", "command")
-	walkGoFiles(t, cmdDir, false, func(path string, src []byte) {
+	cmdDir := filepath.Join(internalRoot, "identity", "app", "command")
+	fxaWalk(t, ext, cmdDir, false, func(path string, src []byte) {
 		base := strings.ToLower(filepath.Base(path))
 		match := false
 		for _, n := range authChangeNames {
@@ -58,34 +62,30 @@ func TestArch_EveryAuthnEventAudited(t *testing.T) {
 			strings.Contains(body, ".Delete(") {
 			return
 		}
-		bad = append(bad, pathToSlash(path))
+		out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path)})
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("auth-CHANGE handler lacks integration-event/Audit ref (state-change handlers need structured audit signal):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_AuditLogIsAppendOnly asserts audit_log_entry has no UPDATE or DELETE
 // RLS policies. An UPDATE policy lets a compromised service role edit history.
 func TestArch_AuditLogIsAppendOnly(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AuditLogIsAppendOnly", checkAuditLogIsAppendOnly)
+}
 
+func checkAuditLogIsAppendOnly(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var out []finding
 	mutPolRE := regexp.MustCompile(`(?is)CREATE\s+POLICY\s+\w+\s+ON\s+\w+\.audit_log_entry\s+FOR\s+(UPDATE|DELETE)`)
-	var bad []string
 
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		stripped := stripSQLComments(m.text)
 		if mm := mutPolRE.FindStringSubmatch(stripped); mm != nil {
-			bad = append(bad, filepath.Base(m.path)+": "+mm[1]+" policy on audit_log_entry")
+			out = append(out, finding{key: migrationKey(m.path), msg: filepath.Base(m.path) + ": " + mm[1] + " policy on audit_log_entry"})
 		}
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("audit_log_entry has UPDATE/DELETE policy — must be append-only:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // auditEntryRequiredKeys are the members every audit row names (ADR 0087): who acted (UserID; uuid.Nil
@@ -202,7 +202,7 @@ func TestArch_AuditEntryHasActorTargetActionResult(t *testing.T) {
 	if len(offences) > 0 {
 		t.Fatalf("an audit row leaves out its actor, target, action or result:\n  %s", strings.Join(offences, "\n  "))
 	}
-	for _, writer := range []string{"internal/common/messaging/middleware.go", "cmd/api/platform_access_audit.go", "cmd/api/write_audit.go"} {
+	for _, writer := range []string{"internal/common/messaging/middleware.go", "internal/host/platform_access_audit.go", "internal/host/write_audit.go"} {
 		if !slices.ContainsFunc(sites, func(s string) bool { return strings.Contains(s, writer+":") }) {
 			t.Errorf("the scan found no audit.Entry literal in %s: the gate no longer sees the rows it guards (found %v)", writer, sites)
 		}
@@ -261,31 +261,25 @@ func TestAuditEntryGate_NamesItsPlants(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoSensitivePayloadInAudit(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSensitivePayloadInAudit", checkNoSensitivePayloadInAudit)
+}
 
-	root := internalDir(t)
+func checkNoSensitivePayloadInAudit(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	auditExprRE := regexp.MustCompile(`(?:audit\.\w+\(|Audit\s*\{|AuditPayload\s*\{)`)
 	sensitiveRE := regexp.MustCompile(`(?i)"(password|secret|api_key|access_token|refresh_token|otp|plaintext_password)"`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
-		idx := auditExprRE.FindAllStringIndex(body, -1)
-		for _, loc := range idx {
-			end := loc[1] + 400
-			if end > len(body) {
-				end = len(body)
-			}
-			window := body[loc[1]:end]
-			if sensitiveRE.MatchString(window) {
-				bad = append(bad, pathToSlash(path)+":"+itoa(lineNumberAt(body, loc[0])))
+		for _, loc := range auditExprRE.FindAllStringIndex(body, -1) {
+			end := min(loc[1]+400, len(body))
+			if sensitiveRE.MatchString(body[loc[1]:end]) {
+				out = append(out, finding{key: rel, msg: "audit call site references a password/secret/token field; sensitive payload leak"})
+				return
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("audit call site references password/secret/token field — sensitive payload leak:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // auditDeleteRE finds a statement that removes the audit trail: DELETE FROM,
@@ -440,7 +434,7 @@ var actorBindingCalls = map[[2]string]bool{
 var callerBindingCalls = map[[2]string]bool{{"authn", "WithClaims"}: true, {"actclaim", "WithContext"}: true}
 
 // actorBindingHome is the one package whose functions bind a request's actor; each calls noteActor.
-const actorBindingHome = "internal/identity/ports/authn/"
+const actorBindingHome = "internal/common/authn/"
 
 // eventConsumerBinders are the files outside authn allowed to bind who acts: the Watermill consumer
 // restoring a consumed event's act chain (not an API request: its record is the consumed event's row).
@@ -450,7 +444,7 @@ var eventConsumerBinders = map[string]bool{"internal/common/messaging/actor_meta
 // before or inside its handler: cmd/api, an HTTP ports package (not an event subscriber), or any file
 // that imports net/http.
 func onRequestPath(rel string, f *ast.File) bool {
-	if strings.HasPrefix(rel, "cmd/api/") || strings.Contains(rel, "/ports/") && !strings.Contains(rel, "/ports/subscribers/") {
+	if strings.HasPrefix(rel, "internal/host/") || strings.Contains(rel, "/ports/") && !strings.Contains(rel, "/ports/subscribers/") {
 		return true
 	}
 	return slices.ContainsFunc(f.Imports, func(s *ast.ImportSpec) bool { return s.Path.Value == `"net/http"` })
@@ -531,6 +525,9 @@ func actorBinders(t *testing.T, root string) (binders []string, offences []strin
 func TestArch_EveryActorBindingNotesTheActor(t *testing.T) {
 	t.Parallel()
 
+	for f := range eventConsumerBinders {
+		requirePathsExist(t, repoRoot(t), "TestArch_EveryActorBindingNotesTheActor", f)
+	}
 	binders, offences := actorBinders(t, repoRoot(t))
 	if len(offences) > 0 {
 		t.Fatalf("an actor is bound where the write audit does not hear of it:\n  %s", strings.Join(offences, "\n  "))
@@ -560,15 +557,15 @@ func TestActorBindingGate_NamesItsPlants(t *testing.T) {
 	root := t.TempDir()
 	const pkg = "package fixture\n\n"
 	plants := map[string]string{
-		"internal/identity/ports/authn/bad.go": pkg + "func silent(ctx C) C { return tenancy.WithID(ctx, id) }\n\n" +
+		"internal/common/authn/bad.go": pkg + "func silent(ctx C) C { return tenancy.WithID(ctx, id) }\n\n" +
 			"func outer(ctx C) { noteActor(ctx); go func() { _ = actclaim.WithContext(ctx, c) }() }\n",
 		"internal/crm/ports/leak.go":       pkg + "func scope(ctx C) C { return tenancy.WithID(ctx, id) }\n",
-		"cmd/api/leak.go":                  "package main\n\nfunc bind(ctx C) C { return authn.WithClaims(ctx, c) }\n",
+		"internal/host/leak.go":            "package host\n\nfunc bind(ctx C) C { return authn.WithClaims(ctx, c) }\n",
 		"internal/common/somehttp/leak.go": pkg + "import \"net/http\"\n\nfunc act(r *http.Request) C { return actclaim.WithContext(r.Context(), c) }\n",
 		"internal/crm/app/command/act.go":  pkg + "func act(ctx C) C { return actclaim.WithContext(ctx, c) }\n",
 	}
 	quiet := map[string]string{
-		"internal/identity/ports/authn/good.go":       pkg + "func bind(ctx C) C { ctx = WithClaims(ctx, c); noteActor(ctx); return ctx }\n",
+		"internal/common/authn/good.go":               pkg + "func bind(ctx C) C { ctx = WithClaims(ctx, c); noteActor(ctx); return ctx }\n",
 		"internal/common/messaging/actor_metadata.go": pkg + "func restore(ctx C) C { return actclaim.WithContext(ctx, c) }\n",
 		"internal/crm/adapters/tx.go":                 pkg + "func inTenant(ctx C) C { return tenancy.WithID(ctx, id) }\n",
 		"internal/crm/ports/subscribers/consume.go":   pkg + "func consume(ctx C) C { return tenancy.WithID(ctx, id) }\n",

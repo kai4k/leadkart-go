@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — own one-connection pool on the shared pgtest
-// container, fresh tenant_id, RLS isolation.
-
 package adapters_test
 
 import (
@@ -29,7 +26,7 @@ func TestProductRepository_GetByID_ReadsThroughTheSurroundingTx(t *testing.T) {
 	t.Parallel()
 	tid := seedTenant(t, repoFixture(t))
 
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

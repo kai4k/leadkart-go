@@ -9,9 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // claimBatch bounds one claim transaction: at most this many customers are locked and assigned at a time.
@@ -24,14 +24,14 @@ const claimRounds = 1000
 // ClaimOwnersCommand asks to give the customers waiting on their owner to Members, who just joined the
 // company or changed their keys (Identity's member events).
 type ClaimOwnersCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Members  []string
 }
 
 // ClaimWaitingCommand asks to give LeadIDs, customers an import chunk just landed, to the owner they wait
 // on when that member is in the company by now (the chunk read the directory before the member arrived).
 type ClaimWaitingCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadIDs  []crmlead.ID
 }
 
@@ -100,7 +100,7 @@ func (h ClaimOwnersHandler) Handle(ctx context.Context, cmd ClaimOwnersCommand) 
 			ids   []crmlead.ID
 			round claimRound
 		)
-		err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 			var err error
 			if ids, err = h.waits.ListIDsByPendingOwners(ctx, cmd.TenantID, keys, claimBatch); err != nil || len(ids) == 0 {
 				return err
@@ -126,7 +126,7 @@ func (h ClaimOwnersHandler) ClaimWaiting(ctx context.Context, cmd ClaimWaitingCo
 	for start := 0; start < len(cmd.LeadIDs); start += claimBatch {
 		ids := cmd.LeadIDs[start:min(start+claimBatch, len(cmd.LeadIDs))]
 		var round claimRound
-		err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 			var err error
 			round, err = h.claim(ctx, cmd.TenantID, ids, h.newBatchID().String())
 			return err
@@ -156,7 +156,7 @@ func (r ClaimOwnersResult) add(assigned map[string][]crmlead.ID) {
 // claim locks the customers among ids still waiting on an owner, asks the directory who holds the keys they
 // wait on now, gives each to the member its keys name (the email's holder first) and writes the history of
 // the ones assigned, in the transaction on ctx. What it did counts only once that transaction commits.
-func (h ClaimOwnersHandler) claim(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID, batch string) (claimRound, error) {
+func (h ClaimOwnersHandler) claim(ctx context.Context, tenantID tenancy.ID, ids []crmlead.ID, batch string) (claimRound, error) {
 	round := claimRound{assigned: map[string][]crmlead.ID{}}
 	waiting, err := h.waits.ListPendingOwners(ctx, tenantID, ids)
 	if err != nil || len(waiting) == 0 {
@@ -214,7 +214,7 @@ func (h ClaimOwnersHandler) claim(ctx context.Context, tenantID tenant.ID, ids [
 // PersonMembershipReader is Identity's answer to which companies a person is a current member (not Left) of, and
 // by which membership, bound at the composition root (lane OW round 1).
 type PersonMembershipReader interface {
-	CurrentMembershipsOf(ctx context.Context, personID string) (map[tenant.ID][]string, error)
+	CurrentMembershipsOf(ctx context.Context, personID string) (map[tenancy.ID][]string, error)
 }
 
 // errPersonsNotWired is a claim for a person on a handler built without [ClaimOwnersHandler.WithPersons].

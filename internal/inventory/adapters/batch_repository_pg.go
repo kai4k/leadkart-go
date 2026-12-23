@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -49,7 +49,7 @@ func (r *BatchRepository) Add(ctx context.Context, b *batch.Batch) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, b)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, b.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(b.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, b)
 	})
 }
@@ -65,11 +65,11 @@ func (r *BatchRepository) addOnTx(ctx context.Context, tx pgx.Tx, b *batch.Batch
 // UpdateByID satisfies [batch.Repository]. Acquires SELECT ... FOR UPDATE
 // before loading the aggregate; see [BatchRepository] for rationale.
 // GUC bound from tenantID (ADR 0062).
-func (r *BatchRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id batch.ID, updateFn func(*batch.Batch) (bool, error)) error {
+func (r *BatchRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id batch.ID, updateFn func(*batch.Batch) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	})
 }
@@ -127,9 +127,9 @@ func (r *BatchRepository) updateOnTx(ctx context.Context, tx pgx.Tx, id batch.ID
 
 // GetByID satisfies [batch.Repository]. GUC bound from tenantID (ADR 0062). Joins the
 // transaction in ctx when there is one.
-func (r *BatchRepository) GetByID(ctx context.Context, tenantID tenant.ID, id batch.ID) (*batch.Batch, error) {
+func (r *BatchRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id batch.ID) (*batch.Batch, error) {
 	var out *batch.Batch
-	err := r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		got, err := loadBatch(ctx, q, id)
 		if err != nil {
@@ -146,13 +146,13 @@ func (r *BatchRepository) GetByID(ctx context.Context, tenantID tenant.ID, id ba
 
 // GetByProductAndNumber satisfies [batch.Repository]. GUC bound from tenantID (ADR 0062). Joins the
 // transaction in ctx when there is one.
-func (r *BatchRepository) GetByProductAndNumber(ctx context.Context, tenantID tenant.ID, productID product.ID, batchNumber string) (*batch.Batch, error) {
+func (r *BatchRepository) GetByProductAndNumber(ctx context.Context, tenantID tenancy.ID, productID product.ID, batchNumber string) (*batch.Batch, error) {
 	pid, err := uuid.Parse(productID.String())
 	if err != nil {
 		return nil, fmt.Errorf("batch repo: parse product id: %w", err)
 	}
 	var out *batch.Batch
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetBatchByProductAndNumber(ctx, db.GetBatchByProductAndNumberParams{ProductID: pgconv.PgUUID(pid), BatchNumber: batchNumber})
 		if qerr != nil {
 			if errors.Is(qerr, pgx.ErrNoRows) {
@@ -175,7 +175,7 @@ func (r *BatchRepository) GetByProductAndNumber(ctx context.Context, tenantID te
 // statement merges two bounded walks of that index (ListBatchesByProductPage), so the page is one snapshot
 // and one round trip. The cursor of a batch without an expiry carries its id and no date; a dated one
 // carries its expiry. GUC bound from tenantID (ADR 0062).
-func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error) {
+func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenancy.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error) {
 	pid, err := uuid.Parse(productID.String())
 	if err != nil {
 		return pagination.Page[*batch.Batch]{}, fmt.Errorf("batch repo: parse product id: %w", err)
@@ -202,7 +202,7 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 	}
 
 	var out []*batch.Batch
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListBatchesByProductPage(ctx, db.ListBatchesByProductPageParams{
 			ProductID:        pgconv.PgUUID(pid),
 			NoExpiryCursorID: pgconv.PgUUID(noExpiryAfter),
@@ -246,13 +246,13 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 // — GUC bound from the explicit tenantID parameter (TDL canon per
 // ADR 0062). FEFO ordering (expiry_date ASC, id ASC) per BRD §6.5;
 // unsellable batches are filtered in SQL by the one bound, minSellable.
-func (r *BatchRepository) ListFefoForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+func (r *BatchRepository) ListFefoForProduct(ctx context.Context, tenantID tenancy.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
 	pid, err := uuid.Parse(productID.String())
 	if err != nil {
 		return nil, fmt.Errorf("batch repo: parse product id: %w", err)
 	}
 	var out []*batch.Batch
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, err := q.ListFefoBatchesForProduct(ctx, db.ListFefoBatchesForProductParams{
 			ProductID:   pgconv.PgUUID(pid),
@@ -409,7 +409,7 @@ func drainBatchEvents(ctx context.Context, tx pgx.Tx, b *batch.Batch) error {
 func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 	bid := batch.ID(pgconv.UUIDFromPg(row.ID).String())
 	pid := product.ID(pgconv.UUIDFromPg(row.ProductID).String())
-	tid := tenant.ID(pgconv.UUIDFromPg(row.TenantID).String())
+	tid := tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String())
 	return batch.UnmarshalFromDB(batch.Snapshot{
 		ID:                         bid,
 		ProductID:                  pid,
@@ -422,7 +422,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		MRPPaise:                   row.MrpPaise,
 		PurchasePricePaise:         row.PurchasePricePaise,
 		SupplierID:                 uuidString(row.SupplierID),
-		CreatedBy:                  membership.ID(uuidString(row.CreatedByMembershipID)),
+		CreatedBy:                  memberid.ID(uuidString(row.CreatedByMembershipID)),
 		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
 		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
 		PendingMakerKey:            derefText(row.PendingMakerKey),
@@ -474,13 +474,13 @@ func isFKViolation(err error) bool {
 // ListIncompleteForProduct satisfies [batch.Repository]: the product's batches FEFO leaves out
 // only for a gap (no expiry, or no MRP). GUC bound from tenantID (ADR 0062); joins the
 // transaction in ctx.
-func (r *BatchRepository) ListIncompleteForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+func (r *BatchRepository) ListIncompleteForProduct(ctx context.Context, tenantID tenancy.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
 	pid, err := pgconv.ParseUUID("product id", productID.String())
 	if err != nil {
 		return nil, fmt.Errorf("batch repo: %w", err)
 	}
 	var out []*batch.Batch
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListIncompleteBatchesForProduct(ctx, db.ListIncompleteBatchesForProductParams{ProductID: pid, MinSellable: pgconv.PgDate(minSellable)})
 		if qerr != nil {
 			return fmt.Errorf("batch repo: list incomplete: %w", qerr)
@@ -503,7 +503,7 @@ func (r *BatchRepository) ListIncompleteForProduct(ctx context.Context, tenantID
 // events (a batch that has some is refused: this path would lose them) and holds only its opening
 // stock, which the caller posts as one inbound movement in the same transaction
 // (stockmovement.Repository.AddMany).
-func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []*batch.Batch) error {
+func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenancy.ID, bs []*batch.Batch) error {
 	if len(bs) == 0 {
 		return nil
 	}
@@ -533,7 +533,7 @@ func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // insertBatchesParams is the column arrays of [BatchRepository.AddMany], one element per batch;
@@ -542,7 +542,7 @@ func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []
 //
 // It also answers the batches' Registered events (each stamped with its opening stock): the chunk's
 // one integration event is written with the rows, in the same transaction.
-func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatchesParams, []any, error) {
+func insertBatchesParams(tenantID tenancy.ID, bs []*batch.Batch) (db.InsertBatchesParams, []any, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
@@ -615,7 +615,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 
 // ListIDsBySourceKeys satisfies [batch.Repository]: the tenant's batches landed from one of keys,
 // keyed by source key, in the ambient unit of work or a tenant-scoped read of its own.
-func (r *BatchRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]batch.Keyed, error) {
+func (r *BatchRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]batch.Keyed, error) {
 	out := make(map[string]batch.Keyed, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -624,7 +624,7 @@ func (r *BatchRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tena
 	if err != nil {
 		return nil, fmt.Errorf("batch repo: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListBatchIDsBySourceKeys(ctx, db.ListBatchIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
 		if qerr != nil {
 			return fmt.Errorf("batch repo: list ids by source key: %w", qerr)
@@ -644,7 +644,7 @@ func (r *BatchRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tena
 
 // ListIDsByNumber satisfies [batch.Repository]: the tenant's batches holding one of keys, in the
 // ambient unit of work or a tenant-scoped read of its own.
-func (r *BatchRepository) ListIDsByNumber(ctx context.Context, tenantID tenant.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
+func (r *BatchRepository) ListIDsByNumber(ctx context.Context, tenantID tenancy.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
 	out := make(map[batch.NumberKey]batch.ID, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -662,7 +662,7 @@ func (r *BatchRepository) ListIDsByNumber(ctx context.Context, tenantID tenant.I
 		params.ProductIds = append(params.ProductIds, pid)
 		params.BatchNumbers = append(params.BatchNumbers, k.BatchNumber)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListBatchIDsByNumbers(ctx, params)
 		if qerr != nil {
 			return fmt.Errorf("batch repo: list ids by number: %w", qerr)

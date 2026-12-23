@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
@@ -21,7 +21,7 @@ func sampleNewInput(t *testing.T) payment.NewInput {
 	t.Helper()
 	return payment.NewInput{
 		ID:                   payment.ID(ids.NewV7().String()),
-		TenantID:             tenant.ID(ids.NewV7().String()),
+		TenantID:             tenancy.ID(ids.NewV7().String()),
 		OrderID:              order.ID(ids.NewV7().String()),
 		Kind:                 payment.KindFull,
 		Method:               payment.MethodCheque,
@@ -30,7 +30,7 @@ func sampleNewInput(t *testing.T) payment.NewInput {
 		Notes:                "10% token",
 		ReceivedAt:           fixedNow(),
 		RecordedAt:           fixedNow().Add(time.Minute),
-		RecordedByMembership: membership.ID(ids.NewV7().String()),
+		RecordedByMembership: memberid.ID(ids.NewV7().String()),
 		ChequeID:             ids.NewV7().String(),
 		ChequePresentation:   1,
 	}
@@ -147,7 +147,7 @@ func TestFakeRepository_DedupOnExternalReference(t *testing.T) {
 func TestFakeRepository_ListByOrder(t *testing.T) {
 	t.Parallel()
 	repo := paymenttest.NewFakeRepository()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 	orderID := order.ID(ids.NewV7().String())
 
 	for i, kind := range []payment.Kind{payment.KindFull, payment.KindRefund} {

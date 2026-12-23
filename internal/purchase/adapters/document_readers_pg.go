@@ -11,7 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -30,7 +30,7 @@ type OrderReader struct{ *Reader }
 var _ query.OrderReader = OrderReader{}
 
 // ListPage lists purchase orders, newest first.
-func (r OrderReader) ListPage(ctx context.Context, tenantID tenant.ID, states []string, supplierID string, p query.Page) (pagination.Page[query.OrderRow], error) {
+func (r OrderReader) ListPage(ctx context.Context, tenantID tenancy.ID, states []string, supplierID string, p query.Page) (pagination.Page[query.OrderRow], error) {
 	sc, err := scopeOf(supplierID, p.Search)
 	if err != nil {
 		return pagination.Page[query.OrderRow]{}, err
@@ -93,7 +93,7 @@ func orderRows(ctx context.Context, q *db.Queries, sc listScope, awaiting bool, 
 }
 
 // ReceiptsOf lists the receipts taken against an order.
-func (r OrderReader) ReceiptsOf(ctx context.Context, tenantID tenant.ID, orderID string) ([]query.LinkedDoc, error) {
+func (r OrderReader) ReceiptsOf(ctx context.Context, tenantID tenancy.ID, orderID string) ([]query.LinkedDoc, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -121,7 +121,7 @@ type ReceiptReader struct{ *Reader }
 var _ query.ReceiptReader = ReceiptReader{}
 
 // ListPage lists goods receipts, newest first.
-func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.ReceiptFilter, p query.Page) (pagination.Page[query.ReceiptRow], error) {
+func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.ReceiptFilter, p query.Page) (pagination.Page[query.ReceiptRow], error) {
 	sc, err := scopeOf(f.Supplier, p.Search)
 	if err != nil {
 		return pagination.Page[query.ReceiptRow]{}, err
@@ -177,7 +177,7 @@ func receiptRows(ctx context.Context, q *db.Queries, sc listScope, toBill bool, 
 }
 
 // BillsOf lists the bills that cover a receipt.
-func (r ReceiptReader) BillsOf(ctx context.Context, tenantID tenant.ID, receiptID string) ([]query.LinkedDoc, error) {
+func (r ReceiptReader) BillsOf(ctx context.Context, tenantID tenancy.ID, receiptID string) ([]query.LinkedDoc, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -205,7 +205,7 @@ type BillReader struct{ *Reader }
 var _ query.BillReader = BillReader{}
 
 // ListPage lists bills, newest first.
-func (r BillReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.BillFilter, p query.Page) (pagination.Page[query.BillRow], error) {
+func (r BillReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.BillFilter, p query.Page) (pagination.Page[query.BillRow], error) {
 	sc, err := scopeOf(f.Supplier, p.Search)
 	if err != nil {
 		return pagination.Page[query.BillRow]{}, err
@@ -243,7 +243,7 @@ func billRows(ctx context.Context, q *db.Queries, sc listScope, status *string,
 var payablesFirstDue = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // Payables lists what is owed, by due date then id.
-func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.PayablesFilter, p query.Page) (pagination.Page[query.PayableRow], error) {
+func (r BillReader) Payables(ctx context.Context, tenantID tenancy.ID, f query.PayablesFilter, p query.Page) (pagination.Page[query.PayableRow], error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return pagination.Page[query.PayableRow]{}, err
@@ -303,7 +303,7 @@ func intPtr32(v *int) *int32 {
 }
 
 // Ageing reads the company's payables by days past due at today.
-func (r BillReader) Ageing(ctx context.Context, tenantID tenant.ID, today time.Time) (query.Ageing, error) {
+func (r BillReader) Ageing(ctx context.Context, tenantID tenancy.ID, today time.Time) (query.Ageing, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return query.Ageing{}, err
@@ -332,7 +332,7 @@ var (
 )
 
 // CashPaidOn answers the cash already paid to one supplier on a day.
-func (r PaymentReader) CashPaidOn(ctx context.Context, tenantID tenant.ID, supplierID string, day time.Time) (int64, error) {
+func (r PaymentReader) CashPaidOn(ctx context.Context, tenantID tenancy.ID, supplierID string, day time.Time) (int64, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return 0, err
@@ -358,7 +358,7 @@ type DebitNoteReader struct{ *Reader }
 var _ query.DebitNoteReader = DebitNoteReader{}
 
 // ListPage lists debit notes, newest first.
-func (r DebitNoteReader) ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p query.Page) (pagination.Page[query.DebitNoteRow], error) {
+func (r DebitNoteReader) ListPage(ctx context.Context, tenantID tenancy.ID, supplierID string, p query.Page) (pagination.Page[query.DebitNoteRow], error) {
 	sc, err := scopeOf(supplierID, p.Search)
 	if err != nil {
 		return pagination.Page[query.DebitNoteRow]{}, err
@@ -409,7 +409,7 @@ type StatementReader struct{ *Reader }
 var _ query.StatementReader = StatementReader{}
 
 // Statement lists one supplier's bills, payments and debit notes, newest first.
-func (r StatementReader) Statement(ctx context.Context, tenantID tenant.ID, supplierID string, p query.Page) (pagination.Page[query.LedgerRow], error) {
+func (r StatementReader) Statement(ctx context.Context, tenantID tenancy.ID, supplierID string, p query.Page) (pagination.Page[query.LedgerRow], error) {
 	sid, err := optUUID(supplierID)
 	if err != nil {
 		return pagination.Page[query.LedgerRow]{}, err
@@ -462,7 +462,7 @@ func fillSupplierCredit(ctx context.Context, q *db.Queries, tenant pgtype.UUID, 
 }
 
 // ReleasedReceiptCount satisfies [query.ReleaseCounter].
-func (r *Reader) ReleasedReceiptCount(ctx context.Context, tenantID tenant.ID, billID bill.ID, receiptIDs []string) (int, error) {
+func (r *Reader) ReleasedReceiptCount(ctx context.Context, tenantID tenancy.ID, billID bill.ID, receiptIDs []string) (int, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return 0, err

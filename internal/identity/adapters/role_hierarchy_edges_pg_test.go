@@ -6,11 +6,6 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each others state.
-//   Brandur "Postgres at scale" + TDL Wild Workouts canon: shared
-//   infrastructure + per-test logical isolation = safe parallelism.
 //
 // SQL-CONTRACT COVERAGE for this file (ADR 0062 + ADR 0058 — adapter
 // integration tests are SQL-contract-only; business-rule + state-
@@ -30,47 +25,41 @@
 //     hides removed edges (WHERE removed_at IS NULL) via SQL predicate.
 //   - Recursive CTE in GetAncestorsByChild walks upward through the
 //     edge graph (Postgres-specific WITH RECURSIVE).
-//
-// arch-test:raw-sql-justified — TestEdgeRepository_GetActiveByChild_
-//   FiltersSoftDeleted intentionally bypasses the adapter with a
-//   direct SELECT to assert the PHYSICAL row state after Remove
-//   (proving soft-vs-hard delete + partial-index filter at the SQL
-//   layer). The fake mirrors the observable "ErrEdgeNotFound after
-//   remove" behaviour; only the adapter-bypass SELECT proves the
-//   Postgres-specific mechanism is what's doing the filtering. Per
-//   ADR 0062 §6 this is the canonical shape for a SQL-contract test.
 
 package adapters_test
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql owner-DSN RLS-bypass
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // freshEdge mints an Edge with the test timestamp.
-func freshEdge(t *testing.T, tid tenant.ID, child, parent role.ID) *rolehierarchy.Edge {
+func freshEdge(t *testing.T, tid tenancy.ID, child, parent role.ID) *rolehierarchy.Edge {
 	t.Helper()
 	e, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
 		tid,
 		child,
 		parent,
-		membership.ID(""),
+		memberid.ID(""),
 		"integration test edge — seeded by adapter test fixture",
 		time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC),
 	)
@@ -170,7 +159,7 @@ func TestEdgeRepository_Add_RejectsCrossTenant(t *testing.T) {
 		tnA.ID(),
 		rA.ID(),
 		rB.ID(),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		time.Now(),
 	)
@@ -210,26 +199,23 @@ func TestEdgeRepository_GetActiveByChild_FiltersSoftDeleted(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	rmErr := edges.UpdateByID(ctx, tn.ID(), e.ID(), func(loaded *rolehierarchy.Edge) (bool, error) {
-		return true, loaded.Remove(membership.ID(""), "removal for the active-only check", time.Now())
+		return true, loaded.Remove(memberid.ID(""), "removal for the active-only check", time.Now())
 	})
 	if rmErr != nil {
 		t.Fatalf("Remove: %v", rmErr)
 	}
 
 	// Part 1: direct SELECT via OWNER DSN proves the row survives.
-	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
+	ownerConn, openErr := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if openErr != nil {
-		t.Fatalf("open owner DB: %v", openErr)
+		t.Fatalf("open owner conn: %v", openErr)
 	}
-	defer func() { _ = ownerDB.Close() }()
-	var removedAt *time.Time
-	if err := ownerDB.QueryRowContext(t.Context(),
-		`SELECT removed_at FROM identity.role_hierarchy_edges WHERE id = $1`,
-		e.ID().String(),
-	).Scan(&removedAt); err != nil {
-		t.Fatalf("direct SELECT for physical row: %v", err)
+	defer func() { _ = ownerConn.Close(context.WithoutCancel(t.Context())) }()
+	physical, err := db.New(ownerConn).GetHierarchyEdgeByID(t.Context(), pgconv.PgUUID(uuid.MustParse(e.ID().String())))
+	if err != nil {
+		t.Fatalf("direct read of the physical row: %v", err)
 	}
-	if removedAt == nil {
+	if !physical.RemovedAt.Valid {
 		t.Fatal("physical row's removed_at is NULL — Remove behaved as hard-delete, contract broken")
 	}
 
@@ -283,36 +269,13 @@ func TestEdgeRepository_GetAncestorsByChild_RecursiveCTEWalksUpward(t *testing.T
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = dbtx.Rollback(t.Context()) }()
-	rlstest.SetSessionTenant(t, t.Context(), dbtx, tn.ID().String())
+	rlstest.SetSessionTenant(t, t.Context(), dbtx, tenancy.ID(tn.ID().String()))
 
-	const explainSQL = `
-		EXPLAIN (FORMAT TEXT)
-		WITH RECURSIVE ancestors AS (
-		  SELECT id, child_role_id, parent_role_id, 1 AS depth
-		  FROM identity.role_hierarchy_edges
-		  WHERE child_role_id = $1 AND removed_at IS NULL
-		  UNION ALL
-		  SELECT e.id, e.child_role_id, e.parent_role_id, a.depth + 1
-		  FROM identity.role_hierarchy_edges e
-		  JOIN ancestors a ON e.child_role_id = a.parent_role_id
-		  WHERE e.removed_at IS NULL
-		)
-		SELECT id, child_role_id, parent_role_id FROM ancestors ORDER BY depth
-	`
-	planRows, err := dbtx.Query(t.Context(), explainSQL, c.ID().String())
+	st := pgtest.ShippedStatement(t, "sql/role_hierarchy_edges.sql", "GetHierarchyAncestorsByChild")
+	plan, err := st.Plan(t.Context(), dbtx, st.Args(t, []any{c.ID().String()}, nil)...)
 	if err != nil {
 		t.Fatalf("EXPLAIN: %v", err)
 	}
-	var planLines []string
-	for planRows.Next() {
-		var line string
-		if err := planRows.Scan(&line); err != nil {
-			t.Fatalf("EXPLAIN scan: %v", err)
-		}
-		planLines = append(planLines, line)
-	}
-	planRows.Close()
-	plan := strings.Join(planLines, "\n")
 	if !strings.Contains(plan, "Recursive Union") && !strings.Contains(plan, "CTE Scan") {
 		t.Fatalf("EXPLAIN plan does not show a recursive CTE node — got:\n%s", plan)
 	}

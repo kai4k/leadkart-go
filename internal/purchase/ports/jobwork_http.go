@@ -8,11 +8,11 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -42,7 +42,7 @@ func (s server) jobWorkRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("GET /api/v1/purchase/job-work-returns/export", authn.RejectTenantScope(read(export(http.HandlerFunc(s.exportItc04)))))
 }
 
-func (s server) readChallan(ctx context.Context, tid tenant.ID, id string) (ChallanDto, error) {
+func (s server) readChallan(ctx context.Context, tid tenancy.ID, id string) (ChallanDto, error) {
 	v, err := s.a.Queries.GetChallan.Handle(ctx, query.GetChallanQuery{TenantID: tid, ChallanID: jobwork.ID(id)})
 	if err != nil {
 		return ChallanDto{}, err
@@ -209,7 +209,7 @@ func (s server) itc04(w http.ResponseWriter, r *http.Request) {
 }
 
 // readItc04 reads the return of the query's period. It answers the request itself on failure.
-func (s server) readItc04(w http.ResponseWriter, r *http.Request, tid tenant.ID) (Itc04Dto, bool) {
+func (s server) readItc04(w http.ResponseWriter, r *http.Request, tid tenancy.ID) (Itc04Dto, bool) {
 	q := r.URL.Query()
 	from, ok := dateField(w, "from", q.Get("from"))
 	if !ok {
@@ -233,7 +233,7 @@ func (s server) exportItc04(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	params := itc04Params(q)
 	refused := func() {
-		authn.NoteExport(r.Context(), tablehttp.Outcome{Format: tablehttp.FormatCSV, Params: params, Refused: true})
+		authn.NoteExport(r.Context(), authn.ExportRecord{Format: string(tablehttp.FormatCSV), Params: params})
 	}
 	_, tid, ok := actorTenant(w, r)
 	if !ok {
@@ -295,7 +295,6 @@ func itc04Params(q url.Values) map[string]string {
 // noteItc04Export is the export's audit note with params.
 func noteItc04Export(params map[string]string) tablehttp.Note {
 	return func(ctx context.Context, o tablehttp.Outcome) {
-		o.Params = params
-		authn.NoteExport(ctx, o)
+		authn.NoteExport(ctx, authn.ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: params, Aborted: o.Aborted})
 	}
 }

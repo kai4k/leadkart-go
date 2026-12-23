@@ -7,7 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound is returned by [Repository.GetByID] and lookup methods when no matching product exists.
@@ -66,42 +66,42 @@ type Repository interface {
 	// Each imported product records [Registered]; the chunk's are one integration event. A product
 	// with any other event is refused (this path would lose it). [ErrSKUTaken] when a SKU is taken (by an active or an inactive product). All or
 	// nothing.
-	AddMany(ctx context.Context, tenantID tenant.ID, ps []*Product) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, ps []*Product) error
 
 	// ListIDsBySKU answers the products of the tenant (active or inactive: a SKU never frees up)
 	// holding any of skus, keyed by their canonical (upper-case) SKU. An import reads it to name the
 	// record a row's SKU clashes with. Joins the ambient unit of work.
-	ListIDsBySKU(ctx context.Context, tenantID tenant.ID, skus []string) (map[string]ID, error)
+	ListIDsBySKU(ctx context.Context, tenantID tenancy.ID, skus []string) (map[string]ID, error)
 
 	// ListIDsBySourceKeys answers the products of the tenant landed from one of keys (an import
 	// source key, uq_products_source_key), keyed by the source key: the record and the import that
 	// landed it. An import reads it to find a row it already landed. Joins the ambient unit of work.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]Keyed, error)
 
 	// ListIDsByPendingMakerKeys answers the products of the tenant still waiting on one of keys as the
 	// supplier source key their import named as the maker ([Product.PendingMakerKey]), grouped by key,
 	// oldest first. The maker relink reads it when a supplier lands. Joins the ambient unit of work.
-	ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]ID, error)
+	ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string][]ID, error)
 
 	// ListPendingMakerKeys answers the distinct keys the products ids still wait on (none for a product that
 	// waits on nothing). Joins the ambient unit of work.
-	ListPendingMakerKeys(ctx context.Context, tenantID tenant.ID, ids []ID) ([]string, error)
+	ListPendingMakerKeys(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]string, error)
 
 	// UpdateByIDs is [Repository.UpdateByID] for many products of the tenant in ONE transaction: it
 	// locks them (in id order), calls updateFn on each, persists the ones that answer (true, nil) in one
 	// round trip and drains their events together. (_, err) rolls back all. An id that is not the tenant's
 	// is skipped.
-	UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []ID, updateFn func(*Product) (bool, error)) error
+	UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID, updateFn func(*Product) (bool, error)) error
 
 	// UpdateByID loads (scoped to tenantID), calls updateFn, and persists + emits events in one tx.
 	// updateFn returns (true, nil) to commit, (false, nil) to abort, (_, err) to roll back.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Product) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*Product) (bool, error)) error
 
 	// GetByID returns a product (active or inactive) in the supplied tenant scope or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Product, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Product, error)
 
 	// ListPage returns a keyset-paginated page of live products in tenant scope,
 	// ordered (created_at DESC, id DESC) per ADR 0038, filtered by [ListFilter].
 	// Cursor.SortValue = CreatedAt; tiebreaker = ID.
-	ListPage(ctx context.Context, tenantID tenant.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*Product], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*Product], error)
 }

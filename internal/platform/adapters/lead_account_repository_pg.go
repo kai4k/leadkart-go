@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 )
@@ -58,7 +59,7 @@ func (r *LeadAccountRepository) GetByTenant(ctx context.Context, id leadaccount.
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return out, run(ctx, tx)
 	}
-	err = r.tx.WithinTxPgxTenant(ctx, id.String(), run)
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(id), run)
 	return out, err
 }
 

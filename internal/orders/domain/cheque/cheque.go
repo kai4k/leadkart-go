@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a refused value or rule. Map to HTTP 422.
@@ -109,7 +109,7 @@ type Allocation struct {
 	OrderID     string
 	AmountPaise int64
 	// By is the member who allocated this line (kept while the line is unchanged).
-	By membership.ID
+	By memberid.ID
 }
 
 // Return is one bounce of a cheque. Facts only; see [ClockOf] for the derived deadlines.
@@ -129,7 +129,7 @@ type Return struct {
 	ComplaintFiledOn *time.Time
 	RecordedAt       time.Time
 	// RecordedBy is the member who recorded the return memo.
-	RecordedBy membership.ID
+	RecordedBy memberid.ID
 }
 
 var (
@@ -141,7 +141,7 @@ var (
 // Cheque is the aggregate root.
 type Cheque struct {
 	id             ID
-	tenantID       tenant.ID
+	tenantID       tenancy.ID
 	customerLeadID string
 	number         string
 	draweeBank     string
@@ -161,7 +161,7 @@ type Cheque struct {
 	notes          string
 	allocations    []Allocation
 	returns        []Return
-	createdBy      membership.ID
+	createdBy      memberid.ID
 	recordedAt     time.Time
 	events         []Event
 }
@@ -169,7 +169,7 @@ type Cheque struct {
 // NewInput carries the fields of [New]. Dates are calendar dates (midnight UTC).
 type NewInput struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	Number         string
 	DraweeBank     string
@@ -181,7 +181,7 @@ type NewInput struct {
 	ReceivedOn     time.Time
 	Notes          string
 	Allocations    []Allocation
-	CreatedBy      membership.ID
+	CreatedBy      memberid.ID
 	Now            time.Time
 }
 
@@ -267,7 +267,7 @@ var ErrClearedLineFixed = errors.New("cheque: a cleared cheque's allocated lines
 // it is ([ErrClearedLineFixed]) and new lines name other orders; the caller writes the payment of each
 // new line at once ([Cheque.AddedLines]). A handed-back or settled cheque's allocations are fixed. The sum
 // may not exceed the amount (the rest is unallocated and can be allocated later).
-func (c *Cheque) Allocate(allocs []Allocation, by membership.ID) error {
+func (c *Cheque) Allocate(allocs []Allocation, by memberid.ID) error {
 	if c.state == StateReturned || c.state == StateSettled {
 		return fmt.Errorf("%w: a %s cheque's allocations are fixed", ErrInvalidTransition, c.state)
 	}
@@ -391,7 +391,7 @@ type BounceInput struct {
 	ChargedOrderID string
 	Now            time.Time
 	// By is the member who recorded the return memo (Tasks gives the follow-up to them).
-	By membership.ID
+	By memberid.ID
 }
 
 // ErrChargeNeedsOrder is returned for a customer bounce charge with no order to owe it on. Map to 422.
@@ -467,7 +467,7 @@ func (c *Cheque) clearedOnIf(cleared bool) *time.Time {
 }
 
 // Represent takes a bounced cheque back into hand to present it again (if it is not stale).
-func (c *Cheque) Represent(today time.Time, by membership.ID) error {
+func (c *Cheque) Represent(today time.Time, by memberid.ID) error {
 	if err := c.requireState(StateBounced, "re-present"); err != nil {
 		return err
 	}
@@ -508,7 +508,7 @@ func (c *Cheque) openReturn(action string) (*Return, error) {
 
 // SendNotice records the day the Section 138 demand notice was sent, and optionally the day it
 // was served on the drawer (the 15 days run from service).
-func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership.ID) error {
+func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by memberid.ID) error {
 	r, err := c.openReturn("send a notice for")
 	if err != nil {
 		return err
@@ -530,7 +530,7 @@ func (c *Cheque) SendNotice(sentOn time.Time, servedOn *time.Time, by membership
 // FileComplaint records the day the Section 138 complaint was filed (s.142): the legal clock stops at
 // "complaint filed" instead of lapsing. It needs a served notice and cannot be filed before the complaint
 // window opens (the day after the drawer's 15 days); a late filing (condonation of delay) is recorded.
-func (c *Cheque) FileComplaint(on time.Time, by membership.ID) error {
+func (c *Cheque) FileComplaint(on time.Time, by memberid.ID) error {
 	r, err := c.openReturn("record a complaint for")
 	if err != nil {
 		return err
@@ -552,7 +552,7 @@ func (c *Cheque) FileComplaint(on time.Time, by membership.ID) error {
 
 // Settle records that the drawer paid after the bounce: the legal clock stops and the cheque leaves
 // the open bounces (bounced to settled, a terminal state).
-func (c *Cheque) Settle(on time.Time, by membership.ID) error {
+func (c *Cheque) Settle(on time.Time, by memberid.ID) error {
 	r, err := c.openReturn("settle")
 	if err != nil {
 		return err
@@ -571,7 +571,7 @@ func (c *Cheque) Settle(on time.Time, by membership.ID) error {
 func (c *Cheque) ID() ID { return c.id }
 
 // TenantID returns the owning tenant.
-func (c *Cheque) TenantID() tenant.ID { return c.tenantID }
+func (c *Cheque) TenantID() tenancy.ID { return c.tenantID }
 
 // CustomerLeadID is the customer the cheque came from.
 func (c *Cheque) CustomerLeadID() string { return c.customerLeadID }
@@ -625,7 +625,7 @@ func (c *Cheque) ReturnedReason() string { return c.returnedReason }
 func (c *Cheque) Notes() string { return c.notes }
 
 // CreatedBy is the membership that recorded it.
-func (c *Cheque) CreatedBy() membership.ID { return c.createdBy }
+func (c *Cheque) CreatedBy() memberid.ID { return c.createdBy }
 
 // RecordedAt is when it was recorded.
 func (c *Cheque) RecordedAt() time.Time { return c.recordedAt }
@@ -648,7 +648,7 @@ func (c *Cheque) UnallocatedPaise() int64 {
 // Snapshot is the persistence form consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	Number         string
 	DraweeBank     string
@@ -668,7 +668,7 @@ type Snapshot struct {
 	Notes          string
 	Allocations    []Allocation
 	Returns        []Return
-	CreatedBy      membership.ID
+	CreatedBy      memberid.ID
 	RecordedAt     time.Time
 }
 

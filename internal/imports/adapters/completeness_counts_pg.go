@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 )
 
@@ -33,7 +32,7 @@ func (c ToFixCounts) ToFix(ctx context.Context, tenantID tenancy.ID) (map[string
 		return nil, fmt.Errorf("imports completeness: %w", err)
 	}
 	out := map[string]int64{}
-	err = c.rows.runInTx(ctx, tenant.ID(string(tenantID)), func(ctx context.Context, q *db.Queries) error {
+	err = c.rows.runInTx(ctx, tenancy.ID(string(tenantID)), func(ctx context.Context, q *db.Queries) error {
 		rows, qerr := q.CountOpenInboxRowsByKind(ctx, tid)
 		for _, r := range rows {
 			out[r.Kind] = r.Rows

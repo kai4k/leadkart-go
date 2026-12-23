@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // OrderReceivableView is what an order's invoice owes, as the receivables projection works it out:
@@ -29,12 +29,12 @@ var ErrOrderReceivableNotFound = errors.New("orders query: no receivable for the
 
 // OrderReceivableReader reads an invoice's receivable, or [ErrOrderReceivableNotFound].
 type OrderReceivableReader interface {
-	ReceivableOf(ctx context.Context, tenantID tenant.ID, invoiceID string) (*OrderReceivableView, error)
+	ReceivableOf(ctx context.Context, tenantID tenancy.ID, invoiceID string) (*OrderReceivableView, error)
 }
 
 // OrderReceivableQuery names the order's invoice.
 type OrderReceivableQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID string
 }
 

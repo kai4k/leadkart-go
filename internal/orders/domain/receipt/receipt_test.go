@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -23,16 +23,16 @@ var now = time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
 func newID() string { return ids.NewV7().String() }
 
 // actor is the membership a cancel moves the receipt's order with (an operator's session membership included).
-var actor = membership.ID(newID())
+var actor = memberid.ID(newID())
 
 func member() creditapplication.Author {
-	return creditapplication.Author{MembershipID: membership.ID(newID())}
+	return creditapplication.Author{MembershipID: memberid.ID(newID())}
 }
 
 func input() receipt.NewInput {
-	return receipt.NewInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 7, CustomerLeadID: newID(),
+	return receipt.NewInput{ID: receipt.ID(newID()), TenantID: tenancy.ID(newID()), NumberSeq: 7, CustomerLeadID: newID(),
 		AmountPaise: 10000, Method: payment.MethodUPI, Reference: "UTR-1", ReceivedOn: time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC),
-		By: membership.ID(newID()), Now: now}
+		By: memberid.ID(newID()), Now: now}
 }
 
 func mustNew(t *testing.T, mutate func(*receipt.NewInput)) *receipt.Receipt {
@@ -326,7 +326,7 @@ func TestReceipt_Cancel(t *testing.T) {
 func TestReceipt_CancelCarriesTheChoiceForItsOrder(t *testing.T) {
 	t.Parallel()
 	person := creditapplication.Author{OperatorPersonID: newID()}
-	session := membership.ID(newID())
+	session := memberid.ID(newID())
 	refund := &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
 	want := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000, OrderStateSeen: order.StateConfirmed}
 
@@ -346,7 +346,7 @@ func TestReceipt_CancelCarriesTheChoiceForItsOrder(t *testing.T) {
 		name  string
 		r     *receipt.Receipt
 		f     receipt.ForOrder
-		actor membership.ID
+		actor memberid.ID
 	}{
 		{"a choice outside the set", held(t), receipt.ForOrder{Choice: "drop"}, session},
 		{"a choice for a receipt of no order", mustNew(t, nil), receipt.ForOrder{Choice: receipt.OrderKeep}, session},
@@ -386,8 +386,8 @@ func TestReceipt_ChequeGoesToTheRegister(t *testing.T) {
 
 func TestReceipt_NewTransfer(t *testing.T) {
 	t.Parallel()
-	in := receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12, CustomerLeadID: newID(),
-		FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now}
+	in := receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenancy.ID(newID()), NumberSeq: 12, CustomerLeadID: newID(),
+		FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: memberid.ID(newID()), Now: now}
 	r, err := receipt.NewTransfer(in)
 	require.NoError(t, err)
 	require.Equal(t, payment.MethodOrderTransfer, r.Method())
@@ -418,8 +418,8 @@ func TestReceipt_NewTransfer(t *testing.T) {
 // rule.
 func TestReceipt_CheckTransferCancel(t *testing.T) {
 	t.Parallel()
-	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12,
-		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now})
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenancy.ID(newID()), NumberSeq: 12,
+		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: memberid.ID(newID()), Now: now})
 	require.NoError(t, err)
 	require.ErrorIs(t, transfer.CheckTransferCancel(0), receipt.ErrTransferNotReturned)
 	require.NoError(t, transfer.CheckTransferCancel(2000), "a cheque came back: the person undoes the transfer")
@@ -430,7 +430,7 @@ func TestFakeRepository_ReferencesAndEarmarks(t *testing.T) {
 	t.Parallel()
 	repo := receipttest.NewFakeRepository()
 	order := newID()
-	tid := tenant.ID(newID())
+	tid := tenancy.ID(newID())
 	mk := func(ref string, orderID string, seq int64) *receipt.Receipt {
 		return mustNew(t, func(in *receipt.NewInput) {
 			in.TenantID, in.Reference, in.OrderID, in.NumberSeq = tid, ref, orderID, seq
@@ -460,7 +460,7 @@ func TestFakeRepository_ReferencesAndEarmarks(t *testing.T) {
 	got, _ = repo.ListEarmarkedByOrder(t.Context(), tid, order)
 	require.Equal(t, []receipt.ID{a.ID()}, got, "a released receipt is no longer earmarked")
 
-	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), a.ID())
+	_, err = repo.GetByID(t.Context(), tenancy.ID(newID()), a.ID())
 	require.ErrorIs(t, err, receipt.ErrNotFound)
 }
 
@@ -595,8 +595,8 @@ func TestReceipt_OfferCancel(t *testing.T) {
 	require.NoError(t, gone.Cancel("x", by, actor, receipt.ForOrder{}, at))
 	require.ErrorIs(t, gone.OfferCancel(nil, 0).Refusal, receipt.ErrAlreadyCancelled)
 
-	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12,
-		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now})
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenancy.ID(newID()), NumberSeq: 12,
+		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: memberid.ID(newID()), Now: now})
 	require.NoError(t, err)
 	require.ErrorIs(t, transfer.OfferCancel(nil, 0).Refusal, receipt.ErrTransferNotReturned)
 	require.NoError(t, transfer.OfferCancel(nil, 2000).Refusal)
@@ -640,7 +640,7 @@ func TestReceipt_ResendToken(t *testing.T) {
 	require.Equal(t, creditapplication.Author{MembershipID: first.Actor}, first.By, "a member's own membership is the actor")
 	require.Equal(t, now, r.PendingSince())
 
-	actor := membership.ID(newID())
+	actor := memberid.ID(newID())
 	later := now.Add(10 * time.Minute)
 	require.NoError(t, r.ResendToken(actor, later))
 	again := r.PullEvents()
@@ -684,7 +684,7 @@ func TestReceipt_RestartApplication(t *testing.T) {
 func TestReceipt_ResendCancel(t *testing.T) {
 	t.Parallel()
 	person := creditapplication.Author{OperatorPersonID: newID()}
-	session := membership.ID(newID())
+	session := memberid.ID(newID())
 	refund := &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
 	word := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000, OrderStateSeen: order.StateConfirmed}
 

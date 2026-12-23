@@ -9,16 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SavedViewsQuery asks for the views Viewer may open a list with.
 type SavedViewsQuery struct {
-	TenantID tenant.ID
-	Viewer   membership.ID
+	TenantID tenancy.ID
+	Viewer   memberid.ID
 	ListKey  string
 }
 
@@ -30,7 +29,7 @@ type SavedViewItem struct {
 	Mine       bool
 	IsDefault  bool
 	Payload    []byte
-	Owner      membership.ID
+	Owner      memberid.ID
 	UpdatedAt  time.Time
 }
 
@@ -38,13 +37,13 @@ type SavedViewItem struct {
 type SavedViewReader interface {
 	// ListVisible answers the live views of a list that owner saved and the team views the
 	// managers saved, unordered.
-	ListVisible(ctx context.Context, tenantID tenant.ID, owner membership.ID, managers []membership.ID, listKey string) ([]*savedview.View, error)
+	ListVisible(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, managers []memberid.ID, listKey string) ([]*savedview.View, error)
 }
 
 // SavedViewDefaultReader reads which view a member opens a list with.
 type SavedViewDefaultReader interface {
 	// GetByList answers the choice, or [savedview.ErrNotFound] when the member never made one.
-	GetByList(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string) (*savedview.Default, error)
+	GetByList(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string) (*savedview.Default, error)
 }
 
 // SavedViewsHandler answers the viewer's own views and their managers' team views.
@@ -83,9 +82,9 @@ func (h SavedViewsHandler) Handle(ctx context.Context, q SavedViewsQuery) ([]Sav
 	if err != nil {
 		return nil, fmt.Errorf("saved views: managers: %w", err)
 	}
-	managers := make([]membership.ID, len(nodes))
+	managers := make([]memberid.ID, len(nodes))
 	for i, n := range nodes {
-		managers[i] = membership.ID(n.ID)
+		managers[i] = memberid.ID(n.ID)
 	}
 	views, err := h.views.ListVisible(ctx, q.TenantID, q.Viewer, managers, q.ListKey)
 	if err != nil {

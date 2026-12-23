@@ -35,9 +35,9 @@ package rolehierarchytest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -98,7 +98,7 @@ func (f *FakeRepository) Add(_ context.Context, e *rolehierarchy.Edge) error {
 // GetActiveByChild returns the single active edge for the supplied
 // child, or [rolehierarchy.ErrEdgeNotFound] when the child has no
 // parent.
-func (f *FakeRepository) GetActiveByChild(_ context.Context, tenantID tenant.ID, childRoleID role.ID) (*rolehierarchy.Edge, error) {
+func (f *FakeRepository) GetActiveByChild(_ context.Context, tenantID tenancy.ID, childRoleID role.ID) (*rolehierarchy.Edge, error) {
 
 	for _, e := range f.edges {
 		if e.IsActive() && e.TenantID() == tenantID && e.ChildRoleID() == childRoleID {
@@ -120,7 +120,7 @@ func (f *FakeRepository) GetActiveByChild(_ context.Context, tenantID tenant.ID,
 // mutations made under a no-persist decision are discarded. Pointer
 // identity is preserved so a commit==true caller still observes the
 // mutation it made through its own reference.
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id rolehierarchy.ID, updateFn func(*rolehierarchy.Edge) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id rolehierarchy.ID, updateFn func(*rolehierarchy.Edge) (bool, error)) error {
 
 	stored, ok := f.edges[id]
 	if !ok {
@@ -165,7 +165,7 @@ func cloneEdge(e *rolehierarchy.Edge) *rolehierarchy.Edge {
 // `childRoleID`, returning each ancestor edge in depth order (child's
 // parent first → root). Cycle protection via a seen-set so the walk
 // terminates even if a stale cycle leaked past Add's guard.
-func (f *FakeRepository) GetAncestorsByChild(_ context.Context, tenantID tenant.ID, childRoleID role.ID) ([]*rolehierarchy.Edge, error) {
+func (f *FakeRepository) GetAncestorsByChild(_ context.Context, tenantID tenancy.ID, childRoleID role.ID) ([]*rolehierarchy.Edge, error) {
 
 	var out []*rolehierarchy.Edge
 	cur := childRoleID
@@ -194,7 +194,7 @@ func (f *FakeRepository) GetAncestorsByChild(_ context.Context, tenantID tenant.
 // `parentRoleID`. Order is unspecified — mirrors the SQL adapter's
 // ListActiveHierarchyEdgesByParent which delivers rows in index order
 // (the test layer relies on equality, not ordering).
-func (f *FakeRepository) ListActiveByParent(_ context.Context, tenantID tenant.ID, parentRoleID role.ID) ([]*rolehierarchy.Edge, error) {
+func (f *FakeRepository) ListActiveByParent(_ context.Context, tenantID tenancy.ID, parentRoleID role.ID) ([]*rolehierarchy.Edge, error) {
 
 	var out []*rolehierarchy.Edge
 	for _, e := range f.edges {

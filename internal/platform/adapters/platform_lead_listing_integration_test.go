@@ -1,10 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` already bound execution.
-//
-// arch-test:raw-sql-justified — the visibility tests read the lead table as a company would, bypassing the repository,
-//   to count the rows its scope shows.
 //
 // SQL-contract coverage (ADR 0062): the listing columns a lead keeps, who sees a lead (RLS: listed with a slot left,
 // or a purchase of one's own that did not fail) and the listing-change event written with the change.
@@ -13,6 +10,7 @@ package adapters_test
 
 import (
 	"context"
+	"errors"
 	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
@@ -21,7 +19,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
+	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
@@ -35,7 +36,6 @@ type leadFixture struct {
 
 func newLeadFixture(t *testing.T) leadFixture {
 	t.Helper()
-	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)
@@ -50,18 +50,23 @@ func (f leadFixture) update(fn func(*platformlead.PlatformLead) error) error {
 // visibleTo reports whether the company's scope shows the lead row.
 func (f leadFixture) visibleTo(tenant platformlead.TenantID) bool {
 	f.t.Helper()
-	var n int
-	err := f.tx.WithinTxPgxTenant(f.t.Context(), tenant.String(), func(ctx context.Context, p pgx.Tx) error {
-		return p.QueryRow(ctx, `SELECT count(*) FROM platform.platform_leads WHERE id = $1`, f.id.String()).Scan(&n)
+	var seen bool
+	err := f.tx.WithinTxPgxTenant(f.t.Context(), tenancy.ID(tenant), func(ctx context.Context, p pgx.Tx) error {
+		_, err := db.New(p).GetPlatformLeadByID(ctx, pgUUID(f.t, f.id.String()))
+		seen = err == nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		f.t.Fatalf("tenant read: %v", err)
 	}
-	return n == 1
+	return seen
 }
 
 func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	t.Parallel()
 	f := newLeadFixture(t)
 	got, err := f.repo.GetByID(t.Context(), f.id)
 	if err != nil {
@@ -77,7 +82,9 @@ func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
 	var tokens []string
 	err = f.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		p, _ := pg.TxFromContext(ctx)
-		return p.QueryRow(ctx, `SELECT search_tokens FROM platform.platform_leads WHERE id = $1`, f.id.String()).Scan(&tokens)
+		var err error
+		tokens, err = ownerseed.New(p).LeadSearchTokens(ctx, pgUUID(t, f.id.String()))
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +95,7 @@ func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
 }
 
 func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	t.Parallel()
 	f := newLeadFixture(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
 	member := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -137,7 +144,7 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 }
 
 func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	t.Parallel()
 	f := newLeadFixture(t)
 	owner := platformlead.TenantID(ids.NewV7().String())
 	other := platformlead.TenantID(ids.NewV7().String())
@@ -166,7 +173,7 @@ func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
 }
 
 func TestRLS_SoldOutLeadVisibleToItsBuyer(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	t.Parallel()
 	f := newLeadFixture(t)
 	buyer := platformlead.TenantID(ids.NewV7().String())
 	other := platformlead.TenantID(ids.NewV7().String())
@@ -212,7 +219,7 @@ func TestRLS_SoldOutLeadVisibleToItsBuyer(t *testing.T) {
 }
 
 func TestPlatformLeadRepository_ListingChangeIsPublished(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	t.Parallel()
 	f := newLeadFixture(t)
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
 	if err := f.update(func(l *platformlead.PlatformLead) error { return l.Unlist("duplicate", now) }); err != nil {
@@ -230,20 +237,19 @@ func TestPlatformLeadRepository_ListingChangeIsPublished(t *testing.T) {
 // state, and no read between two statements of a save, sees them apart).
 func requireCountIsNonFailedRows(t *testing.T, after string) {
 	t.Helper()
-	var count, rows int
-	if err := ownerConn(t).QueryRow(t.Context(), `SELECT pl.purchase_count, (SELECT count(*) FROM platform.lead_purchases lp WHERE lp.lead_id = pl.id AND lp.state <> 'failed')
-		FROM platform.platform_leads pl`).Scan(&count, &rows); err != nil {
+	got, err := ownerseed.New(ownerConn(t)).LeadPurchaseCountAgainstItsRows(t.Context())
+	if err != nil {
 		t.Fatalf("read the count and the rows: %v", err)
 	}
-	if count != rows {
-		t.Errorf("after %s: purchase_count %d, non-failed purchases %d", after, count, rows)
+	if int64(got.PurchaseCount) != got.Stored {
+		t.Errorf("after %s: purchase_count %d, non-failed purchases %d", after, got.PurchaseCount, got.Stored)
 	}
 }
 
 // The member a buyer named and the buyer's confirmation survive the round trip: the confirm step reloads the purchase from the row and
 // the purchased event carries what the row held.
 func TestPlatformLeadRepository_PurchaseKeepsItsAssignee(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	t.Parallel()
 	f := newLeadFixture(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
 	member := unverifiedcontact.MembershipID(ids.NewV7().String())

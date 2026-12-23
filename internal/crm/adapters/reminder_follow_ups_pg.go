@@ -16,11 +16,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var _ query.FollowUpLister = (*ReminderRepository)(nil)
@@ -248,7 +248,7 @@ func (a followUpWalkArgs) hasResidual(p walkPlan) bool {
 // (which lags), and the page's leads are judged again on the leads themselves, by primary key: who may see a row never rests on the projection. A read
 // that spent its budget before the page filled, or whose page that check left short, answers the short page it has, with has_more and a cursor on the
 // last key it scanned. The walks and the page's rows are read in one REPEATABLE READ snapshot.
-func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.ID, f reminder.FollowUpFilter, sort listquery.Sort, c pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenancy.ID, f reminder.FollowUpFilter, sort listquery.Sort, c pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
 	clamped := pagination.ClampPageSize(pageSize)
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
@@ -261,7 +261,7 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	}
 	var items []*reminder.Reminder
 	var resume *followUpKey
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		keys, stop, err := walkFollowUps(ctx, q, sort, plans, args, limit)
 		if err != nil {

@@ -15,6 +15,7 @@ import (
 
 // arch-test:no-timeout-needed — bounded by the fixture's own context and the test binary timeout.
 func TestReserveStockOnRetry_ReservesUnderTheNewRequest(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 100)
 	evt := &ordersevents.OrderStockReservationRetriedV1{

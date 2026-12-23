@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // CompanyNameQuery asks what a company is called.
-type CompanyNameQuery struct{ TenantID tenant.ID }
+type CompanyNameQuery struct{ TenantID tenancy.ID }
 
 // CompanyNameHandler serves other modules the company's display name (Home greets the member with
 // it); Identity owns the name.

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds the PRE-migration role rows (old seed levels and permission sets) that no current typed helper can produce, then asserts the post-Up and post-Down rows.
+// arch-test:raw-sql-reason — goose data-migration test: seeds the PRE-migration role rows (old seed levels and permission sets) that no current typed helper can produce, then asserts the post-Up and post-Down rows.
 package pg_test
 
 import (
@@ -48,6 +48,7 @@ type tierWorld struct {
 }
 
 func TestMigration_IdentityRoleTiers_RealisticPreState(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -526,6 +527,7 @@ func diffSnapshots(want, got map[string]string) string {
 // Down trusts only the system actor's ledger rows and matches the tenant on
 // every join; a Team Lead soft-deleted since Up is never hard-deleted.
 func TestMigration_IdentityRoleTiers_DownIgnoresForgedLedgerAndKeepsDeletedRoles(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

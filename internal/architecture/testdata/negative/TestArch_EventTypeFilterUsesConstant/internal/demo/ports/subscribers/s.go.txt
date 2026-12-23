@@ -1,0 +1,3 @@
+package subscribers
+
+func bad(msg M) bool { return msg.Metadata.Get(messaging.HeaderEventType) == "platform.lead-purchased.v1" }

@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
 
@@ -16,7 +16,7 @@ type usageFake struct {
 	err error
 }
 
-func (f usageFake) CountWithAnyClass(context.Context, tenant.ID) (int64, error) { return f.n, f.err }
+func (f usageFake) CountWithAnyClass(context.Context, tenancy.ID) (int64, error) { return f.n, f.err }
 
 func TestScheduleUsage_CountsProductsWithAnyClass(t *testing.T) {
 	t.Parallel()

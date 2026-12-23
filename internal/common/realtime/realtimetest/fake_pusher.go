@@ -6,16 +6,16 @@ package realtimetest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/realtime"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Push is one recorded delivery. ToMembership zero means the push
 // was tenant-wide.
 type Push struct {
-	TenantID     tenant.ID
-	ToMembership membership.ID
+	TenantID     tenancy.ID
+	ToMembership memberid.ID
 	Envelope     realtime.Envelope
 }
 
@@ -36,12 +36,12 @@ func NewFakePusher() *FakePusher { return &FakePusher{} }
 var _ realtime.Pusher = (*FakePusher)(nil)
 
 // PushToMembership records the per-recipient push.
-func (f *FakePusher) PushToMembership(_ context.Context, tenantID tenant.ID, m membership.ID, env realtime.Envelope) {
+func (f *FakePusher) PushToMembership(_ context.Context, tenantID tenancy.ID, m memberid.ID, env realtime.Envelope) {
 	f.Pushes = append(f.Pushes, Push{TenantID: tenantID, ToMembership: m, Envelope: env})
 }
 
 // PushToTenant records the tenant-wide push (ToMembership stays zero).
-func (f *FakePusher) PushToTenant(_ context.Context, tenantID tenant.ID, env realtime.Envelope) {
+func (f *FakePusher) PushToTenant(_ context.Context, tenantID tenancy.ID, env realtime.Envelope) {
 	f.Pushes = append(f.Pushes, Push{TenantID: tenantID, Envelope: env})
 }
 

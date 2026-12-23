@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -15,8 +15,8 @@ import (
 // date, MRP, purchase price, manufacturer, licence): fill-only (owner Ruling 19), so a batch that
 // has a different value refuses with [completeness.ErrAlreadySet]; the same value again changes nothing.
 type FillBatchCommand struct {
-	TenantID          tenant.ID
-	ActorMembershipID membership.ID
+	TenantID          tenancy.ID
+	ActorMembershipID memberid.ID
 	BatchID           batch.ID
 	Fill              batch.Fill
 }

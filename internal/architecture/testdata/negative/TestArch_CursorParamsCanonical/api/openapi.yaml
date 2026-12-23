@@ -1,0 +1,14 @@
+openapi: 3.0.3
+info: {title: demo, version: "1"}
+paths:
+  /api/v1/widgets:
+    get:
+      parameters:
+        - {name: offset, in: query, schema: {type: integer}}
+        - {name: page_size, in: query, schema: {type: integer}}
+      responses: {"200": {description: ok}}
+  /api/v1/gadgets:
+    get:
+      parameters:
+        - {name: limit, in: query, x-result-cap: true, schema: {type: integer, maximum: 50}}
+      responses: {"200": {description: ok}}

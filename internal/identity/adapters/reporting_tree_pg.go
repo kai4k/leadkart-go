@@ -166,7 +166,7 @@ func (r *ReportingTreePG) Subtree(ctx context.Context, tenantID tenancy.ID, memb
 	}
 	out := []hierarchy.Node{}
 	var cycles, capped int
-	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := tx.Query(ctx, reportingSubtreeSQL, tid, mid, int32(hierarchy.MaxReportingDepth))
 		if qerr != nil {
 			return fmt.Errorf("hierarchy subtree: query: %w", qerr)
@@ -210,7 +210,7 @@ func (r *ReportingTreePG) Ancestors(ctx context.Context, tenantID tenancy.ID, me
 	}
 	out := []hierarchy.Node{}
 	var cycles, capped int
-	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := tx.Query(ctx, ReportingAncestorsSQL, tid, mid, int32(hierarchy.MaxReportingDepth))
 		if qerr != nil {
 			return fmt.Errorf("hierarchy ancestors: query: %w", qerr)
@@ -255,7 +255,7 @@ func (r *ReportingTreePG) LeftMemberIDs(ctx context.Context, tenantID tenancy.ID
 		return nil, fmt.Errorf("hierarchy: parse tenant id %q: %w", tenantID, err)
 	}
 	out := []string{}
-	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := tx.Query(ctx, `SELECT id FROM identity.tenant_memberships WHERE tenant_id = $1 AND status = 'left' ORDER BY id`, pgconv.PgUUID(tid))
 		if qerr != nil {
 			return fmt.Errorf("hierarchy left members: query: %w", qerr)
@@ -283,7 +283,7 @@ func (r *ReportingTreePG) IsCurrentMember(ctx context.Context, tenantID tenancy.
 		return false, err
 	}
 	var current bool
-	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		qerr := tx.QueryRow(ctx, `SELECT status <> 'left' FROM identity.tenant_memberships WHERE tenant_id = $1 AND id = $2`, tid, mid).Scan(&current)
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return membership.ErrNotFound // no member here: not current
@@ -317,7 +317,7 @@ func (r *ReportingTreePG) EffectiveManager(ctx context.Context, tenantID tenancy
 	}
 	var out string
 	var isCycle, capped bool
-	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var id pgtype.UUID
 		qerr := tx.QueryRow(ctx, ReportingEffectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id, &isCycle, &capped)
 		if errors.Is(qerr, pgx.ErrNoRows) {

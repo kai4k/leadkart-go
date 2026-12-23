@@ -7,15 +7,15 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
 
 // CreateMaterialCommand is the input of POST /purchase/materials.
 type CreateMaterialCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	Details  material.Details
 }
 
@@ -69,8 +69,8 @@ const (
 
 // ChangeMaterialCommand is the input of PATCH /materials/{id}, its switch routes and its stock adjustment.
 type ChangeMaterialCommand struct {
-	TenantID   tenant.ID
-	Actor      membership.ID
+	TenantID   tenancy.ID
+	Actor      memberid.ID
 	MaterialID material.ID
 	Change     MaterialChange
 	// Details is the whole new set for [MaterialUpdate].
@@ -131,7 +131,7 @@ func (h ChangeMaterialHandler) Handle(ctx context.Context, cmd ChangeMaterialCom
 	if cmd.Change != MaterialAdjust {
 		return ChangeMaterialResult{}, change(ctx)
 	}
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
 			return err
 		}

@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"net"
+)
+
+func TestA(t *testing.T) {
+	_, _ = net.Listen("tcp", ":0")
+}

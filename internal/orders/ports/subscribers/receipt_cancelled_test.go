@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
@@ -26,7 +26,7 @@ import (
 // noMoney is an order with nothing besides the cancelled receipt and no cheque in hand.
 type noMoney struct{ orders *ordertest.FakeRepository }
 
-func (m noMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, _ string) (order.MoneyFacts, error) {
+func (m noMoney) GetOrderMoneyFacts(ctx context.Context, tid tenancy.ID, orderID, _ string) (order.MoneyFacts, error) {
 	o, err := m.orders.GetByID(ctx, tid, order.ID(orderID))
 	if err != nil {
 		return order.MoneyFacts{}, err
@@ -34,15 +34,15 @@ func (m noMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID,
 	return order.MoneyFacts{State: o.State()}, nil
 }
 
-func (noMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
+func (noMoney) ListChequesInHandForOrder(context.Context, tenancy.ID, string) ([]order.ChequeRef, error) {
 	return nil, nil
 }
 
-func (noMoney) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
+func (noMoney) PaymentReferenceTaken(context.Context, tenancy.ID, string) (bool, error) {
 	return false, nil
 }
 
-func (noMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+func (noMoney) ChequeReturnedSincePaise(context.Context, tenancy.ID, string, time.Time) (int64, error) {
 	return 0, nil
 }
 
@@ -56,13 +56,13 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 	orders, effects := ordertest.NewFakeRepository(), receipteffecttest.NewFakeRepository()
 	// tokenPaid stores a token_paid order whose token is a new receipt, and returns both.
 	tokenPaid := func() (*order.Order, string) {
-		o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tenant.ID(tid.String()),
+		o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tenancy.ID(tid.String()),
 			ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(lead),
 			ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
-			CreatedByMembershipID: membership.ID(session), Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
+			CreatedByMembershipID: memberid.ID(session), Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
 		require.NoError(t, err)
 		receiptID := uuid.NewString()
-		require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: receiptID}, membership.ID(session), now()))
+		require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: receiptID}, memberid.ID(session), now()))
 		require.NoError(t, orders.Add(t.Context(), o))
 		return o, receiptID
 	}
@@ -80,7 +80,7 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 	require.Zero(t, effects.Len(), "a receipt of no order is not the step's")
 
 	require.NoError(t, s.Handle(t.Context(), evt))
-	got, err := orders.GetByID(t.Context(), tenant.ID(tid.String()), o.ID())
+	got, err := orders.GetByID(t.Context(), tenancy.ID(tid.String()), o.ID())
 	require.NoError(t, err)
 	require.Equal(t, order.StateCancelled, got.State())
 	require.Equal(t, order.MoneyRefund, got.CancelMoney())
@@ -90,10 +90,10 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 			ce = c
 		}
 	}
-	require.Equal(t, membership.ID(session), ce.CancelledByMembership)
+	require.Equal(t, memberid.ID(session), ce.CancelledByMembership)
 	require.Equal(t, person, ce.CancelledByOperatorPersonID)
 	require.Equal(t, &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, ce.Refund)
-	e, err := effects.GetByID(t.Context(), tenant.ID(tid.String()), receipteffect.ID(receiptID))
+	e, err := effects.GetByID(t.Context(), tenancy.ID(tid.String()), receipteffect.ID(receiptID))
 	require.NoError(t, err)
 	require.Equal(t, receipteffect.Applied, e.Status())
 
@@ -113,11 +113,11 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 	seenElsewhere := *evt
 	seenElsewhere.ReceiptID, seenElsewhere.OrderID, seenElsewhere.OrderStateSeen = otherReceipt, other.ID().String(), "confirmed"
 	require.NoError(t, s.Handle(t.Context(), &seenElsewhere))
-	e, err = effects.GetByID(t.Context(), tenant.ID(tid.String()), receipteffect.ID(otherReceipt))
+	e, err = effects.GetByID(t.Context(), tenancy.ID(tid.String()), receipteffect.ID(otherReceipt))
 	require.NoError(t, err)
 	require.Equal(t, receipteffect.Failed, e.Status())
 	require.Equal(t, receipteffect.ReasonOrderMovedOn, e.Reason())
-	got, err = orders.GetByID(t.Context(), tenant.ID(tid.String()), other.ID())
+	got, err = orders.GetByID(t.Context(), tenancy.ID(tid.String()), other.ID())
 	require.NoError(t, err)
 	require.Equal(t, order.StateQuotationApproved, got.State(), "only the cancelled token comes off")
 

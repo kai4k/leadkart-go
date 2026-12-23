@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -86,7 +86,7 @@ type DashboardView struct {
 // GetWorkItemQuery selects a single work item by ID under the tenant
 // scope.
 type GetWorkItemQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	WorkItemID workitem.ID
 }
 
@@ -126,7 +126,7 @@ func (h GetWorkItemHandler) Handle(ctx context.Context, q GetWorkItemQuery) (*Wo
 
 // ListWorkItemsQuery carries the cursor-paginated + filter inputs.
 type ListWorkItemsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   workitem.ListFilter
@@ -177,7 +177,7 @@ func (h ListWorkItemsHandler) Handle(ctx context.Context, q ListWorkItemsQuery) 
 // list (ADR 0076 V8): the work items assigned to one of Members (nil = the whole company;
 // the caller's port resolves it, inactive members included) plus those AssignedBy made.
 type DashboardQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Members is the scope's member set; nil counts every member of the company.
 	Members []string
 	// AssignedBy adds "assigned by me": the work items this member assigned stay counted.

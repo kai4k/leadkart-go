@@ -42,9 +42,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Reason length + duration bounds — exported so admin UIs + HTTP DTO
@@ -151,14 +151,14 @@ func (s State) IsTerminal() bool {
 // scopes reads/writes to the bound tenant unless platform-bypass set.
 type Request struct {
 	id                    ID
-	tenantID              tenant.ID
-	requesterMembershipID membership.ID
+	tenantID              tenancy.ID
+	requesterMembershipID memberid.ID
 	permission            *permission.Permission
 	durationDays          int
 	reason                string
 
 	state                State
-	approverMembershipID membership.ID
+	approverMembershipID memberid.ID
 	decidedAt            time.Time
 	decisionReason       string
 	grantedOverrideID    uuid.UUID
@@ -179,8 +179,8 @@ type Request struct {
 // (handler) injects so tests can pin via fake clock.
 func New(
 	id ID,
-	tenantID tenant.ID,
-	requesterMembershipID membership.ID,
+	tenantID tenancy.ID,
+	requesterMembershipID memberid.ID,
 	perm *permission.Permission,
 	durationDays int,
 	reason string,
@@ -247,10 +247,10 @@ func New(
 func (r *Request) ID() ID { return r.id }
 
 // TenantID returns the tenant scope.
-func (r *Request) TenantID() tenant.ID { return r.tenantID }
+func (r *Request) TenantID() tenancy.ID { return r.tenantID }
 
 // RequesterMembershipID returns the Membership that submitted the request.
-func (r *Request) RequesterMembershipID() membership.ID { return r.requesterMembershipID }
+func (r *Request) RequesterMembershipID() memberid.ID { return r.requesterMembershipID }
 
 // Permission returns the closed-set catalogue permission being requested.
 func (r *Request) Permission() *permission.Permission { return r.permission }
@@ -269,7 +269,7 @@ func (r *Request) IsTerminal() bool { return r.state.IsTerminal() }
 
 // ApproverMembershipID returns the approver Membership ID. Zero until
 // Approve / Deny / Cancel writes a value (Cancel leaves it zero).
-func (r *Request) ApproverMembershipID() membership.ID { return r.approverMembershipID }
+func (r *Request) ApproverMembershipID() memberid.ID { return r.approverMembershipID }
 
 // DecidedAt returns the wall-clock of the terminal-state transition.
 // Zero while Pending.
@@ -309,7 +309,7 @@ func (r *Request) UpdatedAt() time.Time { return r.updatedAt }
 // is NOT supported — re-Approve is a programmer error, not idempotent
 // (industry: AWS IAM, Microsoft Entra PIM both reject double-approval).
 func (r *Request) Approve(
-	approverID membership.ID,
+	approverID memberid.ID,
 	decisionReason string,
 	grantedOverrideID uuid.UUID,
 	expiresAt time.Time,
@@ -356,7 +356,7 @@ func (r *Request) Approve(
 // "denying" their own request should Cancel instead — different audit
 // semantic).
 func (r *Request) Deny(
-	approverID membership.ID,
+	approverID memberid.ID,
 	decisionReason string,
 	now time.Time,
 ) error {
@@ -427,7 +427,7 @@ const CancelCauseRequesterLeft CancelCause = "requester_left"
 // Cancelled with [CancelCauseRequesterLeft] as its cause, and its event names the hand-over that
 // cancelled it and the admin who deactivated (zero when platform staff did): the audit trail's link to
 // the rest of the hand-over (LVR-M8).
-func (r *Request) CancelRequesterLeft(handoverID string, by membership.ID, now time.Time) error {
+func (r *Request) CancelRequesterLeft(handoverID string, by memberid.ID, now time.Time) error {
 	if err := r.cancel(CancelledEvent{Cause: CancelCauseRequesterLeft, HandoverID: handoverID, CancelledBy: by}, now); err != nil {
 		return err
 	}
@@ -450,13 +450,13 @@ func (r *Request) CancelCause() CancelCause {
 // of the database-row shape per identity.permission_requests columns.
 type Snapshot struct {
 	ID                    ID
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	Permission            *permission.Permission
 	DurationDays          int
 	Reason                string
 	State                 State
-	ApproverMembershipID  membership.ID
+	ApproverMembershipID  memberid.ID
 	DecidedAt             time.Time
 	DecisionReason        string
 	GrantedOverrideID     uuid.UUID

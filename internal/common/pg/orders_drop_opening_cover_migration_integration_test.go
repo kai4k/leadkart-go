@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses a context bounded in openingMigrationDB against a per-test container whose
 // startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the dropped function and
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the dropped function and
 // index can be looked for.
 package pg_test
 
@@ -32,6 +32,7 @@ func openingCoverInCatalogue(ctx context.Context, t *testing.T, db *sql.DB) (fun
 // Plan 2 Task 11: every receivables reader reads the stored settlement, so the read-side cover of opening bills
 // (orders.opening_cover) and the index only it read are dropped (migration 20261217010014); the Down puts both back.
 func TestOpeningCoverIsGone(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, ordersDropOpeningCover)
 	if function, index := openingCoverInCatalogue(ctx, t, db); function || index {
 		t.Fatalf("after the Up: opening_cover present = %v, idx_orders_receivables_openings present = %v; want both gone", function, index)

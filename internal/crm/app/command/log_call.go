@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LogCallCommand carries a call-log creation request. The handler
@@ -25,7 +25,7 @@ import (
 // CallLogged integration event so the Reminder slice's CallLogged
 // subscriber can mint a callback reminder due at Start.
 type LogCallCommand struct {
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	LeadID               crmlead.ID
 	Outcome              calllog.Outcome
 	Notes                string
@@ -95,7 +95,7 @@ func (h LogCallHandler) Handle(ctx context.Context, cmd LogCallCommand) (LogCall
 	// row), so a concurrent reassignment cannot slip between the check and the
 	// write. A lead outside the caller's scope does not exist for the caller.
 	var callID calllog.ID
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound

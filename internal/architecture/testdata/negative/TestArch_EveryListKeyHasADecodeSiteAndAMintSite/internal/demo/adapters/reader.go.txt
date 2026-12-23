@@ -1,0 +1,8 @@
+package adapters
+
+import "x/internal/common/pagination"
+
+var _ = pagination.BindTenant(pagination.ListGood)
+var _ = pagination.BindTenant(pagination.ListNoDecode)
+var _ = pagination.BindTenant(pagination.ListTwoScopes)
+var _ = pagination.BindPerson(pagination.ListTwoScopes)

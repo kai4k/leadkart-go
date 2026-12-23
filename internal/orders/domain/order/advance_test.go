@@ -7,19 +7,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
-func approvedOrder(t *testing.T) (*order.Order, membership.ID) {
+func approvedOrder(t *testing.T) (*order.Order, memberid.ID) {
 	t.Helper()
 	o, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
 	o.PullEvents()
-	return o, membership.ID(ids.NewV7().String())
+	return o, memberid.ID(ids.NewV7().String())
 }
 
-func confirmIn(actor membership.ID, required, paid int64, waive bool) order.ConfirmInput {
+func confirmIn(actor memberid.ID, required, paid int64, waive bool) order.ConfirmInput {
 	return order.ConfirmInput{
 		Actor: actor, Now: fixedNow().Add(2 * time.Hour), ReservationRequestID: ids.NewV7().String(),
 		AdvanceRequiredPaise: required, AdvancePaidPaise: paid, Waive: waive,

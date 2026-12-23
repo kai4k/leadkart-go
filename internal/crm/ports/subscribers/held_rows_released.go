@@ -12,7 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 )
 
@@ -33,7 +32,7 @@ type HeldRowsReleasedSubscriber struct {
 }
 
 // rowsRetry lands the held rows of one kind as a retry, under the chunk id the release derived.
-type rowsRetry func(ctx context.Context, tid tenant.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error)
+type rowsRetry func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error)
 
 // NewHeldRowsReleasedSubscriber wires the subscriber. log is required.
 func NewHeldRowsReleasedSubscriber(customers command.ImportCustomersHandler, log *slog.Logger) *HeldRowsReleasedSubscriber {
@@ -41,7 +40,7 @@ func NewHeldRowsReleasedSubscriber(customers command.ImportCustomersHandler, log
 		panic("subscribers: NewHeldRowsReleasedSubscriber log required")
 	}
 	s := &HeldRowsReleasedSubscriber{retries: map[bulkimport.Kind]rowsRetry{}, log: log}
-	s.retries[bulkimport.KindCustomers] = func(ctx context.Context, tid tenant.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+	s.retries[bulkimport.KindCustomers] = func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
 		return customers.Handle(ctx, command.ImportCustomersCommand{TenantID: tid, Actor: actor, Retry: retry, ChunkID: chunkID, Released: true})
 	}
 	return s
@@ -49,7 +48,7 @@ func NewHeldRowsReleasedSubscriber(customers command.ImportCustomersHandler, log
 
 // WithFollowUps adds the lead follow-ups kind to the cascade: its rows wait for the leads kind.
 func (h *HeldRowsReleasedSubscriber) WithFollowUps(followUps command.ImportFollowUpsHandler) *HeldRowsReleasedSubscriber {
-	h.retries[bulkimport.KindLeadFollowUps] = func(ctx context.Context, tid tenant.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+	h.retries[bulkimport.KindLeadFollowUps] = func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
 		return followUps.Handle(ctx, command.ImportFollowUpsCommand{TenantID: tid, Actor: actor, Retry: retry, ChunkID: chunkID, Released: true})
 	}
 	return h
@@ -57,7 +56,7 @@ func (h *HeldRowsReleasedSubscriber) WithFollowUps(followUps command.ImportFollo
 
 // WithLeads adds the leads kind to the cascade.
 func (h *HeldRowsReleasedSubscriber) WithLeads(leads command.ImportLeadsHandler) *HeldRowsReleasedSubscriber {
-	h.retries[bulkimport.KindLeads] = func(ctx context.Context, tid tenant.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+	h.retries[bulkimport.KindLeads] = func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
 		return leads.Handle(ctx, command.ImportLeadsCommand{TenantID: tid, Actor: actor, Retry: retry, ChunkID: chunkID, Released: true})
 	}
 	return h
@@ -82,7 +81,7 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	for i, r := range evt.Rows {
 		retry.Rows[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
-	out, err := landed(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.Actor, retry, bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID))
+	out, err := landed(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.Actor, retry, bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID))
 	for _, sk := range out.Skipped {
 		h.log.WarnContext(ctx, "crm: a released row was left in the inbox", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
 			"import_id", evt.ImportID.String(), "row_id", sk.Ref.RowID.String(), "version", sk.Ref.Version, "reason", sk.Reason.Error())

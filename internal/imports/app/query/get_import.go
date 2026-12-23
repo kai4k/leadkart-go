@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
@@ -15,7 +15,7 @@ var ErrNotFound = errors.New("imports: import not found")
 
 // GetImportQuery asks for one import of the company.
 type GetImportQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       importlog.ID
 }
 

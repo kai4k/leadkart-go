@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
@@ -25,7 +24,7 @@ import (
 
 type releaseUoW struct{}
 
-func (releaseUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (releaseUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
@@ -38,7 +37,7 @@ func (o *releaseOutbox) EnqueueInTx(_ context.Context, evs ...integrationevents.
 
 type releaseCustomers map[string]string
 
-func (c releaseCustomers) CustomersByKey(_ context.Context, _ tenant.ID, keys []string) (map[string]string, error) {
+func (c releaseCustomers) CustomersByKey(_ context.Context, _ tenancy.ID, keys []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, k := range keys {
 		if id, ok := c[k]; ok {
@@ -50,7 +49,7 @@ func (c releaseCustomers) CustomersByKey(_ context.Context, _ tenant.ID, keys []
 
 type releaseHeld map[uuid.UUID]bulkimport.HeldRowView
 
-func (h releaseHeld) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
+func (h releaseHeld) HeldRow(_ context.Context, _ tenancy.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	if v, ok := h[id]; ok {
 		return v, nil
 	}

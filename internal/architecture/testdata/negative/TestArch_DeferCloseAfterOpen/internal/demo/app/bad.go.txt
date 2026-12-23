@@ -1,0 +1,8 @@
+package app
+
+import "os"
+
+func Bad() {
+	f, err := os.Open("x")
+	_, _ = f, err
+}

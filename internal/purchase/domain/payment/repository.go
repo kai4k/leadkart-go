@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no payment for the (tenant, id) pair (404).
@@ -24,10 +24,10 @@ type Repository interface {
 	Add(ctx context.Context, p *Payment) error
 
 	// GetByID returns the payment or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Payment, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Payment, error)
 
 	// UpdateByID row-locks the payment, runs mutator, persists its on-account amount, its cancellation and its
 	// version and drains events when it returns (true, nil); (false, nil) is a no-op; an error rolls back. Joins a
 	// surrounding transaction.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Payment) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*Payment) (bool, error)) error
 }

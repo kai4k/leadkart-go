@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
@@ -32,7 +31,7 @@ type importReaderFake struct {
 	underLock map[string][]settlement.ImportDocument
 }
 
-func (f *importReaderFake) ImportDocuments(context.Context, tenant.ID, string) ([]settlement.ImportDocument, error) {
+func (f *importReaderFake) ImportDocuments(context.Context, tenancy.ID, string) ([]settlement.ImportDocument, error) {
 	if f.unknown {
 		return nil, settlement.ErrImportNotFound
 	}
@@ -44,7 +43,7 @@ func (f *importReaderFake) ImportDocuments(context.Context, tenant.ID, string) (
 	return out, nil
 }
 
-func (f *importReaderFake) ImportPartyDocuments(_ context.Context, _ tenant.ID, _, party string) ([]settlement.ImportDocument, error) {
+func (f *importReaderFake) ImportPartyDocuments(_ context.Context, _ tenancy.ID, _, party string) ([]settlement.ImportDocument, error) {
 	if f.lockedAtParty == nil {
 		f.lockedAtParty = map[string]bool{}
 	}

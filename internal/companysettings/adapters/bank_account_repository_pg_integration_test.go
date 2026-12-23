@@ -3,10 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the company's bank accounts and their keyset list against
 // real Postgres under RLS (the list's plan is in bank_account_explain_integration_test.go).
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — tenants are minted per test and every assertion concerns only them.
 
 package adapters_test
 
@@ -17,11 +16,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
 func TestBankAccounts_RoundTrip_EditDeactivate_PagedNewestFirst_AndRLS(t *testing.T) {
@@ -29,7 +28,7 @@ func TestBankAccounts_RoundTrip_EditDeactivate_PagedNewestFirst_AndRLS(t *testin
 	p := pool(t)
 	repo := adapters.NewBankAccountRepository(p, pg.NewTransactor(p))
 	tid, other := seedTenant(t, p), seedTenant(t, p)
-	by := membership.ID(uuid.NewString())
+	by := memberid.ID(uuid.NewString())
 	fields := func(name string) bankaccount.Fields {
 		return bankaccount.Fields{Name: name, Bank: "HDFC Bank", Branch: "Andheri", IFSC: "HDFC0000123", AccountNumber: "50100012345678"}
 	}

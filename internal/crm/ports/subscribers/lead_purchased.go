@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
@@ -47,7 +47,7 @@ func NewPurchasedLeadIngestor(cmd command.IngestPurchasedLeadHandler) *Purchased
 func (h *PurchasedLeadIngestor) Handle(ctx context.Context, evt *platformevents.LeadPurchasedV1) error {
 	_, err := h.cmd.Handle(ctx, command.IngestPurchasedLeadCommand{
 		PurchaseID:              evt.PurchaseID,
-		TenantID:                tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:                tenancy.ID(evt.TenantIDClaim.String()),
 		PlatformLeadID:          evt.PlatformLeadID,
 		PurchasedByMembershipID: evt.PurchasedByMembershipID,
 		AssignToMembershipID:    evt.AssignToMembershipID,

@@ -1,0 +1,3 @@
+package jobs
+
+var c = river.InsertOpts{Queue: "tasks_digest"}

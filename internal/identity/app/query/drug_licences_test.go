@@ -7,25 +7,25 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestDrugLicences_StatusAndValidOnADay(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	repo := companylicencetest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	// 20:00 UTC on 30 April is already 1 May in India.
 	now := time.Date(2026, 4, 30, 20, 0, 0, 0, time.UTC)
 	date := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
 	add := func(number string, to time.Time, active bool) {
 		l, err := companylicence.New(companylicence.ID(uuid.NewString()), tid, companylicence.Fields{
 			Forms: []string{"20B"}, Number: number, IssuingStateCode: "27", ValidFrom: date(1, 1), ValidTo: &to,
-		}, companylicence.Author{MembershipID: membership.ID(uuid.NewString())}, now)
+		}, companylicence.Author{MembershipID: memberid.ID(uuid.NewString())}, now)
 		require.NoError(t, err)
 		if !active {
 			l.Deactivate(now)
@@ -52,12 +52,12 @@ func TestDrugLicences_StatusAndValidOnADay(t *testing.T) {
 func licenceClock() time.Time { return time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC) }
 
 // licensedCompany is a licence list holding one licence in force on the test clock's day.
-func licensedCompany(t *testing.T, tid tenant.ID) *companylicencetest.FakeRepository {
+func licensedCompany(t *testing.T, tid tenancy.ID) *companylicencetest.FakeRepository {
 	t.Helper()
 	l, err := companylicence.New(companylicence.ID(uuid.NewString()), tid, companylicence.Fields{
 		Forms: []string{"20B", "21B"}, Number: "KA-BLR-20B-12345", IssuingStateCode: "29",
 		ValidFrom: companylicence.BusinessDay(licenceClock()).AddDate(-1, 0, 0),
-	}, companylicence.Author{MembershipID: membership.ID("01890000-0000-7000-8000-000000000001")}, licenceClock())
+	}, companylicence.Author{MembershipID: memberid.ID("01890000-0000-7000-8000-000000000001")}, licenceClock())
 	if err != nil {
 		t.Fatal(err)
 	}

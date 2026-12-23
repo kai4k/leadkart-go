@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Allocator returns the next gapless number of a company's series for a kind.
@@ -24,5 +24,5 @@ type Allocator interface {
 	// Allocate returns the freshly-allocated number of the document issued at
 	// at. ctx must carry a UoW tx (pg.TxFromContext); calling outside a tx
 	// returns an error.
-	Allocate(ctx context.Context, tenantID tenant.ID, at time.Time, kind Kind) (Number, error)
+	Allocate(ctx context.Context, tenantID tenancy.ID, at time.Time, kind Kind) (Number, error)
 }

@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
@@ -28,9 +28,9 @@ func NewFakeRepository() *FakeRepository {
 }
 
 // UpdateByPeriod satisfies [targetplan.Repository].
-func (f *FakeRepository) UpdateByPeriod(_ context.Context, tn tenant.ID, period targetplan.Period, members []membership.ID, fn func(map[membership.ID]*targetplan.Plan) (bool, error)) error {
+func (f *FakeRepository) UpdateByPeriod(_ context.Context, tn tenancy.ID, period targetplan.Period, members []memberid.ID, fn func(map[memberid.ID]*targetplan.Plan) (bool, error)) error {
 	f.Months = append(f.Months, period)
-	m := map[membership.ID]*targetplan.Plan{}
+	m := map[memberid.ID]*targetplan.Plan{}
 	for _, id := range members {
 		if p, ok := f.Stored[string(id)+period.String()]; ok {
 			m[id] = targetplan.UnmarshalFromDB(targetplan.Snapshot{TenantID: tn, ID: p.ID(), MembershipID: id, Period: period, ValuePaise: p.ValuePaise(), Lines: p.Lines(), Version: p.Version()})
@@ -58,7 +58,7 @@ func (f *FakeRepository) UpdateByPeriod(_ context.Context, tn tenant.ID, period 
 
 // UpdateByID satisfies [targetplan.Repository]: it finds the plan by its id, lets fn change it
 // and keeps the change only when fn answers true.
-func (f *FakeRepository) UpdateByID(_ context.Context, _ tenant.ID, id string, fn func(*targetplan.Plan) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, _ tenancy.ID, id string, fn func(*targetplan.Plan) (bool, error)) error {
 	for key, p := range f.Stored {
 		if p.ID() != id {
 			continue

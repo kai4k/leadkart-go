@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -25,7 +25,7 @@ func newRegisteredSub(repo *notificationtest.FakeRepository) *subscribers.Member
 
 func noticesFor(t *testing.T, repo *notificationtest.FakeRepository, tid, who uuid.UUID) []*notification.Notification {
 	t.Helper()
-	page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), membership.ID(who.String()), notification.ListFilter{}, pagination.Cursor{}, 50)
+	page, err := repo.ListPageForRecipient(t.Context(), tenancy.ID(tid.String()), memberid.ID(who.String()), notification.ListFilter{}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
 	return page.Items
 }

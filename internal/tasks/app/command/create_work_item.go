@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
 // CreateWorkItemCommand carries a manual create-task request from
 // the HTTP handler.
 type CreateWorkItemCommand struct {
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	Type                   workitem.Type
 	Priority               workitem.Priority
 	Title                  string

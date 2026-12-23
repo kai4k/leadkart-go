@@ -356,3 +356,33 @@ free again after `docker:down`.
 | login answers `503 service_busy` | the Argon2 gate: a wait ran out, or one persona's line of 8 was full (many parallel sign-ins of the SAME persona) | raise `QUEUE_TIMEOUT` (section 6), or sign the persona in once and reuse the session |
 | every user is throttled together | trusted proxies unset or not matching: all clients share the gateway address | section 2: check `trusted proxies in effect` in the api log and the WARN about an unusable header |
 | `jq: command not found` | not installed on this machine | the commands here use `sed` only |
+
+## 11. The test database
+
+Integration and end-to-end tests (`//go:build integration`) can use one permanent Postgres
+server, `lk-testdb` (`docker/compose.testdb.yml`, its own compose project on `127.0.0.1:5433`,
+test-only password written in the file). Unit tests never touch it.
+
+```bash
+task testdb:up       # start it; it stays up across runs and restarts with Docker
+task testdb:reset    # wipe it (templates and clones); not while a test run is using it
+```
+
+The harness (`internal/common/pgtest`) uses it when `LK_TEST_DATABASE_URL` is set;
+`task test:int` and `task test:int:bootstrap` set it. For a plain `go test`:
+
+```bash
+export LK_TEST_DATABASE_URL='postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable'
+go test -tags=integration ./internal/identity/...
+```
+
+Unset (a fresh machine, CI), each test binary starts its own testcontainer instead.
+
+- Every test gets its own database, a copy of a migrated template. The template is reused
+  while the migration files are unchanged, extended when files were only added, and built from
+  scratch when an earlier file changed. At most five are kept, so branches can share the server.
+- Clones left by a killed run are dropped by the next run.
+- Run packages one at a time (`-p 1`, as `task test:int` does): the query-plan and timing gates
+  read a busy shared server differently.
+- `internal/common/pg` (migration tests, which alter roles) always starts its own container,
+  as does any test that asks for an empty database.

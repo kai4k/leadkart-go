@@ -1,16 +1,11 @@
 package command_test
 
 import (
-	"testing"
-	"time"
-
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -20,6 +15,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement/stockmovementtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
+	"github.com/stretchr/testify/require"
+	"testing"
+	"time"
 )
 
 type batchWorld struct {
@@ -29,7 +27,7 @@ type batchWorld struct {
 	products  *producttest.FakeRepository
 	suppliers *fakeSuppliers
 	events    *fakeEvents
-	tid       tenant.ID
+	tid       tenancy.ID
 	actor     bulkimport.Actor
 	// product is the record product key "1001" landed as by an earlier chunk.
 	product product.ID
@@ -397,3 +395,190 @@ func TestImportBatches_AMakerKeyNotYetLandedIsKeptToLinkLater(t *testing.T) {
 }
 
 func fieldsOfBatch(b *batch.Batch) []string { return completeness.Fields(b.MissingFields()) }
+
+// Owner 2026-12-14: a row lands when it can, incomplete, with its gaps; it is held only when landing it
+// would corrupt data. MARG's "no batch" row holds real stock: it lands without its number, its stock counts,
+// and it takes no natural key, so two of one product both land (each keyed by its source key).
+func TestImportBatches_ARowWithoutABatchNumberLandsIncompleteWithItsStock(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	res := w.commit(t,
+		batchRow("1001||2027-03|120.50", "1001", "", printed, stock("40")),
+		batchRow("1001||2027-06|99.00", "1001", "  ", printed, stock("9")),
+		batchRow("B3", "1001", "NB3", printed))
+	for i := range 2 {
+		require.Equal(t, bulkimport.StateIncomplete, res.Rows[i].State, "row %d", i)
+		require.Equal(t, []string{"batch_number"}, fieldsOf(res.Rows[i]))
+		require.Empty(t, res.Rows[i].Reasons)
+		require.Empty(t, res.Rows[i].Takes, "a batch without a number takes no natural key")
+	}
+	require.Equal(t, bulkimport.StateCreated, res.Rows[2].State)
+	first := w.stored(t, res.Rows[0].ID)
+	require.False(t, first.HasBatchNumber())
+	require.Equal(t, int64(40), first.QuantityOnHand(), "its stock counts")
+	require.Len(t, w.movementsOf(res.Rows[0].ID), 1)
+	require.Equal(t, int64(9), w.stored(t, res.Rows[1].ID).QuantityOnHand())
+	require.Empty(t, heldKeys(chunkFacts(t, w.events.got[0])))
+}
+
+// The dry run answers a numberless row as the commit lands it, and a later chunk's numberless row of the
+// same product never clashes with it (no assume_taken value is taken).
+func TestImportBatches_ADryRunOfNumberlessRowsAnswersAsTheCommit(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	imp := uuid.New()
+	dry := w.chunk(t, imp, true, nil, nil, batchRow("K1", "1001", "", printed, stock("5")), batchRow("K2", "1001", "", printed))
+	commit := w.chunk(t, imp, false, nil, nil, batchRow("K1", "1001", "", printed, stock("5")), batchRow("K2", "1001", "", printed))
+	for i := range 2 {
+		require.Equal(t, commit.Rows[i].State, dry.Rows[i].State)
+		require.Equal(t, commit.Rows[i].MissingFields, dry.Rows[i].MissingFields)
+		require.Equal(t, bulkimport.StateIncomplete, commit.Rows[i].State)
+	}
+	again := w.chunk(t, imp, false, nil, nil, batchRow("K3", "1001", "", printed))
+	require.Equal(t, bulkimport.StateIncomplete, again.Rows[0].State, "a numberless batch never clashes with another")
+}
+
+// A numbered duplicate still clashes (an identity clash corrupts data): the rule applies to a number that
+// is there.
+func TestImportBatches_ANumberedDuplicateStillClashes(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	res := w.commit(t, batchRow("B1", "1001", "NB1", printed), batchRow("B2", "1001", "NB1", printed))
+	require.Equal(t, bulkimport.StateCreated, res.Rows[0].State)
+	require.Equal(t, bulkimport.StateToFix, res.Rows[1].State)
+	require.Equal(t, "clashes_with", res.Rows[1].Reasons[0].Code)
+	require.Equal(t, "batch_number", res.Rows[1].Reasons[0].Field)
+}
+
+// A fractional opening stock (MARG holds 196.9 units) lands the batch with no stock, never rounded, and
+// incomplete: the gap opening_stock keeps the value as imported until a movement counts the stock in, and a
+// note quotes it (review I-1). Text that is not a number at all is still a wrong value, held.
+func TestImportBatches_AFractionalStockLandsIncompleteWithNoStockAndANote(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	res := w.commit(t,
+		batchRow("B1", "1001", "NB1", printed, stock("196.9")),
+		batchRow("B2", "1001", "NB2", printed, stock("ten")))
+	require.Equal(t, bulkimport.StateIncomplete, res.Rows[0].State, "every printed field is there; the stock is the gap")
+	require.Equal(t, []string{"opening_stock"}, fieldsOf(res.Rows[0]))
+	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "not_whole", Original: "196.9"}}, res.Rows[0].Notes)
+	b := w.stored(t, res.Rows[0].ID)
+	require.Equal(t, "196.9", b.OpeningStockPending())
+	require.Zero(t, b.QuantityOnHand(), "never rounded")
+	require.Empty(t, w.movementsOf(res.Rows[0].ID))
+	require.Equal(t, bulkimport.StateToFix, res.Rows[1].State)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "opening_stock"}}, res.Rows[1].Reasons)
+
+	dry := w.run(t, true, nil, batchRow("B9", "1001", "NB9", printed, stock("2.5")))
+	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "not_whole", Original: "2.5"}}, dry.Rows[0].Notes)
+	require.Equal(t, bulkimport.StateIncomplete, dry.Rows[0].State, "the dry run answers what the commit lands")
+}
+
+// A numberless row is named by its source key in Triage (the inbox's label), so a held one is told apart
+// from the others (review M-8).
+func TestImportBatchRow_ANumberlessRowIsNamedByItsSourceKey(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "NB1", command.ImportBatchRow{Key: "B1", BatchNumber: " NB1 "}.Label())
+	require.Equal(t, "P0001||2027-03|120.5", command.ImportBatchRow{Key: " P0001||2027-03|120.5 "}.Label())
+	require.Equal(t, "batch", command.ImportBatchRow{}.Label())
+}
+
+// The unique values earlier chunks of an import took (assume_taken) clash like an earlier row of the chunk:
+// the dry run, which landed nothing, and the commit, which finds the record, name the same earlier row.
+
+func (w productWorld) chunk(t *testing.T, imp uuid.UUID, dryRun bool, taken map[string]string, rows ...command.ImportProductRow) bulkimport.LandingResult {
+	t.Helper()
+	res, err := w.h.Handle(t.Context(), command.ImportProductsCommand{
+		TenantID: w.tid, Actor: w.actor, CommandID: uuid.New(),
+		Request: bulkimport.LandingRequest[command.ImportProductRow]{DryRun: dryRun, ImportID: imp, FileName: "nemo.xlsx",
+			AssumeTaken: taken, Rows: rows},
+	})
+	require.NoError(t, err)
+	return res
+}
+
+func (w batchWorld) chunk(t *testing.T, imp uuid.UUID, dryRun bool, assume map[bulkimport.Kind][]string, taken map[string]string, rows ...command.ImportBatchRow) bulkimport.LandingResult {
+	t.Helper()
+	res, err := w.h.Handle(t.Context(), command.ImportBatchesCommand{
+		TenantID: w.tid, Actor: w.actor, CommandID: uuid.New(),
+		Request: bulkimport.LandingRequest[command.ImportBatchRow]{DryRun: dryRun, ImportID: imp, FileName: "nemo.xlsx",
+			AssumeKeys: assume, AssumeTaken: taken, Rows: rows},
+	})
+	require.NoError(t, err)
+	return res
+}
+
+func TestImportProducts_ALandedProductTakesItsSKU(t *testing.T) {
+	t.Parallel()
+	for _, dry := range []bool{true, false} {
+		w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+		res := w.chunk(t, uuid.New(), dry, nil, productRow("1001", "NEMOCIN", sku("nem500")), productRow("1002", "TWIN", sku("NEM500")))
+		require.Equal(t, []string{bulkimport.TakenValue("sku", "NEM500")}, res.Rows[0].Takes, "dry run %v", dry)
+		require.Empty(t, res.Rows[1].Takes, "to fix")
+	}
+}
+
+func TestImportProducts_ASKUAnEarlierChunkTookNamesItsRow(t *testing.T) {
+	t.Parallel()
+	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+	imp := uuid.New()
+	taken := map[string]string{bulkimport.TakenValue("sku", "NEM500"): "1001"}
+	want := &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "1001"}
+
+	dry := w.chunk(t, imp, true, taken, productRow("1501", "TWIN", sku("nem500")))
+	require.Equal(t, []bulkimport.State{"to_fix"}, states(dry))
+	require.Equal(t, []bulkimport.Reason{{Code: "clashes_with", Field: "sku", Ref: want}}, dry.Rows[0].Reasons)
+
+	first := w.chunk(t, imp, false, nil, productRow("1001", "NEMOCIN", sku("NEM500")))
+	res := w.chunk(t, imp, false, taken, productRow("1501", "TWIN", sku("nem500")))
+	require.Equal(t, []bulkimport.Reason{{Code: "clashes_with", Field: "sku", Ref: want, RecordID: first.Rows[0].ID}}, res.Rows[0].Reasons)
+
+	// on a commit the record decides: a SKU no product holds clashes with nothing
+	free := w.chunk(t, imp, false, map[string]string{bulkimport.TakenValue("sku", "FREE"): "1009"}, productRow("1502", "FREE", sku("free"), gst("5")))
+	require.Equal(t, []bulkimport.State{"created"}, states(free))
+}
+
+// A commit names an earlier chunk's row only when the product holding the SKU is the one THIS import landed
+// under that row's key: a claim against a product another import landed, or under a key that landed another
+// product, names the record alone (owner ruling, lane DR fix round 1).
+func TestImportProducts_ACommitNeverTrustsAForgedRow(t *testing.T) {
+	t.Parallel()
+	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+	other := w.chunk(t, uuid.New(), false, nil, productRow("1001", "NEMOCIN", sku("NEM500")))
+	imp := uuid.New()
+	w.chunk(t, imp, false, nil, productRow("1002", "OTHER", sku("OTH1")))
+	for _, key := range []string{"1001", "1002", "9999"} {
+		res := w.chunk(t, imp, false, map[string]string{bulkimport.TakenValue("sku", "NEM500"): key}, productRow("1501", "TWIN", sku("nem500")))
+		require.Equal(t, []bulkimport.Reason{{Code: "clashes_with", Field: "sku", RecordID: other.Rows[0].ID}}, res.Rows[0].Reasons, "claimed %s", key)
+	}
+}
+
+// A batch takes its number under its product, named by the product's key (a dry run may only assume it).
+func TestImportBatches_ABatchNumberAnEarlierChunkTookNamesItsRow(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	imp := uuid.New()
+	value := bulkimport.TakenValue("batch_number", "P7", "NB1")
+	assumed := map[bulkimport.Kind][]string{bulkimport.KindProducts: {"P7"}}
+
+	first := w.chunk(t, imp, true, assumed, nil, batchRow("B1", "P7", "NB1"))
+	require.Equal(t, []string{value}, first.Rows[0].Takes)
+
+	taken := map[string]string{value: "B1"}
+	want := &bulkimport.Ref{Kind: bulkimport.KindBatches, SourceKey: "B1"}
+	dry := w.chunk(t, imp, true, assumed, taken, batchRow("B501", "P7", "NB1"), batchRow("B502", "P7", "NB2"))
+	require.Equal(t, []bulkimport.State{"to_fix", "incomplete"}, states(dry))
+	require.Equal(t, []bulkimport.Reason{{Code: "clashes_with", Field: "batch_number", Ref: want}}, dry.Rows[0].Reasons)
+
+	// the commit: the product landed (key 1001), and an earlier chunk of the import landed B1 under it
+	commit := uuid.New()
+	landed := w.chunk(t, commit, false, nil, nil, batchRow("B1", "1001", "NB1"))
+	require.Equal(t, []string{bulkimport.TakenValue("batch_number", "1001", "NB1")}, landed.Rows[0].Takes)
+	claim := map[string]string{bulkimport.TakenValue("batch_number", "1001", "NB1"): "B1"}
+	res := w.chunk(t, commit, false, nil, claim, batchRow("B501", "1001", "NB1"))
+	require.Equal(t, []bulkimport.Reason{{Code: "clashes_with", Field: "batch_number", Ref: want, RecordID: landed.Rows[0].ID}}, res.Rows[0].Reasons)
+
+	// another import's commit claiming B1 names the batch alone
+	forged := w.chunk(t, uuid.New(), false, nil, claim, batchRow("B502", "1001", "NB1"))
+	require.Equal(t, []bulkimport.Reason{{Code: "clashes_with", Field: "batch_number", RecordID: landed.Rows[0].ID}}, forged.Rows[0].Reasons)
+}

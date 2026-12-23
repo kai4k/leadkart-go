@@ -133,11 +133,11 @@ func testResolves(ref string, tests map[string]bool) bool {
 }
 
 // discoverTestNames returns every `func Test…` declared in a source named *_test + ext under root's
-// internal/, cmd/ and scripts/ (build tags ignored: an integration or e2e test counts).
+// internal/, cmd/, scripts/ and test/ (build tags ignored: an integration or e2e test counts).
 func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 	t.Helper()
 	out := map[string]bool{}
-	for _, sub := range []string{"internal", "cmd", "scripts"} {
+	for _, sub := range []string{"internal", "cmd", "scripts", "test"} {
 		dir := filepath.Join(root, sub)
 		if _, err := os.Stat(dir); err != nil {
 			continue
@@ -176,11 +176,17 @@ func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 // ----------------------------------------------------------------------------
 //
 // For every TestArch_* function in internal/architecture/, EITHER a
-// fixture exists at internal/architecture/testdata/negative/<test_name>/
-// (proving the test catches a real violation when run against the
-// fixture — placeholder marker file is sufficient for catalog presence)
-// OR the test's godoc carries the explicit opt-out marker
+// fixture directory exists at
+// internal/architecture/testdata/negative/<test_name>/ OR the test's
+// godoc carries the explicit opt-out marker
 // `// arch-test:no-negative-fixture (<rationale>)`.
+//
+// A fixture directory must hold a real fixture (any file but *.md, so a
+// PLACEHOLDER.md does not count), and the gate must actually use it: its
+// body has to call runGate, assertFixtureFindings or fixtureRoot. A gate
+// that opts out with `arch-test:no-negative-fixture` must give a
+// rationale of at least a few words. `runGate` is what proves the gate
+// bites: it fails unless the gate reports the keys in want.txt.
 //
 // Per Ford / Parsons / Kua *Building Evolutionary Architectures* ch.4:
 // a fitness function that has never been shown to FAIL might be
@@ -191,9 +197,9 @@ func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 // Implementation strategy — STATIC catalog presence:
 //
 //   - Enumerate every TestArch_* from this package.
-//   - For each, look up `testdata/negative/<name>/` (any contents
-//     accepted; the directory's existence is the marker), OR a
-//     fitness-function godoc containing `arch-test:no-negative-fixture`.
+//   - For each, look up a real file in `testdata/negative/<name>/` that
+//     the test body uses, OR a godoc `arch-test:no-negative-fixture`
+//     with a rationale.
 //   - List violations; fail with the closure plan in the message.
 //
 // The runtime side (re-invoking the test against the fixture) is the
@@ -203,24 +209,30 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 	t.Parallel()
 
 	archDir := filepath.Join(internalDir(t), "architecture")
-	declRE := regexp.MustCompile(`(?m)^func\s+(TestArch_[A-Z]\w*)\s*\(`)
+	// `\w+`, not `[A-Z]\w*`: a rule named for an HTTP status
+	// (TestArch_429ResponseHasRetryAfter) is still a TestArch_* the catalog
+	// must cover, and a narrower class let it escape the check entirely.
+	declRE := regexp.MustCompile(`(?m)^func\s+(TestArch_\w+)\s*\(`)
 	// Per-test godoc opt-out marker — appears anywhere within the
 	// docblock preceding the func decl.
 	optOutRE := regexp.MustCompile(`arch-test:no-negative-fixture`)
 
+	// A fixture counts only when the gate runs it: runGate / assertFixtureFindings / fixtureRoot
+	// in the test's own body, so a stray want.txt that no test reads proves nothing.
+	gateUseRE := regexp.MustCompile(`\b(runGate|assertFixtureFindings|fixtureRoot)\(`)
+	// The text after the marker, through the end of the godoc, with comment punctuation removed.
+	reasonRE := regexp.MustCompile(`(?m)^\s*//|[\s—\-.:()]+`)
+
 	type entry struct {
-		name        string
-		hasOptOut   bool
-		fixtureDir  string
-		fixtureSeen bool
+		name      string
+		optOut    bool
+		hasReason bool
+		usesGate  bool
 	}
 
 	entries := map[string]*entry{}
 	walkGoFiles(t, archDir, true, func(_ string, src []byte) {
 		text := string(src)
-		// Slice the file into per-function blocks; for each TestArch_*
-		// match, look backwards for godoc + forward for the matching
-		// opt-out marker.
 		for _, m := range declRE.FindAllStringSubmatchIndex(text, -1) {
 			name := text[m[2]:m[3]]
 			if _, exists := entries[name]; exists {
@@ -228,15 +240,17 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 			}
 			// Godoc window: 800 chars before the decl is enough to
 			// capture the // comment block immediately preceding.
-			start := m[0] - 800
-			if start < 0 {
-				start = 0
+			godoc := text[max(m[0]-800, 0):m[0]]
+			body := text[m[0]:]
+			if end := strings.Index(body, "\n}\n"); end >= 0 {
+				body = body[:end]
 			}
-			godoc := text[start:m[0]]
-			entries[name] = &entry{
-				name:      name,
-				hasOptOut: optOutRE.MatchString(godoc),
+			e := &entry{name: name, usesGate: gateUseRE.MatchString(body)}
+			if loc := optOutRE.FindStringIndex(godoc); loc != nil {
+				e.optOut = true
+				e.hasReason = len(reasonRE.ReplaceAllString(godoc[loc[1]:], "")) >= 12
 			}
+			entries[name] = e
 		}
 	})
 
@@ -244,35 +258,50 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 		t.Fatal("no TestArch_* functions discovered — meta-test broken")
 	}
 
-	// Pass 2: directory presence under testdata/negative/<name>/.
+	// Pass 2: a fixture directory must hold a real fixture (want.txt or a *.go.txt source,
+	// not PLACEHOLDER.md) AND the test must run it.
 	negativeRoot := filepath.Join(archDir, "testdata", "negative")
-	if _, err := os.Stat(negativeRoot); err == nil {
-		dirs, _ := os.ReadDir(negativeRoot)
-		for _, d := range dirs {
-			if !d.IsDir() {
-				continue
-			}
-			if e, ok := entries[d.Name()]; ok {
-				e.fixtureSeen = true
-				e.fixtureDir = filepath.Join(negativeRoot, d.Name())
-			}
-		}
+	dirs, err := os.ReadDir(negativeRoot)
+	if err != nil {
+		t.Fatalf("read %s: %v", negativeRoot, err)
 	}
-
-	var missing []string
-	for _, e := range entries {
-		if e.hasOptOut || e.fixtureSeen {
+	real := map[string]bool{}
+	for _, d := range dirs {
+		if !d.IsDir() {
 			continue
 		}
-		missing = append(missing, e.name)
+		walkFilesByExt(t, filepath.Join(negativeRoot, d.Name()), "", func(path string, _ []byte) {
+			// want.txt / *.go.txt, or the in-test fixtures of the two bespoke gates (golden.txt, *_test.go); a .md is a stub.
+			if b := filepath.Base(path); !strings.HasSuffix(b, ".md") {
+				real[d.Name()] = true
+			}
+		})
 	}
-	slices.Sort(missing)
 
-	if len(missing) > 0 {
-		t.Errorf("%d TestArch_* function(s) carry neither a negative fixture nor an `arch-test:no-negative-fixture` godoc marker — pick one (Ford / Parsons / Kua 'Building Evolutionary Architectures' ch.4):", len(missing))
-		for _, n := range missing {
-			t.Logf("  %s — add testdata/negative/%s/ OR add `// arch-test:no-negative-fixture (rationale)` to the godoc", n, n)
+	var missing, unused, bare []string
+	for _, e := range entries {
+		switch {
+		case e.optOut && !e.hasReason:
+			bare = append(bare, e.name)
+		case e.optOut:
+		case !real[e.name]:
+			missing = append(missing, e.name)
+		case !e.usesGate:
+			unused = append(unused, e.name)
 		}
+	}
+	for _, l := range [][]string{missing, unused, bare} {
+		slices.Sort(l)
+	}
+	t.Logf("negative-fixture catalog: %d TestArch_*, %d with a real fixture", len(entries), len(real))
+	for _, n := range missing {
+		t.Errorf("%s has no real negative fixture (want.txt or *.go.txt under testdata/negative/%s/; a PLACEHOLDER.md proves nothing) — add one and run it with runGate, OR add `// arch-test:no-negative-fixture (rationale)` to the godoc", n, n)
+	}
+	for _, n := range unused {
+		t.Errorf("%s has a fixture but its body never calls runGate/assertFixtureFindings/fixtureRoot — the fixture is dead; run it", n)
+	}
+	for _, n := range bare {
+		t.Errorf("%s carries `arch-test:no-negative-fixture` with no rationale — say why in the godoc", n)
 	}
 }
 
@@ -364,18 +393,21 @@ func checkEveryPackageHasDocComment(t *testing.T, root, ext string) []finding {
 // `**Date:**`. Michael Nygard's ADR template canon.
 func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ADRsHaveFrontmatter", checkADRsHaveFrontmatter)
+}
 
-	dir := adrDir(t)
+func checkADRsHaveFrontmatter(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	dir := filepath.Join(root, "docs", "adr")
 	entries, err := readDirSafe(dir)
 	if err != nil {
-		t.Skipf("docs/adr/ not present: %v", err)
+		return []finding{{key: "docs/adr", msg: "docs/adr/ not present: " + err.Error() + " â€” the ADR tree is committed; an absent tree is the violation, not a reason to pass"}}
 	}
-	var bad []string
+	var out []finding
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
-		// Skip README + index files — those are not ADRs.
 		lower := strings.ToLower(e.Name())
 		if lower == "readme.md" || lower == "index.md" || lower == "_template.md" {
 			continue
@@ -386,16 +418,13 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 		}
 		body := string(src)
 		if !strings.Contains(body, "**Status:**") {
-			bad = append(bad, e.Name()+": no **Status:**")
+			out = append(out, finding{key: "docs/adr/" + e.Name() + ":Status", msg: e.Name() + ": no **Status:**"})
 		}
 		if !strings.Contains(body, "**Date:**") {
-			bad = append(bad, e.Name()+": no **Date:**")
+			out = append(out, finding{key: "docs/adr/" + e.Name() + ":Date", msg: e.Name() + ": no **Date:**"})
 		}
 	}
-	if len(bad) > 0 {
-		t.Fatalf("ADRs missing canonical frontmatter:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ============================================================================
@@ -407,72 +436,79 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 // L1: TestArch_DockerfileGoVersionMatchesGoMod
 // ----------------------------------------------------------------------------
 //
-// Per ADR 0024 — project ships via Chainguard distroless static; the
-// SDK build flow (`task build`) bakes the binary directly into the
-// distroless layer at publish time. NO Dockerfile is committed at the
-// repo root by design (canonical Chainguard pattern — single-image,
-// no multi-stage Dockerfile authoring).
+// Per ADR 0024 — project ships via Chainguard distroless static. The image
+// toolchain is pinned in docker/Dockerfile by `ARG GO_VERSION`, which names the
+// `golang:${GO_VERSION}-alpine` build stage.
 //
-// Test contract: if a Dockerfile EVER appears, its `FROM golang:X.Y`
-// must match `go.mod`'s `go X.Y` line (Stripe canon — every artifact
-// in the build chain pins to one toolchain version). Absence is the
-// expected state + passes cleanly (Brandur "When a check has nothing
-// to check, it passes — skip is for unfinished tests, not for
-// not-applicable conditions"). The test becomes load-bearing the
-// moment a Dockerfile is introduced.
+// Test contract: that pin must agree with `go.mod`'s `go X.Y` line (Stripe
+// canon — every artifact in the build chain pins to one toolchain version), at
+// major.minor. A Dockerfile building 1.26 while go.mod asks for 1.27 fails only
+// at the first `go build` inside the image, which is after the unit run.
 //
-// arch-test:no-negative-fixture (absence-as-expected; fixture would
-// require synthesizing a Dockerfile + mismatched version pair, which
-// the test runner already covers via the inline mismatch path).
+// arch-test:no-negative-fixture — the assertion target is the shipping
+// docker/Dockerfile; the inline mismatch path is the negative case.
 func TestArch_DockerfileGoVersionMatchesGoMod(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DockerfileGoVersionMatchesGoMod", checkDockerfileGoVersionMatchesGoMod)
+}
 
-	dockerPath := filepath.Join(repoRoot(t), "Dockerfile")
-	if _, err := os.Stat(dockerPath); err != nil {
-		// Absence by design (ADR 0024). Pass cleanly — no skip.
-		return
-	}
-	src, err := readFileBytes(dockerPath)
+func checkDockerfileGoVersionMatchesGoMod(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	const key = "docker/Dockerfile"
+	src, err := readFileBytes(filepath.Join(root, "docker", "Dockerfile"))
 	if err != nil {
-		t.Fatalf("read Dockerfile: %v", err)
+		return []finding{{key: key, msg: "read docker/Dockerfile: " + err.Error() + " â€” the image build lives here; an absent file means the toolchain pin cannot be checked"}}
 	}
-	dockerVerRE := regexp.MustCompile(`golang:(\d+\.\d+)`)
-	dockerM := dockerVerRE.FindStringSubmatch(string(src))
+	dockerM := regexp.MustCompile(`(?m)^ARG\s+GO_VERSION=(\d+\.\d+)`).FindStringSubmatch(string(src))
+	if dockerM == nil {
+		return []finding{{key: key, msg: "docker/Dockerfile declares no `ARG GO_VERSION=<major>.<minor>` â€” the image toolchain must be pinned (ADR 0024)"}}
+	}
 
-	gomodSrc, err := readFileBytes(filepath.Join(repoRoot(t), "go.mod"))
+	gomodSrc, err := readFileBytes(filepath.Join(root, "go.mod"))
 	if err != nil {
-		t.Fatalf("read go.mod: %v", err)
+		return []finding{{key: "go.mod", msg: "read go.mod: " + err.Error()}}
 	}
-	gomodVerRE := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
-	gomodM := gomodVerRE.FindStringSubmatch(string(gomodSrc))
+	gomodM := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`).FindStringSubmatch(string(gomodSrc))
+	if gomodM == nil {
+		return []finding{{key: "go.mod", msg: "go.mod declares no `go <major>.<minor>` directive"}}
+	}
 
-	if dockerM == nil || gomodM == nil {
-		return
-	}
 	if dockerM[1] != gomodM[1] {
-		t.Errorf("Dockerfile Go version %s != go.mod Go version %s", dockerM[1], gomodM[1])
+		return []finding{{key: key, msg: "docker/Dockerfile GO_VERSION " + dockerM[1] + " != go.mod go version " + gomodM[1] + " â€” every artifact in the build chain pins to one toolchain (ADR 0024)"}}
 	}
+	return nil
 }
 
 // ----------------------------------------------------------------------------
 // L2: TestArch_LdFlagsTrimpathInTaskfile
 // ----------------------------------------------------------------------------
 //
-// Taskfile.yml's build/publish task should include `-trimpath` +
-// `-ldflags=-s -w` (or equivalent) for reproducible binaries.
-// (ADR 0024 — distroless ships the smallest possible footprint.)
+// Taskfile.yml's `go build` line MUST declare `-trimpath` plus `-ldflags`
+// (the `-s -w` strip) for reproducible, smallest-footprint binaries
+// (ADR 0024 — distroless). A build line without them is the violation; the
+// assertions are anchored to the build line so a comment that merely mentions
+// the flags cannot satisfy them.
 func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_LdFlagsTrimpathInTaskfile", checkLdFlagsTrimpathInTaskfile)
+}
 
-	path := filepath.Join(repoRoot(t), "Taskfile.yml")
-	src, err := readFileBytes(path)
+func checkLdFlagsTrimpathInTaskfile(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	src, err := readFileBytes(filepath.Join(root, "Taskfile.yml"))
 	if err != nil {
-		t.Fatalf("read Taskfile.yml: %v", err)
+		return []finding{{key: "Taskfile.yml", msg: "read Taskfile.yml: " + err.Error()}}
 	}
 	body := string(src)
-	if !strings.Contains(body, "-trimpath") {
-		t.Skip("Taskfile.yml does not yet declare -trimpath build (forward-compat gate)")
+	buildLine := `(?m)^\s*-?\s*go\s+(?:build|install)\b.*`
+	var out []finding
+	if !regexp.MustCompile(buildLine + `-trimpath\b`).MatchString(body) {
+		out = append(out, finding{key: "Taskfile.yml:trimpath", msg: "Taskfile.yml MUST declare `-trimpath` on its `go build` line (ADR 0024: reproducible binaries). An absent flag is the violation, not a reason to pass."})
 	}
+	if !regexp.MustCompile(buildLine + `-ldflags`).MatchString(body) {
+		out = append(out, finding{key: "Taskfile.yml:ldflags", msg: "Taskfile.yml MUST declare `-ldflags` (`-s -w`) on its `go build` line (ADR 0024: distroless ships the smallest footprint)."})
+	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -485,25 +521,25 @@ func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoCgoBuildTags(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoCgoBuildTags", checkNoCgoBuildTags)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoCgoBuildTags(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		head := string(src)
 		if len(head) > 256 {
 			head = head[:256]
 		}
 		if strings.Contains(head, "//go:build cgo") ||
 			strings.Contains(head, "// +build cgo") {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path)})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("//go:build cgo in production code — breaks distroless static (ADR 0024):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ============================================================================
@@ -524,24 +560,22 @@ func TestArch_NoCgoBuildTags(t *testing.T) {
 // from BOF).
 func TestArch_PRMigrationHasUpAndDown(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PRMigrationHasUpAndDown", checkPRMigrationHasUpAndDown)
+}
 
-	var bad []string
-	for _, m := range loadMigrations(t) {
-		hasUp := strings.Contains(m.text, "-- +goose Up") ||
-			strings.Contains(m.text, "--+goose Up")
-		hasDown := strings.Contains(m.text, "-- +goose Down") ||
-			strings.Contains(m.text, "--+goose Down")
-		if !hasUp {
-			bad = append(bad, filepath.Base(m.path)+": missing -- +goose Up")
+func checkPRMigrationHasUpAndDown(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
+		key := migrationKey(m.path)
+		if !strings.Contains(m.text, "-- +goose Up") && !strings.Contains(m.text, "--+goose Up") {
+			out = append(out, finding{key: key + ":up", msg: "missing -- +goose Up"})
 		}
-		if !hasDown {
-			bad = append(bad, filepath.Base(m.path)+": missing -- +goose Down")
+		if !strings.Contains(m.text, "-- +goose Down") && !strings.Contains(m.text, "--+goose Down") {
+			out = append(out, finding{key: key + ":down", msg: "missing -- +goose Down"})
 		}
 	}
-	if len(bad) > 0 {
-		t.Fatalf("migration missing Up or Down marker:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // min returns the lesser of two ints. Go 1.21+ has builtin min/max;

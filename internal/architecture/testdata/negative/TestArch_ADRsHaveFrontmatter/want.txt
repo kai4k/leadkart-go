@@ -1,0 +1,2 @@
+docs/adr/0001-bad.md:Status
+docs/adr/0001-bad.md:Date

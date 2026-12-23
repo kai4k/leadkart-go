@@ -9,15 +9,16 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Wave 9.1e — Permission-elevation approval workflow command handlers.
@@ -58,13 +59,13 @@ var ErrPermissionRequestRequesterInactive = errors.New("permission_request: requ
 // DurationDays = 0 triggers the [permissionrequest.DefaultDurationDays]
 // fallback so the wire DTO can omit the field for the common case.
 type RequestPermissionElevationCommand struct {
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	Permission            *permission.Permission
 	DurationDays          int
 	Reason                string
 	// Actor is the requester's own actor, built once by the port via
-	// authn.AuthorityFrom; the zero value denies and an impersonation session
+	// query.AuthorityFrom; the zero value denies and an impersonation session
 	// cannot submit (ErrImpersonationNotAllowed).
 	Actor authority.Actor
 }
@@ -75,7 +76,7 @@ type RequestPermissionElevationCommand struct {
 // Platform operators per ADR 0055).
 type RequestPermissionElevationResult struct {
 	RequestID            permissionrequest.ID
-	ApproverMembershipID membership.ID
+	ApproverMembershipID memberid.ID
 }
 
 // RequestPermissionElevationHandler depends on the two repositories +
@@ -198,7 +199,7 @@ func (h RequestPermissionElevationHandler) Handle(
 // ----- ApprovePermissionRequest --------------------------------------------
 
 // ApprovePermissionRequestCommand carries the approval input. The caller is
-// the Actor, built once by the port (authn.AuthorityFrom); the zero Actor is
+// the Actor, built once by the port (query.AuthorityFrom); the zero Actor is
 // refused before anything is locked or loaded. There is no "operator" flag:
 // the policy's operator rule (exempt only across tenants) decides, so in the
 // platform tenant an operator follows rank like anyone else.
@@ -206,10 +207,10 @@ func (h RequestPermissionElevationHandler) Handle(
 // TenantID is the caller's tenant scope (injected from JWT context by the
 // HTTP layer) and flows explicitly through repository methods per ADR 0062.
 type ApprovePermissionRequestCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	RequestID      permissionrequest.ID
 	DecisionReason string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -248,6 +249,7 @@ func NewApprovePermissionRequestHandler(
 	r role.Repository,
 	p person.Repository,
 	l login.Repository,
+	newStamp func() person.SecurityStamp,
 	now func() time.Time,
 	newOverrideID func() uuid.UUID,
 ) ApprovePermissionRequestHandler {
@@ -258,7 +260,7 @@ func NewApprovePermissionRequestHandler(
 		panic("command: NewApprovePermissionRequestHandler newOverrideID required")
 	}
 	return ApprovePermissionRequestHandler{
-		w:        newAuthorityWriter("NewApprovePermissionRequestHandler", uow, lock, m, r, p, now).rotating("NewApprovePermissionRequestHandler", l),
+		w:        newAuthorityWriter("NewApprovePermissionRequestHandler", uow, lock, m, r, p, now).rotating("NewApprovePermissionRequestHandler", l, newStamp),
 		requests: requests, newOverrideID: newOverrideID,
 	}
 }
@@ -268,7 +270,7 @@ func NewApprovePermissionRequestHandler(
 // request is returned even when the requester's roles do not load consistently
 // (the error is then ErrMemberRolesInconsistent), so the caller can decide who
 // may be told.
-func (w authorityWriter) loadForDecision(ctx context.Context, requests permissionrequest.Repository, tenantID tenant.ID,
+func (w authorityWriter) loadForDecision(ctx context.Context, requests permissionrequest.Repository, tenantID tenancy.ID,
 	id permissionrequest.ID, now time.Time) (*permissionrequest.Request, *membership.Membership, authority.Member, error) {
 	req, err := requests.GetByID(ctx, tenantID, id)
 	if err != nil {
@@ -298,7 +300,7 @@ func (w authorityWriter) loadForDecision(ctx context.Context, requests permissio
 // for the request or for relative rank. The requester themself keeps the
 // self-target answer. A requester whose roles do not load (a 409 for those who
 // could decide) is a 404 for everyone else.
-func eligibleToDecide(actor authority.Actor, tenantID tenant.ID, req *permissionrequest.Request, requester authority.Member, loadErr error) error {
+func eligibleToDecide(actor authority.Actor, tenantID tenancy.ID, req *permissionrequest.Request, requester authority.Member, loadErr error) error {
 	if req != nil && req.RequesterMembershipID() == actor.MembershipID() {
 		return authority.ErrSelfTarget
 	}
@@ -394,7 +396,7 @@ func (h ApprovePermissionRequestHandler) Handle(ctx context.Context, cmd Approve
 // permission (403), then the expiry the approval may have (the stored duration,
 // capped at the approver's own grant), then the un-revoke rule when the name is
 // on the requester's revoked list. It returns the instant the grant ends.
-func authorizeApproval(actor authority.Actor, tenantID tenant.ID, req *permissionrequest.Request, requesterM *membership.Membership,
+func authorizeApproval(actor authority.Actor, tenantID tenancy.ID, req *permissionrequest.Request, requesterM *membership.Membership,
 	requester authority.Member, loadErr error, now time.Time) (time.Time, error) {
 	if err := eligibleToDecide(actor, tenantID, req, requester, loadErr); err != nil {
 		return time.Time{}, err
@@ -472,10 +474,10 @@ func approvedOverrides(current []membership.GrantedOverride, currentRevoked []*p
 // DenyPermissionRequestCommand carries the denial input. DecisionReason
 // is REQUIRED on Deny per ADR 0055 (audit canon). The caller is the Actor.
 type DenyPermissionRequestCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	RequestID      permissionrequest.ID
 	DecisionReason string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -559,9 +561,9 @@ func (h DenyPermissionRequestHandler) Handle(ctx context.Context, cmd DenyPermis
 // the HTTP layer) — flows explicitly through repository methods per
 // ADR 0062 (no ctx-tenancy GUC smuggling).
 type CancelPermissionRequestCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	RequestID             permissionrequest.ID
-	RequesterMembershipID membership.ID
+	RequesterMembershipID memberid.ID
 }
 
 // CancelPermissionRequestHandler runs the cancel flow. A cancel decides who a

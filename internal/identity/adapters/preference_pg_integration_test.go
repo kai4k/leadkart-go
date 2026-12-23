@@ -1,9 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short statements.
-//
-// arch-test:raw-sql-justified — the CHECK-constraint case must insert a value the repository's own
-// types can never produce, so it goes around the repository on purpose.
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short statements.
 //
 // SQL-CONTRACT COVERAGE: one row per person (PK), add-then-update round trip, a lost first-save
 // race surfaces as ErrAlreadyExists, the CHECK constraints refuse a value outside the lists, and a
@@ -16,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/preference"
 )
 
@@ -33,6 +33,7 @@ func seedPersonID(t *testing.T) preference.PersonID {
 }
 
 func TestPreferenceRepository_AddGetUpdateRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	pid := seedPersonID(t)
@@ -64,6 +65,7 @@ func TestPreferenceRepository_AddGetUpdateRoundTrip(t *testing.T) {
 }
 
 func TestPreferenceRepository_UpdateNoOpAndMissing(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	pid := seedPersonID(t)
@@ -86,6 +88,7 @@ func TestPreferenceRepository_UpdateNoOpAndMissing(t *testing.T) {
 }
 
 func TestPreferenceRepository_SecondAddIsAlreadyExists(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	pid := seedPersonID(t)
@@ -95,6 +98,7 @@ func TestPreferenceRepository_SecondAddIsAlreadyExists(t *testing.T) {
 }
 
 func TestPreferenceRepository_RowsArePerPerson(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	a, b := seedPersonID(t), seedPersonID(t)
@@ -107,15 +111,16 @@ func TestPreferenceRepository_RowsArePerPerson(t *testing.T) {
 }
 
 func TestPreferenceTable_CheckConstraintsRefuseUnlistedValues(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	for _, col := range []string{"palette", "mode", "dock", "density", "transparency"} {
 		pid := seedPersonID(t)
 		vals := map[string]string{"palette": "iris", "mode": "light", "dock": "bottom", "density": "comfortable", "transparency": "glass"}
 		vals[col] = "bogus"
-		_, err := pool.Exec(t.Context(), `INSERT INTO identity.person_preferences
-			(person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at)
-			VALUES ($1::uuid, $2, $3, $4, false, $5, $6, now())`,
-			string(pid), vals["palette"], vals["mode"], vals["dock"], vals["density"], vals["transparency"])
+		err := db.New(pool).InsertPersonPreferences(t.Context(), db.InsertPersonPreferencesParams{
+			PersonID: pgconv.PgUUID(uuid.MustParse(string(pid))), Palette: vals["palette"], Mode: vals["mode"], Dock: vals["dock"],
+			Density: vals["density"], Transparency: vals["transparency"], UpdatedAt: pgconv.PgRequiredTimestamp(time.Now()),
+		})
 		require.Error(t, err, col)
 	}
 }

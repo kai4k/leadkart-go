@@ -1,6 +1,6 @@
-// bridges_arch_test.go — the rules for cmd/ (design §4.1, C1).
+// bridges_arch_test.go — the rules for the host and cmd/ (design §4.1, C1).
 //
-// A bridge lives only in cmd/internal/bridges and only converts types: it binds a consumer's
+// A bridge lives only in internal/host/bridges and only converts types: it binds a consumer's
 // port to the owner module's query handler. Wiring (cmd/api, cmd/worker, bridges/*_wiring.go)
 // constructs and passes in; it holds no SQL and no port implementations. No bridge runs a
 // command: cross-module work is a saga (ADR 0086), gated by TestArch_BridgesCallNoCommand.
@@ -22,15 +22,7 @@ import (
 )
 
 // bridgesDir is the one bridge package.
-const bridgesDir = "cmd/internal/bridges"
-
-// identitySharedKernel is the part of Identity every module may name.
-var identitySharedKernel = map[string]bool{
-	"domain/tenant":     true,
-	"domain/membership": true,
-	"domain/permission": true,
-	"ports/authn":       true,
-}
+const bridgesDir = "internal/host/bridges"
 
 // isBridgeFile reports whether rel is a bridge (not wiring, not a test).
 func isBridgeFile(rel string) bool {
@@ -38,7 +30,7 @@ func isBridgeFile(rel string) bool {
 }
 
 // TestArch_BridgesImportOnlyQueriesAndPorts fails when a bridge imports anything but query
-// handlers, the ports it satisfies, integration events, the identity shared kernel, domain
+// handlers, the ports it satisfies, integration events, domain
 // types, classified non-HTTP common packages and the stdlib (never pgx or database/sql), and
 // when a bridge uses more of a domain/ or app/command package than its
 // published types: a type (a conversion included), a composite literal, a constant or an Err*
@@ -79,7 +71,7 @@ func bridgeImportRefused(imp string) string {
 		return ""
 	case !strings.HasPrefix(imp, goModule):
 		return ""
-	case strings.HasPrefix(imp, goModule+"cmd/internal/"):
+	case strings.HasPrefix(imp, goModule+"internal/host/"):
 		return ""
 	}
 	if cp, ok := commonPackageOf(imp); ok {
@@ -93,12 +85,10 @@ func bridgeImportRefused(imp string) string {
 	}
 	mod, rest, ok := internalModuleOf(imp)
 	if !ok {
-		return "a bridge imports only internal modules, the kernel and cmd/internal"
+		return "a bridge imports only internal modules, the kernel and internal/host"
 	}
 	switch {
 	case under(rest, "app/query"), under(rest, "app/command"), under(rest, "integrationevents"):
-		return ""
-	case mod == "identity" && identitySharedKernel[rest]:
 		return ""
 	case under(rest, "domain"):
 		return "" // types and Err* sentinels only
@@ -118,9 +108,7 @@ var sqlLiteralRE = regexp.MustCompile(`(?is)^\s*(SELECT\s.*\sFROM\s|INSERT\s+INT
 // mains into wire_host.go); they may name *pgxpool.Pool and nothing else of the driver.
 // arch-relaxation: TestArch_CmdHoldsNoSQL | The files that build the pool may import pgxpool and nothing else of the driver (ADR 0085); cmd/bootstrap and cmd/migrate are exempt wholesale.
 var poolFiles = map[string]bool{
-	"cmd/api/wire_host.go":    true,
-	"cmd/worker/main.go":      true,
-	"cmd/worker/wire_host.go": true,
+	"internal/host/wire_host.go": true,
 }
 
 // TestArch_CmdHoldsNoSQL fails on a SQL literal in any production file under cmd/ except
@@ -135,8 +123,8 @@ func TestArch_CmdHoldsNoSQL(t *testing.T) {
 func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	walkSources(t, root, "cmd", ext, false, func(rel string, src []byte) {
-		if strings.HasPrefix(rel, "cmd/bootstrap/") {
+	scan := func(rel string, src []byte) {
+		if strings.HasPrefix(rel, "cmd/bootstrap/") || strings.Contains(rel, "/hosttest/") {
 			return
 		}
 		f := parseSource(t, rel, src)
@@ -166,13 +154,15 @@ func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
 		if sql {
 			out = append(out, finding{key: rel + ":sql", msg: "cmd holds no SQL; the owner module serves the read as a query handler"})
 		}
-	})
+	}
+	walkSources(t, root, "cmd", ext, false, scan)
+	walkSources(t, root, "internal/host", ext, false, scan)
 	return out
 }
 
 // TestArch_BridgesLiveInOnePackage fails on a `var _ <internal pkg>.<Iface> = …` assertion
 // or an exported method (a port implementation) in cmd/api, cmd/worker or a bridges/*_wiring.go
-// file: bridges live in cmd/internal/bridges, in its bridge files.
+// file: bridges live in internal/host/bridges, in its bridge files.
 func TestArch_BridgesLiveInOnePackage(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_BridgesLiveInOnePackage", checkBridgesLiveInOnePackage)
@@ -181,8 +171,11 @@ func TestArch_BridgesLiveInOnePackage(t *testing.T) {
 func checkBridgesLiveInOnePackage(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	for _, dir := range []string{"cmd/api", "cmd/worker", bridgesDir} {
+	for _, dir := range []string{"internal/host", "cmd/worker", bridgesDir} {
 		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+			if dir == "internal/host" && path.Dir(rel) != dir {
+				return // the bridges and the test helpers are judged on their own
+			}
 			if dir == bridgesDir && (path.Dir(rel) != bridgesDir || !strings.HasSuffix(rel, "_wiring.go")) {
 				return // a bridge file holds the port implementations
 			}
@@ -208,7 +201,7 @@ func checkBridgesLiveInOnePackage(t *testing.T, root, ext string) []finding {
 						}
 						if sel, ok := vs.Type.(*ast.SelectorExpr); ok {
 							if x, ok := sel.X.(*ast.Ident); ok && strings.HasPrefix(names[x.Name], goModule+"internal/") {
-								add(rel+":var _ "+x.Name+"."+sel.Sel.Name, "a port implementation is a bridge; it lives in cmd/internal/bridges")
+								add(rel+":var _ "+x.Name+"."+sel.Sel.Name, "a port implementation is a bridge; it lives in internal/host/bridges")
 							}
 						}
 					}
@@ -216,7 +209,7 @@ func checkBridgesLiveInOnePackage(t *testing.T, root, ext string) []finding {
 					if d.Recv == nil || !d.Name.IsExported() {
 						continue
 					}
-					add(rel+":"+recvTypeName(d.Recv), "an exported method in wiring implements a port; move the type to cmd/internal/bridges")
+					add(rel+":"+recvTypeName(d.Recv), "an exported method in wiring implements a port; move the type to internal/host/bridges")
 				}
 			}
 		})
@@ -274,8 +267,11 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	bridgeDecls := declaredNamesWhere(t, root, ext, bridgesDir, func(rel string) bool { return !strings.HasSuffix(rel, "_wiring.go") })
 	argTypes := map[string]map[string]bool{}
 	var out []finding
-	for _, dir := range []string{"cmd/api", "cmd/worker"} {
+	for _, dir := range []string{"internal/host", "cmd/worker"} {
 		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+			if dir == "internal/host" && path.Dir(rel) != dir {
+				return
+			}
 			if f := parseSource(t, rel, src); f != nil {
 				out = append(out, wiringRunsCommandFindings(rel, src, f, bridgeDecls)...)
 			}
@@ -857,7 +853,7 @@ func bridgeRuleUseFindings(t *testing.T, root, ext, rel string, f *ast.File, dec
 		}
 		imp := names[x.Name]
 		mod, rest, ok := internalModuleOf(imp)
-		if !ok || (mod == "identity" && identitySharedKernel[rest]) || (!under(rest, "domain") && !under(rest, "app/command")) {
+		if !ok || (!under(rest, "domain") && !under(rest, "app/command")) {
 			return true
 		}
 		dir := strings.TrimPrefix(imp, goModule)
@@ -927,7 +923,7 @@ func declaredNamesWhere(t *testing.T, root, ext, dir string, keep func(rel strin
 
 // TestArch_TransactorPoolIsForTheCompositionRoot fails on a call of `.Pool()` in a production file
 // under internal/ outside the pg package (which defines it) and pgtest, and in a bridge file of
-// cmd/internal/bridges (one not named *_wiring.go): pg.Transactor.Pool hands the pool to a
+// internal/host/bridges (one not named *_wiring.go): pg.Transactor.Pool hands the pool to a
 // composition-root builder (cmd wiring, the bridge builders in *_wiring.go), never to a module or a
 // bridge.
 func TestArch_TransactorPoolIsForTheCompositionRoot(t *testing.T) {
@@ -963,7 +959,7 @@ func checkTransactorPoolIsForTheCompositionRoot(t *testing.T, root, ext string) 
 			}
 			rel := strings.TrimSuffix(filepath.ToSlash(relPath), ext) + ".go"
 			switch {
-			case strings.HasSuffix(rel, "_test.go"), strings.HasPrefix(rel, "internal/common/pg/"), strings.HasPrefix(rel, "internal/common/pgtest/"):
+			case strings.HasSuffix(rel, "_test.go"), strings.HasPrefix(rel, "internal/common/pg/"), strings.HasPrefix(rel, "internal/common/pgtest/"), path.Dir(rel) == "internal/host":
 			case strings.HasPrefix(rel, bridgesDir+"/") && strings.HasSuffix(rel, "_wiring.go"):
 			default:
 				visit(rel, src)

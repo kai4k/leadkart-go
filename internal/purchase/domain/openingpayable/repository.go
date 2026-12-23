@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no opening payable for the (tenant, id) pair (404).
@@ -59,22 +59,22 @@ type Repository interface {
 	// belongs to tenantID. It joins the transaction on ctx when there is one. An entry whose [Key] is
 	// already posted is [ErrDuplicate], a source key already carried [ErrSourceKeyTaken]; either posts none. The
 	// entries' Registered events drain as one batched integration event in the same transaction.
-	AddMany(ctx context.Context, tenantID tenant.ID, ps []*OpeningPayable) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, ps []*OpeningPayable) error
 
 	// ListIDsBySourceKeys answers the tenant's entries carrying one of keys, by key (a key no entry carries is
 	// absent): the record is its own claim. It joins the transaction on ctx when there is one.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]Keyed, error)
 
 	// GetByID returns the entry or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*OpeningPayable, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*OpeningPayable, error)
 
 	// ListIDsByKey answers the tenant's entries holding one of keys, by key (a key no entry holds is
 	// absent). It joins the transaction on ctx when there is one.
-	ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []Key) (map[Key]ID, error)
+	ListIDsByKey(ctx context.Context, tenantID tenancy.ID, keys []Key) (map[Key]ID, error)
 
 	// UpdateByID row-locks the entry, runs mutator and persists its settlement when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*OpeningPayable) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*OpeningPayable) (bool, error)) error
 }
 
 // Keyed is a record named by its source key: its id and the import that landed it (what ADR 0081 rule 2

@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"go.opentelemetry.io/otel"
 
-	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
 
@@ -23,7 +22,7 @@ import (
 // its transactor, the clock, the logger, the hybrid cache, and the one reporting-tree reader the
 // subscribers and jobs that walk the tree share.
 type hostDeps struct {
-	Pool  *pgxpool.Pool
+	Pool  *pg.Pool
 	Tx    *pg.Transactor
 	Now   func() time.Time
 	Log   *slog.Logger
@@ -35,7 +34,7 @@ type hostDeps struct {
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
 // repositories join, and the tree reader is built once on it.
-func newHostDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.Logger, now func() time.Time) hostDeps {
+func newHostDeps(pool *pg.Pool, hybridCache *cache.HybridCache, log *slog.Logger, now func() time.Time) hostDeps {
 	tx := pg.NewTransactor(pool)
 	return hostDeps{
 		Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache,
@@ -59,7 +58,7 @@ type moduleWiring struct {
 // takes its part. signingKey is the server secret Identity's phantom lockout repository is built with.
 func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]moduleWiring, *riverRescanEnqueuer, error) {
 	// ADR 0077: a deactivation's handover plan moves the leaver's leads and open tasks, and identity stores
-	// each module's result; the one wiring the wired e2e proves (cmd/internal/bridges, LVR-I12).
+	// each module's result; the one wiring the wired e2e proves (internal/host/bridges, LVR-I12).
 	handover := bridges.NewHandoverSubscribers(deps.Tx, deps.Tree, deps.Log)
 	identity, err := wireIdentity(deps, workers, signingKey, handover.Results)
 	if err != nil {

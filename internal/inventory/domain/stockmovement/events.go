@@ -3,8 +3,8 @@ package stockmovement
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -20,11 +20,11 @@ type LoggedEvent struct {
 	MovementID          ID
 	BatchID             batch.ID
 	ProductID           product.ID
-	TenantID            tenant.ID
+	TenantID            tenancy.ID
 	Type                batch.MovementType
 	Quantity            int64
 	QuantityOnHandAfter int64
-	ActorMembershipID   membership.ID
+	ActorMembershipID   memberid.ID
 	SourceReference     *string
 	At                  time.Time
 }

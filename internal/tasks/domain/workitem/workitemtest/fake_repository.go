@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -84,7 +84,7 @@ func (r *FakeRepository) Add(_ context.Context, w *workitem.WorkItem) error {
 }
 
 // UpdateByID mirrors the SQL adapter's UoW pattern.
-func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id workitem.ID, fn func(*workitem.WorkItem) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id workitem.ID, fn func(*workitem.WorkItem) (bool, error)) error {
 	w, ok := r.ByID[id]
 	if !ok {
 		return workitem.ErrNotFound
@@ -109,7 +109,7 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id wo
 
 // GetByID returns the work item from the supplied tenant or
 // [workitem.ErrNotFound] (including for soft-deleted rows).
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id workitem.ID) (*workitem.WorkItem, error) {
 	w, ok := r.ByID[id]
 	if !ok {
 		return nil, workitem.ErrNotFound
@@ -126,7 +126,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id worki
 // GetOpenBySource returns the single open work item for the source
 // pair under the tenant scope, or [workitem.ErrNotFound] when none
 // exists. The partial-unique-index invariant guarantees at-most-one.
-func (r *FakeRepository) GetOpenBySource(_ context.Context, tenantID tenant.ID, entityType, entityID string) (*workitem.WorkItem, error) {
+func (r *FakeRepository) GetOpenBySource(_ context.Context, tenantID tenancy.ID, entityType, entityID string) (*workitem.WorkItem, error) {
 	for _, w := range r.ByID {
 		if _, deleted := r.Deleted[w.ID()]; deleted {
 			continue
@@ -149,7 +149,7 @@ func (r *FakeRepository) GetOpenBySource(_ context.Context, tenantID tenant.ID, 
 // matching filter) sorted by (due_at DESC, id DESC). Slice 1 tests
 // don't exercise the keyset cursor logic itself; adapter integration
 // tests cover the SQL keyset under EXPLAIN.
-func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, filter workitem.ListFilter, _ pagination.Cursor, pageSize int) (pagination.Page[*workitem.WorkItem], error) {
+func (r *FakeRepository) ListPage(_ context.Context, tenantID tenancy.ID, filter workitem.ListFilter, _ pagination.Cursor, pageSize int) (pagination.Page[*workitem.WorkItem], error) {
 	out := make([]*workitem.WorkItem, 0, len(r.ByID))
 	for _, w := range r.ByID {
 		if _, deleted := r.Deleted[w.ID()]; deleted {
@@ -178,7 +178,7 @@ func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, filter 
 // ListOverdueCandidates returns up to `limit` work items in pending/
 // in_progress state whose due_at < asOf. tenantID zero means all
 // tenants (the scanner runs cross-tenant in production).
-func (r *FakeRepository) ListOverdueCandidates(_ context.Context, tenantID tenant.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error) {
+func (r *FakeRepository) ListOverdueCandidates(_ context.Context, tenantID tenancy.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error) {
 	out := []*workitem.WorkItem{}
 	for _, w := range r.ByID {
 		if _, deleted := r.Deleted[w.ID()]; deleted {
@@ -205,7 +205,7 @@ func (r *FakeRepository) ListOverdueCandidates(_ context.Context, tenantID tenan
 }
 
 // CountOpenByState mirrors the adapter: the open tasks one member holds, by state.
-func (r *FakeRepository) CountOpenByState(_ context.Context, tenantID tenant.ID, assignee string) (workitem.OpenCounts, error) {
+func (r *FakeRepository) CountOpenByState(_ context.Context, tenantID tenancy.ID, assignee string) (workitem.OpenCounts, error) {
 	var out workitem.OpenCounts
 	for _, w := range r.ByID {
 		if _, deleted := r.Deleted[w.ID()]; deleted || w.TenantID() != tenantID || w.AssignedToMembershipID() != assignee {
@@ -226,7 +226,7 @@ func (r *FakeRepository) CountOpenByState(_ context.Context, tenantID tenant.ID,
 // CountDashboard mirrors the SQL CTE in the adapter. Filters by
 // visibleMembershipIDs (set semantics) — empty/nil means count
 // everything in the tenant.
-func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error) {
+func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenancy.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error) {
 	visible := map[string]struct{}{}
 	for _, id := range visibleMembershipIDs {
 		visible[id] = struct{}{}

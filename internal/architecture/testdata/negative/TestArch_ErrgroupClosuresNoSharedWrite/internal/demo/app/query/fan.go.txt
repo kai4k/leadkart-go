@@ -1,0 +1,14 @@
+package query
+
+import "golang.org/x/sync/errgroup"
+
+type view struct{ HasPartial bool }
+
+func load() view {
+	var v view
+	var g errgroup.Group
+	g.Go(func() error { v.HasPartial = true; return nil })
+	g.Go(func() error { v.HasPartial = false; return nil })
+	_ = g.Wait()
+	return v
+}

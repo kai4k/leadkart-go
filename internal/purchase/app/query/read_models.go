@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -21,27 +20,27 @@ import (
 
 // SupplierGetter reads one supplier.
 type SupplierGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id supplier.ID) (*supplier.Supplier, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id supplier.ID) (*supplier.Supplier, error)
 }
 
 // MaterialGetter reads one packing material.
 type MaterialGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id material.ID) (*material.Material, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id material.ID) (*material.Material, error)
 }
 
 // OrderGetter reads one purchase order.
 type OrderGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id purchaseorder.ID) (*purchaseorder.PurchaseOrder, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id purchaseorder.ID) (*purchaseorder.PurchaseOrder, error)
 }
 
 // ReceiptGetter reads one goods receipt.
 type ReceiptGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error)
 }
 
 // BillGetter reads one purchase bill.
 type BillGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id bill.ID) (*bill.Bill, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id bill.ID) (*bill.Bill, error)
 }
 
 // MemberNamer answers the display names of the company's memberships; an id it does not have is absent.
@@ -51,20 +50,20 @@ type MemberNamer interface {
 
 // ReleaseCounter counts which of a cancelled bill's receipts have already taken its quantities back.
 type ReleaseCounter interface {
-	ReleasedReceiptCount(ctx context.Context, tenantID tenant.ID, billID bill.ID, receiptIDs []string) (int, error)
+	ReleasedReceiptCount(ctx context.Context, tenantID tenancy.ID, billID bill.ID, receiptIDs []string) (int, error)
 }
 
 // PaymentGetter reads one supplier payment.
 type PaymentGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id payment.ID) (*payment.Payment, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id payment.ID) (*payment.Payment, error)
 }
 
 // DebitNoteGetter reads one debit note.
 type DebitNoteGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID) (*debitnote.DebitNote, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id debitnote.ID) (*debitnote.DebitNote, error)
 }
 
 // ChallanGetter reads one job-work challan.
 type ChallanGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id jobwork.ID) (*jobwork.Challan, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id jobwork.ID) (*jobwork.Challan, error)
 }

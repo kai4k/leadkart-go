@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsevents "github.com/leadkart/leadkart-go/internal/companysettings/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
@@ -63,7 +62,7 @@ func (h *PolicyChangedSubscriber) applyVersion(ctx context.Context, payloadTenan
 	if !ok || envelope.String() != payloadTenant.String() {
 		return messaging.NonRetryable(fmt.Errorf("purchase policy: envelope tenant %q does not match payload tenant %s", envelope, payloadTenant))
 	}
-	_, err := h.applier.Handle(ctx, command.ApplyPolicyCommand{TenantID: tenant.ID(payloadTenant.String()), Version: version, Policy: policy})
+	_, err := h.applier.Handle(ctx, command.ApplyPolicyCommand{TenantID: tenancy.ID(payloadTenant.String()), Version: version, Policy: policy})
 	if err != nil {
 		return fmt.Errorf("purchase policy changed: %w", err)
 	}

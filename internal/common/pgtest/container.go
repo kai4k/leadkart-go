@@ -4,18 +4,17 @@ package pgtest
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql (goose)
 	"github.com/pressly/goose/v3"
@@ -39,7 +38,7 @@ const (
 	ownerPasswdLit = "leadkart_test" //nolint:gosec // hardcoded test-only role; ephemeral container
 )
 
-// Config configures the shared container's bootstrap for THIS test package.
+// Config configures the template bootstrap for THIS test package.
 //
 // The application role's privileges are NOT configured here: migration
 // 20260606000001 grants leadkart_app everything the application needs, and
@@ -51,107 +50,102 @@ const (
 // App role credentials are fixed test-only constants (see top of file).
 // Not exposed via Config to keep the surface tight + satisfy arch-test
 // discipline (no password fields on non-input DTOs).
-type Config struct {
-	// TruncateSchemas is the list of schemas TruncateAll wipes (the module's
-	// own schema, plus identity when its tests seed tenants or persons). The
-	// shared "common" schema is always included.
-	TruncateSchemas []string
+type Config struct{}
 
-	// PreserveTables are migration-seeded config/reference tables
-	// (qualified "schema.table") that TruncateAll must NOT wipe — e.g.
-	// platform.lead_tiers, whose seed rows the marketplace availability
-	// check depends on. Production never truncates these; the test
-	// harness mirrors that.
-	PreserveTables []string
-}
-
-// Container wraps the shared postgres container + the app-role pool.
-// Created once per package via RunMain; returned by Pool() to every
-// test. Closed automatically when TestMain exits.
+// Container is a test package's source of databases. Every test that touches Postgres asks it
+// for its own: [Container.Pool], [Container.AppDSN] and [Container.OwnerDSN] take the test, and the
+// first call of a test (or of any of its subtests) clones the migrated template into a database
+// that test alone uses and drops it when the test ends. Later calls, from helpers or subtests,
+// return the same database, so a test's rows are seen by its helpers and never by another test.
 type Container struct {
-	pool     *pgxpool.Pool
-	pg       *postgres.PostgresContainer
-	ownerDSN string
-	appDSN   string
-	cfg      Config
+	server *Server
+	cfg    Config
+
+	mu   sync.Mutex
+	live map[string]*testDB // root test name -> its database
 }
 
-// Pool returns the shared app-role pgxpool. Safe to call from every
-// test in the package — pgxpool is goroutine-safe and the underlying
-// connections multiplex per-tx via Acquire().
-func (c *Container) Pool() *pgxpool.Pool { return c.pool }
+// testDB is one test's database while the test, or any of its subtests, is running.
+type testDB struct {
+	db   Database
+	pool *pgxpool.Pool
+	refs int
+}
 
-// AppDSN returns the connection string used by the app role. Useful
-// for tests that need a raw *sql.DB or a second pool with different
-// pool config.
-func (c *Container) AppDSN() string { return c.appDSN }
+// rootOf is the name of the top-level test t belongs to: a subtest shares its parent's database.
+func rootOf(t testing.TB) string {
+	root, _, _ := strings.Cut(t.Name(), "/")
+	return root
+}
 
-// OwnerDSN returns the connection string used by the owner (superuser)
-// role. Useful for TRUNCATE / bypass-RLS reads in test helpers.
-func (c *Container) OwnerDSN() string { return c.ownerDSN }
-
-// TruncateAll wipes data from every table in the configured TruncateSchemas
-// schemas (preserving the goose_db_version migration ledger). Use ONLY
-// for tests that NEED cross-tenant isolation — outbox forwarder tests,
-// platform-scope reads, "expect zero rows globally" assertions.
-//
-// Most tests should use t.Parallel() + a fresh tenant_id per test
-// instead — RLS isolates rows by tenant, no truncate needed, and
-// parallel runs further amortize the per-test cost.
-//
-// Discovers tables via pg_tables at call time (no hardcoded list — safe
-// across schema evolution). Uses the owner-role DSN to bypass RLS.
-func (c *Container) TruncateAll(t testing.TB) {
+// of returns t's database, cloning it on the first call and dropping it when the last test using it ends.
+func (c *Container) of(t testing.TB) *testDB {
 	t.Helper()
+	root := rootOf(t)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d, ok := c.live[root]
+	if !ok {
+		d = c.open(t, root)
+		c.live[root] = d
+	}
+	d.refs++
+	t.Cleanup(func() { c.release(t, root, d) })
+	return d
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (c *Container) open(t testing.TB, root string) *testDB {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
 	defer cancel()
-
-	db, err := sql.Open("pgx", c.ownerDSN)
+	db, err := c.server.clone(ctx)
 	if err != nil {
-		t.Fatalf("pgtest.TruncateAll: open owner DB: %v", err)
+		t.Fatalf("pgtest: clone the template: %v", err)
 	}
-	defer func() { _ = db.Close() }()
-
-	preserve := make(map[string]bool, len(c.cfg.PreserveTables))
-	for _, p := range c.cfg.PreserveTables {
-		preserve[p] = true
-	}
-
-	schemaList := "'" + strings.Join(c.cfg.TruncateSchemas, "','") + "'"
-	q := `SELECT schemaname, tablename
-	      FROM pg_tables
-	      WHERE schemaname IN (` + schemaList + `)
-	        AND tablename NOT LIKE 'goose_%'`
-	rows, err := db.QueryContext(ctx, q)
+	poolCfg, err := pgxpool.ParseConfig(db.AppDSN)
 	if err != nil {
-		t.Fatalf("pgtest.TruncateAll: list tables: %v", err)
+		t.Fatalf("pgtest: parse app DSN: %v", err)
 	}
-	defer func() { _ = rows.Close() }()
+	poolCfg.AfterRelease = resetSession
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		t.Fatalf("pgtest: open pool: %v", err)
+	}
+	owner, err := pgx.Connect(ctx, db.OwnerDSN)
+	if err != nil {
+		t.Fatalf("pgtest: connect as owner: %v", err)
+	}
+	defer func() { _ = owner.Close(ctx) }()
+	recordStartAs(t, root, owner)
+	return &testDB{db: db, pool: pool}
+}
 
-	var tables []string
-	for rows.Next() {
-		var schema, table string
-		if err := rows.Scan(&schema, &table); err != nil {
-			t.Fatalf("pgtest.TruncateAll: scan: %v", err)
-		}
-		if preserve[schema+"."+table] {
-			continue // migration-seeded config table — leave its rows intact
-		}
-		tables = append(tables, `"`+schema+`"."`+table+`"`)
+// release ends one test's use of its database; the last one closes the pool and drops it.
+func (c *Container) release(t testing.TB, root string, d *testDB) {
+	c.mu.Lock()
+	d.refs--
+	last := d.refs == 0
+	if last {
+		delete(c.live, root)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("pgtest.TruncateAll: iterate: %v", err)
-	}
-	if len(tables) == 0 {
+	c.mu.Unlock()
+	if !last {
 		return
 	}
-
-	stmt := "TRUNCATE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE"
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		t.Fatalf("pgtest.TruncateAll: TRUNCATE failed: %v\nstmt: %s", err, stmt)
-	}
+	d.pool.Close()
+	c.server.drop(t, d.db.Name)
 }
+
+// Pool is t's application-role pool, on the database t alone uses.
+func (c *Container) Pool(t testing.TB) *pgxpool.Pool { t.Helper(); return c.of(t).pool }
+
+// AppDSN is the application role's connection string for t's database, for a raw *sql.DB or a
+// second pool with its own settings.
+func (c *Container) AppDSN(t testing.TB) string { t.Helper(); return c.of(t).db.AppDSN }
+
+// OwnerDSN is the schema owner's (superuser) connection string for t's database, for the reads and
+// schema changes the application role may not make.
+func (c *Container) OwnerDSN(t testing.TB) string { t.Helper(); return c.of(t).db.OwnerDSN }
 
 // RunMain is the canonical TestMain entry point. Spins ONE postgres
 // container, applies migrations, provisions the leadkart_app role with
@@ -187,14 +181,9 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 
 	code := m.Run()
 
-	// Terminate gets its own ctx since TestMain's ctx may already be
-	// cancelled by this point.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := c.pg.Terminate(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "pgtest.RunMain: terminate: %v\n", err)
+	if err := c.server.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "pgtest.RunMain: close: %v\n", err)
 	}
-	c.pool.Close()
 
 	return code
 }
@@ -202,20 +191,24 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 // setupContainer is the actual bootstrap — pulled out of RunMain so
 // error handling stays linear and the function is unit-testable if we
 // later want to add a fake-container path.
+//
+// The package gets a copy of the migrated template on the harness's [Server]. A server of this
+// binary's own runs without autovacuum, as docker/compose.testdb.yml does: its ANALYZE fired mid-run
+// on the tables the plan gates share (identity role_assignments, roles, memberships, the audit log),
+// so a gate's statistics depended on the wall clock. Every gate gathers its own as the owner
+// (Container.Analyze) on its own clone, which is dropped with the test; nothing else in a test run
+// needs vacuuming.
 func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
-	bootCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
+	return &Container{server: NewServer(), cfg: cfg, live: map[string]*testDB{}}, nil
+}
 
-	pg, err := postgres.Run(bootCtx,
+func startPostgres(ctx context.Context, args ...string) (*postgres.PostgresContainer, error) {
+	c, err := postgres.Run(ctx,
 		"postgres:17-alpine",
 		postgres.WithDatabase(dbName),
 		postgres.WithUsername(ownerRole),
 		postgres.WithPassword(ownerPasswdLit),
-		// No autovacuum: its ANALYZE fired mid-run on the tables the plan gates share (identity
-		// role_assignments, roles, memberships, the audit log), so a gate's statistics depended on the
-		// wall clock. Every gate gathers its own as the owner (Container.Analyze) and gives its rows,
-		// pages and statistics back (Container.GiveBack); nothing else in a test run needs vacuuming.
-		testcontainers.WithCmdArgs("-c", "autovacuum=off"),
+		testcontainers.WithCmdArgs(args...),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
@@ -225,60 +218,7 @@ func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres.Run: %w", err)
 	}
-
-	ownerDSN, err := pg.ConnectionString(bootCtx, "sslmode=disable")
-	if err != nil {
-		return nil, errors.Join(err, terminate(pg))
-	}
-
-	migDir, err := findMigrationsDir()
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("find migrations: %w", err), terminate(pg))
-	}
-
-	if err := applyMigrations(bootCtx, ownerDSN, migDir); err != nil {
-		return nil, errors.Join(fmt.Errorf("bootstrap: %w", err), terminate(pg))
-	}
-
-	host, err := pg.Host(bootCtx)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("host: %w", err), terminate(pg))
-	}
-	port, err := pg.MappedPort(bootCtx, "5432/tcp")
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("port: %w", err), terminate(pg))
-	}
-
-	// net/url builds the DSN string for us — avoids the `//` literal in
-	// our source (which trips the arch-test SQL-interp regex via the
-	// stripGoComments helper's known limitation around `//` inside
-	// string literals) AND gives free URL-escaping for special chars.
-	appDSNURL := url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(appRoleName, appRolePasswd),
-		Host:     net.JoinHostPort(host, port.Port()),
-		Path:     dbName,
-		RawQuery: "sslmode=disable",
-	}
-	appDSN := appDSNURL.String()
-
-	poolCfg, err := pgxpool.ParseConfig(appDSN)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.ParseConfig: %w", err), terminate(pg))
-	}
-	poolCfg.AfterRelease = resetSession
-	pool, err := pgxpool.NewWithConfig(bootCtx, poolCfg)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.NewWithConfig: %w", err), terminate(pg))
-	}
-
-	return &Container{
-		pool:     pool,
-		pg:       pg,
-		ownerDSN: ownerDSN,
-		appDSN:   appDSN,
-		cfg:      normalizeConfig(cfg),
-	}, nil
+	return c, nil
 }
 
 // sessionResetLimit bounds the RESET ALL a released connection runs before it goes back to the pool.
@@ -289,11 +229,22 @@ const sessionResetLimit = 5 * time.Second
 // RLS reads). The pool has no session reset of its own, so a test that SETs at session level would
 // otherwise leak its setting to whichever test is handed the connection next, and that test's verdict
 // would depend on the order. A connection that cannot be reset is destroyed, never reused.
+//
+// A transaction a test left open goes with it. pgx does not roll back on a cancelled context, so a
+// test that fails between Begin and Rollback (or whose Rollback fails) returns its connection to the
+// pool inside the transaction: RESET ALL then succeeds inside it, the next Begin joins that
+// transaction instead of starting one, and the snapshot the transaction holds keeps every row the run
+// has deleted visible, so no VACUUM can reclaim a page for the rest of the package — the tables the
+// plan gates share grow unchecked and later gates plan on them (measured 2026-12-22).
 func resetSession(conn *pgx.Conn) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResetLimit)
 	defer cancel()
-	_, err := conn.Exec(ctx, "RESET ALL")
-	return err == nil
+	if conn.PgConn().TxStatus() != 'I' {
+		if err := queries(conn).RollbackTransaction(ctx); err != nil {
+			return false
+		}
+	}
+	return queries(conn).ResetSessionSettings(ctx) == nil
 }
 
 // applyMigrations creates the application role (empty of privileges, exactly as
@@ -308,9 +259,8 @@ func applyMigrations(ctx context.Context, ownerDSN, migDir string) error {
 	}
 	defer func() { _ = gooseDB.Close() }()
 
-	create := fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD '%s' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB`,
-		appRoleName, appRolePasswd)
-	if _, err := gooseDB.ExecContext(ctx, create); err != nil {
+	// Roles belong to the whole server, where other databases and other runs may have made it already.
+	if err := createAppRole(ctx, ownerDSN); err != nil {
 		return fmt.Errorf("create %s: %w", appRoleName, err)
 	}
 	if err := pg.EnsureGooseDialect(); err != nil {
@@ -322,33 +272,19 @@ func applyMigrations(ctx context.Context, ownerDSN, migDir string) error {
 	return nil
 }
 
-// normalizeConfig prepends the universal "common" schema — the shared
-// watermill-sql outbox relay + cross-cutting infra every module reads and
-// writes (ADR 0064/0067) — to TruncateSchemas. Without it, per-module fixtures
-// (whose list names only their own schema) leave common.outbox un-truncated,
-// so its rows accumulate across tests and outbox-count assertions see stale
-// rows.
-func normalizeConfig(cfg Config) Config {
-	cfg.TruncateSchemas = dedupeSchemas(append([]string{"common"}, cfg.TruncateSchemas...))
-	return cfg
-}
-
-// dedupeSchemas removes duplicate schema names (preserving first-seen
-// order) so a `GRANT ... ON SCHEMA a, b` list never names a schema twice
-// — Postgres rejects "schema X specified more than once". Needed because
-// "app"/"common" are now prepended unconditionally and a package's Config
-// may also list them.
-func dedupeSchemas(in []string) []string {
-	seen := make(map[string]struct{}, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if _, ok := seen[s]; ok {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
+// createAppRole creates the application role unless it exists: a duplicate_object, or a unique_violation when two runs race to create it,
+// is the role already being there.
+func createAppRole(ctx context.Context, ownerDSN string) error {
+	conn, err := pgx.Connect(ctx, ownerDSN)
+	if err != nil {
+		return err
 	}
-	return out
+	defer func() { _ = conn.Close(ctx) }()
+	err = typed(conn, phName, quoteName(appRoleName), phPassword, quoteLiteral(appRolePasswd)).CreateAppRole(ctx)
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && (pgErr.Code == "42710" || pgErr.Code == "23505") {
+		return nil
+	}
+	return err
 }
 
 // findMigrationsDir walks up from the current working directory until

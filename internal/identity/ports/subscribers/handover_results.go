@@ -10,13 +10,12 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
@@ -53,7 +52,7 @@ func NewHandoverResults(store command.HandoverStore, reader query.HandoverLatest
 // HandleLeads is the typed cqrs handler for `crm.leads_handed_over.v1`.
 func (h *HandoverResults) HandleLeads(ctx context.Context, evt *crmevents.CrmLeadsHandedOverV1) error {
 	return h.insert(ctx, orZero(evt.FromMembershipID), command.HandoverResult{
-		HandoverID: evt.HandoverID.String(), TenantID: tenant.ID(evt.TenantIDClaim.String()), Kind: command.HandoverKindLeads,
+		HandoverID: evt.HandoverID.String(), TenantID: tenancy.ID(evt.TenantIDClaim.String()), Kind: command.HandoverKindLeads,
 		Target: orZero(evt.TargetMembershipID), Chosen: evt.Chosen, Assigned: evt.Assigned, Remaining: evt.Remaining, At: evt.OccurredAtUTC,
 	})
 }
@@ -61,12 +60,12 @@ func (h *HandoverResults) HandleLeads(ctx context.Context, evt *crmevents.CrmLea
 // HandleTasks is the typed cqrs handler for `tasks.work_items_handed_over.v1`.
 func (h *HandoverResults) HandleTasks(ctx context.Context, evt *tasksevents.WorkItemsHandedOverV1) error {
 	return h.insert(ctx, orZero(evt.FromMembershipID), command.HandoverResult{
-		HandoverID: evt.HandoverID.String(), TenantID: tenant.ID(evt.TenantIDClaim.String()), Kind: command.HandoverKindTasks,
+		HandoverID: evt.HandoverID.String(), TenantID: tenancy.ID(evt.TenantIDClaim.String()), Kind: command.HandoverKindTasks,
 		Target: orZero(evt.TargetMembershipID), Chosen: evt.Chosen, Assigned: evt.Assigned, Remaining: evt.Remaining, At: evt.OccurredAtUTC,
 	})
 }
 
-func (h *HandoverResults) insert(ctx context.Context, leaver membership.ID, r command.HandoverResult) error {
+func (h *HandoverResults) insert(ctx context.Context, leaver memberid.ID, r command.HandoverResult) error {
 	ctx = tenancy.WithID(ctx, tenancy.ID(r.TenantID.String()))
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		stored, err := h.store.InsertResult(ctx, r)
@@ -93,8 +92,8 @@ func (h *HandoverResults) insert(ctx context.Context, leaver membership.ID, r co
 }
 
 // completion is the event that says the handover is finished: the digests' whole input.
-func (h *HandoverResults) completion(ctx context.Context, r command.HandoverResult, leaver membership.ID, v *query.HandoverView) (integrationevents.MemberHandoverCompletedV1, error) {
-	names, err := h.names.NamesOf(ctx, r.TenantID, []membership.ID{leaver})
+func (h *HandoverResults) completion(ctx context.Context, r command.HandoverResult, leaver memberid.ID, v *query.HandoverView) (integrationevents.MemberHandoverCompletedV1, error) {
+	names, err := h.names.NamesOf(ctx, r.TenantID, []memberid.ID{leaver})
 	if err != nil {
 		return integrationevents.MemberHandoverCompletedV1{}, fmt.Errorf("name of the leaver: %w", err)
 	}
@@ -144,11 +143,11 @@ func parseOptional(raw string) (uuid.UUID, error) {
 	return id, nil
 }
 
-func orZero(id uuid.UUID) membership.ID {
+func orZero(id uuid.UUID) memberid.ID {
 	if id == uuid.Nil {
 		return ""
 	}
-	return membership.ID(id.String())
+	return memberid.ID(id.String())
 }
 
 // HandoverResultHandlers returns the cqrs handlers of [HandoverResults]; nil skips them.

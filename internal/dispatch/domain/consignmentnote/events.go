@@ -3,8 +3,8 @@ package consignmentnote
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every domain event satisfies.
@@ -14,14 +14,14 @@ type Event interface{ isConsignmentNoteEvent() }
 // Typically driven by the OrderPacked subscriber.
 type CreatedEvent struct {
 	ConsignmentNoteID     ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	OrderID               OrderID
 	CarrierName           string
 	BoxCount              int32
 	WeightGrams           int64
 	ExpectedDeliveryAt    *time.Time
 	CreatedAt             time.Time
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 }
 
 func (CreatedEvent) isConsignmentNoteEvent() {}
@@ -32,12 +32,12 @@ func (CreatedEvent) isConsignmentNoteEvent() {}
 // filters NewStatus=delivered to drive its own state transition.
 type StatusChangedEvent struct {
 	ConsignmentNoteID        ID
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	OrderID                  OrderID
 	PriorStatus              Status
 	NewStatus                Status
 	TransitionedAt           time.Time
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 func (StatusChangedEvent) isConsignmentNoteEvent() {}
@@ -46,11 +46,11 @@ func (StatusChangedEvent) isConsignmentNoteEvent() {}
 // again, with the same attempt id, when a stalled attempt is sent again. Orders answers it.
 type DispatchRequestedEvent struct {
 	ConsignmentNoteID ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           OrderID
 	AttemptID         string
 	DocketNumber      string
-	RequestedBy       membership.ID
+	RequestedBy       memberid.ID
 	RequestedAt       time.Time
 }
 
@@ -60,11 +60,11 @@ func (DispatchRequestedEvent) isConsignmentNoteEvent() {}
 // refusing module's code; the note may be dispatched again.
 type DispatchFailedEvent struct {
 	ConsignmentNoteID ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           OrderID
 	AttemptID         string
 	Code              FailureCode
-	RequestedBy       membership.ID
+	RequestedBy       memberid.ID
 	FailedAt          time.Time
 }
 

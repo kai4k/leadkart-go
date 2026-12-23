@@ -1,0 +1,9 @@
+package gadget
+
+type Repository interface{}
+
+type Gadget struct{}
+
+func NewGadget() (*Gadget, error) { return &Gadget{}, nil }
+
+func UnmarshalGadgetFromDB() *Gadget { return &Gadget{} }

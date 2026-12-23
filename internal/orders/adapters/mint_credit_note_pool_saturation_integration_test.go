@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — own small pool on the shared pgtest container, fresh
-// tenant_ids, RLS isolation.
-
 package adapters_test
 
 import (
@@ -15,10 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
@@ -46,16 +42,16 @@ func TestMintCreditNote_AtPoolSaturation_NeverWaitsForASecondConnection(t *testi
 
 	// Seed through the shared pool; mint through a small pool of its own.
 	seedTx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invIDs := make([]invoice.ID, invoices)
 	for i := range invIDs {
 		invIDs[i] = seedInvoiceGraph(t, seedTx, tid, actor)
 	}
-	otherTenant := tenant.ID(uuid.NewString())
+	otherTenant := tenancy.ID(uuid.NewString())
 	otherInv := seedInvoiceGraph(t, seedTx, otherTenant, actor)
 
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.MaxConns = poolSize
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)

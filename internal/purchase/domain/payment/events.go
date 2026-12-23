@@ -3,7 +3,7 @@ package payment
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every payment domain event satisfies.
@@ -14,7 +14,7 @@ type Event interface{ isPaymentEvent() }
 // Recorded — a supplier payment was recorded (AmountPaise is the payment).
 type Recorded struct {
 	PaymentID   ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	SupplierID  string
 	AmountPaise int64
 	At          time.Time
@@ -26,7 +26,7 @@ func (Recorded) isPaymentEvent() {}
 // longer counts.
 type Cancelled struct {
 	PaymentID   ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	SupplierID  string
 	AmountPaise int64
 	Reason      string

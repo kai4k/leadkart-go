@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — reads one reminder's stored notice marker back, and seeds 60,000 reminders as the schema
-// owner for the all-companies scan's plan gate.
 
 package adapters_test
 
@@ -26,6 +24,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/riverqueue/river"
 )
@@ -40,12 +40,13 @@ func (c fixedCandidates) DueReminders(context.Context, time.Time, int) ([]jobs.D
 // The notice is the outbox's crm.reminder_due.v1; a reminder not yet inside its lead window and one the real scan
 // lists as a candidate are told apart by the real scanner.
 func TestReminderDueScan_TwoRunnersNotifyOnce(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	lead := f.lead(t, ctx)
 	assignee := ids.NewV7().String()
 	// the test's own clock, years before any other test's reminders: the scan lists every company's reminders in due order under one limit, so a
-	// shared container's earlier-due rows must not be able to fill it before these are read
+	// earlier-due rows of other tenants must not be able to fill it before these are read
 	now := time.Date(2001, 5, 6, 7, 8, 9, 0, time.UTC)
 	mk := func(due time.Time) reminder.ID {
 		r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), f.tid, lead, assignee, assignee, due, "call", due.Add(-time.Hour))
@@ -113,20 +114,17 @@ func (p platformBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 // The all-companies due scan reads its own partial index in due order, with no Sort and no Seq Scan, whatever the
 // plan mode (the scan is a platform read: custom and generic).
 func TestReminderDueScan_StatementReadsItsOwnIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	seedReminderCompanies(t, "d", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, due_notified_at)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'pending', now() + ((g - 30000) || ' minutes')::interval, now(), CASE WHEN g % 5 = 0 THEN now() END
-		FROM generate_series(1, 60000) g`)
+	seedReminderCompanies(t, "d", (*seeddb.Queries).SeedRemindersDueScan)
 	// a tenth of the leads are lost: the scan skips their reminders
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g) AND abs(hashtext(id::text)) % 10 = 0`)
+	require.NoError(t, seeddb.New(owner).SeedLeadsOfADueScanLost(ctx))
 	pgtest.Analyze(t, owner, "crm.crm_leads") // after the update: the gate's statistics are the ones its own seed left
-	var tenantID string
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('dt0')::text::uuid::text`).Scan(&tenantID))
-	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool()}, []pgtest.SortGateRow{{
+	tenantID := crmtest.SeedUUID("dt0").String()
+	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool(t)}, []pgtest.SortGateRow{{
 		Name:      "due candidates",
 		Statement: pgtest.ShippedStatement(t, "sql/reminders.sql", "ListRemindersDueToNotifyAllTenants"),
 		Named:     map[string]any{"cutoff": time.Now().Add(reminder.DueNoticeLead), "row_limit": int32(jobs.ReminderDueScanLimit)},

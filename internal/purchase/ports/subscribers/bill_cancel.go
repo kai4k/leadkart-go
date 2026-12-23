@@ -7,7 +7,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
@@ -37,7 +37,7 @@ func (s *BillCancelledSubscriber) Handle(ctx context.Context, evt *integrationev
 			lines = append(lines, goodsreceipt.BillQty{LineNo: l.LineNo, Qty: l.Qty})
 		}
 		if err := s.release.Handle(ctx, command.ReleaseReceiptBillingCommand{
-			TenantID: tenant.ID(evt.TenantIDClaim.String()), Receipt: r.ReceiptID.String(),
+			TenantID: tenancy.ID(evt.TenantIDClaim.String()), Receipt: r.ReceiptID.String(),
 			BillID: evt.BillID.String(), Lines: lines,
 		}); err != nil {
 			return fmt.Errorf("purchase bill-cancelled: receipt %s: %w", r.ReceiptID, err)

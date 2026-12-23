@@ -27,7 +27,7 @@ func (d *LeadDirectory) searchIDs(ctx context.Context, tenantID tenancy.ID, what
 		return nil, fmt.Errorf("crm lead directory: parse tenant id %q: %w", tenantID, err)
 	}
 	out := []string{}
-	err = d.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = d.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		ids, qerr := run(ctx, d.q.WithTx(tx), pgconv.PgUUID(tid))
 		if qerr != nil {
 			return fmt.Errorf("crm lead directory: %s search: %w", what, qerr)

@@ -5,19 +5,19 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
 // CancelBillCommand cancels a bill nothing has settled.
 type CancelBillCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Bill     bill.ID
 	Reason   string
-	Actor    membership.ID
+	Actor    memberid.ID
 }
 
 // CancelBillResult is empty: the answer is the resource, read by the caller (ADR 0074).
@@ -52,7 +52,7 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 		return CancelBillResult{}, err
 	}
 	supplierID := b.SupplierID()
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.money.LockMoney(ctx, cmd.TenantID, supplierID); err != nil {
 			return err
 		}
@@ -71,7 +71,7 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 
 // ReleaseReceiptBillingCommand gives one receipt back what a cancelled bill had billed of it.
 type ReleaseReceiptBillingCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Receipt  string
 	BillID   string
 	Lines    []goodsreceipt.BillQty

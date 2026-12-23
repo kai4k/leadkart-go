@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -58,8 +59,8 @@ func TestPasswordHash_Zero_IsZero(t *testing.T) {
 
 func TestSecurityStamp_New_GeneratesFreshStamp(t *testing.T) {
 	t.Parallel()
-	s1 := person.NewSecurityStamp()
-	s2 := person.NewSecurityStamp()
+	s1 := person.NewSecurityStamp(ids.NewV7())
+	s2 := person.NewSecurityStamp(ids.NewV7())
 
 	if s1.IsZero() {
 		t.Fatal("NewSecurityStamp returned zero")
@@ -90,9 +91,9 @@ func TestSecurityStamp_FromString_RejectsInvalid(t *testing.T) {
 
 func TestSecurityStamp_Equal(t *testing.T) {
 	t.Parallel()
-	s1 := person.NewSecurityStamp()
+	s1 := person.NewSecurityStamp(ids.NewV7())
 	s2 := s1
-	s3 := person.NewSecurityStamp()
+	s3 := person.NewSecurityStamp(ids.NewV7())
 
 	if !s1.Equal(s2) {
 		t.Fatal("s1 should equal copy of itself")

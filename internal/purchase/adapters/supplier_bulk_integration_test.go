@@ -16,16 +16,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
-func importedSupplier(t *testing.T, tid tenant.ID, name, gstin string, inactive bool) *supplier.Supplier {
+func importedSupplier(t *testing.T, tid tenancy.ID, name, gstin string, inactive bool) *supplier.Supplier {
 	t.Helper()
 	s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
 		Details: supplier.Details{Name: name, Kind: supplier.KindPacking, GSTIN: gstin, StateCode: "27"}, Now: supplierImportedAt, Inactive: inactive}, anOrigin())
@@ -36,10 +36,11 @@ func importedSupplier(t *testing.T, tid tenant.ID, name, gstin string, inactive 
 // A chunk's suppliers go in as one statement: an inactive one may share a live one's GSTIN, a second
 // live one may not (and then nothing of the chunk is written), and the live GSTINs read back by id.
 func TestSupplierRepository_AddManyAndTheLiveGSTINs(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	const g = "27AAACM1234C1Z5"
 
 	live := importedSupplier(t, tid, "Live Co", g, false)
@@ -54,7 +55,7 @@ func TestSupplierRepository_AddManyAndTheLiveGSTINs(t *testing.T) {
 	byGSTIN, err := repo.ListLiveGSTINs(ctx, tid, []string{g, "29AAACP1234C1Z5"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]supplier.ID{g: live.ID()}, byGSTIN)
-	other, err := repo.ListLiveGSTINs(ctx, tenant.ID(ids.NewV7().String()), []string{g})
+	other, err := repo.ListLiveGSTINs(ctx, tenancy.ID(ids.NewV7().String()), []string{g})
 	require.NoError(t, err)
 	require.Empty(t, other, "another company's suppliers are not this one's")
 
@@ -75,7 +76,7 @@ func (e *eventSpy) EnqueueInTx(_ context.Context, evs ...integrationevents.Event
 // heldRows is the Import inbox's held rows as the retry reads them.
 type heldRows map[uuid.UUID]bulkimport.HeldRowView
 
-func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
+func (h heldRows) HeldRow(_ context.Context, _ tenancy.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	if v, ok := h[id]; ok {
 		return v, nil
 	}
@@ -85,14 +86,15 @@ func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimp
 // A retry reads the held row, lands it under the import that held it in its own transaction (the record
 // carries the key and the import), holds nothing and says Retry; the same row again is already there.
 func TestImportSuppliers_ARetryLandsTheHeldRowUnderItsImport(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
 	held, events := heldRows{}, &eventSpy{}
 	h := command.NewImportSuppliersHandler(tx, repo, held, events, func() time.Time { return supplierImportedAt },
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
-	tid := tenant.ID(ids.NewV7().String())
-	member := membership.ID(uuid.NewString())
+	tid := tenancy.ID(ids.NewV7().String())
+	member := memberid.ID(uuid.NewString())
 	importID, rowID := uuid.New(), uuid.New()
 	held[rowID] = bulkimport.HeldRowView{RowID: rowID, ImportID: importID, Kind: bulkimport.KindSuppliers, SourceKey: "R1", Open: true,
 		Version: 2, Payload: []byte(`{"source_key":"R1","name":"Fixed Co","kind":"Packing","state":"27"}`)}

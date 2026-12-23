@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func fixedTime() time.Time {
@@ -301,7 +300,7 @@ type staleListReminders struct {
 	calls    int
 }
 
-func (s *staleListReminders) ListPagePending(ctx context.Context, tid tenant.ID, f reminder.PendingFilter, c pagination.Cursor, size int) (pagination.Page[*reminder.Reminder], error) {
+func (s *staleListReminders) ListPagePending(ctx context.Context, tid tenancy.ID, f reminder.PendingFilter, c pagination.Cursor, size int) (pagination.Page[*reminder.Reminder], error) {
 	s.calls++
 	if s.snapshot == nil {
 		all, err := s.FakeRepository.ListPagePending(ctx, tid, f, pagination.Cursor{}, 100000)
@@ -371,7 +370,7 @@ func TestAssignLead_MovesMoreRemindersThanOnePage(t *testing.T) {
 // the way a rep sending or cancelling it between the move's list and its lock does.
 type finishesBeforeLock struct{ *remindertest.FakeRepository }
 
-func (f finishesBeforeLock) UpdateByID(ctx context.Context, tid tenant.ID, id reminder.ID, fn func(*reminder.Reminder) (bool, error)) error {
+func (f finishesBeforeLock) UpdateByID(ctx context.Context, tid tenancy.ID, id reminder.ID, fn func(*reminder.Reminder) (bool, error)) error {
 	return f.FakeRepository.UpdateByID(ctx, tid, id, func(r *reminder.Reminder) (bool, error) {
 		if err := r.Cancel(memActor, "done", fixedTime()); err != nil {
 			return false, err
@@ -415,7 +414,7 @@ func TestAssignLead_InputValidation(t *testing.T) {
 	}{
 		{
 			"zero tenant id",
-			command.AssignLeadCommand{TenantID: tenant.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006"},
+			command.AssignLeadCommand{TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), AssigneeMembershipID: "01923400-0000-7000-8000-cccccccc0004", AssignedByMembershipID: "01923400-0000-7000-8000-cccccccc0006"},
 		},
 		{
 			"zero lead id",

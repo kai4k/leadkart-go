@@ -1,0 +1,9 @@
+//go:build integration
+
+package adapters
+
+import "testing"
+
+func TestParallel(t *testing.T) {
+	t.Parallel()
+}

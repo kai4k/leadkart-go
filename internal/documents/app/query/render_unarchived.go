@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LetteredPicturer is a document's data that takes the company's letterhead: a pointer to a struct that
@@ -19,7 +19,7 @@ type LetteredPicturer interface {
 
 // RenderUnarchivedQuery prints one document that is not kept, such as a statement or a report.
 type RenderUnarchivedQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Template string
 	Data     LetteredPicturer
 	// Day is the day the letterhead is as of: the licences valid on it are printed.
@@ -27,7 +27,7 @@ type RenderUnarchivedQuery struct {
 }
 
 type letterheadReader interface {
-	Letterhead(ctx context.Context, tenantID tenant.ID, day time.Time) (printdoc.Letterhead, error)
+	Letterhead(ctx context.Context, tenantID tenancy.ID, day time.Time) (printdoc.Letterhead, error)
 }
 
 type pageRenderer interface {

@@ -20,10 +20,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/money"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -83,15 +83,15 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmL
 		// entity, so the dedup window drops the batch's other leads.
 		batch := evt.BatchID.String()
 		_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-			TenantID:              tenant.ID(evt.TenantID().String()),
-			RecipientMembershipID: membership.ID(recipient),
+			TenantID:              tenancy.ID(evt.TenantID().String()),
+			RecipientMembershipID: memberid.ID(recipient),
 			Category:              notification.CategoryLeadAssigned,
 			Title:                 "Leads were assigned to you",
 			SourceModule:          "crm",
 			SourceEntityType:      SourceLeadBatch,
 			SourceEntityID:        batch,
 			DeepLink:              "/leads?handover=" + batch,
-			CreatedByMembershipID: membership.ID(midString(evt.AssignedByMembershipID)),
+			CreatedByMembershipID: memberid.ID(midString(evt.AssignedByMembershipID)),
 		})
 		if err != nil {
 			return fmt.Errorf("notifications lead-assigned (batch): %w", err)
@@ -99,15 +99,15 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmL
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantID().String()),
-		RecipientMembershipID: membership.ID(recipient),
+		TenantID:              tenancy.ID(evt.TenantID().String()),
+		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryLeadAssigned,
 		Title:                 "A new lead was assigned to you",
 		SourceModule:          "crm",
 		SourceEntityType:      SourceLead,
 		SourceEntityID:        leadID,
 		DeepLink:              "/crm/leads/" + leadID,
-		CreatedByMembershipID: membership.ID(midString(evt.AssignedByMembershipID)),
+		CreatedByMembershipID: memberid.ID(midString(evt.AssignedByMembershipID)),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications lead-assigned: %w", err)
@@ -141,15 +141,15 @@ func (h *WorkItemCreatedSubscriber) Handle(ctx context.Context, evt *tasksevents
 		title = "New task: " + evt.Title
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantID().String()),
-		RecipientMembershipID: membership.ID(recipient),
+		TenantID:              tenancy.ID(evt.TenantID().String()),
+		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryWorkItemAssigned,
 		Title:                 title,
 		SourceModule:          "tasks",
 		SourceEntityType:      SourceWorkItem,
 		SourceEntityID:        workItemID,
 		DeepLink:              "/tasks/" + workItemID,
-		CreatedByMembershipID: membership.ID(midString(evt.AssignedByMembershipID)),
+		CreatedByMembershipID: memberid.ID(midString(evt.AssignedByMembershipID)),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications work-item-created: %w", err)
@@ -180,8 +180,8 @@ func (h *WorkItemOverdueSubscriber) Handle(ctx context.Context, evt *tasksevents
 	}
 	workItemID := evt.WorkItemID.String()
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantID().String()),
-		RecipientMembershipID: membership.ID(recipient),
+		TenantID:              tenancy.ID(evt.TenantID().String()),
+		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryWorkItemOverdue,
 		Title:                 "A task assigned to you is overdue",
 		SourceModule:          "tasks",
@@ -222,15 +222,15 @@ func (h *TargetSetSubscriber) Handle(ctx context.Context, evt *ordersevents.Targ
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
-		RecipientMembershipID: membership.ID(evt.MembershipID),
+		TenantID:              tenancy.ID(evt.TenantIDClaim.String()),
+		RecipientMembershipID: memberid.ID(evt.MembershipID),
 		Category:              notification.CategoryTargetSet,
 		Title:                 TargetSetTitle(evt.Period, *evt.ValuePaise),
 		SourceModule:          "orders",
 		SourceEntityType:      SourceTargetPlan,
 		SourceEntityID:        evt.PlanID + "@" + strconv.Itoa(evt.Version),
 		DeepLink:              "/reports/targets/month",
-		CreatedByMembershipID: membership.ID(evt.ChangedByMembershipID),
+		CreatedByMembershipID: memberid.ID(evt.ChangedByMembershipID),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications target-set: %w", err)
@@ -276,15 +276,15 @@ func (h *OrderConfirmedSubscriber) Handle(ctx context.Context, evt *ordersevents
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
-		RecipientMembershipID: membership.ID(recipient),
+		TenantID:              tenancy.ID(evt.TenantIDClaim.String()),
+		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryOrderConfirmed,
 		Title:                 "Order confirmed",
 		SourceModule:          "orders",
 		SourceEntityType:      SourceOrder,
 		SourceEntityID:        fmt.Sprintf("%s:%d", evt.OrderID, evt.ConfirmedAtUTC.Unix()), // one notice per confirm: a reconfirm after a send-back is a second one
 		DeepLink:              "/orders/" + evt.OrderID,
-		CreatedByMembershipID: membership.ID(recipient),
+		CreatedByMembershipID: memberid.ID(recipient),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications order-confirmed: %w", err)

@@ -1,0 +1,5 @@
+package app
+
+import "github.com/leadkart/leadkart-go/internal/tasks/app/svc"
+
+var defaultSvc = svc.NewService()

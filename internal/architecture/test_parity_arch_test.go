@@ -29,11 +29,19 @@
 package architecture_test
 
 import (
+	"bytes"
+	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // ----------------------------------------------------------------------------
@@ -41,10 +49,10 @@ import (
 // ----------------------------------------------------------------------------
 //
 // **The smoking-gun fix.** Test files MUST NOT contain raw SQL string
-// literals matching SELECT/INSERT/UPDATE/DELETE/EXPLAIN keywords.
-// Per ADR 0004 + user canon mandate: all DB access goes through
-// typed helpers (sqlc-generated queries OR test-helper packages
-// like `audittest`, `messagingtest`, `rlstest`, `seedtest`).
+// literals matching SELECT/INSERT/UPDATE/DELETE keywords. Per ADR
+// 0004 + user canon mandate: all DB access goes through sqlc-generated
+// queries, or through a typed test-helper package (identitytest,
+// messagingtest, rlstest) that itself is the one raw-SQL site.
 //
 // The proximate trigger: a TD20 mechanical-sweep agent injected
 // `// arch-test:ignore-err …` inside a multi-line backtick SQL
@@ -53,98 +61,425 @@ import (
 // multi-line raw-string anti-pattern entirely — bug class becomes
 // structurally impossible.
 //
-// **Allow-list:**
+// **Allow-list:** a listed file must ALSO say why in the file itself,
+// as `// arch-test:raw-sql-reason — <why>` beside the SQL it is asking
+// to keep. The annotation alone gets a file nothing — the map entry
+// decides admission, and the annotation is the reader's way to find the
+// justification without reading a generated table. It was once the whole
+// mechanism, and in that form it was a per-file escape hatch any author
+// could add unilaterally: it absorbed ~90% of the sites the gate was
+// written to catch. So the two are joined — the enumerated map of files
+// that still seed through raw SQL, each with the exact count of literals
+// it holds (rawSQLInTestsAllowList below), carried under the suite's one
+// relaxation mechanism so it renders into KNOWN_VIOLATIONS.md, plus the
+// in-file reason the map entry cannot carry. The list is a ratchet: it
+// can only shrink. Asserted exactly — a file whose count grows fails, a
+// file whose count falls to zero must leave the list, and a listed file
+// with no reason line fails.
 //
-//   - `*_explain_integration_test.go` — EXPLAIN gates (ADR 0038)
-//     MUST be raw; sqlc doesn't emit EXPLAIN-wrapped queries.
-//   - `internal/common/{audit,messaging,pg,...}/*test/*.go` — the
-//     typed-helper packages themselves (they wrap the raw SQL by
-//     definition).
-//   - Files annotated with `// arch-test:raw-sql-justified —
-//     <reason>` at the top of the file (last resort).
+// **Scope: test files AND test-helper packages.** A test-helper
+// package (identitytest, rlstest, pgtest, a future crmtest) is an
+// ordinary non-test file whose whole job is to hold fixture SQL for
+// tests. It used to be skipped by path, which moved the same hole one
+// level up: SQL that left a test file to live in a helper became
+// invisible instead of counted. The scope rule is therefore
+// self-identifying and needs no list — a file is in scope when it is a
+// test file, or when its package name ends in `test`. A new helper
+// package lands inside the gate by construction, so it can never be a
+// place to hide a site.
+//
+// Three whole-file exemptions remain, and none of them can be had by
+// naming the file. Each is re-earned from what the file actually does,
+// so a test cannot step outside the gate by renaming itself:
+//
+//   - an EXPLAIN gate (ADR 0038) must drive the plan harness — it does
+//     not qualify for saying "explain" in its name, only for asserting a
+//     plan through pgtest.
+//   - a migration test must actually run goose.
+//   - the SQL-text generator is identified by its package, which renders
+//     statements as text and never executes them.
+//
+// A file that carries one of those names without doing the thing is not
+// exempt: its literals are counted like anyone else's.
 func TestArch_NoRawSQLInTests(t *testing.T) {
 	t.Parallel()
 
-	// Keyword regex: TIGHT shape — only flag UPPERCASE SQL keywords
-	// followed by typical SQL syntax (whitespace + identifier, comma,
-	// parenthesis, asterisk). Avoids false-positives on Go identifiers
-	// like "update@" in emails, "Update" in test names, "INSERT" as
-	// a word in test messages, etc.
-	//
-	// We deliberately do NOT match `EXPLAIN` here because EXPLAIN-gate
-	// tests are already file-suffix allow-listed below.
-	sqlKwRE := regexp.MustCompile(`\b(SELECT\s+(?:count\(|[a-z_*]|DISTINCT|set_config)|INSERT\s+INTO\b|UPDATE\s+[a-z_]+\s+SET\b|DELETE\s+FROM\b)`)
+	root := repoRoot(t)
+
+	t.Run("sees_a_multiline_literal", func(t *testing.T) {
+		// The regression this gate exists to prevent: a raw literal
+		// opened on one line with the statement on the next. The old
+		// line filter looked only at lines holding a quote character,
+		// so it never saw these at all.
+		dir := fixtureRoot(t, "TestArch_NoRawSQLInTests")
+		src, err := readFileBytes(filepath.Join(dir, "multiline_literal_test.go"))
+		require.NoError(t, err)
+		got := sqlLiteralsIn(t, "multiline_literal_test.go", src)
+		require.Len(t, got, 1, "the gate must see the multi-line raw literal")
+		require.Equal(t, 19, got[0].line, "the hit is reported at the line the literal opens on")
+	})
+
+	t.Run("covers_test_helper_packages", func(t *testing.T) {
+		// A helper package is where fixture SQL is supposed to live, and
+		// where it went to stop being counted. The scope rule must bring
+		// it back in without naming it.
+		require.True(t, isTestHelperPackage("internal/crm/crmtest/crmtest.go", []byte("package crmtest\n")),
+			"a package whose name ends in `test` is test support")
+		require.False(t, isTestHelperPackage("internal/crm/adapters/repository.go", []byte("package adapters\n")),
+			"production code is not test support")
+		require.False(t, isTestHelperPackage("internal/crm/adapters/thing_test.go", []byte("package adapters_test\n")),
+			"a test file is in scope as a test file, not twice")
+	})
+
+	t.Run("passes_a_typed_query", func(t *testing.T) {
+		dir := fixtureRoot(t, "TestArch_NoRawSQLInTests")
+		src, err := readFileBytes(filepath.Join(dir, "typed_query_test.go"))
+		require.NoError(t, err)
+		require.Empty(t, sqlLiteralsIn(t, "typed_query_test.go", src),
+			"a test that goes through sqlc holds no raw SQL")
+	})
+
+	t.Run("sees_a_clause_a_helper_splices", func(t *testing.T) {
+		// The gate is deliberately unanchored, and this is why: a
+		// `pgtest.Rows{Where: …}` clause is a raw-SQL site even though
+		// no statement ever opens the literal. This is the shape an
+		// anchored gate stopped seeing across 97 files.
+		src := []byte("package fixture\n\n" +
+			"const where = `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`\n")
+		require.Len(t, sqlLiteralsIn(t, "fragment_test.go", src), 1,
+			"a clause handed to a typed helper is a raw-SQL site")
+	})
+
+	t.Run("ignores_prose_that_holds_a_keyword", func(t *testing.T) {
+		// The other direction, and the reason the branches name syntax
+		// instead of keyword alone. Each of these matched at some point
+		// during the 2026-12-21 repair.
+		src := []byte("package fixture\n\nfunc f(t *testing.T) {\n" +
+			"\tt.Errorf(\"direct SELECT for physical row: %v\", 1)\n" +
+			"\tt.Errorf(\"the share copy came from the same pass\")\n" +
+			"\tt.Errorf(\"a table vacuumed and never analysed\")\n" +
+			"\tt.Errorf(\"create user: %d %s\", 1, 2)\n" +
+			"\tt.Errorf(\"grant it to an executive-level role\")\n" +
+			"\tt.Errorf(\"after a commit\")\n" +
+			"}\n")
+		require.Empty(t, sqlLiteralsIn(t, "prose_test.go", src),
+			"an English failure message is not a raw-SQL site")
+	})
+
+	t.Run("exemptions_are_earned_not_named", func(t *testing.T) {
+		// The whole-file exemptions are the only ways out of this gate,
+		// so each one is re-derived from what the file does. A test that
+		// renames itself must get nothing.
+		nothing := []byte("package fixture\n\nconst q = `INSERT INTO crm.leads (name) VALUES ($1)`\n")
+
+		require.False(t, isExplainGate("plan_explain_integration_test.go", nothing),
+			"a file called `_explain_integration_test.go` that drives no plan harness is in scope")
+		require.True(t, isExplainGate("plan_explain_integration_test.go",
+			[]byte("package fixture\n\nfunc f() { pgtest.ParsePlan(t, `Seq Scan`) }\n")),
+			"an EXPLAIN gate is exempt for asserting a plan through pgtest, not for its name")
+
+		require.False(t, isMigrationTest("internal/common/pg/migrations_test.go", nothing),
+			"the migration test is exempt for running goose, not for its path")
+		require.False(t, isMigrationTest("internal/common/pg/orders_migration_integration_test.go", nothing),
+			"a `_migration_integration_test.go` that never mentions goose is in scope")
+
+		require.False(t, isHelperPackageNamed(nothing, "listsqlgen"),
+			"a file whose package is not listsqlgen is not the SQL-text generator")
+		require.False(t, isHelperPackageNamed([]byte("package adapters_test\n"), "listsqlgen_test"),
+			"a test package that is not listsqlgen_test is not the generator's expected-output file")
+	})
 
 	type violation struct {
 		file string
 		line int
 		hit  string
 	}
+	seen := map[string]int{}
+	reasoned := map[string]bool{}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
+	walkGoFiles(t, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if archTestFile(slash) {
 			return
 		}
-		// Allow-list: EXPLAIN gates (intentionally raw per ADR 0038).
-		if strings.HasSuffix(slash, "_explain_integration_test.go") {
+		if !isTestFile(slash) && !isTestHelperPackage(slash, src) {
 			return
 		}
-		// Allow-list: typed-helper packages themselves.
-		if strings.Contains(slash, "/audittest/") ||
-			strings.Contains(slash, "/messagingtest/") ||
-			strings.Contains(slash, "/rlstest/") ||
-			strings.Contains(slash, "/seedtest/") ||
-			strings.Contains(slash, "/identitytest/") {
+		if isExplainGate(slash, src) || isMigrationTest(slash, src) {
 			return
 		}
-		// Allow-list: the goose migrations test itself — it tests the
-		// migrations infrastructure, so raw SQL IS the subject. The
-		// migrations_test.go file lives in internal/common/pg/ where
-		// the canonical pg helper lives.
-		if strings.HasSuffix(slash, "/internal/common/pg/migrations_test.go") {
+		// The SQL-text generator: its strings ARE the SQL it renders,
+		// compared as text and never executed. Identity is the package —
+		// and the package's own tests, which hold the expected rendering
+		// — not a path or a file name.
+		if isHelperPackageNamed(src, "listsqlgen") || isHelperPackageNamed(src, "listsqlgen_test") {
 			return
 		}
-		text := string(src)
-		// Allow-list: file-level annotation.
-		if strings.Contains(text, "arch-test:raw-sql-justified") {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			t.Errorf("rel %s: %v", path, err)
 			return
 		}
-		// Strip Go comments first so we don't flag SQL examples in
-		// godoc / //-comment blocks.
-		stripped := stripGoComments(text)
-		lines := strings.Split(stripped, "\n")
-		for i, ln := range lines {
-			// Skip GRANT statements — testcontainers fixture-time role
-			// provisioning. Postgres GRANTs have no sqlc equivalent;
-			// this is one-shot boot setup, not query construction.
-			if regexp.MustCompile(`\bGRANT\s+`).MatchString(ln) {
-				continue
+		rel = pathToSlash(rel)
+		reasoned[rel] = strings.Contains(string(src), "arch-test:raw-sql-reason")
+		for _, lit := range sqlLiteralsIn(t, slash, src) {
+			if _, ok := rawSQLInTestsAllowList[rel]; !ok {
+				violations = append(violations, violation{file: rel, line: lit.line, hit: lit.hit})
 			}
-			// Only look at lines containing a quoted string boundary
-			// (backtick or double-quote) AND a SQL keyword.
-			if !strings.Contains(ln, "`") && !strings.Contains(ln, `"`) {
-				continue
-			}
-			if !sqlKwRE.MatchString(ln) {
-				continue
-			}
-			violations = append(violations, violation{
-				file: slash, line: i + 1, hit: strings.TrimSpace(ln),
-			})
+			seen[rel]++
 		}
 	})
 
+	var stale []string
+	for file, want := range rawSQLInTestsAllowList {
+		switch got := seen[file]; {
+		case got == 0:
+			stale = append(stale, fmt.Sprintf("%s — listed with %d literal(s), holds none: remove the entry", file, want))
+		case got != want:
+			stale = append(stale, fmt.Sprintf("%s — listed with %d literal(s), holds %d: a raw-SQL site was %s", file, want, got, map[bool]string{true: "removed (lower the count)", false: "added (use typed SQL)"}[got < want]))
+		}
+		// A listed file owes the reader a reason in the file itself, next
+		// to the SQL it is asking to keep — the ledger entry alone buries
+		// it in a generated table.
+		if !reasoned[file] {
+			stale = append(stale, file+" — allow-listed with no `// arch-test:raw-sql-reason — <why>` in the file: say why this SQL cannot be typed")
+		}
+	}
+	slices.Sort(stale)
+	for _, s := range stale {
+		t.Errorf("rawSQLInTestsAllowList is out of step with the code — %s", s)
+	}
+
 	if len(violations) > 0 {
-		t.Errorf("%d raw-SQL site(s) in test files — use typed helpers (audittest, messagingtest, rlstest, seedtest) per the 2026-05-25 SQL-leak finding. Production canon (ADR 0004) applies to tests too. Allow-list: *_explain_integration_test.go (EXPLAIN gates) + helper packages themselves + file-level `// arch-test:raw-sql-justified — <reason>` annotation:", len(violations))
+		t.Errorf("%d raw-SQL site(s) in test files — production canon (ADR 0004) applies to tests too; every DB access goes through sqlc-generated queries or a typed test-helper package. If the site is genuinely unavoidable, add the file to rawSQLInTestsAllowList with its literal count and say why in the relaxation comment:", len(violations))
 		for _, v := range violations[:min0(len(violations), 25)] {
 			t.Logf("  %s:%d — %s", v.file, v.line, v.hit[:min0(len(v.hit), 80)])
 		}
 		if len(violations) > 25 {
 			t.Logf("  ... %d more", len(violations)-25)
 		}
+		// Ready-to-paste entries for the pair of counts, so the next
+		// author does not have to rediscover them.
+		byFile := map[string]int{}
+		for rel, n := range seen {
+			if _, listed := rawSQLInTestsAllowList[rel]; !listed {
+				byFile[rel] = n
+			}
+		}
+		files := make([]string, 0, len(byFile))
+		for rel := range byFile {
+			files = append(files, rel)
+		}
+		slices.Sort(files)
+		for _, rel := range files {
+			t.Logf("\t%q: %d,", rel, byFile[rel])
+		}
 	}
+}
+
+// isTestHelperPackage reports whether a non-test file is test support: its package name ends in
+// `test` (identitytest, rlstest, pgtest, seedtest, a future crmtest). The rule is
+// self-identifying on purpose — a list of directories would leave every package that is not on it
+// outside the gate, which is how SQL moves out of a test file and out of sight.
+func isTestHelperPackage(slash string, src []byte) bool {
+	if isTestFile(slash) {
+		return false
+	}
+	return packageSuffixTest(src)
+}
+
+func packageSuffixTest(src []byte) bool {
+	m := packageClauseRE.FindSubmatch(src)
+	return len(m) == 2 && strings.HasSuffix(string(m[1]), "test")
+}
+
+// isHelperPackageNamed reports whether src declares exactly the named package.
+func isHelperPackageNamed(src []byte, name string) bool {
+	m := packageClauseRE.FindSubmatch(src)
+	return len(m) == 2 && string(m[1]) == name
+}
+
+var packageClauseRE = regexp.MustCompile(`(?m)^package\s+([A-Za-z_][A-Za-z0-9_]*)`)
+
+// isExplainGate reports whether slash is an EXPLAIN-under-RLS gate AND the
+// file really does assert a plan. The name alone earns nothing: a file that
+// says `_explain_` and seeds with raw SQL is a raw-SQL site like any other.
+// What qualifies a file is driving the pgtest plan harness (ADR 0038) — the
+// statement text read out of the sqlc file is the subject, and sqlc emits no
+// EXPLAIN-wrapped query to replace it with.
+func isExplainGate(slash string, src []byte) bool {
+	if !strings.HasSuffix(slash, "_explain_integration_test.go") {
+		return false
+	}
+	return planHarnessRE.Match(src)
+}
+
+// planHarnessRE matches the ways an EXPLAIN gate asserts a plan: the pgtest
+// helpers that read a shipped statement and grade its plan, or a statement
+// the test EXPLAINs itself.
+var planHarnessRE = regexp.MustCompile(`pgtest\.(?:ShippedStatement|ParsePlan|IndexNames|GenericPlan)\(|` +
+	`(?i)\bEXPLAIN\s*\(`)
+
+// isMigrationTest reports whether slash is a goose schema-migration test, and
+// whether the file actually drives goose. There the raw SQL is the subject:
+// the test applies the migration and then reads the catalogue, the
+// constraints and the privileges it produced, which no generated query can
+// express. A file that only looks like one — the name, no goose — stays in
+// scope.
+func isMigrationTest(slash string, src []byte) bool {
+	base := filepath.Base(slash)
+	named := strings.HasSuffix(slash, "/internal/common/pg/migrations_test.go") ||
+		(strings.Contains(base, "_migration") && strings.HasSuffix(base, "_integration_test.go"))
+	return named && bytes.Contains(src, []byte("goose"))
+}
+
+// rawSQLInTestsAllowList is the frozen inventory of test files that
+// still hold raw SQL, path → the number of literals it holds. Every
+// entry is a site that has not yet moved onto sqlc or a typed helper;
+// the count is exact, so the list can only ever shrink.
+// arch-relaxation: TestArch_NoRawSQLInTests | Test files that still seed through raw SQL, each with its literal count (ADR 0004; the 2026-05-25 SQL-leak finding). Asserted exactly: a file whose count grows fails, and a file whose count falls to zero must be removed.
+var rawSQLInTestsAllowList = map[string]int{}
+
+// sqlIdentInRE is one SQL identifier, bare or quoted, or a dotted path
+// of them: orders, identity.memberships, "identity"."orders".
+const sqlIdentInRE = `(?:[a-z_][a-z0-9_$]*|"[a-z_][a-z0-9_$]*")` +
+	`(?:\.(?:[a-z_][a-z0-9_$]*|"[a-z_][a-z0-9_$]*"))*`
+
+// rawSQLKeywordRE matches the string literals that ARE a SQL statement,
+// or a SQL fragment a typed helper will splice into one.
+//
+// **Unanchored on purpose.** The obvious hardening — require the match to
+// open the literal — was tried and rejected: it stops seeing the
+// fragments this gate exists for. `pgtest.Rows{Where: …}` and its kin
+// take a clause, not a statement, so the tree holds literals like
+// `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`
+// and `id::text AS cid FROM (SELECT …`. Requiring a statement position
+// dropped 151 of them across 97 files to remove two prose strings. A
+// fragment passed to a helper is a raw-SQL site; the gate sees it.
+//
+// **Prose is rejected by shape, branch by branch.** Every branch names
+// the syntax that makes the text SQL, so a failure message that happens
+// to hold a keyword does not match: "the share copy came from the same
+// pass" fails `COPY <ident> (…)`|`FROM STDIN`|`TO STDOUT`|`WITH (`; "a
+// table vacuumed" fails `\bVACUUM\b`; "direct SELECT for physical row:
+// %v" fails the `SELECT` branch, which requires its target to be an
+// identifier carrying SQL punctuation or a following column list, not
+// two lowercase English words; "grant it to a role" fails `GRANT … ON`;
+// "create user: %d %s" fails the all-caps role/user/database branch.
+//
+// **Per-branch case.** SQL in this tree is written in every case, so the
+// pattern is case-insensitive — except where the keyword is a common
+// English verb, where it is case-SENSITIVE (`(?-i:…)`): every genuine
+// `CREATE USER`/`CREATE ROLE` in the tree is uppercase, and every
+// lowercase occurrence is a test-failure label.
+//
+// Three holes closed on 2026-12-21, each one a statement the gate was
+// written to catch and could not see:
+//
+//   - `UPDATE` named its table with a bare `[a-z_]+`, so every
+//     schema-qualified `UPDATE identity.tenants SET …` in the tree was
+//     invisible — and this module's tables are always
+//     schema-qualified.
+//   - the `SELECT` branch tested for a lowercase `count(`, which missed
+//     `SELECT COUNT(*)` and every other uppercase function call.
+//   - `TRUNCATE`/`GRANT`/`REVOKE` and the DDL keyword lists covered the
+//     common shapes only: CREATE ROLE/DATABASE/MATERIALIZED VIEW,
+//     ALTER SYSTEM, LOCK TABLE, COPY, VACUUM and COMMENT ON were all
+//     absent.
+//
+// DML and DDL both count. The DDL half was missing until 2026-12-20,
+// which let the tests that install a trigger or a guard function as the
+// database owner — the "prove the route is refused" shape — carry raw
+// SQL without ever being listed.
+//
+// `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` are deliberately absent: every
+// occurrence in the tree was an English label ("after a commit", "the
+// 204 save did not commit"), and no test here opens a transaction with
+// raw SQL — pgx does.
+var rawSQLKeywordRE = regexp.MustCompile(`(?is)\b(` +
+	// DML. Every branch names the syntax that makes the sentence a
+	// statement, not just the keyword: a leading keyword alone is what
+	// an ordinary English failure message is made of ("grant it to a
+	// role", "create user: %d %s", "revoke all sessions"), and a
+	// case-insensitive keyword test alone turned thirty-odd of those
+	// into reported raw-SQL sites.
+	`SELECT\s+(?:DISTINCT\b|CASE\b|ALL\b|\*|[0-9(@'"$]|` +
+	sqlIdentInRE + `(?:\s*[,(:.)|=\[\]]|\s+(?-i:[A-Z])|\s+(?:FROM|AS|INTO|WHERE|ORDER|GROUP|LIMIT|HAVING|UNION|JOIN|LEFT|RIGHT|INNER|FULL|CROSS|ON|AND|OR|NOT|NULL|IS|WHEN|THEN|ELSE|END|RETURNING|OVER|WINDOW|FOR)\b|$))` +
+	// The bare forms take a concatenated fragment (`"DELETE FROM " +
+	// table`), so they carry no continuation of their own.
+	`|INSERT\s+INTO\b` +
+	`|UPDATE\s+` + sqlIdentInRE + `\s+SET\s+` + sqlIdentInRE + `\s*=` +
+	`|DELETE\s+FROM\b` +
+	`|WITH\s+` + sqlIdentInRE + `\s*(?:\([^)]*\))?\s+AS\s*\(` +
+	// DDL. The table/index/view/trigger nouns are unambiguous in prose;
+	// the role/user/database nouns are not ("create user: %d %s"), so
+	// they are matched case-sensitively and carry a name and a
+	// terminator.
+	`|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(?:TABLE|TRIGGER|FUNCTION|PROCEDURE|INDEX|SCHEMA|VIEW|MATERIALIZED\s+VIEW|TYPE|EXTENSION|POLICY|RULE|SEQUENCE)\b` +
+	`|(?-i:(?:CREATE|ALTER|DROP)\s+(?:ROLE|USER|DATABASE|DOMAIN|PUBLICATION|SUBSCRIPTION|COLLATION)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?)` +
+	`["a-z_][a-z0-9_$]*"?\s*(?:;|$|WITH\b|PASSWORD\b|LOGIN\b|NOLOGIN\b|SUPERUSER\b|NOSUPERUSER\b|CREATEDB\b|\(|,|OWNER\b|TO\b|RENAME\b)` +
+	`|ALTER\s+(?:TABLE|INDEX|SCHEMA|TYPE|POLICY|SEQUENCE|SYSTEM|FUNCTION|VIEW|MATERIALIZED\s+VIEW|EXTENSION|DEFAULT\s+PRIVILEGES)\b` +
+	`|DROP\s+(?:TABLE|TRIGGER|FUNCTION|PROCEDURE|INDEX|SCHEMA|VIEW|MATERIALIZED\s+VIEW|TYPE|POLICY|RULE|SEQUENCE|EXTENSION|COLUMN|OWNED)\b` +
+	// The owner-side statements a "prove the route is refused" test
+	// reaches for. Each names the object, so "the share copy came from
+	// the same pass" and "a table vacuumed and never analysed" stay out.
+	`|TRUNCATE\b\s+` + sqlIdentInRE +
+	`|COPY\b\s+` + sqlIdentInRE + `\s*(?:\(|FROM\s+STDIN\b|TO\s+STDOUT\b|WITH\s*\()` +
+	`|LOCK\b\s+TABLE\b|REFRESH\b\s+MATERIALIZED\s+VIEW\b|SECURITY\b\s+LABEL\b` +
+	`|VACUUM\b\s*(?:\([^)]*\)\s*` + sqlIdentInRE + `|(?:FULL\s+)?` + sqlIdentInRE + `\s*[;$])` +
+	`|REINDEX\b\s+(?:\([^)]*\)\s+)?(?:SYSTEM\b|(?:TABLE|INDEX|SCHEMA|DATABASE)\s+` + sqlIdentInRE + `\s*[;$])` +
+	`|COMMENT\s+ON\s+(?:TABLE|COLUMN|INDEX|VIEW|SCHEMA|FUNCTION|TYPE|CONSTRAINT|POLICY|ROLE|USER|DATABASE|SEQUENCE|TRIGGER)\b` +
+	// Privileges and session setup: GRANT and REVOKE take ON; SET ROLE
+	// is left out because "set role parent" is a sentence this tree
+	// already writes in a failure message.
+	`|GRANT\s+[a-z_.]+\s+ON\b|REVOKE\s+[a-z_.]+\s+ON\b` +
+	`|SET\s+(?:LOCAL\s+)?(?:search_path|session\s+authorization|constraints)\b` +
+	`|DO\s+\$)`)
+
+// sqlStringLiteral is one string literal whose contents read as SQL.
+type sqlStringLiteral struct {
+	line int
+	hit  string
+}
+
+// sqlLiteralsIn reports the string literals of src that match
+// rawSQLKeywordRE, in source order, each at the line its opening quote
+// sits on.
+//
+// The AST decides what counts as a string literal, so a raw literal
+// opened on one line and continued on the next is seen exactly like a
+// single-line one — the line-scanning filter this replaced inspected
+// only lines that held a quote character, which let the multi-line
+// shape through untouched (seedCrmLead was invisible to it). Comments
+// are not literals, so no comment stripping is needed either.
+func sqlLiteralsIn(t *testing.T, path string, src []byte) []sqlStringLiteral {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Errorf("parse %s: %v", path, err)
+		return nil
+	}
+	var out []sqlStringLiteral
+	ast.Inspect(f, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		value, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return true
+		}
+		if rawSQLKeywordRE.MatchString(value) {
+			out = append(out, sqlStringLiteral{
+				line: fset.Position(lit.Pos()).Line,
+				hit:  strings.TrimSpace(value),
+			})
+		}
+		return true
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -159,6 +494,11 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 // are test framework output, not wrapped errors).
 func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestsWrapErrorsWithPercentW", checkTestsWrapErrorsWithPercentW)
+}
+
+func checkTestsWrapErrorsWithPercentW(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -166,12 +506,11 @@ func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -207,12 +546,11 @@ func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test-file fmt.Errorf call(s) wrap error with %%v/%%s — use %%w to preserve errors.Is/As chain (Russ Cox 'Working with Errors in Go 1.13'). Sister rule to TestArch_ErrorWrappingUsesPercentW (production):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -228,6 +566,11 @@ func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 // like token_id, jwt_kid; same exclusion as the production rule).
 func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSensitiveKeysInTestLogs", checkNoSensitiveKeysInTestLogs)
+}
+
+func checkNoSensitiveKeysInTestLogs(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	sensitiveRE := regexp.MustCompile(`(?i)(password|secret|api_key|private_key)`)
 
@@ -238,12 +581,11 @@ func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -269,12 +611,11 @@ func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test-file slog call(s) pass sensitive key (password/secret/api_key/private_key) — same canon as TestArch_NoSensitiveFieldsInLogArgs (production):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.key)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d — %s", v.line, v.key)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -300,6 +641,11 @@ func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 // belongs in a per-schema typed helper, not a Sprintf'd format string.
 func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoStringInterpInTestSQLConstruction", checkNoStringInterpInTestSQLConstruction)
+}
+
+func checkNoStringInterpInTestSQLConstruction(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	sqlKw := regexp.MustCompile(`(?i)\b(SELECT|INSERT|UPDATE|DELETE|WHERE|FROM|JOIN|UNION)\b`)
 	// Match fmt.Sprintf with EITHER a double-quoted or a backtick
@@ -315,8 +661,7 @@ func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		// Scope: test files + the test-helper package source files
 		// (audittest.go etc. are not *_test.go but ARE test infra). The
 		// pgtest container provisioner is excluded — its only Sprintf is
@@ -344,12 +689,11 @@ func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test/helper fmt.Sprintf(\"SELECT/INSERT/... %%s\") call(s) building SQL — use a static `const q` parameterised query in a typed helper (see identitytest/audittest). NO allow-list since the 2026-05-29 outbox-helper finding. Sister rule to TestArch_NoStringInterpInSQLConstruction (production):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -375,8 +719,15 @@ func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 // scope intent — silent test-blindness is forbidden going forward.
 func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestMeta_ProductionOnlyRulesAreJustified", checkProductionOnlyRulesAreJustified)
+}
 
-	archDir := filepath.Join(internalDir(t), "architecture")
+func checkProductionOnlyRulesAreJustified(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	archDir := filepath.Join(root, "internal", "architecture")
+	// includeTests argument position per walker; -1 = always production-only.
+	includeTestsArg := map[string]int{"walkGoFiles": 2, "fxaWalk": 3, "walkSources": 4, "walkModuleSub": -1}
 
 	type violation struct {
 		file string
@@ -385,7 +736,7 @@ func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, archDir, true, func(path string, src []byte) {
+	fxaWalk(t, ext, archDir, true, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		body := string(src)
 		for _, decl := range f.Decls {
@@ -408,15 +759,20 @@ func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 					return true
 				}
 				ident, ok := call.Fun.(*ast.Ident)
-				if !ok || ident.Name != "walkGoFiles" {
+				if !ok {
 					return true
 				}
-				if len(call.Args) < 3 {
+				idx, ok := includeTestsArg[ident.Name]
+				if !ok {
 					return true
 				}
-				lit, ok := call.Args[2].(*ast.Ident)
-				if !ok || lit.Name != "false" {
-					return true
+				if idx >= 0 {
+					if len(call.Args) <= idx {
+						return true
+					}
+					if lit, ok := call.Args[idx].(*ast.Ident); !ok || lit.Name != "false" {
+						return true
+					}
 				}
 				callsProdOnly = true
 				return false
@@ -438,18 +794,14 @@ func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 				continue
 			}
 			violations = append(violations, violation{
-				file: pathToSlash(path), fn: name, line: fset.Position(fd.Pos()).Line,
+				file: fxaKey(root, path), fn: name, line: fset.Position(fd.Pos()).Line,
 			})
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d arch-test(s) call walkGoFiles(..., includeTests=false, ...) without a scope marker — every production-only rule MUST justify why tests are excluded. Add one of: `// Scope: production — <reason>` OR `arch-test:production-only — <reason>` OR `tests-covered-by: TestArch_<TD>` to the function godoc. Prevents the recurrence of the 2026-05-25 SQL-leak gap (test-side blindness):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-		}
-		if len(violations) > 25 {
-			t.Logf("  ... %d more", len(violations)-25)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/") + ":" + v.fn, msg: fmt.Sprintf("line %d — %s", v.line, v.fn)})
 	}
+	return out
 }

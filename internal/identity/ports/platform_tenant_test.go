@@ -12,6 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
@@ -35,7 +36,7 @@ func TestPlatformTenantResolver_ReadsTheTenantWithThePlatformSlug(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		tn, err := tenant.New(tenant.ID(id), sl, slugText+" Pvt Ltd", slugText, admin, now)
+		tn, err := tenant.New(tenancy.ID(id), sl, slugText+" Pvt Ltd", slugText, admin, now)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,10 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — plan gate: seeds tens of thousands of notifications straight into the
-// table to give the planner realistic statistics (a recipient who dismissed nearly everything), which
-// no typed helper can do at that size.
-//
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 // `task ci:test:int -timeout=15m` bound execution.
 
 package adapters_test
@@ -19,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans (GOR-I5): the default inbox of a
@@ -29,19 +26,18 @@ import (
 // 40 live ones; 60 colleagues hold 30,000 more, most of them dismissed too (the daily stock and
 // receivable alerts are what people dismiss in bulk).
 func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	heavy := uuid.New()
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// the company's 60,040 rows go back with their pages and statistics: the package's other gates share the table
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one notification
 	tail := pgtest.Tail{Seed: "ntx", From: 1, To: 5000, Each: 1, Like: tid.String()}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "notifications.notifications", Where: `tenant_id = $1::uuid`, Args: []any{tid.String()}},
-		tail.Rows("notifications.notifications"))
 	_, err = owner.Exec(ctx, `INSERT INTO notifications.notifications (id, tenant_id, recipient_membership_id, category, title, state, created_at)
 		SELECT gen_random_uuid(), $1::uuid, $2::uuid, 'stock_expiring', 'Batch expiring',
 		       CASE WHEN g % 750 = 0 THEN 'unread' ELSE 'dismissed' END, timestamptz '2026-01-01' + g * interval '17 minutes'
@@ -65,7 +61,7 @@ func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *test
 	} {
 		dbtx, err := pool.Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

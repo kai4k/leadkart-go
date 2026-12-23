@@ -5,9 +5,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -31,7 +31,7 @@ func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, val
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/retry", manage(http.HandlerFunc(s.retryDebitNote)))
 }
 
-func (s server) readDebitNote(ctx context.Context, tid tenant.ID, id string) (DebitNoteDto, error) {
+func (s server) readDebitNote(ctx context.Context, tid tenancy.ID, id string) (DebitNoteDto, error) {
 	v, err := s.a.Queries.GetDebitNote.Handle(ctx, query.GetDebitNoteQuery{TenantID: tid, NoteID: debitnote.ID(id)})
 	if err != nil {
 		return DebitNoteDto{}, err

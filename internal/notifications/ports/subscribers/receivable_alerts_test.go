@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
@@ -22,16 +22,16 @@ import (
 )
 
 type fixedReceivableRecipients struct {
-	accounts []membership.ID
-	owner    membership.ID
+	accounts []memberid.ID
+	owner    memberid.ID
 	hasOwner bool
 }
 
-func (f fixedReceivableRecipients) AccountsRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+func (f fixedReceivableRecipients) AccountsRecipients(context.Context, tenancy.ID) ([]memberid.ID, error) {
 	return f.accounts, nil
 }
 
-func (f fixedReceivableRecipients) LeadOwner(context.Context, tenant.ID, string) (membership.ID, bool, error) {
+func (f fixedReceivableRecipients) LeadOwner(context.Context, tenancy.ID, string) (memberid.ID, bool, error) {
 	return f.owner, f.hasOwner, nil
 }
 
@@ -40,9 +40,9 @@ func newReceivableSub(repo *notificationtest.FakeRepository, r command.Receivabl
 	return subscribers.NewReceivableAlertSubscriber(create, r, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-func inbox(t *testing.T, repo *notificationtest.FakeRepository, tid uuid.UUID, m membership.ID) []*notification.Notification {
+func inbox(t *testing.T, repo *notificationtest.FakeRepository, tid uuid.UUID, m memberid.ID) []*notification.Notification {
 	t.Helper()
-	page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+	page, err := repo.ListPageForRecipient(t.Context(), tenancy.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
 	return page.Items
 }
@@ -51,15 +51,15 @@ func TestReceivableAlerts_OverdueReachesAccountsAndTheLeadOwnerOnce(t *testing.T
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct, owner := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
-	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct, owner}, owner: owner, hasOwner: true})
+	acct, owner := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct, owner}, owner: owner, hasOwner: true})
 
 	err := sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
 		InvoiceID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/2026-27/00007",
 		DueOn: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), DaysPastDue: 14, OutstandingPaise: 123456, ScannedAtUTC: alertNow,
 	})
 	require.NoError(t, err)
-	for _, m := range []membership.ID{acct, owner} {
+	for _, m := range []memberid.ID{acct, owner} {
 		items := inbox(t, repo, tid, m)
 		require.Len(t, items, 1, "one notification each; the owner who is also in accounts is told once")
 		require.Equal(t, notification.CategoryInvoiceOverdue, items[0].Category())
@@ -72,8 +72,8 @@ func TestReceivableAlerts_DueTodayAndDueSoonTitles(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct := membership.ID(ids.NewV7().String())
-	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
+	acct := memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct}})
 	for _, days := range []int{0, 3} {
 		require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
 			InvoiceID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/9",
@@ -92,8 +92,8 @@ func TestReceivableAlerts_ABouncedChequeGoesToTheOwnerOnly(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct, owner := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
-	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}, owner: owner, hasOwner: true})
+	acct, owner := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct}, owner: owner, hasOwner: true})
 	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
 		ChequeID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), Reason: "insufficient_funds", AmountPaise: 500000, BouncedAtUTC: alertNow,
 	}))
@@ -116,8 +116,8 @@ func TestReceivableAlerts_AnOpeningReceivableOpensAsItself(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct := membership.ID(ids.NewV7().String())
-	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
+	acct := memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct}})
 	opening := uuid.NewString()
 	require.NoError(t, sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
 		DocumentKind: "opening", OpeningReceivableID: opening, TenantIDClaim: tid, CustomerLeadID: uuid.NewString(),
@@ -149,8 +149,8 @@ func TestReceivableAlerts_AnOpeningBillWithoutANumberIsNamedByItsDate(t *testing
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct := membership.ID(ids.NewV7().String())
-	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
+	acct := memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct}})
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
 		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), OpeningKind: "bill", BillDate: billDate, TenantIDClaim: tid,

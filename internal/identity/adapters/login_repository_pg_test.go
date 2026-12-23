@@ -1,9 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — the shared pgtest container (per package); pgxpool timeouts and
+// arch-test:no-timeout-needed — the per-test clone database; pgxpool timeouts and
 //   the package-level test timeout bound execution.
 //
-// arch-test:parallel-safe — every test seeds its own tenant, person and membership.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062) of LoginRepository (ADR 0079 amendment, 2026-12-09: a login is
 // (company, email), one identity.membership_logins row per membership): the Argon2id PHC string
@@ -21,6 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -35,7 +35,7 @@ func seedLoginOwner(t *testing.T, addr string) (*adapters.LoginRepository, *memb
 	tx := pg.NewTransactor(pool)
 	tn := seedTenant(t, adapters.NewTenantRepository(pool, tx))
 	p := seedPerson(t, adapters.NewPersonRepository(pool, tx), addr)
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestLoginRepository_UpdateByID_PasswordHashAndStampRoundTrip(t *testing.T) 
 
 	newHash, _ := person.NewPasswordHash(strings.Replace(strongHash, "abcdef", "fedcba", 1))
 	if err := logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.ChangePassword(newHash, testNow)
+		return true, l.ChangePassword(newHash, person.NewSecurityStamp(ids.NewV7()), testNow)
 	}); err != nil {
 		t.Fatalf("UpdateByID: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestLoginRepository_UpdateByID_TemporaryPasswordExpiryRoundTrip(t *testing.
 	tempHash, _ := person.NewPasswordHash(strings.Replace(strongHash, "abcdef", "abcabc", 1))
 	expires := testNow.Add(24 * time.Hour)
 	if err := logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.ResetPasswordByAdmin(tempHash, person.ID(ids.NewV7().String()), expires, testNow)
+		return true, l.ResetPasswordByAdmin(tempHash, person.NewSecurityStamp(ids.NewV7()), person.ID(ids.NewV7().String()), expires, testNow)
 	}); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestLoginRepository_EveryPasswordWriteStoresWhenItWasSet(t *testing.T) {
 	hash, _ := person.NewPasswordHash(strongHash)
 
 	if err := logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.ChangePassword(hash, testNow)
+		return true, l.ChangePassword(hash, person.NewSecurityStamp(ids.NewV7()), testNow)
 	}); err != nil {
 		t.Fatalf("change: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestLoginRepository_EveryPasswordWriteStoresWhenItWasSet(t *testing.T) {
 
 	reset := testNow.Add(time.Hour)
 	if err := logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.ResetPasswordByAdmin(hash, person.ID(ids.NewV7().String()), reset.Add(time.Hour), reset)
+		return true, l.ResetPasswordByAdmin(hash, person.NewSecurityStamp(ids.NewV7()), person.ID(ids.NewV7().String()), reset.Add(time.Hour), reset)
 	}); err != nil {
 		t.Fatalf("reset: %v", err)
 	}

@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
@@ -40,7 +39,7 @@ func TestOrdersChunks_RecordEachChunkOnce(t *testing.T) {
 			t.Fatalf("handle: %v", err)
 		}
 	}
-	e, err := repo.GetByID(t.Context(), tenant.ID(tid.String()), importlog.ID(importID.String()))
+	e, err := repo.GetByID(t.Context(), tenancy.ID(tid.String()), importlog.ID(importID.String()))
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -92,7 +91,7 @@ func TestOrdersChunks_RecordOpeningReceivablesChunks(t *testing.T) {
 			t.Fatalf("handle: %v", err)
 		}
 	}
-	e, err := repo.GetByID(t.Context(), tenant.ID(tid.String()), importlog.ID(importID.String()))
+	e, err := repo.GetByID(t.Context(), tenancy.ID(tid.String()), importlog.ID(importID.String()))
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}

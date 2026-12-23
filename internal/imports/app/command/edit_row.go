@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
@@ -18,7 +18,7 @@ import (
 // the owning module's retry. May reports whether the caller may import a kind: a row of any other kind
 // is not theirs (not found).
 type EditRow struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Actor    bulkimport.Actor // who edits: the row records its last editor (ADR 0087)
 	May      func(bulkimport.Kind) bool
 	RowID    inbox.ID

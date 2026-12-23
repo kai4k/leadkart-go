@@ -1,39 +1,39 @@
 //go:build integration
 
-// arch-test:parallel-safe — the feed test uses a fresh tenant on the shared pgtest container; every row
-// it writes carries that tenant's id, and every read filters on it. The plan gate is serial (it
-// changes the shared statistics) and gives its rows back.
-// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
-// arch-test:raw-sql-justified — the feed's rows are written by the audit middleware in production;
-// the test inserts them directly with chosen actors, actions and times, which no repository can.
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 A3, 5.1): the company feed filtered by actor (a membership, active
 // or not), by time (from inclusive, to exclusive), both; an actor that is not the company's matches
 // nothing; the platform-access rows stay out; and the actor-filtered statement reads the
 // (tenant_id, user_id, occurred_at_utc) index, not the whole company's rows.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 A3, 5.1): the company feed filtered by actor (a membership, active
+// or not), by time (from inclusive, to exclusive), both; an actor that is not the company's matches
+// nothing; the platform-access rows stay out; and the actor-filtered statement reads the
+// (tenant_id, user_id, occurred_at_utc) index, not the whole company's rows.
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 
 package adapters_test
 
 import (
 	"context"
-	"strings"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
@@ -45,10 +45,10 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 	reader := adapters.NewAuditReaderPG(pool, tx)
 	tn, other := seedTenant(t, tenants).ID(), seedTenant(t, tenants).ID()
 
-	seed := func(tid tenant.ID, active bool) (membership.ID, uuid.UUID) {
+	seed := func(tid tenancy.ID, active bool) (memberid.ID, uuid.UUID) {
 		t.Helper()
 		p := seedPerson(t, persons, "af-"+ids.NewV7().String()+"@example.test")
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		if !active {
 			require.NoError(t, m.MarkLeft("left", membership.HandoverPlan{}, testNow))
@@ -64,8 +64,10 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 	insert := func(action string, person uuid.UUID, tenantID string, at time.Time) uuid.UUID {
 		t.Helper()
 		id := ids.NewV7()
-		_, err := pool.Exec(t.Context(), `INSERT INTO common.audit_log_entry (id, action, user_id, tenant_id, occurred_at_utc, duration_ms, succeeded, payload)
-			VALUES ($1, $2, $3, $4, $5, 1, true, '{}'::jsonb)`, id, action, person, tenantID, at)
+		err := audit.NewWriter(pool, slog.Default(), time.Now).WriteStrictMany(t.Context(), []audit.Entry{{
+			ID: id, Action: action, UserID: person, TenantID: uuid.MustParse(tenantID), OccurredAtUTC: at,
+			Duration: time.Millisecond, Succeeded: true, Payload: []byte("{}"),
+		}})
 		require.NoError(t, err)
 		return id
 	}
@@ -87,7 +89,7 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 		}
 		return out
 	}
-	mid := func(m membership.ID) uuid.UUID { return uuid.MustParse(m.String()) }
+	mid := func(m memberid.ID) uuid.UUID { return uuid.MustParse(m.String()) }
 
 	require.ElementsMatch(t, []uuid.UUID{a1, a2, l1, l2}, list(audit.TenantFilter{}), "no filter: the company's rows, without the platform-access row or another company's")
 	require.NotContains(t, list(audit.TenantFilter{}), staff)
@@ -103,44 +105,18 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 // The actor-filtered feed statement, as it ships (WalkAuditEventsByActor, planned for one member's
 // person), must read the (tenant_id, user_id, occurred_at_utc) index.
 func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // serial: it ANALYZEs a shared table
+	t.Parallel()
 	pool := repoFixture(t)
 	tn, member, user := ids.NewV7(), ids.NewV7(), ids.NewV7()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	owner := replicaOwner(t) // no foreign keys: the rows are the statistics, not the graph
 	// the rows, their pages and their statistics go back with the test
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "common.audit_log_entry", Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('af' || k)::uuid FROM generate_series(1, 30) k)", Args: []any{tn}},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: "id = $1::uuid OR tenant_id IN (SELECT md5('af' || k)::uuid FROM generate_series(1, 30) k)", Args: []any{member}})
 	// 3,000 rows: one company, 30 acting persons, spread over time; the member asked for is one of them.
 	// Beside it thirty other companies of 1,000 rows by 100 acting members each: the company is a small
 	// part of the log, a person acts many times (with one actor per row, every person's rows looked like
 	// one row, and the person's own index across companies tied with the company's), and the member is
 	// resolved through memberships that look like production's too.
-	for _, stmt := range []string{
-		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
-		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at) VALUES ($3::uuid, $2::uuid, $1::uuid, 'active', now())`,
-		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
-		 SELECT gen_random_uuid(), gen_random_uuid(), md5('af' || (g % 30 + 1))::uuid, 'active', now() FROM generate_series(1, 3000) g`,
-		`INSERT INTO common.audit_log_entry (id, action, user_id, tenant_id, occurred_at_utc, duration_ms, succeeded, payload)
-		 SELECT gen_random_uuid(), 'crm.lead.assigned.v1', md5('afm' || (g % 3000))::uuid, md5('af' || (g % 30 + 1))::uuid,
-		        now() - (g || ' minutes')::interval, 1, true, '{}'::jsonb
-		 FROM generate_series(1, 30000) g`,
-		`INSERT INTO common.audit_log_entry (id, action, user_id, tenant_id, occurred_at_utc, duration_ms, succeeded, payload)
-		 SELECT gen_random_uuid(), 'crm.lead.assigned.v1',
-		        CASE WHEN g % 30 = 0 THEN $2::uuid ELSE md5('afa' || (g % 30))::uuid END, $1::uuid,
-		        now() - (g || ' minutes')::interval, 1, true, '{}'::jsonb
-		 FROM generate_series(1, 3000) g`,
-	} {
-		var args []any
-		if strings.Contains(stmt, "$1") {
-			args = []any{tn, user}
-		}
-		if strings.Contains(stmt, "$3") {
-			args = append(args, member)
-		}
-		_, err = owner.Exec(t.Context(), stmt, args...)
-		require.NoError(t, err, stmt)
-	}
+	seedtest.AuditActorFeedMembership(t.Context(), t, owner, member.String(), user.String(), tn.String())
+	seedtest.AuditActorFeedBulk(t.Context(), t, owner, tn.String(), user.String())
 	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
 	// only a warning, which left the plan to whatever statistics an earlier test had left behind
 	sharedPG.Analyze(t, "common.audit_log_entry", "identity.tenant_memberships")

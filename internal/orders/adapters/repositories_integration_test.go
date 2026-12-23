@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; each
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; each
 // case is a handful of short tenant-scoped txs, no long scans.
 
 package adapters_test
@@ -15,10 +15,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -51,9 +50,10 @@ func gstLine(salePaise int64, rateBps int32, hsn string) quotation.LineItem {
 // TestQuotationRepository_RoundTrip pins JSONB revision survival through
 // Add → GetByID.
 func TestQuotationRepository_RoundTrip(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewQuotationRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	q, err := quotation.New(quotation.NewInput{NumberSeq: nextDocSeq(),
 		ID:                    quotation.ID(uuid.NewString()),
 		TenantID:              tid,
@@ -79,7 +79,7 @@ func TestQuotationRepository_RoundTrip(t *testing.T) {
 }
 
 // newApprovedOrder builds + persists an Order (state quotation_approved).
-func newApprovedOrder(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, actor membership.ID) *order.Order {
+func newApprovedOrder(t *testing.T, repo *adapters.OrderRepository, tid tenancy.ID, actor memberid.ID) *order.Order {
 	t.Helper()
 	o, err := order.New(order.NewInput{NumberSeq: nextDocSeq(),
 		ID:                    order.ID(uuid.NewString()),
@@ -101,9 +101,10 @@ func newApprovedOrder(t *testing.T, repo *adapters.OrderRepository, tid tenant.I
 // TestOrderRepository_RoundTripAndUpdate pins Add, JSONB item survival, and the
 // UpdateFn lifecycle transition persisting through GetByID.
 func TestOrderRepository_RoundTripAndUpdate(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewOrderRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	o := newApprovedOrder(t, repo, tid, actor)
 
 	got, err := repo.GetByID(t.Context(), tid, o.ID())
@@ -130,11 +131,12 @@ func TestOrderRepository_RoundTripAndUpdate(t *testing.T) {
 // PUR-I26: a quotation revision keeps its place of supply and its lines their HSN (the jsonb
 // revision), and the order made from it keeps the basis and the totals by head (columns).
 func TestSalesGST_BasisAndHeadsRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	quotes, orders := adapters.NewQuotationRepository(pool, tx), adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	item := sampleLineItem()
 	item.HSN = "30049099"
@@ -169,9 +171,10 @@ func TestSalesGST_BasisAndHeadsRoundTrip(t *testing.T) {
 // CancelledEvent drains to the shared outbox without error (the wire mapping
 // path), leaving the order terminal.
 func TestOrderRepository_CancelDrainsOutbox(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewOrderRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	o := newApprovedOrder(t, repo, tid, actor)
 
 	err := repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
@@ -192,12 +195,13 @@ func TestOrderRepository_CancelDrainsOutbox(t *testing.T) {
 // path: a gapless number is allocated in-tx, the invoice persists, and
 // GetByOrderID rebuilds the number; a second invoice for the order is rejected.
 func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
 	repo := adapters.NewInvoiceRepository(ordersPool(t), tx)
 	orderRepo := adapters.NewOrderRepository(ordersPool(t), tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	// invoices.order_id now FKs orders.orders — seed the parent order.
 	orderID := newApprovedOrder(t, orderRepo, tid, actor).ID()
 	at := nowUTC()
@@ -266,9 +270,10 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 // TestPaymentRepository_AddListAndDuplicateRef pins append + list + the
 // external-reference idempotency 23505 mapping.
 func TestPaymentRepository_AddListAndDuplicateRef(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewPaymentRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	orderID := newApprovedOrder(t, adapters.NewOrderRepository(ordersPool(t), pg.NewTransactor(ordersPool(t))), tid, actor).ID()
 	ref := "UTR-" + uuid.NewString()
 
@@ -305,9 +310,10 @@ func TestPaymentRepository_AddListAndDuplicateRef(t *testing.T) {
 // an order the company does not have is refused with order.ErrNotFound and nothing is written. The database's own
 // foreign-key refusal is pinned by TestPaymentsForeignKey_RefusesARowForAnUnknownOrder.
 func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewPaymentRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	orderID := order.ID(uuid.NewString())
 
 	p, err := payment.New(payment.NewInput{
@@ -335,9 +341,10 @@ func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 
 // The advance judged at confirm and its waiver survive the store, and an unconfirmed order carries none.
 func TestOrderRepository_RoundTripsTheAdvance(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewOrderRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	o := newApprovedOrder(t, repo, tid, actor)
 
 	got, err := repo.GetByID(t.Context(), tid, o.ID())

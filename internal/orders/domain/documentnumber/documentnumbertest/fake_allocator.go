@@ -5,7 +5,7 @@ package documentnumbertest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
@@ -22,7 +22,7 @@ func NewFakeAllocator() *FakeAllocator { return &FakeAllocator{last: map[string]
 var _ documentnumber.Allocator = (*FakeAllocator)(nil)
 
 // Allocate satisfies [documentnumber.Allocator].
-func (f *FakeAllocator) Allocate(_ context.Context, tenantID tenant.ID, kind documentnumber.Kind) (int64, error) {
+func (f *FakeAllocator) Allocate(_ context.Context, tenantID tenancy.ID, kind documentnumber.Kind) (int64, error) {
 	if f.Err != nil {
 		return 0, f.Err
 	}

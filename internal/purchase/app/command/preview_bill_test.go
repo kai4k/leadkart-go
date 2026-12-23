@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -26,7 +26,7 @@ type onlyReceiptReads struct {
 	reads goodsreceipt.Repository
 }
 
-func (r onlyReceiptReads) GetByIDs(ctx context.Context, tid tenant.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
+func (r onlyReceiptReads) GetByIDs(ctx context.Context, tid tenancy.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
 	return r.reads.GetByIDs(ctx, tid, ids)
 }
 
@@ -35,7 +35,7 @@ type onlySupplierReads struct {
 	reads supplier.Repository
 }
 
-func (r onlySupplierReads) GetByID(ctx context.Context, tid tenant.ID, id supplier.ID) (*supplier.Supplier, error) {
+func (r onlySupplierReads) GetByID(ctx context.Context, tid tenancy.ID, id supplier.ID) (*supplier.Supplier, error) {
 	return r.reads.GetByID(ctx, tid, id)
 }
 

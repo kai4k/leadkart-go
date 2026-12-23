@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds soft-deleted rows that share a SKU or a role name with live ones, which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds soft-deleted rows that share a SKU or a role name with live ones, which no typed helper can produce.
 package pg_test
 
 import (
@@ -24,6 +24,7 @@ const beforeInactiveNotDeleted = 20261125000004
 // deterministically instead of failing, keeps it (inactive, never active again) and leaves live
 // rows alone. ADR 0073.
 func TestMigration_InactiveNotDeletedKeepsDeletedDuplicates(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

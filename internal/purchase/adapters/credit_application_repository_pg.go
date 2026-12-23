@@ -14,10 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
@@ -69,7 +69,7 @@ func (r *CreditApplicationRepository) Add(ctx context.Context, b *creditapplicat
 	})
 }
 
-func insertCreditApplicationsParams(tenantID tenant.ID, apps []*creditapplication.Application) (db.InsertCreditApplicationsParams, error) {
+func insertCreditApplicationsParams(tenantID tenancy.ID, apps []*creditapplication.Application) (db.InsertCreditApplicationsParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertCreditApplicationsParams{}, err
@@ -114,7 +114,7 @@ func insertCreditApplicationsParams(tenantID tenant.ID, apps []*creditapplicatio
 
 // GetByID satisfies [creditapplication.Repository]: the entry with the id of its reversal; a malformed id names
 // nothing ([creditapplication.ErrNotFound]).
-func (r *CreditApplicationRepository) GetByID(ctx context.Context, tenantID tenant.ID, id creditapplication.ID) (*creditapplication.Application, error) {
+func (r *CreditApplicationRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id creditapplication.ID) (*creditapplication.Application, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -140,7 +140,7 @@ func (r *CreditApplicationRepository) GetByID(ctx context.Context, tenantID tena
 
 // ListLiveBySource satisfies [creditapplication.Repository]: the source's applications neither a reversal nor
 // reversed, in id order.
-func (r *CreditApplicationRepository) ListLiveBySource(ctx context.Context, tenantID tenant.ID, sourceID string) ([]*creditapplication.Application, error) {
+func (r *CreditApplicationRepository) ListLiveBySource(ctx context.Context, tenantID tenancy.ID, sourceID string) ([]*creditapplication.Application, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -169,12 +169,12 @@ func (r *CreditApplicationRepository) ListLiveBySource(ctx context.Context, tena
 // creditApplicationFromRow rehydrates an entry; reversedBy is its reversal's id, or NULL while it stands.
 func creditApplicationFromRow(row db.PurchaseCreditApplication, reversedBy pgtype.UUID) *creditapplication.Application {
 	return creditapplication.UnmarshalFromDB(creditapplication.Snapshot{
-		ID: creditapplication.ID(idStr(row.ID)), TenantID: tenant.ID(idStr(row.TenantID)), PartyID: idStr(row.PartyID),
+		ID: creditapplication.ID(idStr(row.ID)), TenantID: tenancy.ID(idStr(row.TenantID)), PartyID: idStr(row.PartyID),
 		SourceKind: creditapplication.SourceKind(row.SourceKind), SourceID: idStr(row.SourceID),
 		TargetKind: creditapplication.TargetKind(row.TargetKind), TargetID: idStr(row.TargetID), AmountPaise: row.AmountPaise,
 		ReversesID: creditapplication.ID(optionalID(row.ReversesID)), Reason: row.Reason, AppliedOn: pgconv.TimeFromPgDate(row.AppliedOn),
 		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt),
-		Author:       creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
+		Author:       creditapplication.Author{MembershipID: memberid.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
 		ReversedByID: creditapplication.ID(optionalID(reversedBy)),
 	})
 }

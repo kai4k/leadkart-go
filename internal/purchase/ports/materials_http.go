@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -58,7 +58,7 @@ func materialDetailsOf(req MaterialRequest, base material.Details) material.Deta
 	return d
 }
 
-func (s server) readMaterial(ctx context.Context, tid tenant.ID, id string) (MaterialDto, error) {
+func (s server) readMaterial(ctx context.Context, tid tenancy.ID, id string) (MaterialDto, error) {
 	v, err := s.a.Queries.GetMaterial.Handle(ctx, query.GetMaterialQuery{TenantID: tid, MaterialID: material.ID(id)})
 	if err != nil {
 		return MaterialDto{}, err

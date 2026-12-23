@@ -16,8 +16,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MaxPerCompany is how many licences, inactive ones included, one company may keep.
@@ -55,7 +55,7 @@ func (i ID) String() string { return string(i) }
 
 // Author is who recorded the licence: a member of the company, or LeadKart's operator person.
 type Author struct {
-	MembershipID     membership.ID
+	MembershipID     memberid.ID
 	OperatorPersonID string
 }
 
@@ -71,7 +71,7 @@ type Fields struct {
 // Licence is the aggregate.
 type Licence struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	forms     []druglicence.Form
 	number    druglicence.Number
 	state     string
@@ -84,7 +84,7 @@ type Licence struct {
 }
 
 // New records an active licence.
-func New(id ID, tenantID tenant.ID, f Fields, by Author, now time.Time) (*Licence, error) {
+func New(id ID, tenantID tenancy.ID, f Fields, by Author, now time.Time) (*Licence, error) {
 	if id == "" || tenantID.IsZero() {
 		return nil, errors.Join(ErrInvalid, errors.New("id and tenant id are required"))
 	}
@@ -104,7 +104,7 @@ func New(id ID, tenantID tenant.ID, f Fields, by Author, now time.Time) (*Licenc
 // Snapshot is a stored licence, for rehydration.
 type Snapshot struct {
 	ID               ID
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	Forms            []string
 	Number           string
 	IssuingStateCode string
@@ -217,7 +217,7 @@ func (l *Licence) ValidOn(day time.Time) bool { return l.active && l.validity.Co
 func (l *Licence) ID() ID { return l.id }
 
 // TenantID returns the company.
-func (l *Licence) TenantID() tenant.ID { return l.tenantID }
+func (l *Licence) TenantID() tenancy.ID { return l.tenantID }
 
 // Forms returns a copy of the forms.
 func (l *Licence) Forms() []druglicence.Form { return slices.Clone(l.forms) }

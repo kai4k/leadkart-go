@@ -6,22 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
-
-func TestNewListImpersonationSessionsHandler_PanicsOnNilStore(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListImpersonationSessionsHandler(nil, tenanttest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-}
 
 func TestListImpersonationSessions_RejectsEmptyOperator(t *testing.T) {
 	t.Parallel()
@@ -49,7 +41,7 @@ func TestListImpersonationSessions_EmptyStoreReturnsEmpty(t *testing.T) {
 func TestListImpersonationSessions_HappyPath_ProjectsAllFields(t *testing.T) {
 	t.Parallel()
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	sess, err := impersonation.NewSession("op-42", "tenant-acme", "diagnose stuck onboarding", 0, testNow)
+	sess, err := impersonation.NewSession(ids.NewV7().String(), "op-42", "tenant-acme", "diagnose stuck onboarding", 0, testNow)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -108,7 +100,7 @@ func TestListImpersonationSessions_PropagatesStoreError(t *testing.T) {
 
 func TestListImpersonationSessions_EachSessionCarriesItsOwnTenantsCurrentName(t *testing.T) {
 	t.Parallel()
-	const tenantB = tenant.ID("99999999-9999-9999-9999-999999999999")
+	const tenantB = tenancy.ID("99999999-9999-9999-9999-999999999999")
 	repo := tenanttest.NewFakeRepository()
 	a := newTenant(t, testTenantID, "acme-pharma")
 	b := newTenant(t, tenantB, "zenith-labs")
@@ -121,8 +113,8 @@ func TestListImpersonationSessions_EachSessionCarriesItsOwnTenantsCurrentName(t 
 		}
 	}
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	for _, target := range []tenant.ID{testTenantID, tenantB, testTenantID} {
-		sess, err := impersonation.NewSession("op-1", target.String(), "diagnose stuck onboarding", 0, testNow)
+	for _, target := range []tenancy.ID{testTenantID, tenantB, testTenantID} {
+		sess, err := impersonation.NewSession(ids.NewV7().String(), "op-1", target.String(), "diagnose stuck onboarding", 0, testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,4 +152,11 @@ func TestListImpersonationSessions_EachSessionCarriesItsOwnTenantsCurrentName(t 
 		t.Fatal(err)
 	}
 	check("Acme Renamed")
+}
+
+func TestNewListImpersonationSessionsHandler_PanicsOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"ListImpersonationSessions": func() { query.NewListImpersonationSessionsHandler(nil, tenanttest.NewFakeRepository()) },
+	})
 }

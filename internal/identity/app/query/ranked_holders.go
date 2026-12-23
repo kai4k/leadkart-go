@@ -5,25 +5,25 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // RankedHolder is an Active member who holds a permission, with their rank (authority.RankOf: Owner
 // 0, Administrator 10, ..., 99 with no role).
 type RankedHolder struct {
-	ID   membership.ID
+	ID   memberid.ID
 	Rank int
 }
 
 // RankedHolderReader is the read model of who holds any of a set of permissions, with their rank.
 type RankedHolderReader interface {
-	ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error)
+	ActiveHoldersWithRank(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]RankedHolder, error)
 }
 
 // RankedHoldersQuery asks for the Active holders of any of Permissions.
 type RankedHoldersQuery struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	Permissions []string
 }
 

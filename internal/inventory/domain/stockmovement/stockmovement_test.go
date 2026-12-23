@@ -2,16 +2,17 @@ package stockmovement_test
 
 import (
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
+	"github.com/google/go-cmp/cmp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"strings"
+	"testing"
+	"time"
 )
 
 // fixedNow is the deterministic timestamp every test passes to
@@ -19,13 +20,13 @@ import (
 // each test fixes the instant explicitly per the clock-injection refactor.
 var fixedNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 
-func freshIDs(t *testing.T) (stockmovement.ID, batch.ID, product.ID, tenant.ID, membership.ID) {
+func freshIDs(t *testing.T) (stockmovement.ID, batch.ID, product.ID, tenancy.ID, memberid.ID) {
 	t.Helper()
 	return stockmovement.ID(ids.NewV7().String()),
 		batch.ID(ids.NewV7().String()),
 		product.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String())
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String())
 }
 
 func TestNew_InboundHappyPath(t *testing.T) {
@@ -46,27 +47,15 @@ func TestNew_InboundHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if m.ID() != mid || m.BatchID() != bid || m.TenantID() != tid {
-		t.Fatalf("ids: %q %q %q", m.ID(), m.BatchID(), m.TenantID())
+	if m.Quantity() != 100 {
+		t.Fatalf("an inbound movement carries a positive quantity: got %d", m.Quantity())
 	}
-	if m.Type() != batch.MovementInbound || m.Quantity() != 100 {
-		t.Fatalf("type/qty: %v %d", m.Type(), m.Quantity())
+	want := stockmovement.LoggedEvent{
+		MovementID: mid, BatchID: bid, ProductID: pid, TenantID: tid, Type: batch.MovementInbound,
+		Quantity: 100, QuantityOnHandAfter: 100, ActorMembershipID: actor, SourceReference: &src, At: fixedNow,
 	}
-	if m.SourceReference() == nil || *m.SourceReference() != "po-123" {
-		t.Fatalf("source ref: %v", m.SourceReference())
-	}
-	if m.QuantityOnHandAfter() != 100 {
-		t.Fatalf("on-hand after: %d", m.QuantityOnHandAfter())
-	}
-	if m.OccurredAt().IsZero() {
-		t.Fatal("OccurredAt zero")
-	}
-	evs := m.PullEvents()
-	if len(evs) != 1 {
-		t.Fatalf("events: %d", len(evs))
-	}
-	if _, ok := evs[0].(stockmovement.LoggedEvent); !ok {
-		t.Fatalf("event type: %T", evs[0])
+	if diff := cmp.Diff([]stockmovement.Event{want}, m.PullEvents()); diff != "" {
+		t.Fatalf("events (-want +got):\n%s", diff)
 	}
 }
 
@@ -112,8 +101,8 @@ func TestNew_InvalidInputs(t *testing.T) {
 		{name: "zero id", zid: true},
 		{name: "zero batch", mut: func(s *stockmovement.Spec) { s.BatchID = batch.ID("") }},
 		{name: "zero product", mut: func(s *stockmovement.Spec) { s.ProductID = product.ID("") }},
-		{name: "zero tenant", mut: func(s *stockmovement.Spec) { s.TenantID = tenant.ID("") }},
-		{name: "zero actor", mut: func(s *stockmovement.Spec) { s.ActorMembershipID = membership.ID("") }},
+		{name: "zero tenant", mut: func(s *stockmovement.Spec) { s.TenantID = tenancy.ID("") }},
+		{name: "zero actor", mut: func(s *stockmovement.Spec) { s.ActorMembershipID = memberid.ID("") }},
 		{name: "empty reason", mut: func(s *stockmovement.Spec) { s.Reason = "" }},
 		{name: "reason too long", mut: func(s *stockmovement.Spec) { s.Reason = strings.Repeat("x", 501) }},
 		{name: "unknown type", mut: func(s *stockmovement.Spec) { s.Type = batch.MovementType("frob") }},
@@ -210,5 +199,61 @@ func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 	})
 	if len(m.PullEvents()) != 0 {
 		t.Fatal("UnmarshalFromDB should NOT emit events")
+	}
+}
+
+// M2: a movement's reason (500) and source reference (200) are limited in
+// CHARACTERS (CHECK on length()); the domain used to count bytes, so a Hindi
+// reason of 167 letters was refused. A Devanagari value AT the limit is
+// accepted, one character more is refused.
+func TestMovement_LimitsCountCharactersNotBytes(t *testing.T) {
+	t.Parallel()
+	dev := func(n int) string { return strings.Repeat("क", n) }
+	for field, c := range map[string]struct {
+		max  int
+		edit func(*stockmovement.Spec, string)
+	}{
+		"reason":           {stockmovement.ReasonMaxLength, func(s *stockmovement.Spec, v string) { s.Reason = v }},
+		"source_reference": {stockmovement.SourceReferenceMax, func(s *stockmovement.Spec, v string) { s.SourceReference = &v }},
+	} {
+		mid, bid, pid, tid, actor := freshIDs(t)
+		spec := stockmovement.Spec{
+			BatchID: bid, ProductID: pid, TenantID: tid, Type: batch.MovementInbound,
+			Quantity: 100, QuantityOnHandAfter: 100, Reason: "Initial stock-in", ActorMembershipID: actor,
+		}
+		c.edit(&spec, dev(c.max))
+		if _, err := stockmovement.New(mid, spec, fixedNow); err != nil {
+			t.Errorf("%s: %d Devanagari characters (%d bytes) must be accepted: %v", field, c.max, 3*c.max, err)
+		}
+		c.edit(&spec, dev(c.max+1))
+		_, err := stockmovement.New(mid, spec, fixedNow)
+		te, ok := textlimit.Of(err)
+		if !errors.Is(err, stockmovement.ErrInvalid) || !ok || te.Field != field || te.Unit != textlimit.UnitChars || te.Max != c.max {
+			t.Errorf("%s: %d characters must be refused as too long in characters, got %v", field, c.max+1, err)
+		}
+	}
+}
+
+// M1: a movement's reason and source reference refuse U+0000 (422
+// validation_failed at the route, naming the field) instead of failing the
+// insert as a 500.
+func TestMovement_NULInTextIsRefused(t *testing.T) {
+	t.Parallel()
+	nul := "bad\x00value"
+	for field, edit := range map[string]func(*stockmovement.Spec){
+		"reason":           func(s *stockmovement.Spec) { s.Reason = nul },
+		"source_reference": func(s *stockmovement.Spec) { s.SourceReference = &nul },
+	} {
+		mid, bid, pid, tid, actor := freshIDs(t)
+		spec := stockmovement.Spec{
+			BatchID: bid, ProductID: pid, TenantID: tid, Type: batch.MovementInbound,
+			Quantity: 100, QuantityOnHandAfter: 100, Reason: "Initial stock-in", ActorMembershipID: actor,
+		}
+		edit(&spec)
+		_, err := stockmovement.New(mid, spec, fixedNow)
+		te, ok := textlimit.Of(err)
+		if !errors.Is(err, stockmovement.ErrInvalid) || !ok || te.Field != field || !te.NUL {
+			t.Fatalf("%s: want ErrInvalid naming the field, got %v", field, err)
+		}
 	}
 }

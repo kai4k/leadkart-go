@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -40,7 +40,7 @@ func (r *QuotationRepository) Add(ctx context.Context, q *quotation.Quotation) e
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, q)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, q.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(q.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, q)
 	})
 }
@@ -57,13 +57,13 @@ func (r *QuotationRepository) addOnTx(ctx context.Context, tx pgx.Tx, q *quotati
 }
 
 // GetByID returns the quotation or [quotation.ErrNotFound], tenant-scoped.
-func (r *QuotationRepository) GetByID(ctx context.Context, tenantID tenant.ID, id quotation.ID) (*quotation.Quotation, error) {
+func (r *QuotationRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id quotation.ID) (*quotation.Quotation, error) {
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse quotation id %q: %w", id, err)
 	}
 	var out *quotation.Quotation
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, gerr := r.q.WithTx(tx).GetQuotationByID(ctx, pgconv.PgUUID(lid))
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {
@@ -86,7 +86,7 @@ func (r *QuotationRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 
 // UpdateByID runs the UpdateFn against a row-locked quotation.
 func (r *QuotationRepository) UpdateByID(
-	ctx context.Context, tenantID tenant.ID, id quotation.ID,
+	ctx context.Context, tenantID tenancy.ID, id quotation.ID,
 	mutator func(*quotation.Quotation) (bool, error),
 ) error {
 	lid, err := uuid.Parse(id.String())
@@ -125,7 +125,7 @@ func (r *QuotationRepository) UpdateByID(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // ----- mappers --------------------------------------------------------------
@@ -218,7 +218,7 @@ func quotationRowToAggregate(row db.OrdersQuotation) (*quotation.Quotation, erro
 	}
 	return quotation.UnmarshalFromDB(quotation.Snapshot{
 		ID:                     quotation.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:               tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:               tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		CustomerLeadID:         quotation.CustomerLeadID(pgconv.UUIDFromPg(row.CustomerLeadID).String()),
 		State:                  quotation.State(row.State),
 		Revisions:              revisions,
@@ -228,7 +228,7 @@ func quotationRowToAggregate(row db.OrdersQuotation) (*quotation.Quotation, erro
 		RejectedByMembershipID: membershipPtrFromPg(row.RejectedByMembershipID),
 		RejectionReason:        row.RejectionReason,
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
-		CreatedByMembershipID:  membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedByMembershipID:  memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		NumberSeq:              row.NumberSeq,
 		CreditTermsDays:        termsFromPg(row.CreditTermsDays),
 	}), nil

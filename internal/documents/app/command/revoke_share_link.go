@@ -6,15 +6,15 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RevokeShareLinkCommand ends one link of one business document.
 type RevokeShareLinkCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     kind.Slug
 	SourceID string
 	Scope    leadscope.Scope

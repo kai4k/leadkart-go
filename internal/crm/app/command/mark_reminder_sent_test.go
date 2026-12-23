@@ -5,9 +5,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestMarkReminderSent_HappyPath(t *testing.T) {
@@ -82,7 +82,7 @@ func TestMarkReminderSent_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
 	h := command.NewMarkReminderSentHandler(newFakeReminders(), newFakeLeads(), fixedTime)
 	err := h.Handle(t.Context(), command.MarkReminderSentCommand{
-		TenantID: tenant.ID(""), ReminderID: reminder.ID("01923400-0000-7000-8000-ffffffff0001"), MarkedByMembershipID: testReminderCreator,
+		TenantID: tenancy.ID(""), ReminderID: reminder.ID("01923400-0000-7000-8000-ffffffff0001"), MarkedByMembershipID: testReminderCreator,
 	})
 	if err == nil {
 		t.Fatal("want input-validation error on zero TenantID")

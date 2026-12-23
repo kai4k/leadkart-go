@@ -1,0 +1,4 @@
+package jobs
+
+// river:idempotent natural-key upsert
+var _ river.Worker[X]

@@ -1,0 +1,1 @@
+DROP SCHEMA pgtest_tail CASCADE;

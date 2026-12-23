@@ -10,10 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoutingFacts is what a lead is routed on: where it is, whether it already has an owner or was lost (an imported customer is a converted lead and is routed like any other), and whether it was ever called.
@@ -28,23 +28,23 @@ type RoutingFacts struct {
 
 // RoutingFactsReader reads a lead's routing facts; [ErrLeadNotFound] for a lead the company does not have.
 type RoutingFactsReader interface {
-	RoutingFacts(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (RoutingFacts, error)
+	RoutingFacts(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (RoutingFacts, error)
 }
 
 // OpenLeadCounter counts the open leads (not converted, not lost) each of the members holds; a member with none is absent or 0.
 type OpenLeadCounter interface {
-	OpenLeads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]int, error)
+	OpenLeads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]int, error)
 }
 
 // PickRecorder records what the rules decided for a lead (a pick, or nil: no rule took it) and reports whether this call is the one
 // that recorded it: a lead is decided once, so a replay finds it recorded.
 type PickRecorder interface {
-	RecordPick(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, pick *distribution.Pick, at time.Time) (recorded bool, err error)
+	RecordPick(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, pick *distribution.Pick, at time.Time) (recorded bool, err error)
 }
 
 // RouteLeadCommand is a new lead to route.
 type RouteLeadCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	// ImportID is the import that landed the lead, empty for any other; the assignment rides it as its batch.
 	ImportID string
@@ -72,7 +72,7 @@ func NewRouteLeadHandler(uow pg.TenantUnitOfWork, rules distribution.Repository,
 
 // Handle routes the lead. A lead that is gone, assigned already, ended, or of a company with no rules is left alone, writing nothing.
 func (h RouteLeadHandler) Handle(ctx context.Context, cmd RouteLeadCommand) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		rf, err := h.facts.RoutingFacts(ctx, cmd.TenantID, cmd.LeadID)
 		if errors.Is(err, ErrLeadNotFound) {
 			return nil

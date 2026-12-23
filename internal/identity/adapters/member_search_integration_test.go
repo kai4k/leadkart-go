@@ -1,14 +1,11 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest
-// container, RLS isolation; every name carries a per-test marker.
-// arch-test:no-timeout-needed — each test is a handful of single-statement queries
-// on t.Context() (bounded by the test run's own deadline).
-
 // Identity fix round 2, M9: the member picker offers only people who can be
 // assigned a lead. The SQL filters (active person, not globally
 // suspended, active membership, this tenant) were pinned only by end-to-end
 // tests that plain `go test ./...` never runs.
+// arch-test:no-timeout-needed — each test is a handful of single-statement queries
+// on t.Context() (bounded by the test run's own deadline).
 
 package adapters_test
 
@@ -18,13 +15,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestMemberSearchPG_OffersOnlyPeopleWhoCanBeAssigned(t *testing.T) {
@@ -38,7 +35,7 @@ func TestMemberSearchPG_OffersOnlyPeopleWhoCanBeAssigned(t *testing.T) {
 	marker := "Zq" + ids.NewV7().String()[24:32] // unique to this test; letters and digits only
 
 	// seed adds a person named "<marker> <last>" with an ACTIVE membership of tn.
-	seed := func(tn tenant.ID, last string, mutate func(*person.Snapshot)) membership.ID {
+	seed := func(tn tenancy.ID, last string, mutate func(*person.Snapshot)) memberid.ID {
 		t.Helper()
 		addr, err := email.New("ms-" + ids.NewV7().String() + "@example.test")
 		if err != nil {
@@ -55,7 +52,7 @@ func TestMemberSearchPG_OffersOnlyPeopleWhoCanBeAssigned(t *testing.T) {
 		if err := persons.Add(t.Context(), p); err != nil {
 			t.Fatalf("persons.Add: %v", err)
 		}
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn, memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +111,7 @@ func TestMemberSearchPG_WildcardsMatchThemselves(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +142,7 @@ func TestMemberSearch_FindsInactiveNeverLeft(t *testing.T) {
 	search := adapters.NewMemberSearchPG(pool, tx)
 	marker := "Yq" + ids.NewV7().String()[24:32]
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	seed := func(last string, move func(*membership.Membership) error) membership.ID {
+	seed := func(last string, move func(*membership.Membership) error) memberid.ID {
 		t.Helper()
 		p := seedPerson(t, persons, "ss-"+ids.NewV7().String()+"@example.test")
 		if err := persons.UpdateByID(t.Context(), p.ID(), func(x *person.Person) (bool, error) {
@@ -153,7 +150,7 @@ func TestMemberSearch_FindsInactiveNeverLeft(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("UpdateProfile: %v", err)
 		}
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatal(err)
 		}

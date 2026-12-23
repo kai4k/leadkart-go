@@ -1,0 +1,3 @@
+package command
+
+func Bad(ctx context.Context) { _ = tenancy.FromContext(ctx) }

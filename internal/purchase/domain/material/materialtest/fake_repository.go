@@ -7,7 +7,7 @@ package materialtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
 
@@ -39,7 +39,7 @@ func (r *FakeRepository) Add(_ context.Context, m *material.Material) error {
 }
 
 // GetByID returns the material of the tenant or material.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id material.ID) (*material.Material, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id material.ID) (*material.Material, error) {
 	m, ok := r.Materials[id]
 	if !ok || m.TenantID() != tenantID {
 		return nil, material.ErrNotFound
@@ -48,7 +48,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id mater
 }
 
 // UpdateByID runs the mutator on the stored material and writes its queued ledger rows and events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id material.ID, mutator func(*material.Material) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id material.ID, mutator func(*material.Material) (bool, error)) error {
 	m, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

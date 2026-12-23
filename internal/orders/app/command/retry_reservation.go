@@ -5,16 +5,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 // RetryReservationCommand names the order whose stock is asked of Inventory again, and who asks.
 type RetryReservationCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
-	By       membership.ID
+	By       memberid.ID
 }
 
 // RetryReservationHandler asks Inventory again for the stock of an order that is short or still unanswered. It takes

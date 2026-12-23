@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrFollowUpNotFound is a reminder the company does not have or whose lead the caller may not see (the same answer).
@@ -15,7 +15,7 @@ var ErrFollowUpNotFound = errors.New("crm query: follow-up not found")
 
 // GetFollowUpQuery names one reminder; OnlyAssignedTo is the caller's lead scope (nil = unrestricted).
 type GetFollowUpQuery struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	ReminderID     reminder.ID
 	OnlyAssignedTo []string
 }

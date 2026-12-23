@@ -13,14 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // EmailChangeRequestRepository is the pgx/sqlc-backed [emailchange.Repository] (ADR 0078).
@@ -39,7 +39,7 @@ func NewEmailChangeRequestRepository(pool *pgxpool.Pool, tx *pg.Transactor) *Ema
 
 // runInTx joins the ambient transaction, else opens one in the tenant's scope (the
 // platform's for the zero tenant).
-func (r *EmailChangeRequestRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries, tx pgx.Tx) error) error {
+func (r *EmailChangeRequestRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, q *db.Queries, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, r.q.WithTx(tx), tx)
 	}
@@ -47,7 +47,7 @@ func (r *EmailChangeRequestRepository) runInTx(ctx context.Context, tenantID ten
 	if tenantID.IsZero() {
 		return r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, inTx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), inTx)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), inTx)
 }
 
 // Add satisfies [emailchange.Repository].
@@ -75,7 +75,7 @@ func (r *EmailChangeRequestRepository) Add(ctx context.Context, req *emailchange
 }
 
 // UpdateByID satisfies [emailchange.Repository].
-func (r *EmailChangeRequestRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
+func (r *EmailChangeRequestRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
 	return r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, tx pgx.Tx) error {
 		rid, err := pgconv.ParseUUID("email change request id", id.String())
 		if err != nil {
@@ -100,7 +100,7 @@ func (r *EmailChangeRequestRepository) UpdateByID(ctx context.Context, tenantID 
 }
 
 // GetByID satisfies [emailchange.Repository].
-func (r *EmailChangeRequestRepository) GetByID(ctx context.Context, tenantID tenant.ID, id emailchange.ID) (*emailchange.Request, error) {
+func (r *EmailChangeRequestRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id emailchange.ID) (*emailchange.Request, error) {
 	var out *emailchange.Request
 	err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, _ pgx.Tx) error {
 		rid, err := pgconv.ParseUUID("email change request id", id.String())
@@ -121,7 +121,7 @@ func (r *EmailChangeRequestRepository) GetByID(ctx context.Context, tenantID ten
 }
 
 // GetPendingForPerson satisfies [emailchange.Repository].
-func (r *EmailChangeRequestRepository) GetPendingForPerson(ctx context.Context, tenantID tenant.ID, personID person.ID) (*emailchange.Request, error) {
+func (r *EmailChangeRequestRepository) GetPendingForPerson(ctx context.Context, tenantID tenancy.ID, personID person.ID) (*emailchange.Request, error) {
 	var out *emailchange.Request
 	err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, _ pgx.Tx) error {
 		pid, err := pgconv.ParseUUID("person id", personID.String())
@@ -142,7 +142,7 @@ func (r *EmailChangeRequestRepository) GetPendingForPerson(ctx context.Context, 
 }
 
 // ListPending satisfies [emailchange.Repository].
-func (r *EmailChangeRequestRepository) ListPending(ctx context.Context, tenantID tenant.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
+func (r *EmailChangeRequestRepository) ListPending(ctx context.Context, tenantID tenancy.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	afterAt, afterID := afterCursor(cursor)
 	limit := int32(pageSize + 1) //nolint:gosec // bounded by pagination.ClampPageSize (≤200)
 	var rows []db.IdentityEmailChangeRequest
@@ -177,7 +177,7 @@ func (r *EmailChangeRequestRepository) ListPending(ctx context.Context, tenantID
 }
 
 // ListByRequester satisfies [emailchange.Repository].
-func (r *EmailChangeRequestRepository) ListByRequester(ctx context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
+func (r *EmailChangeRequestRepository) ListByRequester(ctx context.Context, tenantID tenancy.ID, requester memberid.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	beforeAt, beforeID := cursorOrPermReqSentinel(cursor)
 	var rows []db.IdentityEmailChangeRequest
 	err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, _ pgx.Tx) error {
@@ -293,7 +293,7 @@ func rowToEmailChangeRequest(row db.IdentityEmailChangeRequest) (*emailchange.Re
 	}
 	var by emailchange.Decider
 	if u := pgconv.UUIDFromPg(row.DecidedByMembershipID); u != uuid.Nil {
-		by.Membership = membership.ID(u.String())
+		by.Membership = memberid.ID(u.String())
 	}
 	if u := pgconv.UUIDFromPg(row.DecidedByOperatorID); u != uuid.Nil {
 		by.Person = person.ID(u.String())
@@ -307,8 +307,8 @@ func rowToEmailChangeRequest(row db.IdentityEmailChangeRequest) (*emailchange.Re
 	}
 	return emailchange.UnmarshalFromDB(emailchange.Snapshot{
 		ID:             emailchange.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:       tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		Requester:      membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		TenantID:       tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		Requester:      memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		PersonID:       person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
 		CurrentEmail:   current,
 		NewEmail:       next,
@@ -333,7 +333,7 @@ func isUniqueViolationOf(err error, constraint string) bool {
 var _ emailchange.Repository = (*EmailChangeRequestRepository)(nil)
 
 // emailChangeBind binds the pending list's cursor: staff read every company's (no tenant), a company's approver reads their own.
-func emailChangeBind(tenantID tenant.ID) pagination.Binding {
+func emailChangeBind(tenantID tenancy.ID) pagination.Binding {
 	if tenantID.IsZero() {
 		return pagination.BindPlatform(pagination.ListIdentityStaffEmailChangeRequests)
 	}

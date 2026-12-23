@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"os"
+)
+
+func TestA(t *testing.T) {
+	_ = os.Chdir(".")
+}

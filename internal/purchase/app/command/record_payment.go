@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authorship"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
@@ -23,10 +23,10 @@ const WarningCashOverLimit = "cash_over_limit"
 
 // RecordPaymentCommand is the input of POST /purchase/payments.
 type RecordPaymentCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Actor stamps the payment's creator and allocates its number (the membership of the token, as every purchase
 	// document is stamped).
-	Actor membership.ID
+	Actor memberid.ID
 	// Author authors the applications made at entry: a member, or LeadKart's operator person inside an impersonation
 	// session (the real author, as POST /credit-applications records it). Required when Applications are given.
 	Author      creditapplication.Author
@@ -116,7 +116,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		return RecordPaymentResult{}, err
 	}
 	var out RecordPaymentResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
 			return err
 		}

@@ -5,9 +5,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
@@ -60,7 +60,7 @@ func poHeader(w http.ResponseWriter, req PurchaseOrderRequest) (command.POHeader
 	return h, true
 }
 
-func (s server) readOrder(ctx context.Context, tid tenant.ID, id string) (PurchaseOrderDto, error) {
+func (s server) readOrder(ctx context.Context, tid tenancy.ID, id string) (PurchaseOrderDto, error) {
 	v, err := s.a.Queries.GetOrder.Handle(ctx, query.GetOrderQuery{TenantID: tid, OrderID: purchaseorder.ID(id)})
 	if err != nil {
 		return PurchaseOrderDto{}, err

@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -22,7 +22,7 @@ type recordingAllocations struct {
 }
 
 func (a *recordingAllocations) ReplaceCurrent(
-	_ context.Context, _ tenant.ID, _, requestID string, rows []command.BatchAllocation, _ membership.ID, _ time.Time,
+	_ context.Context, _ tenancy.ID, _, requestID string, rows []command.BatchAllocation, _ memberid.ID, _ time.Time,
 ) error {
 	a.calls, a.rows = append(a.calls, requestID), rows
 	return a.err

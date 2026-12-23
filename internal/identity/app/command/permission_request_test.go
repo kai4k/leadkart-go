@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // newFakePermissionRequestRepo aliases the co-located permissionrequesttest fake.
@@ -30,10 +31,10 @@ func newFakeMembershipRepoForPermReq() *membershiptest.FakeRepository {
 func freshMembershipForPermReq(t *testing.T) *membership.Membership {
 	t.Helper()
 	m, err := membership.New(
-		membership.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		person.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(""),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(""),
 		testNow,
 	)
 	if err != nil {
@@ -56,7 +57,7 @@ func TestRequestPermissionElevation_HappyPath(t *testing.T) {
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
-	managerID := membership.ID(ids.NewV7().String())
+	managerID := memberid.ID(ids.NewV7().String())
 	_ = requester.AssignManager(managerID, testNow) // arch-test:ignore-err - test fixture setup
 	_ = requester.PullEvents()
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
@@ -88,8 +89,8 @@ func TestRequestPermissionElevation_NonExistentMembership(t *testing.T) {
 
 	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
-		TenantID:              tenant.ID(ids.NewV7().String()),
-		RequesterMembershipID: membership.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
+		RequesterMembershipID: memberid.ID(ids.NewV7().String()),
 		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
 		Reason:                "need to onboard 5 users for monthly sales drive",
 	})
@@ -151,7 +152,7 @@ func TestCancelPermissionRequest_OnlyRequesterCanCancel(t *testing.T) {
 	err := cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
 		TenantID:              requester.TenantID(),
 		RequestID:             out.RequestID,
-		RequesterMembershipID: membership.ID(ids.NewV7().String()),
+		RequesterMembershipID: memberid.ID(ids.NewV7().String()),
 	})
 	if !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Fatalf("cross-caller err = %v, want ErrPermissionRequestNotFound", err)
@@ -193,7 +194,7 @@ func newB2PermReqRepo() *b2PermReqRepo {
 	return &b2PermReqRepo{FakeRepository: permissionrequesttest.NewFakeRepository()}
 }
 
-func (r *b2PermReqRepo) GetByID(ctx context.Context, tid tenant.ID, id permissionrequest.ID) (*permissionrequest.Request, error) {
+func (r *b2PermReqRepo) GetByID(ctx context.Context, tid tenancy.ID, id permissionrequest.ID) (*permissionrequest.Request, error) {
 	if r.errOnGetByID != nil {
 		err := r.errOnGetByID
 		r.errOnGetByID = nil
@@ -211,7 +212,7 @@ func (r *b2PermReqRepo) Add(ctx context.Context, req *permissionrequest.Request)
 	return r.FakeRepository.Add(ctx, req)
 }
 
-func (r *b2PermReqRepo) UpdateByID(ctx context.Context, tid tenant.ID, id permissionrequest.ID, fn func(*permissionrequest.Request) (bool, error)) error {
+func (r *b2PermReqRepo) UpdateByID(ctx context.Context, tid tenancy.ID, id permissionrequest.ID, fn func(*permissionrequest.Request) (bool, error)) error {
 	if r.errOnUpdateByID != nil {
 		err := r.errOnUpdateByID
 		r.errOnUpdateByID = nil
@@ -232,7 +233,7 @@ func newB2MemRepo() *b2MemRepo {
 	return &b2MemRepo{FakeRepository: membershiptest.NewFakeRepository()}
 }
 
-func (r *b2MemRepo) GetByID(ctx context.Context, tid tenant.ID, id membership.ID) (*membership.Membership, error) {
+func (r *b2MemRepo) GetByID(ctx context.Context, tid tenancy.ID, id memberid.ID) (*membership.Membership, error) {
 	if r.errOnGetByID != nil {
 		err := r.errOnGetByID
 		r.errOnGetByID = nil
@@ -241,7 +242,7 @@ func (r *b2MemRepo) GetByID(ctx context.Context, tid tenant.ID, id membership.ID
 	return r.FakeRepository.GetByID(ctx, tid, id)
 }
 
-func (r *b2MemRepo) UpdateByID(ctx context.Context, tid tenant.ID, id membership.ID, fn func(*membership.Membership) (bool, error)) error {
+func (r *b2MemRepo) UpdateByID(ctx context.Context, tid tenancy.ID, id memberid.ID, fn func(*membership.Membership) (bool, error)) error {
 	if r.errOnUpdateByID != nil {
 		err := r.errOnUpdateByID
 		r.errOnUpdateByID = nil
@@ -257,8 +258,8 @@ var errB2Permreq = errors.New("b2: synthetic infrastructure failure")
 
 func TestRequestPermissionElevation_InputValidation(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
-	mid := membership.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
+	mid := memberid.ID(ids.NewV7().String())
 	perm := permission.FromConstant(permission.IdentityPermissions.Users.Update)
 
 	cases := []struct {
@@ -269,7 +270,7 @@ func TestRequestPermissionElevation_InputValidation(t *testing.T) {
 			name: "tenant id required",
 			cmd: command.RequestPermissionElevationCommand{
 				Actor:                 submitterActor(t),
-				TenantID:              tenant.ID(""),
+				TenantID:              tenancy.ID(""),
 				RequesterMembershipID: mid,
 				Permission:            perm,
 				Reason:                "need to onboard 5 users for monthly sales drive",
@@ -280,7 +281,7 @@ func TestRequestPermissionElevation_InputValidation(t *testing.T) {
 			cmd: command.RequestPermissionElevationCommand{
 				Actor:                 submitterActor(t),
 				TenantID:              tid,
-				RequesterMembershipID: membership.ID(""),
+				RequesterMembershipID: memberid.ID(""),
 				Permission:            perm,
 				Reason:                "need to onboard 5 users for monthly sales drive",
 			},
@@ -355,8 +356,8 @@ func TestRequestPermissionElevation_LoadRequester_NonNotFoundError_Wrapped(t *te
 
 	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
-		TenantID:              tenant.ID(ids.NewV7().String()),
-		RequesterMembershipID: membership.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
+		RequesterMembershipID: memberid.ID(ids.NewV7().String()),
 		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
 		Reason:                "need to onboard 5 users for monthly sales drive",
 	})
@@ -426,9 +427,9 @@ func TestRequestPermissionElevation_AddPersist_NonPendingExistsError_Wrapped(t *
 
 func TestCancelPermissionRequest_InputValidation(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	rid := permissionrequest.ID(ids.NewV7().String())
-	mid := membership.ID(ids.NewV7().String())
+	mid := memberid.ID(ids.NewV7().String())
 
 	cases := []struct {
 		name string
@@ -437,7 +438,7 @@ func TestCancelPermissionRequest_InputValidation(t *testing.T) {
 		{
 			name: "tenant id required",
 			cmd: command.CancelPermissionRequestCommand{
-				TenantID:              tenant.ID(""),
+				TenantID:              tenancy.ID(""),
 				RequestID:             rid,
 				RequesterMembershipID: mid,
 			},
@@ -455,7 +456,7 @@ func TestCancelPermissionRequest_InputValidation(t *testing.T) {
 			cmd: command.CancelPermissionRequestCommand{
 				TenantID:              tid,
 				RequestID:             rid,
-				RequesterMembershipID: membership.ID(""),
+				RequesterMembershipID: memberid.ID(""),
 			},
 		},
 	}
@@ -530,7 +531,7 @@ func TestCancelPermissionRequest_TakesTheTenantAuthorityLock(t *testing.T) {
 	lock := &fakeAuthorityLock{}
 	cancelH := command.NewCancelPermissionRequestHandler(fakeUoW{}, lock, reqs, fixedTimeFn())
 	if err := cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
-		TenantID: requester.TenantID(), RequestID: out.RequestID, RequesterMembershipID: membership.ID(ids.NewV7().String()),
+		TenantID: requester.TenantID(), RequestID: out.RequestID, RequesterMembershipID: memberid.ID(ids.NewV7().String()),
 	}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Fatalf("cross-caller err = %v, want not found", err)
 	}

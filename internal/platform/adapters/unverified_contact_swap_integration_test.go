@@ -38,6 +38,7 @@ func (b bothClaiming) Claim(ctx context.Context, mobile string, except unverifie
 // Two edits that swap two contacts' numbers take each other's lock in turn; Postgres aborts one of them (40P01). That edit answers a
 // retryable write_conflict, never an unnamed failure (a 500), and the other either lands or finds the number still held.
 func TestEditUnverifiedContact_ASwapDeadlockAnswersAWriteConflict(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	a, b := uniqueMobile(), uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())

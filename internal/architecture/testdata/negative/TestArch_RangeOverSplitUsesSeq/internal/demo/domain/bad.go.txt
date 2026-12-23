@@ -1,0 +1,13 @@
+package demo
+
+import "strings"
+
+func Bad(s string) {
+	for range strings.Split(s, ",") {
+	}
+}
+
+func Good(s string) {
+	for range strings.SplitSeq(s, ",") {
+	}
+}

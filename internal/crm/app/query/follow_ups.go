@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrSearchTooBroad is a name or phone search that names more leads than a follow-ups read can take
@@ -25,7 +24,7 @@ const MaxSearchedLeads = 500
 
 // FollowUpLister reads one keyset page of the pending reminders in the sort's order.
 type FollowUpLister interface {
-	ListFollowUps(ctx context.Context, tenantID tenant.ID, f reminder.FollowUpFilter, sort listquery.Sort, c pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error)
+	ListFollowUps(ctx context.Context, tenantID tenancy.ID, f reminder.FollowUpFilter, sort listquery.Sort, c pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error)
 }
 
 // LeadContactReader names a page of leads (the rows of a list that shows who to call).
@@ -52,7 +51,7 @@ func DueBuckets() []string { return []string{DueOverdue, DueToday, DueUpcoming} 
 
 // ListFollowUpsQuery is the follow-ups worklist: a pending reminders page with the lead each belongs to.
 type ListFollowUpsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Sort     listquery.Sort
@@ -207,7 +206,7 @@ func (h ListFollowUpsHandler) leads(ctx context.Context, q ListFollowUpsQuery) (
 }
 
 // view projects the page and names each reminder's lead in one read.
-func (h ListFollowUpsHandler) view(ctx context.Context, tid tenant.ID, page pagination.Page[*reminder.Reminder]) (pagination.Page[ReminderView], error) {
+func (h ListFollowUpsHandler) view(ctx context.Context, tid tenancy.ID, page pagination.Page[*reminder.Reminder]) (pagination.Page[ReminderView], error) {
 	views, err := followUpViews(ctx, h.contacts, tid, page.Items)
 	if err != nil {
 		return pagination.Page[ReminderView]{}, err
@@ -217,7 +216,7 @@ func (h ListFollowUpsHandler) view(ctx context.Context, tid tenant.ID, page pagi
 
 // followUpViews projects reminders to worklist rows, naming every reminder's lead in one read: the row of the
 // list and of a write that answers it.
-func followUpViews(ctx context.Context, contacts LeadContactReader, tid tenant.ID, items []*reminder.Reminder) ([]ReminderView, error) {
+func followUpViews(ctx context.Context, contacts LeadContactReader, tid tenancy.ID, items []*reminder.Reminder) ([]ReminderView, error) {
 	ids := make([]string, 0, len(items))
 	for _, r := range items {
 		ids = append(ids, r.LeadID().String())

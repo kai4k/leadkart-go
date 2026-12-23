@@ -3,8 +3,8 @@ package reminder
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Event is the SEALED marker interface for Reminder domain events.
@@ -26,7 +26,7 @@ type Event interface {
 // types.
 type CreatedEvent struct {
 	ReminderID             ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
 	Type                   Type
@@ -43,7 +43,7 @@ func (CreatedEvent) isReminderEvent() {}
 // [StateSent]. Terminal — no further events from this reminder.
 type MarkedSentEvent struct {
 	ReminderID           ID
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	LeadID               crmlead.ID
 	MarkedByMembershipID string
 	At                   time.Time
@@ -56,7 +56,7 @@ func (MarkedSentEvent) isReminderEvent() {}
 // to whom, why, and in which bulk batch.
 type ReassignedEvent struct {
 	ReminderID               ID
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	LeadID                   crmlead.ID
 	PreviousAssignee         string
 	NewAssignee              string
@@ -74,7 +74,7 @@ func (ReassignedEvent) isReminderEvent() {}
 // mutator.
 type CancelledEvent struct {
 	ReminderID              ID
-	TenantID                tenant.ID
+	TenantID                tenancy.ID
 	LeadID                  crmlead.ID
 	CancelledByMembershipID string
 	Reason                  string
@@ -87,7 +87,7 @@ func (CancelledEvent) isReminderEvent() {}
 // the note alone (same time) is the same event with FromDueAt equal to ToDueAt.
 type RescheduledEvent struct {
 	ReminderID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	LeadID     crmlead.ID
 	FromDueAt  time.Time
 	ToDueAt    time.Time
@@ -101,7 +101,7 @@ func (RescheduledEvent) isReminderEvent() {}
 // re-arms it). Responsible is the stand-in while the assignee has left; empty otherwise.
 type DueEvent struct {
 	ReminderID  ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	LeadID      crmlead.ID
 	AssignedTo  string
 	Responsible string

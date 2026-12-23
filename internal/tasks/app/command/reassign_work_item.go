@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
 // ReassignWorkItemCommand carries a reassign-task request.
 type ReassignWorkItemCommand struct {
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	WorkItemID               workitem.ID
 	NewAssigneeMembershipID  string
 	ReassignedByMembershipID string
@@ -105,7 +105,7 @@ func (h ReassignWorkItemHandler) checkTarget(ctx context.Context, cmd ReassignWo
 // checkAssignee answers whether the actor may hand work to target: target must be a current member of the
 // tenant (active or switched off) (ErrInvalidAssignee) and the actor's scope rule must accept it (ErrForbiddenReassign; a
 // nil rule is the whole company). Shared by the single and the bulk reassignment.
-func checkAssignee(ctx context.Context, memberships MembershipReader, tenantID tenant.ID, target string, mayAssignTo func(string) bool) error {
+func checkAssignee(ctx context.Context, memberships MembershipReader, tenantID tenancy.ID, target string, mayAssignTo func(string) bool) error {
 	exists, err := memberships.ExistsCurrentInTenant(ctx, tenantID, target)
 	if err != nil {
 		return fmt.Errorf("tasks reassign: membership probe: %w", err)

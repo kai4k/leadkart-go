@@ -12,14 +12,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 //go:generate go run ./permreqsqlgen/gen
@@ -45,7 +45,7 @@ func (r *PermissionRequestRepository) Add(ctx context.Context, req *permissionre
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, req)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, req.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(req.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, req)
 	})
 }
@@ -64,18 +64,18 @@ func (r *PermissionRequestRepository) addOnTx(
 
 // runInTxTenant joins an ambient UoW tx when present, else opens a tenant tx
 // (ADR 0067 UoW-join contract), so approval reads see the held tenant lock.
-func (r *PermissionRequestRepository) runInTxTenant(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *PermissionRequestRepository) runInTxTenant(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // GetByID satisfies [permissionrequest.Repository]. GUC bound from the
 // explicit tenantID parameter (ADR 0062); joins an ambient UoW transaction.
 func (r *PermissionRequestRepository) GetByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id permissionrequest.ID,
 ) (*permissionrequest.Request, error) {
 	var out *permissionrequest.Request
@@ -99,7 +99,7 @@ func (r *PermissionRequestRepository) GetByID(
 // tenantID (ADR 0062). Approve/Deny/Cancel all route here.
 func (r *PermissionRequestRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id permissionrequest.ID,
 	updateFn func(*permissionrequest.Request) (bool, error),
 ) error {
@@ -108,7 +108,7 @@ func (r *PermissionRequestRepository) UpdateByID(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	})
 }
@@ -141,15 +141,15 @@ func (r *PermissionRequestRepository) updateOnTx(
 // bound from the explicit tenantID parameter (ADR 0062).
 func (r *PermissionRequestRepository) GetPendingForMembership(
 	ctx context.Context,
-	tenantID tenant.ID,
-	m membership.ID,
+	tenantID tenancy.ID,
+	m memberid.ID,
 ) ([]*permissionrequest.Request, error) {
 	mid, err := uuid.Parse(m.String())
 	if err != nil {
 		return nil, fmt.Errorf("permreq repo: parse membership id %q: %w", m, err)
 	}
 	var out []*permissionrequest.Request
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, err := q.ListPendingPermissionRequestsForMembership(ctx, pgconv.PgUUID(mid))
 		if err != nil {
@@ -176,7 +176,7 @@ func (r *PermissionRequestRepository) GetPendingForMembership(
 // before the page fills answers the short page with a cursor at the last row it looked at.
 func (r *PermissionRequestRepository) ListPendingInTenant(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	filter permissionrequest.QueueFilter,
 	pageSize int,
 	cursor pagination.Cursor,
@@ -221,7 +221,7 @@ func (r *PermissionRequestRepository) ListPendingInTenant(
 
 	var items []*permissionrequest.Request
 	var resume *pagination.Cursor
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if arg.Narrowed {
 			manager, perr := uuid.Parse(filter.ReportsTo.String())
@@ -321,7 +321,7 @@ func pendingByKeys(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, key
 	return out, nil
 }
 
-func membershipUUIDs(members []membership.ID) ([]pgtype.UUID, error) {
+func membershipUUIDs(members []memberid.ID) ([]pgtype.UUID, error) {
 	out := make([]pgtype.UUID, len(members))
 	for i, m := range members {
 		u, err := uuid.Parse(m.String())
@@ -336,7 +336,7 @@ func membershipUUIDs(members []membership.ID) ([]pgtype.UUID, error) {
 // ListOldestPending satisfies [permissionrequest.Repository]: ONE statement reads the set filter
 // keeps, cut at window, and answers its size with its oldest rows (reviews FG-I1, FA-I4), so the
 // count and the rows are one set. GUC bound from tenantID.
-func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, tenantID tenant.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error) {
+func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, tenantID tenancy.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return permissionrequest.OldestPending{}, fmt.Errorf("permreq repo: parse tenant id %q: %w", tenantID, err)
@@ -393,7 +393,7 @@ func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, ten
 }
 
 // optionalMembership is a nullable membership parameter: NULL for the zero id.
-func optionalMembership(id membership.ID, what string) (pgtype.UUID, error) {
+func optionalMembership(id memberid.ID, what string) (pgtype.UUID, error) {
 	if id.IsZero() {
 		return pgtype.UUID{}, nil
 	}
@@ -412,8 +412,8 @@ const requesterHistorySort = "created:desc"
 // (ADR 0062).
 func (r *PermissionRequestRepository) ListByRequester(
 	ctx context.Context,
-	tenantID tenant.ID,
-	requester membership.ID,
+	tenantID tenancy.ID,
+	requester memberid.ID,
 	pageSize int,
 	cursor pagination.Cursor,
 ) (pagination.Page[*permissionrequest.Request], error) {
@@ -425,7 +425,7 @@ func (r *PermissionRequestRepository) ListByRequester(
 	beforeAt, beforeID := cursorOrPermReqSentinel(cursor)
 	limit := pageSize + 1
 	var rows []db.IdentityPermissionRequest
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		got, qerr := q.ListPermissionRequestsByRequesterPage(ctx, db.ListPermissionRequestsByRequesterPageParams{
 			RequesterMembershipID: pgconv.PgUUID(requesterUUID),
@@ -597,9 +597,9 @@ func rowToPermissionRequest(row db.IdentityPermissionRequest) (*permissionreques
 		return nil, fmt.Errorf("permreq repo: unknown permission %q in row: %w",
 			row.PermissionConstant, err)
 	}
-	approverID := membership.ID("")
+	approverID := memberid.ID("")
 	if a := pgconv.UUIDFromPg(row.ApproverMembershipID); a != uuid.Nil {
-		approverID = membership.ID(a.String())
+		approverID = memberid.ID(a.String())
 	}
 	decisionReason := ""
 	if row.DecisionReason != nil {
@@ -607,8 +607,8 @@ func rowToPermissionRequest(row db.IdentityPermissionRequest) (*permissionreques
 	}
 	return permissionrequest.UnmarshalFromDB(permissionrequest.Snapshot{
 		ID:                    permissionrequest.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		RequesterMembershipID: membership.ID(pgconv.UUIDFromPg(row.RequesterMembershipID).String()),
+		TenantID:              tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		RequesterMembershipID: memberid.ID(pgconv.UUIDFromPg(row.RequesterMembershipID).String()),
 		Permission:            perm,
 		DurationDays:          int(row.DurationDays),
 		Reason:                row.Reason,

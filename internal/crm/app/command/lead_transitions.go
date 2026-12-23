@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ----- ChangeLeadStage ------------------------------------------------------
@@ -20,7 +20,7 @@ import (
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062 —
 // flows through as an explicit value, not via ctx-tenancy).
 type ChangeLeadStageCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	LeadID                crmlead.ID
 	NewStage              crmlead.Stage
 	ChangedByMembershipID string
@@ -97,7 +97,7 @@ func (h ChangeLeadStageHandler) Change(ctx context.Context, cmd ChangeLeadStageC
 //
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062).
 type ChangeLeadTemperatureCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	LeadID                crmlead.ID
 	NewTemperature        crmlead.Temperature
 	ChangedByMembershipID string
@@ -171,7 +171,7 @@ func (h ChangeLeadTemperatureHandler) Change(ctx context.Context, cmd ChangeLead
 //
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062).
 type ConvertLeadCommand struct {
-	TenantID                tenant.ID
+	TenantID                tenancy.ID
 	LeadID                  crmlead.ID
 	ConvertedByMembershipID string
 	// BatchID is the bulk call making the change; empty for a single one. Its event names the call.
@@ -231,7 +231,7 @@ func (h ConvertLeadHandler) Handle(ctx context.Context, cmd ConvertLeadCommand) 
 //
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062).
 type LoseLeadCommand struct {
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	LeadID             crmlead.ID
 	LostByMembershipID string
 	Reason             string

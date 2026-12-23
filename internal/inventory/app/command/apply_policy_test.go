@@ -8,25 +8,25 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 )
 
 // fakeTenantUoW runs fn directly; the tenant the handler asked for is recorded.
 type fakeTenantUoW struct{ tenants []string }
 
-func (u *fakeTenantUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(context.Context) error) error {
-	u.tenants = append(u.tenants, tenantID)
+func (u *fakeTenantUoW) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(context.Context) error) error {
+	u.tenants = append(u.tenants, tenantID.String())
 	return fn(ctx)
 }
 
 // versionGuardStore is the replica's rule in memory: store only a newer version.
 type versionGuardStore struct {
-	byTenant map[tenant.ID]commercepolicy.Versioned
+	byTenant map[tenancy.ID]commercepolicy.Versioned
 	err      error
 }
 
-func (s *versionGuardStore) StoreIfNewer(_ context.Context, id tenant.ID, p commercepolicy.Versioned) (bool, error) {
+func (s *versionGuardStore) StoreIfNewer(_ context.Context, id tenancy.ID, p commercepolicy.Versioned) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
@@ -39,10 +39,10 @@ func (s *versionGuardStore) StoreIfNewer(_ context.Context, id tenant.ID, p comm
 
 func TestApplyPolicyHandler_StoresNewerAndIgnoresReplayAndReorder(t *testing.T) {
 	t.Parallel()
-	store := &versionGuardStore{byTenant: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &versionGuardStore{byTenant: map[tenancy.ID]commercepolicy.Versioned{}}
 	uow := &fakeTenantUoW{}
 	h := command.NewApplyPolicyHandler(uow, store)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	three := commercepolicy.Default()
 	three.Expiry.StopMonthsBefore = 3
 
@@ -73,9 +73,9 @@ func TestApplyPolicyHandler_StoresNewerAndIgnoresReplayAndReorder(t *testing.T) 
 
 func TestApplyPolicyHandler_RefusesWhatItWouldNotStore(t *testing.T) {
 	t.Parallel()
-	store := &versionGuardStore{byTenant: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &versionGuardStore{byTenant: map[tenancy.ID]commercepolicy.Versioned{}}
 	h := command.NewApplyPolicyHandler(&fakeTenantUoW{}, store)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 
 	bad := commercepolicy.Default()
 	bad.Expiry.StopMonthsBefore = -1

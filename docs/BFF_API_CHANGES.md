@@ -1520,7 +1520,7 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 - **New filters.** `due` (`overdue` before now, `today` from now to the end of the company's day, `upcoming` after it), `due_from` / `due_to` (inclusive dates on that day), `type` (repeatable), `phone` (the lead's number: ten digits exact, 4 to 9 a prefix, as typed), `name` (the lead's name starts with it; not with `phone`). `phone` or `name` naming more than 500 leads is `400 search_too_broad` (wave 4; it was 422). `responsible=me` and `lead_id` stay.
 - **Sort.** `sort` offers `due:asc` (default) and `due:desc`; the answer carries `sort`, and a cursor is that sort's alone.
 - **Rows.** `ReminderDto.lead_name`, `lead_phone_e164`, `lead_city` name the lead on every row of the list (absent elsewhere), so the worklist shows who to call without a second read.
-- **Lead directory** (Go-internal, for Orders and others through `cmd/internal/bridges`): `SearchByPhone` beside `SearchByName`, and the scoped `FindByName` / `FindByPhone` the follow-ups search uses. The leads list's `phone` (5ak) uses the same phone key.
+- **Lead directory** (Go-internal, for Orders and others through `internal/host/bridges`): `SearchByPhone` beside `SearchByName`, and the scoped `FindByName` / `FindByPhone` the follow-ups search uses. The leads list's `phone` (5ak) uses the same phone key.
 
 ## 5am. Reschedule a follow-up (branch `feat/w3-lists-3-crm`, 2026-12-18; W3 lists plan 3, Task 5)
 

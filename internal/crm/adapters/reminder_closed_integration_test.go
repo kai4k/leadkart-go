@@ -15,21 +15,22 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A lead's closed reminders on a real database: sent and cancelled ones only, newest closed first,
 // keyset-paged without skipping or repeating a row, and never another company's or lead's.
 func TestReminderRepository_ListClosedByLeadPagesNewestClosedFirst(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	reminders := adapters.NewReminderRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	actor := uuid.NewString()

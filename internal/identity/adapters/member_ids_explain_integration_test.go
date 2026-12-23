@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The reads of a list of members (lane ST): over a 5,000-member company, each member holding a role, a
@@ -22,27 +23,18 @@ import (
 // or assignments as a set, and never a sequential scan. A generic plan prices "tenant_id = $1" at
 // 1 / n_distinct(tenant_id), about one row beside the tail, so a company-led index looks as cheap as a key.
 func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	tid := w.owner.TenantID
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
-	mine := pgtest.Rows{Where: "tenant_id = $1::uuid", Args: []any{tid}}
 	tail := pgtest.Tail{Seed: "mi-tail", From: 1, To: 5000, Each: 1, Like: tid}
 	tailed := []string{"identity.tenant_memberships", "identity.roles", "identity.role_assignments", "identity.membership_permission_overrides"}
-	giveBack := []pgtest.Rows{
-		{Table: "identity.membership_logins", Where: "membership_id IN (SELECT id FROM identity.tenant_memberships WHERE tenant_id = $1::uuid)", Args: []any{tid}},
-		{Table: "identity.membership_permission_overrides", Where: mine.Where, Args: mine.Args},
-		{Table: "identity.role_assignments", Where: mine.Where, Args: mine.Args},
-	}
-	for _, table := range tailed {
-		giveBack = append(giveBack, tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, giveBack...)
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// every member holds the company's role (the owner already holds it), an override and a login
@@ -103,7 +95,7 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 		} {
 			var got string
-			err := pg.NewTransactor(w.pool).WithinTxPgxTenant(ctx, tid, func(_ context.Context, tx pgx.Tx) error {
+			err := pg.NewTransactor(w.pool).WithinTxPgxTenant(ctx, tenancy.ID(tid), func(_ context.Context, tx pgx.Tx) error {
 				var perr error
 				got, perr = plan(tx)
 				return perr

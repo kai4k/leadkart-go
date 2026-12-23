@@ -11,8 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -236,8 +238,8 @@ func signInCompany(membershipID, tenantID pgtype.UUID, slug, name, status string
 		return signin.Company{}, fmt.Errorf("auth router: company status: %w", err)
 	}
 	return signin.Company{
-		MembershipID: membership.ID(pgconv.UUIDFromPg(membershipID).String()),
-		TenantID:     tenant.ID(pgconv.UUIDFromPg(tenantID).String()),
+		MembershipID: memberid.ID(pgconv.UUIDFromPg(membershipID).String()),
+		TenantID:     tenancy.ID(pgconv.UUIDFromPg(tenantID).String()),
 		Slug:         slug,
 		DisplayName:  name,
 		TenantStatus: ts,
@@ -250,7 +252,7 @@ func signInCompany(membershipID, tenantID pgtype.UUID, slug, name, status string
 // (the login calls it after the person's SHARE read, in the same transaction, so it
 // does not take a second pooled connection while holding the first), else it runs
 // in its own platform-scoped one.
-func (r *AuthRouterPG) CheckSessionTarget(ctx context.Context, id membership.ID) (command.SessionTarget, error) {
+func (r *AuthRouterPG) CheckSessionTarget(ctx context.Context, id memberid.ID) (command.SessionTarget, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return command.SessionTarget{}, fmt.Errorf("auth router: parse membership id %q: %w", id, err)
@@ -274,7 +276,7 @@ func (r *AuthRouterPG) CheckSessionTarget(ctx context.Context, id membership.ID)
 		}
 		out = command.SessionTarget{
 			PersonID:         person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
-			TenantID:         tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+			TenantID:         tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 			MembershipActive: ms == membership.StatusActive,
 			TenantStatus:     ts,
 		}
@@ -294,7 +296,7 @@ func (r *AuthRouterPG) CheckSessionTarget(ctx context.Context, id membership.ID)
 // LoadMembership satisfies the consumer-defined `command.AuthRouter`: the fully
 // hydrated membership (role assignments and permission overrides), read only
 // after the password verified so the failing branches never pay for it.
-func (r *AuthRouterPG) LoadMembership(ctx context.Context, id membership.ID) (*membership.Membership, error) {
+func (r *AuthRouterPG) LoadMembership(ctx context.Context, id memberid.ID) (*membership.Membership, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("auth router: parse membership id %q: %w", id, err)

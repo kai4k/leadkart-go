@@ -18,11 +18,8 @@
 //   - SQLSTATE 23505 → tenant.ErrSlugTaken translation via the unique
 //     index on tenants.slug.
 //
-// PARALLELISM POLICY: tests that read outbox emissions via the
-// per-package subscriber fixture (newOutboxFixture) are SERIAL + use
-// sharedPG.TruncateAll(t) — the forwarder reads across every tenant
-// + parallel fixtures would race on FOR UPDATE SKIP LOCKED. Tests that
-// only touch tenant-scoped rows stay t.Parallel() under RLS isolation.
+// PARALLELISM POLICY: every test is t.Parallel() on its own clone database,
+// so the outbox forwarder of newOutboxFixture reads only that test's rows.
 
 package adapters_test
 
@@ -35,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -46,7 +44,7 @@ import (
 
 func newTenant(t *testing.T) *tenant.Tenant {
 	t.Helper()
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	// UUIDv7's leading chars are timestamp-derived → tests called in rapid
 	// succession would collide on a prefix slug. Use the trailing random
 	// portion (last 8 chars).
@@ -71,10 +69,9 @@ func newTenant(t *testing.T) *tenant.Tenant {
 // Watermill subscriber — same code path as production. The aggregate
 // round-trip (slug / status) is covered by tenanttest.FakeRepository.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 
@@ -96,11 +93,6 @@ func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
 // SQL-contract: SQLSTATE 23505 on the unique tenants.slug index is
 // translated to tenant.ErrSlugTaken. Does not observe outbox emissions,
 // so stays t.Parallel() under RLS isolation.
-//
-// arch-test:parallel-safe — shared pgtest container + fresh tenant_id
-// per test (newTenant uses ids.NewV7); RLS isolates rows by tenant so
-// the duplicate-slug collision is self-contained. No TruncateAll, no
-// cross-tenant scan, no process-global mutation.
 func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -113,7 +105,7 @@ func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 	}
 
 	// Build a second tenant with a colliding slug.
-	id2 := tenant.ID(ids.NewV7().String())
+	id2 := tenancy.ID(ids.NewV7().String())
 	addr, _ := email.New("other@acme.test")
 	dup, err := tenant.New(id2, first.Slug(), "Other Pharma Ltd", "Other", addr, testNow)
 	if err != nil {
@@ -129,10 +121,8 @@ func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 // SQL-contract: UpdateByID also enqueues an outbox row (tenant_activated.v1)
 // in the same tx as the row UPDATE. Watermill-sql two-row-per-mutation
 // invariant for both INSERT and UPDATE paths — verified subscriber-side.
-//
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll.
 func TestTenantRepository_UpdateByID_PersistsActivatedOutboxEventInSameTx(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 

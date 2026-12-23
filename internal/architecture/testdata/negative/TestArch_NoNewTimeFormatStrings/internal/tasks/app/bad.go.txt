@@ -1,0 +1,5 @@
+package app
+
+import "time"
+
+func Stamp(t time.Time) string { return t.Format("02/01/2006") }

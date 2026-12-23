@@ -288,3 +288,30 @@ func TestCursorWithoutASortValue_CarriesNoDate(t *testing.T) {
 		t.Fatalf("Decode = %+v, %v", got, err)
 	}
 }
+
+func TestBoundFirstPage(t *testing.T) {
+	t.Parallel()
+	five := []int{1, 2, 3, 4, 5}
+	for name, tc := range map[string]struct {
+		size     int
+		wantLen  int
+		wantMore bool
+	}{
+		"absent size answers whole":  {0, 5, false},
+		"size cuts and flags":        {2, 2, true},
+		"size equal to len is whole": {5, 5, false},
+		"oversize is capped":         {10_000, 5, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := pagination.FirstPage(five, tc.size)
+			if len(got.Items) != tc.wantLen || got.HasMore != tc.wantMore {
+				t.Fatalf("FirstPage(size=%d) = %d items, more=%v; want %d, %v", tc.size, len(got.Items), got.HasMore, tc.wantLen, tc.wantMore)
+			}
+		})
+	}
+	big := make([]int, pagination.MaxPageSize+1)
+	if got := pagination.FirstPage(big, 0); len(got.Items) != pagination.MaxPageSize || !got.HasMore {
+		t.Fatalf("absent size must cap at MaxPageSize and flag more, got %d more=%v", len(got.Items), got.HasMore)
+	}
+}

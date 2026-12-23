@@ -25,9 +25,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -127,7 +127,7 @@ func (r *FakeRepository) Add(_ context.Context, rem *reminder.Reminder) error {
 // persists (commit=true) or rolls back (commit=false / err). Returns
 // [reminder.ErrNotFound] when the row doesn't exist OR belongs to a
 // different tenant.
-func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id reminder.ID, fn func(*reminder.Reminder) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id reminder.ID, fn func(*reminder.Reminder) (bool, error)) error {
 	rem, ok := r.ByID[id]
 	if !ok {
 		return reminder.ErrNotFound
@@ -149,7 +149,7 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id re
 
 // GetByID returns the reminder from the supplied tenant or
 // [reminder.ErrNotFound].
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id reminder.ID) (*reminder.Reminder, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id reminder.ID) (*reminder.Reminder, error) {
 	rem, ok := r.ByID[id]
 	if !ok {
 		return nil, reminder.ErrNotFound
@@ -165,7 +165,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id remin
 // index. PageSize is honored but cursor pagination is simplified (no
 // keyset arithmetic at the fake layer; adapter integration tests cover
 // the real keyset path).
-func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, filter reminder.PendingFilter, _ pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenancy.ID, filter reminder.PendingFilter, _ pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
 	out := make([]*reminder.Reminder, 0, len(r.ByID))
 	for _, rem := range r.ByID {
 		if rem.TenantID() != tenantID {
@@ -205,7 +205,7 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 
 // GetPendingMatureForLead returns the open mature-lead reminder for
 // the supplied lead, or [reminder.ErrNotFound].
-func (r *FakeRepository) GetPendingMatureForLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
+func (r *FakeRepository) GetPendingMatureForLead(_ context.Context, tenantID tenancy.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
 	for _, rem := range r.ByID {
 		if rem.TenantID() != tenantID {
 			continue
@@ -226,7 +226,7 @@ func (r *FakeRepository) GetPendingMatureForLead(_ context.Context, tenantID ten
 
 // ListFollowUps returns the pending reminders matching filter in due order (either way), after the cursor's
 // (due time, id) as the adapter's keyset does.
-func (r *FakeRepository) ListFollowUps(_ context.Context, tenantID tenant.ID, f reminder.FollowUpFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+func (r *FakeRepository) ListFollowUps(_ context.Context, tenantID tenancy.ID, f reminder.FollowUpFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
 	var out []*reminder.Reminder
 	for _, rem := range r.ByID {
 		if rem.TenantID() == tenantID && r.followUpMatches(rem, f) {

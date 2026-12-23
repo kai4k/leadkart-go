@@ -24,9 +24,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -89,7 +89,7 @@ func (id ID) String() string { return string(id) }
 // (tenant_id, order_id, line_number).
 type Order struct {
 	id                  ID
-	tenantID            tenant.ID
+	tenantID            tenancy.ID
 	approvedQuotationID quotation.ID
 	customerLeadID      quotation.CustomerLeadID
 	state               State
@@ -119,10 +119,10 @@ type Order struct {
 	cancelRequest CancelRequest
 
 	createdAt             time.Time
-	createdByMembershipID membership.ID
+	createdByMembershipID memberid.ID
 	// sellerMembershipID gets the sales credit for the order (sales targets): the customer
 	// lead's assignee when the order was created. Stored, never recomputed.
-	sellerMembershipID membership.ID
+	sellerMembershipID memberid.ID
 
 	// numberSeq is the order's place in the company's sales-order sequence (LB-8): SO-1042 is seq 1042.
 	numberSeq int64
@@ -130,7 +130,7 @@ type Order struct {
 	// creditTermsDays is the credit terms the order was confirmed under (nil until confirm); the
 	// invoice copies them. creditOverride* record a confirm past a credit hold.
 	creditTermsDays      *int
-	creditOverrideBy     membership.ID
+	creditOverrideBy     memberid.ID
 	creditOverrideReason string
 	creditOverrideAt     *time.Time
 
@@ -164,7 +164,7 @@ func (o *Order) CreditTermsDays() *int { return o.creditTermsDays }
 
 // CreditOverride is who confirmed the order past a credit hold, why and when; the reason is empty
 // when there was no override.
-func (o *Order) CreditOverride() (by membership.ID, reason string, at *time.Time) {
+func (o *Order) CreditOverride() (by memberid.ID, reason string, at *time.Time) {
 	return o.creditOverrideBy, o.creditOverrideReason, o.creditOverrideAt
 }
 
@@ -181,7 +181,7 @@ func (o *Order) SnapshotCreditTerms(days int) error {
 }
 
 // RecordCreditOverride records that actor confirmed the order past a credit hold, with a reason.
-func (o *Order) RecordCreditOverride(actor membership.ID, reason string, now time.Time) error {
+func (o *Order) RecordCreditOverride(actor memberid.ID, reason string, now time.Time) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || len([]rune(reason)) > MaxCreditOverrideReason {
 		return fmt.Errorf("%w: a credit override needs a reason of 1 to %d characters", ErrInvalid, MaxCreditOverrideReason)
@@ -195,13 +195,13 @@ func (o *Order) RecordCreditOverride(actor membership.ID, reason string, now tim
 // revision items; totals are computed inside the ctor for invariant integrity.
 type NewInput struct {
 	ID                    ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	ApprovedQuotationID   quotation.ID
 	CustomerLeadID        quotation.CustomerLeadID
 	ConfirmedItems        []quotation.LineItem
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 	// SellerMembershipID is who gets the sales credit; empty means the creator.
-	SellerMembershipID membership.ID
+	SellerMembershipID memberid.ID
 	Now                time.Time
 	// NumberSeq is the allocated sales-order number (documentnumber.Allocator), positive.
 	NumberSeq int64
@@ -288,7 +288,7 @@ func New(in NewInput) (*Order, error) {
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
 	ID                  ID
-	TenantID            tenant.ID
+	TenantID            tenancy.ID
 	ApprovedQuotationID quotation.ID
 	CustomerLeadID      quotation.CustomerLeadID
 	State               State
@@ -310,11 +310,11 @@ type Snapshot struct {
 	// CancelRequest is the cancel's request, zero when not cancelled.
 	CancelRequest         CancelRequest
 	CreatedAt             time.Time
-	CreatedByMembershipID membership.ID
-	SellerMembershipID    membership.ID
+	CreatedByMembershipID memberid.ID
+	SellerMembershipID    memberid.ID
 	NumberSeq             int64
 	CreditTermsDays       *int
-	CreditOverrideBy      membership.ID
+	CreditOverrideBy      memberid.ID
 	CreditOverrideReason  string
 	CreditOverrideAt      *time.Time
 	// TokenRef is the money that paid the token, zero when there is none.
@@ -325,7 +325,7 @@ type Snapshot struct {
 	// StockState and the rest are Inventory's answer about the reservation ('' reads as none).
 	StockState       StockState
 	StockRequestedAt *time.Time
-	StockRequestedBy membership.ID
+	StockRequestedBy memberid.ID
 	StockShortfalls  []Shortfall
 	StockGap         *StockGap
 	// ReservationRequestID, StockReleaseRequestID and StockReleaseRequestedAt are the stock requests of the order ("" / nil
@@ -391,7 +391,7 @@ func (o *Order) NumberSeq() int64 { return o.numberSeq }
 func (o *Order) ID() ID { return o.id }
 
 // TenantID returns the owning tenant.
-func (o *Order) TenantID() tenant.ID { return o.tenantID }
+func (o *Order) TenantID() tenancy.ID { return o.tenantID }
 
 // ApprovedQuotationID returns the source quotation.
 func (o *Order) ApprovedQuotationID() quotation.ID { return o.approvedQuotationID }
@@ -459,10 +459,10 @@ func (o *Order) ConsignmentNoteID() string { return o.consignmentNoteID }
 func (o *Order) CreatedAt() time.Time { return o.createdAt }
 
 // CreatedByMembershipID returns the actor who created the order.
-func (o *Order) CreatedByMembershipID() membership.ID { return o.createdByMembershipID }
+func (o *Order) CreatedByMembershipID() memberid.ID { return o.createdByMembershipID }
 
 // SellerMembershipID returns who gets the sales credit for the order.
-func (o *Order) SellerMembershipID() membership.ID { return o.sellerMembershipID }
+func (o *Order) SellerMembershipID() memberid.ID { return o.sellerMembershipID }
 
 // ConfirmedAt returns the confirmation timestamp.
 func (o *Order) ConfirmedAt() *time.Time { return o.confirmedAt }
@@ -552,7 +552,7 @@ func (o *Order) StockReleased(requestID string) bool {
 }
 
 // MarkPacked transitions confirmed → packed, only while Inventory holds the order's stock ([ErrStockNotHeld]).
-func (o *Order) MarkPacked(actor membership.ID, now time.Time) error {
+func (o *Order) MarkPacked(actor memberid.ID, now time.Time) error {
 	if err := o.advanceWithStock(StatePacked, actor, now); err != nil {
 		return err
 	}
@@ -563,7 +563,7 @@ func (o *Order) MarkPacked(actor membership.ID, now time.Time) error {
 }
 
 // advanceWithStock is [Order.advance] for a step that needs the confirmed order's goods on hold.
-func (o *Order) advanceWithStock(to State, actor membership.ID, now time.Time) error {
+func (o *Order) advanceWithStock(to State, actor memberid.ID, now time.Time) error {
 	if o.state == StateConfirmed && o.stock.state != StockHeld {
 		return ErrStockNotHeld
 	}
@@ -572,18 +572,29 @@ func (o *Order) advanceWithStock(to State, actor membership.ID, now time.Time) e
 
 // AttachInvoice transitions packed → invoiced and links invoiceID — the FK to
 // the freshly-allocated invoice aggregate (which owns the gapless number).
-func (o *Order) AttachInvoice(invoiceID string, actor membership.ID, now time.Time) error {
-	if strings.TrimSpace(invoiceID) == "" {
-		return fmt.Errorf("%w: invoice_id required", ErrInvalid)
-	}
-	if err := o.advance(StateInvoiced, actor, now); err != nil {
+func (o *Order) AttachInvoice(invoiceID string, actor memberid.ID, now time.Time) error {
+	if err := o.advanceToInvoiced(invoiceID, actor, now); err != nil {
 		return err
 	}
 	o.invoiceID = invoiceID
-	if o.invoicedAt == nil {
-		o.invoicedAt = &now
-	}
+	o.invoicedAt = stampedOnce(o.invoicedAt, now)
 	return nil
+}
+
+// advanceToInvoiced refuses an empty invoice id, then takes the packed → invoiced step.
+func (o *Order) advanceToInvoiced(invoiceID string, actor memberid.ID, now time.Time) error {
+	if strings.TrimSpace(invoiceID) == "" {
+		return fmt.Errorf("%w: invoice_id required", ErrInvalid)
+	}
+	return o.advance(StateInvoiced, actor, now)
+}
+
+// stampedOnce keeps an instant already stamped and stamps now otherwise.
+func stampedOnce(at *time.Time, now time.Time) *time.Time {
+	if at != nil {
+		return at
+	}
+	return &now
 }
 
 // AttachConsignment links the consignment-note ID. The note lives in the Dispatch
@@ -598,22 +609,29 @@ func (o *Order) AttachInvoice(invoiceID string, actor membership.ID, now time.Ti
 // replacement.
 func (o *Order) AttachConsignment(consignmentID string) error {
 	consignmentID = strings.TrimSpace(consignmentID)
-	if consignmentID == "" {
-		return fmt.Errorf("%w: consignment_id required", ErrInvalid)
-	}
-	if o.consignmentNoteID == consignmentID {
-		return nil // replay — already attached
-	}
-	if o.consignmentNoteID != "" {
-		return fmt.Errorf("%w: consignment %s already attached", ErrInvalid, o.consignmentNoteID)
+	replay, err := o.checkConsignmentLink(consignmentID)
+	if err != nil || replay {
+		return err
 	}
 	o.consignmentNoteID = consignmentID
 	return nil
 }
 
+// checkConsignmentLink answers whether consignmentID is already the linked note (a replay) or
+// refuses a blank id and a second, different note.
+func (o *Order) checkConsignmentLink(consignmentID string) (replay bool, err error) {
+	if consignmentID == "" {
+		return false, fmt.Errorf("%w: consignment_id required", ErrInvalid)
+	}
+	if o.consignmentNoteID != "" && o.consignmentNoteID != consignmentID {
+		return false, fmt.Errorf("%w: consignment %s already attached", ErrInvalid, o.consignmentNoteID)
+	}
+	return o.consignmentNoteID == consignmentID, nil
+}
+
 // advanceDispatched is the one edge into dispatched: the state moves (with its event) and dispatchedAt is
 // stamped once.
-func (o *Order) advanceDispatched(actor membership.ID, now time.Time) error {
+func (o *Order) advanceDispatched(actor memberid.ID, now time.Time) error {
 	if err := o.advance(StateDispatched, actor, now); err != nil {
 		return err
 	}
@@ -626,7 +644,7 @@ func (o *Order) advanceDispatched(actor membership.ID, now time.Time) error {
 // StartDispatch locks an invoiced order for a dispatch attempt: invoiced → dispatching. While
 // dispatching, cancel is refused ([ErrDispatchInProgress]). Not idempotent: any other state is
 // [ErrInvalidTransition] (the dispatch-request ledger answers a repeated request, not the order).
-func (o *Order) StartDispatch(actor membership.ID, now time.Time) error {
+func (o *Order) StartDispatch(actor memberid.ID, now time.Time) error {
 	if o.state != StateInvoiced {
 		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateDispatching)
 	}
@@ -635,7 +653,7 @@ func (o *Order) StartDispatch(actor membership.ID, now time.Time) error {
 
 // ConfirmDispatch completes the attempt once the stock shipped: dispatching → dispatched, stamping
 // dispatchedAt and attaching the consignment note. Any other state is [ErrInvalidTransition].
-func (o *Order) ConfirmDispatch(consignmentNoteID string, actor membership.ID, now time.Time) error {
+func (o *Order) ConfirmDispatch(consignmentNoteID string, actor memberid.ID, now time.Time) error {
 	if err := o.fromDispatching(StateDispatched); err != nil {
 		return err
 	}
@@ -655,7 +673,7 @@ func (o *Order) fromDispatching(to State) error {
 
 // ReverseDispatch is the saga's compensation: Inventory refused, so dispatching → invoiced and the
 // order can be dispatched again. Any other state is [ErrInvalidTransition].
-func (o *Order) ReverseDispatch(actor membership.ID, now time.Time) error {
+func (o *Order) ReverseDispatch(actor memberid.ID, now time.Time) error {
 	if err := o.fromDispatching(StateInvoiced); err != nil {
 		return err
 	}
@@ -679,7 +697,7 @@ func (o *Order) ReverseDispatch(actor membership.ID, now time.Time) error {
 // Replay-tolerant: once deliveredAt is stamped, later replays are no-ops even
 // after the order completes (terminal) — the saga's at-least-once redelivery
 // must never error on an already-delivered order.
-func (o *Order) MarkDelivered(actor membership.ID, now time.Time) error {
+func (o *Order) MarkDelivered(actor memberid.ID, now time.Time) error {
 	if o.deliveredAt != nil {
 		return nil // replay — already delivered (possibly already complete)
 	}
@@ -692,7 +710,7 @@ func (o *Order) MarkDelivered(actor membership.ID, now time.Time) error {
 
 // MarkComplete transitions delivered → complete. The calling command handler
 // gates this on the FullPayment aggregate confirming the balance is paid.
-func (o *Order) MarkComplete(actor membership.ID, now time.Time) error {
+func (o *Order) MarkComplete(actor memberid.ID, now time.Time) error {
 	if err := o.advance(StateComplete, actor, now); err != nil {
 		return err
 	}
@@ -711,7 +729,7 @@ func (o *Order) MarkComplete(actor membership.ID, now time.Time) error {
 // order state: it travels in the [CancelledEvent] to the settlement. actor is the membership the order moves with (an
 // operator's session membership included); operatorPersonID is LeadKart's operator person when staff cancel inside the
 // company's operator scope, else "" (the settlement's author pair).
-func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) error {
+func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstruction, actor memberid.ID, operatorPersonID string, now time.Time) error {
 	if o.state == StateCancelled {
 		return nil
 	}
@@ -735,7 +753,7 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 // cancelInput checks a cancel's input and returns its reason trimmed: 1 to [MaxCancellationReasonChars] characters, a
 // money choice in the set or none, a refund instruction exactly with the choice to refund (its method and day named),
 // an actor, an operator person that is a uuid when given, and the moment.
-func cancelInput(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) (string, error) {
+func cancelInput(reason string, money MoneyChoice, refund *RefundInstruction, actor memberid.ID, operatorPersonID string, now time.Time) (string, error) {
 	reason, err := CheckCancellationReason(reason)
 	if err != nil {
 		return "", err
@@ -763,7 +781,7 @@ func cancelInput(reason string, money MoneyChoice, refund *RefundInstruction, ac
 
 // advance is the shared transition primitive: validate (self-idempotent,
 // terminal-guard, canAdvance), set state, emit AdvancedEvent.
-func (o *Order) advance(target State, actor membership.ID, now time.Time) error {
+func (o *Order) advance(target State, actor memberid.ID, now time.Time) error {
 	if o.state == target {
 		return nil // self-transition: idempotent no-op
 	}

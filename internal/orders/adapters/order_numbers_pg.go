@@ -47,7 +47,7 @@ func (o *OrderNumbers) NumberDisplays(ctx context.Context, tenantID tenancy.ID, 
 		}
 		ids = append(ids, pgconv.PgUUID(id))
 	}
-	err = o.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = o.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := o.q.WithTx(tx).ListOrderNumbersByIDs(ctx, db.ListOrderNumbersByIDsParams{TenantID: pgconv.PgUUID(tid), OrderIds: ids})
 		if qerr != nil {
 			return fmt.Errorf("orders numbers: %w", qerr)

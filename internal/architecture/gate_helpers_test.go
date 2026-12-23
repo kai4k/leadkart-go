@@ -107,6 +107,79 @@ func fixtureRoot(t *testing.T, gate string) string {
 	return filepath.Join(internalDir(t), "architecture", "testdata", "negative", gate)
 }
 
+// requireEntriesExamined fails for every allowlist entry the gate's own walk never produced.
+// examined holds the keys that walk saw, spelled the way the allowlist spells them; an entry
+// naming a unit the gate never examined exempts nothing, so it is stale and must go.
+func requireEntriesExamined(t reporter, gate string, entries []string, examined map[string]bool) {
+	t.Helper()
+	var stale []string
+	for _, e := range entries {
+		if !examined[e] {
+			stale = append(stale, e)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	slices.Sort(stale)
+	t.Errorf("%s: %d allowlist entry(ies) name a unit the gate never examined — they exempt nothing; remove them:", gate, len(stale))
+	for _, s := range stale {
+		t.Logf("  %s — listed but holds none: remove the entry", s)
+	}
+}
+
+// requirePathsExist fails for every allowlist entry naming a path the repo does not hold. An
+// entry whose path is gone exempts nothing: the gate is silently not looking at the unit it was
+// written to excuse, and the exemption outlives the reason for it. Paths are repo-relative slash
+// paths — a file for a file-shaped list, a directory for a package-shaped one — so an entry that
+// a suffix match happens to accept ("identity/...") is rejected here in favour of its full path.
+func requirePathsExist(t reporter, root, gate string, paths ...string) {
+	t.Helper()
+	var stale []string
+	for _, p := range paths {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err != nil {
+			stale = append(stale, p)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	slices.Sort(stale)
+	t.Errorf("%s: %d allowlist entry(ies) name a path the repo does not hold — they exempt nothing; remove them or correct the path:", gate, len(stale))
+	for _, s := range stale {
+		t.Logf("  %s — no such path", s)
+	}
+}
+
+// TestRequireAllowlistHelpers_BothBite pins that both allowlist self-checks fail on a stale entry
+// and pass on a live one, so neither can quietly stop checking.
+func TestRequireAllowlistHelpers_BothBite(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+
+	var stalePaths recordingReporter
+	requirePathsExist(&stalePaths, root, "TestArch_X", "internal/architecture/gate_helpers_test.go", "internal/common/email/gateway.go")
+	if len(stalePaths.errors) != 1 || len(stalePaths.logs) != 1 {
+		t.Fatalf("one missing path must fail once and log once; got errors %q, logs %q", stalePaths.errors, stalePaths.logs)
+	}
+	var livePaths recordingReporter
+	requirePathsExist(&livePaths, root, "TestArch_X", "internal/architecture/gate_helpers_test.go")
+	if len(livePaths.errors) != 0 {
+		t.Fatalf("an existing path must pass; got %q", livePaths.errors)
+	}
+
+	var staleEntries recordingReporter
+	requireEntriesExamined(&staleEntries, "TestArch_X", []string{"seen.go", "gone.go"}, map[string]bool{"seen.go": true})
+	if len(staleEntries.errors) != 1 || len(staleEntries.logs) != 1 {
+		t.Fatalf("one unexamined entry must fail once and log once; got errors %q, logs %q", staleEntries.errors, staleEntries.logs)
+	}
+	var liveEntries recordingReporter
+	requireEntriesExamined(&liveEntries, "TestArch_X", []string{"seen.go"}, map[string]bool{"seen.go": true})
+	if len(liveEntries.errors) != 0 {
+		t.Fatalf("an examined entry must pass; got %q", liveEntries.errors)
+	}
+}
+
 // fixtureLines returns the keys of one fixture list (want.txt, unwanted.txt). Blank lines and
 // lines starting with '#' are skipped.
 func fixtureLines(t *testing.T, path string) []string {
@@ -172,6 +245,9 @@ func walkSources(t *testing.T, root, sub, ext string, includeTests bool, fn func
 	prefix := sub + "/"
 	for _, f := range files {
 		if !strings.HasPrefix(f.rel, prefix) {
+			continue
+		}
+		if sub == "internal" && !includeTests && compositionRootSource(f.rel) {
 			continue
 		}
 		if !includeTests && strings.HasSuffix(f.rel, "_test.go") {
@@ -260,7 +336,7 @@ var parsedSources sync.Map // *byte → func() parsedSource
 func parseSource(t *testing.T, rel string, src []byte) *ast.File {
 	t.Helper()
 	parse := func() parsedSource {
-		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution|parser.ParseComments)
 		return parsedSource{f, err}
 	}
 	p := parsedSource{}
@@ -322,4 +398,20 @@ func internalModuleOf(p string) (mod, rest string, ok bool) {
 	}
 	mod, rest, _ = strings.Cut(tail, "/")
 	return mod, rest, true
+}
+
+// compositionRootSource reports whether rel is production wiring under internal/host: the composition
+// root (it was cmd/api and cmd/internal before it became importable for the tests), which the gates on
+// internal/ do not judge as a module. The test helpers in hosttest are judged like any package.
+func compositionRootSource(rel string) bool {
+	return strings.HasPrefix(rel, "internal/host/") && !strings.HasPrefix(rel, "internal/host/hosttest/")
+}
+
+// vacuous is the finding of a gate that examined nothing (n == 0): a scan over zero units
+// passes whatever the tree holds, so it fails instead. what names the unit, for the message.
+func vacuous(n int, what string) []finding {
+	if n > 0 {
+		return nil
+	}
+	return []finding{{key: "internal", msg: "the gate examined no " + what + ": it is scanning nothing"}}
 }

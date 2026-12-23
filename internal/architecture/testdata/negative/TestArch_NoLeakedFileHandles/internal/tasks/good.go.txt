@@ -1,0 +1,7 @@
+package tasks
+
+func f() {
+	fh, err := os.OpenFile(p, os.O_WRONLY, 0o600)
+	defer fh.Close()
+	_ = err
+}

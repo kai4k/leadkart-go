@@ -1,0 +1,8 @@
+package demo
+
+import "time"
+
+type Bad struct {
+	At   *time.Time `json:"at,omitempty"`
+	Good time.Time  `json:"good,omitzero"`
+}

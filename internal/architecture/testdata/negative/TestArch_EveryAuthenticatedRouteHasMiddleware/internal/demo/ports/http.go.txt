@@ -1,0 +1,14 @@
+package ports
+
+import (
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+)
+
+func AddRoutes(m *http.ServeMux, v authn.Verifier, h http.Handler) {
+	auth := authn.RequireAuth(v)
+	m.Handle("GET /api/v1/widgets", h)
+	m.Handle("GET /api/v1/gadgets", auth(h))
+	m.Handle("GET /api/v1/ping", h)
+}

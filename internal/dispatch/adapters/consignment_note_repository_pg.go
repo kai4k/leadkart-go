@@ -11,13 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ConsignmentNoteRepository is the pgx/sqlc-backed [consignmentnote.Repository].
@@ -43,7 +43,7 @@ func (r *ConsignmentNoteRepository) Add(ctx context.Context, cn *consignmentnote
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, cn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, cn.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(cn.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, cn)
 	})
 }
@@ -57,7 +57,7 @@ func (r *ConsignmentNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, cn *
 }
 
 // GetByID returns the note or [consignmentnote.ErrNotFound], tenant-scoped.
-func (r *ConsignmentNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, id consignmentnote.ID) (*consignmentnote.ConsignmentNote, error) {
+func (r *ConsignmentNoteRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id consignmentnote.ID) (*consignmentnote.ConsignmentNote, error) {
 	return r.getBy(ctx, tenantID, func(ctx context.Context, q *db.Queries) (db.DispatchConsignmentNote, error) {
 		uid, err := uuid.Parse(id.String())
 		if err != nil {
@@ -68,7 +68,7 @@ func (r *ConsignmentNoteRepository) GetByID(ctx context.Context, tenantID tenant
 }
 
 // GetByOrderID returns the (zero or one) note for an order, tenant-scoped.
-func (r *ConsignmentNoteRepository) GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID) (*consignmentnote.ConsignmentNote, error) {
+func (r *ConsignmentNoteRepository) GetByOrderID(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID) (*consignmentnote.ConsignmentNote, error) {
 	return r.getBy(ctx, tenantID, func(ctx context.Context, q *db.Queries) (db.DispatchConsignmentNote, error) {
 		oid, err := uuid.Parse(orderID.String())
 		if err != nil {
@@ -82,7 +82,7 @@ func (r *ConsignmentNoteRepository) GetByOrderID(ctx context.Context, tenantID t
 // when present, and translates pgx.ErrNoRows to ErrNotFound.
 func (r *ConsignmentNoteRepository) getBy(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	query func(context.Context, *db.Queries) (db.DispatchConsignmentNote, error),
 ) (*consignmentnote.ConsignmentNote, error) {
 	run := func(ctx context.Context, tx pgx.Tx) (*consignmentnote.ConsignmentNote, error) {
@@ -99,7 +99,7 @@ func (r *ConsignmentNoteRepository) getBy(
 		return run(ctx, tx)
 	}
 	var out *consignmentnote.ConsignmentNote
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := run(ctx, tx)
 		out = got
 		return err
@@ -115,7 +115,7 @@ func (r *ConsignmentNoteRepository) getBy(
 // surrounding UoW tx when ctx carries one.
 func (r *ConsignmentNoteRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id consignmentnote.ID,
 	mutator func(*consignmentnote.ConsignmentNote) (bool, error),
 ) error {
@@ -148,7 +148,7 @@ func (r *ConsignmentNoteRepository) UpdateByID(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // ----- Mappers --------------------------------------------------------------
@@ -257,7 +257,7 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.ConsignmentNote {
 	return consignmentnote.UnmarshalFromDB(consignmentnote.Snapshot{
 		ID:                    consignmentnote.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:              tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:               consignmentnote.OrderID(pgconv.UUIDFromPg(row.OrderID).String()),
 		CustomerLeadID:        consignmentnote.LeadID(pgconv.UUIDFromPg(row.CustomerLeadID).String()),
 		Status:                consignmentnote.Status(row.Status),
@@ -272,10 +272,10 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		FailedAt:              pgconv.TimePtrFromPg(row.FailedAt),
 		FailureReason:         row.FailureReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
-		CreatedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedByMembershipID: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		DispatchAttemptID:     optionalUUIDString(row.DispatchAttemptID),
 		DispatchRequestedAt:   pgconv.TimePtrFromPg(row.DispatchRequestedAt),
-		DispatchRequestedBy:   membership.ID(optionalUUIDString(row.DispatchRequestedBy)),
+		DispatchRequestedBy:   memberid.ID(optionalUUIDString(row.DispatchRequestedBy)),
 		DispatchFailureCode:   consignmentnote.FailureCode(row.DispatchFailureCode),
 		DispatchFailedAt:      pgconv.TimePtrFromPg(row.DispatchFailedAt),
 		PackedAt:              pgconv.TimeFromPg(row.PackedAt),
@@ -388,6 +388,6 @@ func pendingRepackOf(row db.DispatchConsignmentNote) *consignmentnote.Repack {
 	return &consignmentnote.Repack{
 		CarrierName: *row.PendingRepackCarrierName, BoxCount: *row.PendingRepackBoxCount, WeightGrams: *row.PendingRepackWeightGrams,
 		ExpectedDeliveryAt: pgconv.TimePtrFromPg(row.PendingRepackExpectedDeliveryAt), PackedAt: pgconv.TimeFromPg(row.PendingRepackPackedAt),
-		By: membership.ID(optionalUUIDString(row.PendingRepackByMembershipID)),
+		By: memberid.ID(optionalUUIDString(row.PendingRepackByMembershipID)),
 	}
 }

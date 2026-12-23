@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -28,7 +28,7 @@ var errTaskMoved = errors.New("tasks bulk reassign: the task left the source mem
 // BulkReassignWorkItemsCommand moves tasks to one member: the listed tasks, or every open task the
 // source member holds (ADR 0076 L6; the CRM bulk transfer's twin, sharing common/bulktransfer).
 type BulkReassignWorkItemsCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ToAssignee string
 	ActedBy    string
 	// ActOperatorID is the platform person behind a call made by platform staff, who has no member of

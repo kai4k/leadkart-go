@@ -10,7 +10,7 @@ import (
 // ListSpec is a list's declaration: its key in the one list-key namespace, the route it is served at,
 // the sorts it offers, the sorts a view served by its own statement narrows them to, the query keys
 // it reads and the member page-state keys a saved view may store for it. A module's ports package
-// returns its specs from `ListSpecs()`; `cmd/internal/listregistry` assembles every list's once, and
+// returns its specs from `ListSpecs()`; `internal/host/listregistry` assembles every list's once, and
 // an architecture test holds each one to its OpenAPI operation.
 type ListSpec struct {
 	// Key is "<module>.<list>" ("crm.leads", "crm.follow_ups"): the one list-key namespace of Go,

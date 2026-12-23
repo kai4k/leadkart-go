@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 30,000 supplier payments, their suppliers and a tail of 5,000 small companies in bulk
-// statements as the schema owner (foreign keys off: the plan, not the supplier graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -21,7 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -34,16 +32,13 @@ import (
 // (tenant, supplier, sort key, id) index and the cancelled ones their partial index, each with the keyset in its Index Cond. The gate counts
 // the reads exactly (pgtest.ReadsUnder) and holds them to the statement's own step count.
 func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
+	t.Parallel()
 	const seed = "pyl"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	paymentRows, supplierRows := companies, companies
-	paymentRows.Table, supplierRows.Table = "purchase.supplier_payments", "purchase.suppliers"
-	sharedPG.GiveBack(t, paymentRows, supplierRows, tail.Rows("purchase.supplier_payments"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// the gated company's 200 small suppliers, its medium one and its big one
@@ -83,7 +78,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 	pgtest.Seeded(t, owner, "purchase.suppliers")                 // the seed above analysed it
 	pgtest.SeedTail(t, owner, tail, "purchase.supplier_payments") // and analysed
 
-	tid := tenant.ID(pgtest.Company(seed, 0))
+	tid := tenancy.ID(pgtest.Company(seed, 0))
 	// the seed holds what the shapes below claim: a gated company of over 10,000 payments, cancelled ones inside it, a rare status
 	var inCompany, cancelled int
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'cancelled') FROM purchase.supplier_payments WHERE tenant_id = $1`, tid.String()).Scan(&inCompany, &cancelled))

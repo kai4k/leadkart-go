@@ -1,6 +1,8 @@
 package file
 
-import "github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+import (
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+)
 
 // Purpose says what an uploaded image is for; it decides who reads and who uploads it.
 type Purpose string

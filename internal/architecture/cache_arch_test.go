@@ -18,11 +18,15 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AllCacheCallsViaHybridCache(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AllCacheCallsViaHybridCache", checkAllCacheCallsViaHybridCache)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkAllCacheCallsViaHybridCache(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		// The substrate itself is allowed to use the raw clients.
 		if strings.Contains(slash, "/common/cache/") {
@@ -32,15 +36,11 @@ func TestArch_AllCacheCallsViaHybridCache(t *testing.T) {
 			if im == "github.com/dgraph-io/ristretto" ||
 				strings.HasPrefix(im, "github.com/dgraph-io/ristretto/") ||
 				im == "github.com/redis/go-redis/v9" {
-				bad = append(bad, slash+": imports "+im)
+				out = append(out, finding{key: fxaKey(root, path), msg: slash + ": imports " + im})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("direct ristretto/redis use outside common/cache/ — go through HybridCache (ADR 0015):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_CacheKeyFormatCanonical asserts cache.*(ctx, key, ...) string keys
@@ -48,14 +48,18 @@ func TestArch_AllCacheCallsViaHybridCache(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CacheKeyFormatCanonical(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CacheKeyFormatCanonical", checkCacheKeyFormatCanonical)
+}
 
-	root := internalDir(t)
+func checkCacheKeyFormatCanonical(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	cacheCallRE := regexp.MustCompile(`\bcache\.\w+\(\s*ctx,\s*"([^"]+)"`)
-	var bad []string
 
-	for _, mod := range append(modulesUnderInternal(t), "common") {
-		modDir := filepath.Join(root, mod)
-		walkGoFiles(t, modDir, false, func(path string, src []byte) {
+	for _, mod := range append(fxaModules(root), "common") {
+		modDir := filepath.Join(internalRoot, mod)
+		fxaWalk(t, ext, modDir, false, func(path string, src []byte) {
 			if strings.Contains(pathToSlash(path), "/common/cache/") {
 				return
 			}
@@ -67,16 +71,12 @@ func TestArch_CacheKeyFormatCanonical(t *testing.T) {
 					continue
 				}
 				if strings.Count(key, ":") < 2 {
-					bad = append(bad, pathToSlash(path)+": "+key)
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + key})
 				}
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("cache key not in `<scope>:<entity>:<id>` shape (>=2 colons; Stripe/GitHub canon):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_CacheTTLProfileExplicit asserts no cache.TTL{} literal is constructed
@@ -84,26 +84,26 @@ func TestArch_CacheKeyFormatCanonical(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CacheTTLProfileExplicit(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CacheTTLProfileExplicit", checkCacheTTLProfileExplicit)
+}
 
-	root := internalDir(t)
+func checkCacheTTLProfileExplicit(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	ttlLitRE := regexp.MustCompile(`cache\.TTL\s*\{`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		if strings.Contains(slash, "/common/cache/") {
 			return
 		}
 		body := stripGoComments(string(src))
 		if ttlLitRE.MatchString(body) {
-			bad = append(bad, slash)
+			out = append(out, finding{key: fxaKey(root, path), msg: slash})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("constructs cache.TTL{} literal — use a named profile fn (cache.DashboardTTL(), etc.) per ADR 0042:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_CacheKeysIncludeTenantScope asserts tenant-bearing cache keys include
@@ -111,13 +111,17 @@ func TestArch_CacheTTLProfileExplicit(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CacheKeysIncludeTenantScope(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CacheKeysIncludeTenantScope", checkCacheKeysIncludeTenantScope)
+}
 
-	root := internalDir(t)
+func checkCacheKeysIncludeTenantScope(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	cacheCallRE := regexp.MustCompile(`\bcache\.\w+\(\s*ctx,\s*"([^"]+)"`)
 	tenantIndRE := regexp.MustCompile(`(?i)(tenant_id|membership|member_id)`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		if strings.Contains(pathToSlash(path), "/common/cache/") {
 			return
 		}
@@ -132,15 +136,11 @@ func TestArch_CacheKeysIncludeTenantScope(t *testing.T) {
 				continue
 			}
 			if !strings.Contains(key, ":tenant:") && !strings.Contains(key, ":t:") {
-				bad = append(bad, pathToSlash(path)+": "+key)
+				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + key})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("tenant-bearing cache key missing :tenant: scope segment (cross-tenant leak risk):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_SingleflightWrapsExpensiveMisses asserts common/cache/ substrate
@@ -148,47 +148,49 @@ func TestArch_CacheKeysIncludeTenantScope(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SingleflightWrapsExpensiveMisses(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SingleflightWrapsExpensiveMisses", checkSingleflightWrapsExpensiveMisses)
+}
 
-	dir := filepath.Join(internalDir(t), "common", "cache")
+func checkSingleflightWrapsExpensiveMisses(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	found := false
-	walkGoFiles(t, dir, false, func(_ string, src []byte) {
+	walkSources(t, root, "internal/common/cache", ext, false, func(_ string, src []byte) {
 		body := string(src)
-		if strings.Contains(body, "singleflight.Group") ||
-			strings.Contains(body, "singleflight.DoChan") {
+		if strings.Contains(body, "singleflight.Group") || strings.Contains(body, "singleflight.DoChan") {
 			found = true
 		}
 	})
-
-	if !found {
-		t.Fatal("common/cache/ substrate does not reference singleflight — ADR 0015 mandates stampede protection")
+	if found {
+		return nil
 	}
+	return []finding{{key: "internal/common/cache", msg: "the cache substrate does not reference singleflight; ADR 0015 mandates stampede protection"}}
 }
 
 // TestArch_CacheKeyLengthBounded asserts literal cache keys are ≤ 256 chars.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CacheKeyLengthBounded(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CacheKeyLengthBounded", checkCacheKeyLengthBounded)
+}
 
-	root := internalDir(t)
+func checkCacheKeyLengthBounded(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	cacheCallRE := regexp.MustCompile(`\bcache\.\w+\(\s*ctx,\s*"([^"]+)"`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		if strings.Contains(pathToSlash(path), "/common/cache/") {
 			return
 		}
 		body := string(src)
 		for _, m := range cacheCallRE.FindAllStringSubmatch(body, -1) {
 			if len(m[1]) > 256 {
-				bad = append(bad, pathToSlash(path)+": "+itoa(len(m[1]))+"-char key")
+				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + itoa(len(m[1])) + "-char key"})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("cache key > 256 chars (suspicious shape — embedded payload?):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_CacheInvalidationPairedWithEvent asserts cache Delete/Invalidate
@@ -196,14 +198,18 @@ func TestArch_CacheKeyLengthBounded(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CacheInvalidationPairedWithEvent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CacheInvalidationPairedWithEvent", checkCacheInvalidationPairedWithEvent)
+}
 
-	root := internalDir(t)
+func checkCacheInvalidationPairedWithEvent(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	invalRE := regexp.MustCompile(`\b(?:cache|facade|c)\.(?:Delete|Invalidate)\(`)
-	var bad []string
 
-	for _, mod := range modulesUnderInternal(t) {
-		modDir := filepath.Join(root, mod)
-		walkGoFiles(t, modDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		modDir := filepath.Join(internalRoot, mod)
+		fxaWalk(t, ext, modDir, false, func(path string, src []byte) {
 			slash := pathToSlash(path)
 			if strings.Contains(slash, "/ports/subscribers/") {
 				return
@@ -215,15 +221,11 @@ func TestArch_CacheInvalidationPairedWithEvent(t *testing.T) {
 				return
 			}
 			if invalRE.MatchString(body) {
-				bad = append(bad, slash)
+				out = append(out, finding{key: fxaKey(root, path), msg: slash})
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("cache invalidation outside subscribers/ (leaks lifecycle into write path; opt out via arch-test:cache-invalidate-in-write):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // lineNumberAt returns the 1-indexed line number for byte offset off in src.

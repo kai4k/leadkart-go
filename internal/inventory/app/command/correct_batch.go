@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
 // CorrectBatchCommand changes printed details typed wrong on a batch that has not been reserved,
 // sold or returned to its maker.
 type CorrectBatchCommand struct {
-	TenantID          tenant.ID
-	ActorMembershipID membership.ID
+	TenantID          tenancy.ID
+	ActorMembershipID memberid.ID
 	BatchID           batch.ID
 	Correction        batch.Correction
 	Reason            string

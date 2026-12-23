@@ -1,0 +1,3 @@
+package integrationevents
+
+type WidgetCreatedV1 struct{}

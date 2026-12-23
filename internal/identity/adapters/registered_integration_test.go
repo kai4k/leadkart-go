@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -41,16 +42,15 @@ func registeredEvents(t *testing.T, fix *outboxFixture) []integrationevents.Memb
 	return out
 }
 
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestMembershipRepository_Add_DrainsOneRegisteredEvent(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	r := newImportRig(t, fix.pool)
 	tid := r.tn
 	p := awaiting(t, 1)[0]
 	require.NoError(t, r.persons.Add(t.Context(), p))
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 	require.NoError(t, err)
 	require.NoError(t, r.members.Add(ctxOf(t, tid), m))
 
@@ -61,10 +61,9 @@ func TestMembershipRepository_Add_DrainsOneRegisteredEvent(t *testing.T) {
 	require.Equal(t, m.ID().String(), got[0].Items[0].MembershipID.String())
 }
 
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestMembershipRepository_AddMany_DrainsOneBatchedRegisteredEvent(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	r := newImportRig(t, fix.pool)
 	imp := ids.NewV7().String()

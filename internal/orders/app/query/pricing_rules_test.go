@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
@@ -15,7 +15,7 @@ import (
 
 type editedPolicy struct{ set func(*commercepolicy.Policy) }
 
-func (e editedPolicy) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (e editedPolicy) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	v := commercepolicy.Initial()
 	if e.set != nil {
 		e.set(&v.Policy)

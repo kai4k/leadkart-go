@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
 
@@ -22,11 +22,11 @@ type Repository interface {
 	Add(ctx context.Context, r *Refund) error
 
 	// GetByID returns the row with its ReversedByID (the reversal's id, or ""), or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Refund, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Refund, error)
 
 	// ListByReceipt returns the receipt's refunds and reversals, oldest first, each with its ReversedByID.
-	ListByReceipt(ctx context.Context, tenantID tenant.ID, receiptID receipt.ID) ([]*Refund, error)
+	ListByReceipt(ctx context.Context, tenantID tenancy.ID, receiptID receipt.ID) ([]*Refund, error)
 
 	// ListByOrder returns the refunds and reversals of the cancelled order's choice, oldest first.
-	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]*Refund, error)
+	ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]*Refund, error)
 }

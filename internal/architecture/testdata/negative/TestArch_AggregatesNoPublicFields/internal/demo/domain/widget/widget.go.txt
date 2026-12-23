@@ -1,0 +1,7 @@
+package widget
+
+type Repository interface{}
+
+type Widget struct{ Name string }
+
+type WidgetEvent struct{ ID string }

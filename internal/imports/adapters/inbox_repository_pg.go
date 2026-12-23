@@ -21,7 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
@@ -43,15 +43,15 @@ func NewInboxRepository(pool *pgxpool.Pool, tx *pg.Transactor) *InboxRepository 
 var _ inbox.Repository = (*InboxRepository)(nil)
 
 // runInTx runs fn in the caller's tenant transaction, or a new one (a join, ADR 0047).
-func (r *InboxRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries) error) error {
+func (r *InboxRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, q *db.Queries) error) error {
 	return r.runInTxOf(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, r.q.WithTx(tx))
 	})
 }
 
 // runInTxOf is runInTx handing fn the transaction itself, for a step that needs its own savepoint.
-func (r *InboxRepository) runInTxOf(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
+func (r *InboxRepository) runInTxOf(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // AddMany satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest ... ON CONFLICT DO NOTHING on
@@ -133,7 +133,7 @@ func (r *InboxRepository) AddMany(ctx context.Context, rows ...*inbox.Row) (int,
 }
 
 // ListOpenTwins satisfies [inbox.Repository].
-func (r *InboxRepository) ListOpenTwins(ctx context.Context, tenantID tenant.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListOpenTwins(ctx context.Context, tenantID tenancy.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
@@ -153,7 +153,7 @@ func (r *InboxRepository) ListOpenTwins(ctx context.Context, tenantID tenant.ID,
 }
 
 // GetByID satisfies [inbox.Repository].
-func (r *InboxRepository) GetByID(ctx context.Context, tenantID tenant.ID, id inbox.ID) (*inbox.Row, error) {
+func (r *InboxRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id inbox.ID) (*inbox.Row, error) {
 	tid, rid, err := rowKeys(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -179,7 +179,7 @@ func (r *InboxRepository) GetByID(ctx context.Context, tenantID tenant.ID, id in
 // UpdateByID satisfies [inbox.Repository]: the row is locked FOR UPDATE for fn, and its change is
 // written under a savepoint: when the open-twin index refuses it, the savepoint rolls back (the
 // caller's transaction stays usable) and the answer names the open twin (an [*inbox.OpenTwinError]).
-func (r *InboxRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id inbox.ID, fn func(*inbox.Row) (bool, error)) error {
+func (r *InboxRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id inbox.ID, fn func(*inbox.Row) (bool, error)) error {
 	tid, rid, err := rowKeys(tenantID, id)
 	if err != nil {
 		return err
@@ -245,7 +245,7 @@ func (r *InboxRepository) applyNamingTwin(ctx context.Context, tx pgx.Tx, tid pg
 
 // UpdateByIDs satisfies [inbox.Repository]: the rows are locked in id order, and the ones fn changes
 // are written in one statement.
-func (r *InboxRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []inbox.ID, fn func(*inbox.Row) (bool, error)) error {
+func (r *InboxRepository) UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []inbox.ID, fn func(*inbox.Row) (bool, error)) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -276,7 +276,7 @@ func (r *InboxRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, i
 
 // UpdateOpenByKeys satisfies [inbox.Repository]: the open rows are locked in id order, and the ones
 // fn changes are written in one statement.
-func (r *InboxRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string, fn func(*inbox.Row) (bool, error)) error {
+func (r *InboxRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenancy.ID, kind string, keys []string, fn func(*inbox.Row) (bool, error)) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -375,7 +375,7 @@ func appendUpdate(p *db.UpdateInboxRowsParams, s inbox.RowSnapshot) error {
 }
 
 // ListOpenByKeys satisfies [inbox.Repository].
-func (r *InboxRepository) ListOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListOpenByKeys(ctx context.Context, tenantID tenancy.ID, kind string, keys []string) ([]*inbox.Row, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
@@ -389,7 +389,7 @@ func (r *InboxRepository) ListOpenByKeys(ctx context.Context, tenantID tenant.ID
 }
 
 // ListOpenWaitingOn satisfies [inbox.Repository].
-func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenancy.ID, kind string, keys []string) ([]*inbox.Row, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
@@ -403,7 +403,7 @@ func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenant
 }
 
 // ListWaitingOn satisfies [inbox.Repository].
-func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenancy.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -419,7 +419,7 @@ func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenant.ID,
 }
 
 // CountWaitingOn satisfies [inbox.Repository].
-func (r *InboxRepository) CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error) {
+func (r *InboxRepository) CountWaitingOn(ctx context.Context, tenantID tenancy.ID, parent inbox.Ref, kinds []string) (int, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return 0, err
@@ -446,7 +446,7 @@ func nonNil(kinds []string) []string {
 }
 
 // ListByFilter satisfies [inbox.Repository].
-func (r *InboxRepository) ListByFilter(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListByFilter(ctx context.Context, tenantID tenancy.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -484,7 +484,7 @@ func (r *InboxRepository) ListByFilter(ctx context.Context, tenantID tenant.ID, 
 	})
 }
 
-func (r *InboxRepository) list(ctx context.Context, tenantID tenant.ID, what string, read func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error)) ([]*inbox.Row, error) {
+func (r *InboxRepository) list(ctx context.Context, tenantID tenancy.ID, what string, read func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error)) ([]*inbox.Row, error) {
 	var out []*inbox.Row
 	err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
 		rows, qerr := read(ctx, q)
@@ -507,7 +507,7 @@ func (r *InboxRepository) list(ctx context.Context, tenantID tenant.ID, what str
 	return out, nil
 }
 
-func rowKeys(tenantID tenant.ID, id inbox.ID) (tid, rid pgtype.UUID, err error) {
+func rowKeys(tenantID tenancy.ID, id inbox.ID) (tid, rid pgtype.UUID, err error) {
 	if tid, err = pgconv.ParseUUID("tenant id", tenantID.String()); err != nil {
 		return tid, rid, err
 	}
@@ -566,7 +566,7 @@ func rowFromDB(row db.ImportsInboxRow) (*inbox.Row, error) {
 		ref = &inbox.Ref{Kind: *row.WaitingForKind, SourceKey: *row.WaitingForKey}
 	}
 	return inbox.UnmarshalFromDB(inbox.RowSnapshot{
-		ID: inbox.ID(uuidString(row.ID)), TenantID: tenant.ID(uuidString(row.TenantID)),
+		ID: inbox.ID(uuidString(row.ID)), TenantID: tenancy.ID(uuidString(row.TenantID)),
 		ImportID: uuidString(row.ImportID), LastImportID: uuidString(row.LastImportID),
 		Kind: row.Kind, SourceKey: row.SourceKey, Fingerprint: row.Fingerprint,
 		Payload: row.Payload, Reasons: reasons, WaitingFor: ref, Status: inbox.Status(row.Status),

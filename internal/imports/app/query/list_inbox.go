@@ -6,7 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
@@ -14,7 +14,7 @@ import (
 // checked it may import each; none lists nothing), of one import (held or last refreshed by it; ""
 // for every import), in one status.
 type ListInboxQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kinds    []bulkimport.Kind
 	ImportID string
 	Status   inbox.Status

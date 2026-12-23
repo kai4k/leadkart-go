@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -244,7 +244,11 @@ func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list credit notes: scope", err)
 			return
 		}
-		vs, err := a.Queries.ListCreditNotesByOrder.Handle(r.Context(), query.ListCreditNotesByOrderQuery{TenantID: tenant.ID(effTenant), OrderID: id, Scope: scope})
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
+		vs, err := a.Queries.ListCreditNotesByOrder.Handle(r.Context(), query.ListCreditNotesByOrderQuery{TenantID: tenancy.ID(effTenant), OrderID: id, Scope: scope})
 		if errors.Is(err, query.ErrOrderNotFound) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 			return
@@ -253,8 +257,9 @@ func handleListCreditNotes(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list credit notes", err)
 			return
 		}
-		out := ListCreditNotesResponse{CreditNotes: make([]CreditNoteDto, 0, len(vs))}
-		for _, v := range vs {
+		page := pagination.FirstPage(vs, size)
+		out := ListCreditNotesResponse{CreditNotes: make([]CreditNoteDto, 0, len(page.Items)), HasMore: page.HasMore}
+		for _, v := range page.Items {
 			out.CreditNotes = append(out.CreditNotes, creditNoteToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
@@ -412,7 +417,7 @@ func handleGetQuotation(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseQuotationID(w, r)
 		if !ok {
 			return
@@ -520,7 +525,7 @@ func handleGetOrder(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseOrderID(w, r)
 		if !ok {
 			return
@@ -710,7 +715,7 @@ func handleGetInvoice(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseOrderID(w, r)
 		if !ok {
 			return
@@ -741,7 +746,7 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseOrderID(w, r)
 		if !ok {
 			return
@@ -749,6 +754,10 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 		scope, err := orderScope(r.Context(), a)
 		if err != nil {
 			internal(w, log, r, "list payments: scope", err)
+			return
+		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
 			return
 		}
 		vs, err := a.Queries.ListPaymentsByOrder.Handle(r.Context(), query.ListPaymentsByOrderQuery{TenantID: tid, OrderID: id, Scope: scope})
@@ -760,8 +769,9 @@ func handleListPayments(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list payments", err)
 			return
 		}
-		out := ListPaymentsResponse{Payments: make([]PaymentDto, 0, len(vs))}
-		for _, v := range vs {
+		page := pagination.FirstPage(vs, size)
+		out := ListPaymentsResponse{Payments: make([]PaymentDto, 0, len(page.Items)), HasMore: page.HasMore}
+		for _, v := range page.Items {
 			out.Payments = append(out.Payments, paymentToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -20,7 +20,7 @@ import (
 // No-op when no open work item exists for the source pair (returns
 // nil error with WorkItemID="").
 type AutoCompleteBySourceCommand struct {
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	SourceEntityType string
 	SourceEntityID   string
 	ActorID          string

@@ -23,6 +23,7 @@ import (
 // contact FOR UPDATE), so it decides on what the first left. Without the lock the second compares and claims on a copy the first
 // has already made stale (the review's race: two live contacts on one number).
 func TestUnverifiedContactRepository_UpdateByIDLocksTheContactRow(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	m1, m2 := uniqueMobile(), uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -42,7 +43,7 @@ func TestUnverifiedContactRepository_UpdateByIDLocksTheContactRow(t *testing.T) 
 		secondDone <- command.NewEditUnverifiedContactHandler(rig.tx, readSignalRepo{rig.contacts, secondRead}, rig.mobiles, nowUTC).
 			Handle(t.Context(), command.EditUnverifiedContactCommand{ContactID: x, Form: contactForm(t, "Xavier Pharma", m2), EditedBy: agent})
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.unverified_contacts%FOR UPDATE%", <-holder, secondRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.unverified_contacts%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
 		t.Fatalf("the second edit must queue behind the first's row lock (the contact is read FOR UPDATE): %v", err)
 	}

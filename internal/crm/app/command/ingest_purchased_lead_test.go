@@ -6,17 +6,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ingestTenantID is the tenant used by the ingest tests. Distinct from
 // [testTenantID] (seedLead's) because ingest tests don't seed leads
 // upfront — they ingest into a fresh tenant scope.
-const ingestTenantID = tenant.ID("01923400-0000-7000-8000-bbbbbbbb0001")
+const ingestTenantID = tenancy.ID("01923400-0000-7000-8000-bbbbbbbb0001")
 
 func validSnapshot(purchase string) crmlead.PurchaseSnapshot {
 	return crmlead.PurchaseSnapshot{
@@ -146,7 +146,7 @@ type erroringLeads struct {
 	*crmleadtest.FakeRepository
 }
 
-func (*erroringLeads) GetBySourcePurchaseID(_ context.Context, _ tenant.ID, _ string) (*crmlead.CrmLead, error) {
+func (*erroringLeads) GetBySourcePurchaseID(_ context.Context, _ tenancy.ID, _ string) (*crmlead.CrmLead, error) {
 	return nil, errors.New("synthetic lookup failure")
 }
 

@@ -7,15 +7,15 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // BankAccountDto is a company bank account. The full account number is write-only: a person reads the
@@ -89,7 +89,7 @@ func handleListBankAccounts(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		page, err := a.Queries.ListBankAccounts.Handle(r.Context(), query.ListBankAccountsQuery{TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: size})
+		page, err := a.Queries.ListBankAccounts.Handle(r.Context(), query.ListBankAccountsQuery{TenantID: tenancy.ID(effTenant), Cursor: cursor, PageSize: size})
 		if err != nil {
 			mapBankAccountError(w, log, r, "list bank accounts", err)
 			return
@@ -102,7 +102,7 @@ func handleListBankAccounts(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-func answerBankAccount(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id bankaccount.ID, what string, status int, err error) {
+func answerBankAccount(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id bankaccount.ID, what string, status int, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[BankAccountDto]{
 		Log: log, What: "company settings: read bank account after " + what, Status: status, CreatedID: id.String(), Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapBankAccountError(w, log, r, what, err) },

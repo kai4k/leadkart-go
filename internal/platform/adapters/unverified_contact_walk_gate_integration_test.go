@@ -1,8 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-justified — seeds thousands of contacts in a statement each as the schema owner for realistic statistics; the
-//   repository inserts one contact at a time.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 
 package adapters_test
 
@@ -20,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/contactsqlgen"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
@@ -32,8 +31,11 @@ import (
 func seedGateTable(t *testing.T) {
 	t.Helper()
 	seedGateRows(t)
+	if err := ownerseed.New(ownerConn(t)).RewriteContactsCompact(t.Context()); err != nil { // no page but the last keeps room for a HOT update
+		t.Fatalf("rewrite compact: %v", err)
+	}
 	// the walks are index-only scans: the visibility map is what a table the autovacuum has visited has
-	if _, err := ownerConn(t).Exec(t.Context(), `VACUUM (ANALYZE) platform.unverified_contacts`); err != nil {
+	if err := ownerseed.New(ownerConn(t)).VacuumAnalyzeContacts(t.Context()); err != nil {
 		t.Fatalf("vacuum: %v", err)
 	}
 	pgtest.Seeded(t, ownerConn(t), "platform.unverified_contacts") // the VACUUM (ANALYZE) is this test's own seed
@@ -42,7 +44,6 @@ func seedGateTable(t *testing.T) {
 // seedGateRows is the rows of [seedGateTable] with no VACUUM and no ANALYZE.
 func seedGateRows(t *testing.T) {
 	t.Helper()
-	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	seedNewContacts(t, pool, 200)
 	seedHandledContacts(t, 60000)
@@ -51,11 +52,7 @@ func seedGateRows(t *testing.T) {
 	seedMobileHolders(t, gateSixtyHolders, 60)
 	seedDominantCity(t, 160000)
 	seedDueBusyContacts(t, 1500)
-	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
-			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), 'verified', 'Margao Traders', '+9155' || lpad(g::text, 8, '0'), '403601', 'Margao', 'South Goa', 'Goa',
-		       true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days', timestamptz '2025-01-01' + (g * 40 || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(1, 300) g`); err != nil {
+	if err := ownerseed.New(ownerConn(t)).SeedSmallCityContacts(t.Context()); err != nil {
 		t.Fatalf("seed the small city: %v", err)
 	}
 }
@@ -70,11 +67,7 @@ const (
 // which is the live one (verified), as a number whose contact was rejected again and again before it was verified.
 func seedMobileHolders(t *testing.T, mobile string, n int) {
 	t.Helper()
-	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
-			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), CASE WHEN g = $2::int THEN 'verified' ELSE 'rejected' END, 'Holder ' || g, $1::text, '411001', 'Pune', 'Pune', 'Maharashtra',
-		       true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days', timestamptz '2025-01-20' + (g || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(1, $2::int) g`, mobile, n); err != nil {
+	if err := ownerseed.New(ownerConn(t)).SeedMobileHolders(t.Context(), ownerseed.SeedMobileHoldersParams{Mobile: mobile, N: int32(n)}); err != nil {
 		t.Fatalf("seed the holders of %s: %v", mobile, err)
 	}
 }
@@ -150,7 +143,7 @@ var gateEquality = map[string]string{"state_geo": "state_geo = ", "city": "city_
 // budget however few rows the residuals keep. The rows marked "spends" carry a residual that keeps nothing, on a seed where the index holds
 // more than the budget, so the walk reads the whole budget and a filter that dropped rows under the LIMIT instead of in the index shows.
 func TestContactListStatements_WalkTheirIndex(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	t.Parallel()
 	seedGateTable(t)
 	if n := contactWalkGate(t, nil, ""); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
@@ -336,11 +329,7 @@ func contactWalkGate(t *testing.T, dead deadEntries, staleOK string) int {
 // city as a filter would then read 1/share times its budget in index rows. They are verified or rejected, created in 2024 (before the rest).
 func seedDominantCity(t *testing.T, n int) {
 	t.Helper()
-	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
-			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END, 'Dominant Traders', '+9144' || lpad(g::text, 8, '0'), '400001', 'Mumbai', 'Mumbai', 'Maharashtra',
-		       true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days', timestamptz '2024-01-01' + (g || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(1, $1::int) g`, n); err != nil {
+	if err := ownerseed.New(ownerConn(t)).SeedDominantCityContacts(t.Context(), int32(n)); err != nil {
 		t.Fatalf("seed the dominant city: %v", err)
 	}
 }
@@ -349,13 +338,7 @@ func seedDominantCity(t *testing.T, n int) {
 // the scan budget: a walk of the callback queue under callback_due, with a residual that keeps nothing, spends its whole budget.
 func seedDueBusyContacts(t *testing.T, n int) {
 	t.Helper()
-	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
-			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id,
-			busy_callback_at, busy_callback_end_at)
-		SELECT gen_random_uuid(), 'busy', 'Due Contact', '+9133' || lpad(g::text, 8, '0'), '411001', 'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
-		       timestamptz '2025-02-01' + (g || ' minutes')::interval, gen_random_uuid(),
-		       timestamptz '2025-06-01' + ((g - 1) || ' hours')::interval, timestamptz '2025-06-01' + (g || ' hours')::interval
-		FROM generate_series(1, $1::int) g`, n); err != nil {
+	if err := ownerseed.New(ownerConn(t)).SeedDueBusyContacts(t.Context(), int32(n)); err != nil {
 		t.Fatalf("seed the due busy contacts: %v", err)
 	}
 }
@@ -363,11 +346,10 @@ func seedDueBusyContacts(t *testing.T, n int) {
 // Every state of the domain has its partial index idx_uvc_<state>_created, with the predicate of its own state: a state without one has no
 // ordered index that serves it, and its walk would read the table under a filter. A state added to the domain fails here until it has one.
 func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — reads the shared schema's catalogue
 	for _, s := range unverifiedcontact.States() {
-		var def string
-		err := ownerConn(t).QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE schemaname = 'platform' AND tablename = 'unverified_contacts' AND indexname = $1`,
-			"idx_uvc_"+string(s)+"_created").Scan(&def)
+		def, err := ownerseed.New(ownerConn(t)).IndexDefinition(t.Context(), "platform.idx_uvc_"+string(s)+"_created")
 		if err != nil {
 			t.Errorf("state %q has no idx_uvc_%s_created: %v", s, s, err)
 			continue
@@ -385,7 +367,7 @@ func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
 // 2026-12-18, strengthened by the review: the budget governs LIVE entries, and every row holds the server's count to its own step count
 // plus D, the dead entries of the rows the walk stepped over: steps <= reads <= steps + D.
 func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	t.Parallel()
 	if n := contactGateAfterUpdates(t, true); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
@@ -395,7 +377,7 @@ func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *te
 // recursive LIMIT 1 seek of one index, which reads the same entries under any statistics, so every row says so (StaleStatsOK) and the gate still holds
 // its plan and its exact reads on the table the planner has the wrong picture of.
 func TestContactListStatements_WalkTheirIndexOnStatisticsTheUpdatesMadeStale(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	t.Parallel()
 	if n := contactGateAfterUpdates(t, false); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
@@ -407,34 +389,38 @@ func contactGateAfterUpdates(t *testing.T, analyseAfter bool) int {
 	t.Helper()
 	seedGateTable(t)
 	ctx := t.Context()
-	pin, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	pin, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect the pinning snapshot: %v", err)
 	}
+	pinTx, err := pin.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatalf("pin the snapshot: %v", err)
+	}
 	t.Cleanup(func() {
-		_, _ = pin.Exec(context.WithoutCancel(ctx), "ROLLBACK")
+		if err := pinTx.Rollback(context.WithoutCancel(ctx)); err != nil {
+			t.Errorf("release the pinned snapshot: %v", err)
+		}
 		_ = pin.Close(context.WithoutCancel(ctx))
 	})
-	for _, stmt := range []string{"BEGIN ISOLATION LEVEL REPEATABLE READ", "SELECT 1"} {
-		if _, err := pin.Exec(ctx, stmt); err != nil {
-			t.Fatalf("pin the snapshot (%s): %v", stmt, err)
-		}
+	if _, err := ownerseed.New(pinTx).PinSnapshot(ctx); err != nil { // the first statement takes the snapshot
+		t.Fatalf("pin the snapshot: %v", err)
 	}
 	owner := ownerConn(t)
 	tx, err := owner.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin the update: %v", err)
 	}
-	tag, err := tx.Exec(ctx, `UPDATE platform.unverified_contacts SET street = $1 WHERE (hashtext(id::text) % 3) = 0`, gateUpdatedStreet)
+	rowsUpdated, err := ownerseed.New(tx).UpdateStreetOfAThirdOfContacts(ctx, gateUpdatedStreet)
 	if err != nil {
 		t.Fatalf("update past the vacuum: %v", err)
 	}
-	var hot, updated int64
-	if err := tx.QueryRow(ctx, `SELECT pg_stat_get_xact_tuples_hot_updated(c), pg_stat_get_xact_tuples_updated(c) FROM (SELECT 'platform.unverified_contacts'::regclass::oid) x(c)`).Scan(&hot, &updated); err != nil {
+	counters, err := ownerseed.New(tx).ContactUpdateCountersInTransaction(ctx)
+	if err != nil {
 		t.Fatalf("read the update's counters: %v", err)
 	}
-	if hot != 0 || updated != tag.RowsAffected() {
-		t.Fatalf("the update was %d HOT of %d updated (%d rows): the seed must leave one dead entry per updated row, so D is exact", hot, updated, tag.RowsAffected())
+	if counters.Hot != 0 || counters.Updated != rowsUpdated {
+		t.Fatalf("the update was %d HOT of %d updated (%d rows): the seed must leave one dead entry per updated row, so D is exact", counters.Hot, counters.Updated, rowsUpdated)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit the update: %v", err)
@@ -459,7 +445,7 @@ func contactGateAfterUpdates(t *testing.T, analyseAfter bool) int {
 // the `new` state) through a bitmap scan and a Sort of the whole slice, and a busy state through idx_uvc_callback, reading up to 10,000 rows
 // under a budget of 1,000. The recursive LIMIT 1 seek walk is the same plan whatever the statistics and the visibility map say, so it holds.
 func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	t.Parallel()
 	seedGateRows(t)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
 	if n := contactWalkGate(t, nil, ""); n < 100 {
@@ -471,9 +457,9 @@ func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T)
 // VACUUM (a lock clears the page's all-visible bit and writes no new version), so every index-only walk fetches the heap for them and the
 // budget, counted in the index entries the server read, is held on its own: the heap fetch is not an index row.
 func TestContactListStatements_WalkTheirIndexAfterRowLocksPastTheLastVacuum(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	t.Parallel()
 	seedGateTable(t)
-	if _, err := ownerConn(t).Exec(t.Context(), `SELECT id FROM platform.unverified_contacts WHERE (hashtext(id::text) % 3) = 0 FOR UPDATE`); err != nil {
+	if err := ownerseed.New(ownerConn(t)).LockAThirdOfContacts(t.Context()); err != nil {
 		t.Fatalf("lock past the vacuum: %v", err)
 	}
 	if n := contactWalkGate(t, nil, ""); n < 100 {
@@ -516,9 +502,9 @@ func updatedInWalk(t *testing.T, conn *pgx.Conn, owner *pgx.Conn, row pgtest.Sor
 	if err != nil {
 		t.Fatalf("%s: read the steps: %v", row.Name, err)
 	}
-	var n int
-	if err := owner.QueryRow(t.Context(), `SELECT count(*) FROM platform.unverified_contacts WHERE id = ANY($1) AND street = $2`, ids, gateUpdatedStreet).Scan(&n); err != nil {
+	n, err := ownerseed.New(owner).CountContactsOfIDsWithStreet(t.Context(), ownerseed.CountContactsOfIDsWithStreetParams{Ids: ids, Street: gateUpdatedStreet})
+	if err != nil {
 		t.Fatalf("%s: count the updated steps: %v", row.Name, err)
 	}
-	return n
+	return int(n)
 }

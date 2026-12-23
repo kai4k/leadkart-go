@@ -3,7 +3,7 @@ package ports
 import (
 	"net/http"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 

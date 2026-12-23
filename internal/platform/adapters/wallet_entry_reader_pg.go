@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
@@ -42,7 +43,7 @@ func (r *WalletEntryReader) ListWalletEntries(
 	desc := sort.Desc()
 	t, _, id := bound(cursor, desc)
 	var out []query.WalletEntry
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if desc {
 			rows, err := q.ListAccountEntriesNewest(ctx, db.ListAccountEntriesNewestParams{

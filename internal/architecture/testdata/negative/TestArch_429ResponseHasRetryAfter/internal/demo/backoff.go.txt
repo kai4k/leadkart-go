@@ -1,0 +1,10 @@
+package demo
+
+import "net/http"
+
+// Backoff writes a 429 WITH a Retry-After header — the shape the gate must
+// allow; it is listed in unwanted.txt so a gate that flags it fails the fixture.
+func Backoff(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	w.WriteHeader(http.StatusTooManyRequests)
+}

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // DistributionRuleView is one rule as the client reads it; a rule's rotation position is never in it.
@@ -33,11 +33,11 @@ type DistributionRulesView struct {
 
 // DistributionRulesLoader loads a company's rules.
 type DistributionRulesLoader interface {
-	GetByTenant(ctx context.Context, tenantID tenant.ID) (*distribution.Rules, error)
+	GetByTenant(ctx context.Context, tenantID tenancy.ID) (*distribution.Rules, error)
 }
 
 // GetDistributionRulesQuery names the company.
-type GetDistributionRulesQuery struct{ TenantID tenant.ID }
+type GetDistributionRulesQuery struct{ TenantID tenancy.ID }
 
 // GetDistributionRulesHandler reads a company's rules: the answer of the GET and of the PUT.
 type GetDistributionRulesHandler struct{ rules DistributionRulesLoader }

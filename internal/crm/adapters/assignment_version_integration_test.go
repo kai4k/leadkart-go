@@ -13,18 +13,19 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Review G4 final M-6: the lead's assignment version (the fencing token the lead-assigned event
 // carries) is persisted with the assignment and read back, so it keeps counting across loads.
 func TestCrmLeadRepository_PersistsTheAssignmentVersion(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	leads := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 

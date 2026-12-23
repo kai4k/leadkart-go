@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -16,7 +16,7 @@ var _ workitem.AssignmentLister = (*FakeRepository)(nil)
 // ListByWorkItem makes the fake repository the reassignment history reader too: the SQL adapter
 // writes a history row for every [workitem.ReassignedEvent] in the move's transaction, so the fake
 // derives the same rows from the events it recorded. Newest first.
-func (r *FakeRepository) ListByWorkItem(_ context.Context, tenantID tenant.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
+func (r *FakeRepository) ListByWorkItem(_ context.Context, tenantID tenancy.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
 	var rows []workitem.Assignment
 	for i, e := range r.EmittedEventsByID[id] {
 		ev, ok := e.(workitem.ReassignedEvent)

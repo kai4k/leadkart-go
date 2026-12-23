@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
@@ -41,7 +41,7 @@ var _ creditapplication.BalanceReader = (*CreditBalances)(nil)
 // an invoice's DocumentDate is the business day of its issue at offsetMinutes, the caller's (this read never reads
 // the policy). A ref of no such document (or a malformed id) is absent. Joins the caller's transaction when there is
 // one (the money lock's).
-func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, offsetMinutes int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+func (b *CreditBalances) Balances(ctx context.Context, tid tenancy.ID, offsetMinutes int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	out := make(map[creditapplication.DocRef]creditapplication.Balance, len(refs))
 	if len(refs) == 0 {
 		return out, nil
@@ -58,7 +58,7 @@ func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, offsetMinu
 		}
 		kinds, ids = append(kinds, string(ref.Kind)), append(ids, id)
 	}
-	err = b.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = b.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := b.q.WithTx(tx).ListCreditBalances(ctx, db.ListCreditBalancesParams{TenantID: tenantUUID, Kinds: kinds, Ids: ids})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: credit balances: %w", qerr)

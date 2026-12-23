@@ -7,19 +7,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // seedPending writes a pending ConsignmentNote into the fake repo
 // + returns (tenantID, cnID, actor) for the test to drive transitions.
-func seedPending(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenant.ID, consignmentnote.ID, membership.ID) {
+func seedPending(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenancy.ID, consignmentnote.ID, memberid.ID) {
 	t.Helper()
-	tID := tenant.ID(ids.NewV7().String())
-	actor := membership.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	cn, err := consignmentnote.New(consignmentnote.NewInput{
 		ID:                    consignmentnote.ID(ids.NewV7().String()),
 		TenantID:              tID,
@@ -37,7 +37,7 @@ func seedPending(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenant
 }
 
 // sendOff takes a pending note through a whole successful attempt (the request, then the answer of Orders).
-func sendOff(t *testing.T, repo *consignmentnotetest.FakeRepository, tID tenant.ID, cnID consignmentnote.ID, actor membership.ID, docket string) {
+func sendOff(t *testing.T, repo *consignmentnotetest.FakeRepository, tID tenancy.ID, cnID consignmentnote.ID, actor memberid.ID, docket string) {
 	t.Helper()
 	cmd := requestCmd(tID, cnID, actor)
 	cmd.DocketNumber = docket

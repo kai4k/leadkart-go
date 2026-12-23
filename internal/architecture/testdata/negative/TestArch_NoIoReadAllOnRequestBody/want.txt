@@ -1,0 +1,2 @@
+internal/demo/ports/bad.go:Unbounded
+internal/demo/ports/bad.go:OtherName

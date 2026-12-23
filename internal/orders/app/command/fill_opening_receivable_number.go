@@ -5,14 +5,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
 // FillOpeningReceivableNumberCommand fills the number of an opening bill imported without one (lane OA
 // round 1: the admin completes the import's gap in the product).
 type FillOpeningReceivableNumberCommand struct {
-	TenantID            tenant.ID
+	TenantID            tenancy.ID
 	OpeningReceivableID openingreceivable.ID
 	Number              string
 }

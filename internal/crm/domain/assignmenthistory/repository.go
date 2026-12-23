@@ -5,8 +5,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrNotFound is returned by Repository.GetByID when no entry exists
@@ -31,12 +31,12 @@ type Repository interface {
 
 	// AddMany persists the entries of one tenant in ONE statement (the owner relink and the import's owner
 	// assignments, lane OW), joining the ambient unit of work.
-	AddMany(ctx context.Context, tenantID tenant.ID, es []*Entry) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, es []*Entry) error
 
 	// GetByID returns the entry from the supplied tenant or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Entry, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Entry, error)
 
 	// ListPageByLead is one keyset page (ADR 0038) of a lead's history, newest first on
 	// (assigned_at, id): the SQL does the paging, so a long-lived lead never loads whole.
-	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Entry], error)
+	ListPageByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Entry], error)
 }

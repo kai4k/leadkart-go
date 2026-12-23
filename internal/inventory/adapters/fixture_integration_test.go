@@ -5,9 +5,8 @@
 //
 // One Postgres testcontainer per package (Brandur Leach / TDL Wild
 // Workouts canon). Tests share the pool; isolation comes from a fresh
-// tenant_id + RLS per test — not a per-test container. Tests that need
-// cross-tenant isolation (e.g. outbox forwarder) call
-// sharedPG.TruncateAll(t) and skip t.Parallel().
+// tenant_id + RLS per test, and each test's pool points at its own clone
+// database, so every test runs t.Parallel().
 
 package adapters_test
 
@@ -57,9 +56,7 @@ func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{
 		// identity included: inventory tests seed real tenant rows via
 		// identity.TenantRepository to satisfy the composite FK.
-		TruncateSchemas: []string{"identity", "inventory", "shared"},
 		// the C.5 product categories are migration-seeded reference data: production never truncates them
-		PreserveTables: []string{"shared.product_category_gst_defaults"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
@@ -77,21 +74,19 @@ func TestMain(m *testing.M) {
 }
 
 // repoFixture returns the shared Postgres pool. Test isolation comes
-// from fresh tenant IDs + RLS, not per-test DB state. Tests needing
-// cross-tenant isolation must call sharedPG.TruncateAll(t) and skip
-// t.Parallel().
+// from fresh tenant IDs + RLS on the test's own clone database.
 func repoFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // seedTenant inserts a tenant row via identity.TenantRepository,
 // satisfying the composite FK on inventory.products.
-func seedTenant(t *testing.T, pool *pgxpool.Pool) tenant.ID {
+func seedTenant(t *testing.T, pool *pgxpool.Pool) tenancy.ID {
 	t.Helper()
 	tx := pg.NewTransactor(pool)
 	repo := identityadapters.NewTenantRepository(pool, tx)
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	full := ids.NewV7().String()
 	s, err := slug.New("inv-" + full[len(full)-8:])
 	if err != nil {
@@ -109,7 +104,7 @@ func seedTenant(t *testing.T, pool *pgxpool.Pool) tenant.ID {
 }
 
 // tenantCtx returns a context with the tenant_id GUC bound.
-func tenantCtx(t *testing.T, id tenant.ID) context.Context {
+func tenantCtx(t *testing.T, id tenancy.ID) context.Context {
 	t.Helper()
 	return tenancy.WithID(t.Context(), tenancy.ID(id.String()))
 }

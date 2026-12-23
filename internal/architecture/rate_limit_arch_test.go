@@ -35,17 +35,23 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_IPRateLimitMiddlewarePresent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IPRateLimitMiddlewarePresent", checkIPRateLimitMiddlewarePresent)
+}
 
-	mainPath := filepath.Join(repoRoot(t), "cmd", "api", "main.go")
+func checkIPRateLimitMiddlewarePresent(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	mainPath := filepath.Join(root, "internal", "host", "run"+ext)
 	src, err := readFileBytes(mainPath)
 	if err != nil {
-		t.Fatalf("read cmd/api/main.go: %v", err)
+		t.Fatalf("read internal/host/run.go: %v", err)
 	}
 	body := string(src)
 	if !strings.Contains(body, "IPRateLimit") &&
 		!strings.Contains(body, "RatePerSecond") {
-		t.Fatal("cmd/api/main.go: middleware chain has no IPRateLimit / RatePerSecond ref — credential-stuffing risk")
+		out = append(out, finding{"internal/host/run.go", "internal/host/run.go: middleware chain has no IPRateLimit / RatePerSecond ref — credential-stuffing risk"})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -65,24 +71,22 @@ func TestArch_IPRateLimitMiddlewarePresent(t *testing.T) {
 // allowed to skip the header for brevity.
 func TestArch_429ResponseHasRetryAfter(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_429ResponseHasRetryAfter", check429ResponseHasRetryAfter)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+func check429ResponseHasRetryAfter(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
 		if !strings.Contains(body, "StatusTooManyRequests") {
 			return
 		}
 		if !strings.Contains(body, "Retry-After") {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: rel, msg: "returns 429 without a Retry-After header (RFC 6585 §4 + Stripe/Cloudflare canon)"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("returns 429 without Retry-After header (RFC 6585 §4 + Stripe/Cloudflare canon):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -100,28 +104,26 @@ func TestArch_429ResponseHasRetryAfter(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RateLimitConfigExplicit(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RateLimitConfigExplicit", checkRateLimitConfigExplicit)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+func checkRateLimitConfigExplicit(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
 		if !strings.Contains(body, "LimiterConfig") && !strings.Contains(body, "IPRateLimit") {
 			return
 		}
 		// Allow the substrate (where LimiterConfig is DEFINED).
-		if strings.Contains(pathToSlash(path), "/common/httpmw/") {
+		if strings.Contains("/"+rel, "/common/httpmw/") {
 			return
 		}
 		if !strings.Contains(body, "cfg.") && !strings.Contains(body, "config.") {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: rel, msg: "LimiterConfig populated without cfg.* — hard-coded defaults shadow config"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("LimiterConfig populated without cfg.* — hard-coded defaults shadow config:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // (compile-anchor for regexp import — used by sibling files)

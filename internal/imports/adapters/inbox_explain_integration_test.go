@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0081; Task 11 review I2): the Import inbox's reads
 // by parent and by id are planned under RLS with realistic statistics, each on its own index.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-justified — seeds 100,000 inbox rows as the schema owner (the plan, not the hold
-//   path, is under test) and plans the SHIPPED statements.
 
 package adapters_test
 
@@ -25,6 +23,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Five companies of 20,000 rows each (a first MARG import of a mid-size distributor holds about that):
@@ -34,14 +33,13 @@ import (
 // open inbox page (the list's default view) on idx_imports_inbox_rows_open_created, past the resolved rows.
 // Under a custom and a generic plan, never a scan of the company's inbox.
 func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row
 	tail := pgtest.Tail{Seed: "ib", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ib", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('ib' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("imports.inbox_rows"))
 	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
 			reasons, waiting_for_kind, waiting_for_key, status, record_id, resolved_state, created_by_membership_id, created_at, updated_at)
 		SELECT gen_random_uuid(), md5('ib' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'batches', 'B' || g,
@@ -92,7 +90,7 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 		} {
 			dbtx, err := importsPool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err, tc.query)
@@ -112,14 +110,13 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 // ListOpenInboxTwins (the hold's refresh probe) probes the open-twin unique index once per held row:
 // 500 held rows against a company of 20,000, under a custom and a generic plan, never a scan.
 func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row
 	tail := pgtest.Tail{Seed: "tw", From: 5, To: 5004, Each: 1, Like: pgtest.Company("tw", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('tw' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("imports.inbox_rows"))
 	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
 			reasons, status, created_by_membership_id, created_at, updated_at)
 		SELECT gen_random_uuid(), md5('tw' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'products', 'P' || g,
@@ -147,7 +144,7 @@ func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
 	} {
 		dbtx, err := importsPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

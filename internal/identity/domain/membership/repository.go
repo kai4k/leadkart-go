@@ -7,9 +7,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrNotFound is returned by Repository read methods when no Membership matches.
@@ -39,7 +39,7 @@ type MemberByEmail struct {
 // Ref names one Membership of a Person: its id, its tenant and its status.
 type Ref struct {
 	ID       ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Status   Status
 }
 
@@ -49,7 +49,7 @@ func RefOf(m *Membership) Ref { return Ref{ID: m.ID(), TenantID: m.TenantID(), S
 // CurrentIn reports whether refs hold a current membership (Active or Inactive) in t: the
 // person is still with that company. LeadKart staff are the current members of the platform
 // tenant, whose emails no company attaches (owner decision 2026-12-08).
-func CurrentIn(refs []Ref, t tenant.ID) bool {
+func CurrentIn(refs []Ref, t tenancy.ID) bool {
 	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID == t && r.Status.IsCurrent() })
 }
 
@@ -78,13 +78,13 @@ type Repository interface {
 	// in the tenant, in any status (uq_memberships_person_tenant). Every membership must belong
 	// to tenantID. A membership carrying events, a profile or permission overrides is refused
 	// (this path would lose them).
-	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Membership) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, ms []*Membership) error
 
 	// ListByEmails returns the memberships of tenantID (any status) whose person has one of the
 	// emails, with that email; an email with no membership in the tenant is absent. The tenant is
 	// an explicit predicate of the read, not only row-level security: the import's unit of work
 	// runs under the platform scope, where row-level security is bypassed.
-	ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]MemberByEmail, error)
+	ListByEmails(ctx context.Context, tenantID tenancy.ID, es []email.Address) ([]MemberByEmail, error)
 
 	// ListCurrentRefsForPersons returns, for each person who is a current (Active or Inactive)
 	// member of some tenant, those memberships (one statement over every person, ordered by
@@ -99,19 +99,19 @@ type Repository interface {
 	// Returns [ErrNotFound] if the Membership doesn't exist OR exists
 	// in a different tenant scope (RLS-hidden — same observable
 	// behaviour as truly missing).
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Membership) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*Membership) (bool, error)) error
 
 	// GetByID returns the Membership or [ErrNotFound]. Per ADR 0062
 	// tenantID is an explicit parameter — the SQL adapter binds it
 	// onto the tx GUC for RLS; the fake filters by it for parity.
 	// Returns [ErrNotFound] when the row exists in a different tenant.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Membership, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Membership, error)
 
 	// GetActiveForPersonInTenant returns the Person's Active Membership in
 	// tenantID, fully hydrated, or [ErrNotFound] when they hold none there
 	// (none at all, or Inactive or Left). Runs under the tenant's scope. Backs
 	// the refresh of a session, which stays in its family's tenant.
-	GetActiveForPersonInTenant(ctx context.Context, tenantID tenant.ID, personID person.ID) (*Membership, error)
+	GetActiveForPersonInTenant(ctx context.Context, tenantID tenancy.ID, personID person.ID) (*Membership, error)
 
 	// ListActiveForPerson returns every Active Membership the Person holds
 	// across ALL tenants, fully hydrated, ordered by tenant id; empty (not
@@ -121,7 +121,7 @@ type Repository interface {
 
 	// ListForTenant returns all Memberships under the current tenant scope.
 	// Used by tenant admin UIs ("manage users").
-	ListForTenant(ctx context.Context, tenantID tenant.ID) ([]*Membership, error)
+	ListForTenant(ctx context.Context, tenantID tenancy.ID) ([]*Membership, error)
 
 	// ListForTenantPage returns the next keyset-paginated slice of ACTIVE
 	// Memberships under the current tenant scope, per ADR 0038.
@@ -142,23 +142,23 @@ type Repository interface {
 	// layer free of pagination-package coupling per ADR 0002. The
 	// application-layer query handler is responsible for cursor
 	// encode/decode + sentinel construction.
-	ListForTenantPage(ctx context.Context, tenantID tenant.ID, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
+	ListForTenantPage(ctx context.Context, tenantID tenancy.ID, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
 
 	// ListForTenantPageByStatus is ListForTenantPage for any [StatusFilter]:
 	// FilterActive is exactly ListForTenantPage (same index), FilterInactive the
 	// switched-off members, FilterLeft those who left, FilterAll every status. Same keyset cursor, order
 	// (joined_at DESC, id DESC) and peek-one-extra limit.
-	ListForTenantPageByStatus(ctx context.Context, tenantID tenant.ID, filter StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
+	ListForTenantPageByStatus(ctx context.Context, tenantID tenancy.ID, filter StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
 
 	// ListForTenantPageFiltered is ListForTenantPageByStatus narrowed by [ListFilter] (direct
 	// reports of one member, no manager or an inactive one, holders of one role): the same keyset
 	// cursor, order (joined_at DESC, id DESC) and peek-one-extra limit. The filters combine with
 	// AND and apply to every status the listing allows. The members list's flags (ADR 0076 L8).
-	ListForTenantPageFiltered(ctx context.Context, tenantID tenant.ID, f ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
+	ListForTenantPageFiltered(ctx context.Context, tenantID tenancy.ID, f ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
 
 	// CountByStatus returns how many Memberships the tenant has in each status
 	// (the counts behind the users list's status chips).
-	CountByStatus(ctx context.Context, tenantID tenant.ID) (StatusCounts, error)
+	CountByStatus(ctx context.Context, tenantID tenancy.ID) (StatusCounts, error)
 
 	// ListAllForPerson returns every Membership (Active + Inactive) the
 	// supplied Person holds across ALL tenants. Cross-tenant read —
@@ -201,17 +201,17 @@ type Repository interface {
 	// Cross-tenant query — runs under TxScopePlatform. Uses the partial
 	// index idx_roles_super_admin (O(1) where-clause) so the call is
 	// cheap enough to execute on every lifecycle command.
-	ExistsActiveSuperAdmin(ctx context.Context, tenantID tenant.ID) (bool, error)
+	ExistsActiveSuperAdmin(ctx context.Context, tenantID tenancy.ID) (bool, error)
 
 	// GetByIDs returns the Memberships of the tenant with the given ids, any
 	// status, in no particular order; an id with no row in the tenant is absent
 	// (not an error). One read however many ids: the batched form of GetByID.
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Membership, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*Membership, error)
 
 	// ListHoldingRole returns every Membership of the tenant (active or not)
 	// that holds roleID, fully hydrated. Powers the role-in-use rule of
 	// DeleteRole; the caller holds the tenant authority lock.
-	ListHoldingRole(ctx context.Context, tenantID tenant.ID, roleID role.ID) ([]*Membership, error)
+	ListHoldingRole(ctx context.Context, tenantID tenancy.ID, roleID role.ID) ([]*Membership, error)
 
 	// ListReportingLinks returns the Memberships of the tenant (any status) that
 	// are the direct manager of, or a direct report of, any of ids, excluding the
@@ -219,20 +219,20 @@ type Repository interface {
 	// direct reports plus their distinct managers), never by the size of the
 	// tenant. Powers the re-level reporting rule; the caller holds the tenant
 	// authority lock.
-	ListReportingLinks(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Membership, error)
+	ListReportingLinks(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*Membership, error)
 
 	// ListDirectReports returns the Memberships of the tenant (any status) whose
 	// manager is managerID, joined_at then id ascending, fully hydrated. Powers the
 	// leaver's reports transfer (ADR 0076 L8); the caller holds the tenant
 	// authority lock.
-	ListDirectReports(ctx context.Context, tenantID tenant.ID, managerID ID) ([]*Membership, error)
+	ListDirectReports(ctx context.Context, tenantID tenancy.ID, managerID ID) ([]*Membership, error)
 
 	// GetSubtreeHeight is the number of levels under id in the reporting tree, any
 	// status: 0 for a member nobody reports to, 1 when only direct reports exist, and so
 	// on. The walk is cycle-safe and capped at hierarchy.MaxReportingDepth. Powers the
 	// tree-depth rule of the manager command (ADR 0076 H8); the caller holds the
 	// tenant authority lock.
-	GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id ID) (int, error)
+	GetSubtreeHeight(ctx context.Context, tenantID tenancy.ID, id ID) (int, error)
 
 	// GetDepths answers, for each of the tenant's memberships in ids, how many members sit above
 	// it in the reporting tree, any status, in one read whatever len(ids) is. A chain deeper than
@@ -240,7 +240,7 @@ type Repository interface {
 	// SQL); a manager that is no member of the tenant ends the chain. An id the tenant does not
 	// hold has no entry. Powers the bulk import's depth rule for every existing manager of a
 	// chunk at once (ADR 0076 H8); the caller holds the tenant authority lock.
-	GetDepths(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]int, error)
+	GetDepths(ctx context.Context, tenantID tenancy.ID, ids []ID) (map[ID]int, error)
 
 	// ListCurrentByMobiles answers, for each of mobiles (E.164, [ParseMobile]) that a member of the
 	// tenant who has not left holds, that member's id: at most one per mobile (the partial unique index
@@ -249,7 +249,7 @@ type Repository interface {
 	// and the owner an imported customer names by its Owner mobile (lane OW).
 	// Each holder says whether the number is admin-set ([Membership.MobileSetByAdmin]): the clash check
 	// counts every holder; only an admin-set number names an owner (lane OW round 1).
-	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]MobileHolder, error)
+	ListCurrentByMobiles(ctx context.Context, tenantID tenancy.ID, mobiles []string) (map[string]MobileHolder, error)
 }
 
 // StatusFilter selects which Memberships a tenant listing returns: the membership's own vocabulary,

@@ -5,16 +5,16 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // newPermissionRequest builds a Pending permission-request.
-func newPermissionRequest(t *testing.T, id permissionrequest.ID, tenantID tenant.ID, requester membership.ID) *permissionrequest.Request {
+func newPermissionRequest(t *testing.T, id permissionrequest.ID, tenantID tenancy.ID, requester memberid.ID) *permissionrequest.Request {
 	t.Helper()
 	r, err := permissionrequest.New(
 		id, tenantID, requester, requestablePermission(t),
@@ -27,16 +27,6 @@ func newPermissionRequest(t *testing.T, id permissionrequest.ID, tenantID tenant
 }
 
 // ----- GetPermissionRequestHandler ----------------------------------------
-
-func TestNewGetPermissionRequestHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetPermissionRequestHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestGetPermissionRequest_RejectsZeroInputs(t *testing.T) {
 	t.Parallel()
@@ -146,11 +136,11 @@ type reqsErrRepo struct {
 	listByReqErr error
 }
 
-func (r reqsErrRepo) GetByID(_ context.Context, _ tenant.ID, _ permissionrequest.ID) (*permissionrequest.Request, error) {
+func (r reqsErrRepo) GetByID(_ context.Context, _ tenancy.ID, _ permissionrequest.ID) (*permissionrequest.Request, error) {
 	return nil, r.getErr
 }
 
-func (r reqsErrRepo) ListByRequester(_ context.Context, _ tenant.ID, _ membership.ID, _ int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
+func (r reqsErrRepo) ListByRequester(_ context.Context, _ tenancy.ID, _ memberid.ID, _ int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
 	if r.listByReqErr != nil {
 		return pagination.Page[*permissionrequest.Request]{}, r.listByReqErr
 	}
@@ -169,16 +159,6 @@ func TestGetPermissionRequest_PropagatesGenericError(t *testing.T) {
 }
 
 // ----- ListMyPermissionRequestsHandler ------------------------------------
-
-func TestNewListMyPermissionRequestsHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListMyPermissionRequestsHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestListMyPermissionRequests_RejectsZeroInputs(t *testing.T) {
 	t.Parallel()
@@ -251,4 +231,12 @@ func TestListMyPermissionRequests_EmptyRepoReturnsEmptyPage(t *testing.T) {
 	if page.HasMore {
 		t.Errorf("HasMore = true on empty")
 	}
+}
+
+func TestNewPermissionRequestHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetPermissionRequest":     func() { query.NewGetPermissionRequestHandler(nil) },
+		"ListMyPermissionRequests": func() { query.NewListMyPermissionRequestsHandler(nil) },
+	})
 }

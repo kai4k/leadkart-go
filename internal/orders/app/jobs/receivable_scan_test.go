@@ -2,24 +2,24 @@ package jobs_test
 
 import (
 	"context"
-	"io"
-	"log/slog"
-	"testing"
-	"time"
-
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	"github.com/stretchr/testify/require"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 type fakePolicy struct{ p commercepolicy.Policy }
 
-func (f fakePolicy) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (f fakePolicy) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	return commercepolicy.Versioned{Version: 1, Policy: f.p}, nil
 }
 
@@ -210,4 +210,14 @@ func TestScanTenant_AnOpeningWithoutANumberCarriesItsKindAndDate(t *testing.T) {
 	over := repo.emitted[0].(integrationevents.InvoiceOverdueV1)
 	require.Equal(t, "bill", over.OpeningKind)
 	require.Equal(t, day("2026-10-01"), over.BillDate)
+}
+
+// sortRows orders rows by (due date, invoice id), the order the scan's keyset reads.
+func sortRows(rows []jobs.AlertCandidate) {
+	slices.SortFunc(rows, func(a, b jobs.AlertCandidate) int {
+		if c := a.DueOn.Compare(b.DueOn); c != 0 {
+			return c
+		}
+		return strings.Compare(a.InvoiceID, b.InvoiceID)
+	})
 }

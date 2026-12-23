@@ -17,7 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
@@ -54,13 +54,13 @@ func (r *ImportLogRepository) Chunks() *ImportChunkLedger {
 
 // runInTx joins the tenant transaction on ctx (refused when it is another company's or not a
 // tenant transaction), else runs fn in a fresh tenant transaction.
-func (r *ImportLogRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
+func (r *ImportLogRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // Add satisfies [importlog.ChunkLedger]: ON CONFLICT (chunk_id) DO NOTHING, so a chunk already
 // recorded answers false and writes nothing.
-func (l *ImportChunkLedger) Add(ctx context.Context, tenantID tenant.ID, id importlog.ID, c importlog.Chunk) (bool, error) {
+func (l *ImportChunkLedger) Add(ctx context.Context, tenantID tenancy.ID, id importlog.ID, c importlog.Chunk) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, err
@@ -104,7 +104,7 @@ func (l *ImportChunkLedger) Add(ctx context.Context, tenantID tenant.ID, id impo
 }
 
 // ExistsChunk satisfies [importlog.ChunkLedger].
-func (l *ImportChunkLedger) ExistsChunk(ctx context.Context, tenantID tenant.ID, chunkID string) (bool, error) {
+func (l *ImportChunkLedger) ExistsChunk(ctx context.Context, tenantID tenancy.ID, chunkID string) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, err
@@ -157,7 +157,7 @@ func (r *ImportLogRepository) Add(ctx context.Context, e *importlog.Entry) error
 }
 
 // GetByID satisfies [importlog.Repository].
-func (r *ImportLogRepository) GetByID(ctx context.Context, tenantID tenant.ID, id importlog.ID) (*importlog.Entry, error) {
+func (r *ImportLogRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id importlog.ID) (*importlog.Entry, error) {
 	tid, iid, err := keys(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -182,7 +182,7 @@ func (r *ImportLogRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 
 // UpdateByID satisfies [importlog.Repository]: the line is locked FOR UPDATE, so two chunks of one
 // import (the committed and the refused handler run apart) are applied one after the other.
-func (r *ImportLogRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id importlog.ID, mutator func(*importlog.Entry) (bool, error)) error {
+func (r *ImportLogRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id importlog.ID, mutator func(*importlog.Entry) (bool, error)) error {
 	tid, iid, err := keys(tenantID, id)
 	if err != nil {
 		return err
@@ -225,7 +225,7 @@ func (r *ImportLogRepository) UpdateByID(ctx context.Context, tenantID tenant.ID
 }
 
 // ListByKind satisfies [importlog.Repository].
-func (r *ImportLogRepository) ListByKind(ctx context.Context, tenantID tenant.ID, kind string, after pagination.Cursor, limit int) ([]*importlog.Entry, error) {
+func (r *ImportLogRepository) ListByKind(ctx context.Context, tenantID tenancy.ID, kind string, after pagination.Cursor, limit int) ([]*importlog.Entry, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -261,7 +261,7 @@ func (r *ImportLogRepository) ListByKind(ctx context.Context, tenantID tenant.ID
 	return out, nil
 }
 
-func keys(tenantID tenant.ID, id importlog.ID) (tid, iid pgtype.UUID, err error) {
+func keys(tenantID tenancy.ID, id importlog.ID) (tid, iid pgtype.UUID, err error) {
 	if tid, err = pgconv.ParseUUID("tenant id", tenantID.String()); err != nil {
 		return tid, iid, err
 	}
@@ -291,7 +291,7 @@ func count(n int) (int32, error) {
 
 func entryFromRow(row db.ImportsImportLog) *importlog.Entry {
 	a := actorOf(row.ActorMembershipID, row.OperatorPersonID)
-	return importlog.UnmarshalFromDB(tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()), importlog.ID(pgconv.UUIDFromPg(row.ID).String()),
+	return importlog.UnmarshalFromDB(tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()), importlog.ID(pgconv.UUIDFromPg(row.ID).String()),
 		row.Kind, row.FileName, a, pgconv.TimeFromPg(row.StartedAt), pgconv.TimeFromPg(row.UpdatedAt),
 		int(row.CreatedCount), int(row.FailedCount), importlog.Status(row.Status))
 }

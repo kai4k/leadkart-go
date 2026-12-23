@@ -61,3 +61,8 @@ func MustFromContext(ctx context.Context) ID {
 	}
 	return id
 }
+
+// PlatformSlug is the canonical slug of the LeadKart platform tenant.
+// Both the login command and platform-tier middleware anchor on this constant
+// so they can never disagree about which tenant is privileged.
+const PlatformSlug = "platform"

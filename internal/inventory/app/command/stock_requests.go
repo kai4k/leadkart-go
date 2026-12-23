@@ -12,9 +12,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -53,11 +53,11 @@ func newRequestHost(uow pg.TenantUnitOfWork, requests stockrequest.Repository, o
 
 // requestOf names a request: who sent it for which company, what it asks and what it is about.
 type requestOf struct {
-	tenantID tenant.ID
+	tenantID tenancy.ID
 	id       uuid.UUID
 	kind     stockrequest.Kind
 	sourceID string
-	actor    membership.ID
+	actor    memberid.ID
 }
 
 // run decides the request once. decide runs inside the transaction, after the ledger lookup.
@@ -72,7 +72,7 @@ func (h requestHost) run(ctx context.Context, req requestOf, decide func(ctx con
 	if req.actor == "" {
 		return fmt.Errorf("%w: actor required", batch.ErrInvalid)
 	}
-	return h.uow.WithinTenantTx(ctx, req.tenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(req.tenantID), func(ctx context.Context) error {
 		id := stockrequest.ID(req.id.String())
 		prior, err := h.requests.GetByID(ctx, req.tenantID, id)
 		switch {
@@ -160,7 +160,7 @@ func uuidOf(id string) uuid.UUID {
 }
 
 // stamp is the claims every reply carries.
-func (h requestHost) stamp(tenantID tenant.ID) (uuid.UUID, time.Time) {
+func (h requestHost) stamp(tenantID tenancy.ID) (uuid.UUID, time.Time) {
 	return uuidOf(tenantID.String()), h.now().UTC()
 }
 
@@ -169,12 +169,12 @@ func (h requestHost) stamp(tenantID tenant.ID) (uuid.UUID, time.Time) {
 // ShipOrderForDispatchCommand is Orders' request to ship an order's hold for a dispatch attempt
 // (orders.order_dispatch_started.v1). Expected is what the order confirmed, per product.
 type ShipOrderForDispatchCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// RequestID is the dispatch attempt id.
 	RequestID         uuid.UUID
 	OrderID           uuid.UUID
 	ConsignmentNoteID uuid.UUID
-	Actor             membership.ID
+	Actor             memberid.ID
 	Expected          []ProductQuantity
 }
 
@@ -261,12 +261,12 @@ type ReceiptStockLine struct {
 
 // ReceiveGoodsReceiptCommand is Purchase's request to take a receipt's product lines in.
 type ReceiveGoodsReceiptCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// RequestID is the goods receipt id.
 	RequestID uuid.UUID
 	// Reference is the receipt number (GRN-0001): the ledger rows keep it.
 	Reference string
-	Actor     membership.ID
+	Actor     memberid.ID
 	Lines     []ReceiptStockLine
 }
 
@@ -421,12 +421,12 @@ type BatchQuantity struct {
 
 // ReturnDebitNoteGoodsCommand is Purchase's request to send a debit note's quarantined units back to the maker.
 type ReturnDebitNoteGoodsCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// RequestID is the debit note id.
 	RequestID uuid.UUID
 	// Reference is the debit note number (DN-0001): the ledger rows keep it.
 	Reference string
-	Actor     membership.ID
+	Actor     memberid.ID
 	Returns   []BatchQuantity
 }
 
@@ -482,7 +482,7 @@ func (h ReturnDebitNoteGoodsHandler) Handle(ctx context.Context, cmd ReturnDebit
 
 // judge locks one batch (a no-write update takes the row lock until the transaction ends) and answers the
 // reason it cannot give the units back, or "".
-func (h ReturnDebitNoteGoodsHandler) judge(ctx context.Context, tenantID tenant.ID, r BatchQuantity) (stockrequest.Reason, error) {
+func (h ReturnDebitNoteGoodsHandler) judge(ctx context.Context, tenantID tenancy.ID, r BatchQuantity) (stockrequest.Reason, error) {
 	var quarantined int64
 	err := h.step.batches.UpdateByID(ctx, tenantID, r.BatchID, func(b *batch.Batch) (bool, error) {
 		quarantined = b.QuantityQuarantined()

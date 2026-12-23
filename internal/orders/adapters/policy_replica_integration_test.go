@@ -3,13 +3,12 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the version-guarded upsert and
 // the read of orders.policy_replica against real Postgres under RLS.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:no-synctest — the deadlock guard waits on a real pgx pool against a real
 // Postgres; virtual time cannot model a connection wait.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant_id and the table is
 // RLS-scoped, so tests are isolated by tenant.
 
 package adapters_test
@@ -25,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
@@ -45,7 +44,7 @@ func newReplica(t *testing.T) (*adapters.PolicyReplicaRepository, *pg.Transactor
 func TestPolicyReplica_NoRowReadsInitial(t *testing.T) {
 	t.Parallel()
 	repo, _ := newReplica(t)
-	got, err := repo.ReadPolicy(t.Context(), tenant.ID(ids.NewV7().String()))
+	got, err := repo.ReadPolicy(t.Context(), tenancy.ID(ids.NewV7().String()))
 	if err != nil {
 		t.Fatalf("ReadPolicy: %v", err)
 	}
@@ -57,7 +56,7 @@ func TestPolicyReplica_NoRowReadsInitial(t *testing.T) {
 func TestPolicyReplica_StoresOnlyNewerVersions(t *testing.T) {
 	t.Parallel()
 	repo, _ := newReplica(t)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	store := func(version int64, months int) bool {
 		t.Helper()
 		ok, err := repo.StoreIfNewer(t.Context(), tid, commercepolicy.Versioned{Version: version, Policy: policyAt(months)})
@@ -101,7 +100,7 @@ func TestPolicyReplica_StoresOnlyNewerVersions(t *testing.T) {
 func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 	t.Parallel()
 	repo, tx := newReplica(t)
-	a, b := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	a, b := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	if _, err := repo.StoreIfNewer(t.Context(), a, commercepolicy.Versioned{Version: 1, Policy: policyAt(5)}); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +109,7 @@ func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 	}
 	// Under tenant B's session, a write aimed at tenant A's row is refused by the
 	// policy WITH CHECK, not silently applied.
-	err := tx.WithinTenantTx(t.Context(), b.String(), func(ctx context.Context) error {
+	err := tx.WithinTenantTx(t.Context(), tenancy.ID(b), func(ctx context.Context) error {
 		_, serr := repo.StoreIfNewer(ctx, a, commercepolicy.Versioned{Version: 9, Policy: policyAt(1)})
 		return serr
 	})
@@ -127,7 +126,7 @@ func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 // C1's shape), and the read sees the caller's uncommitted write.
 func TestPolicyReplica_ReadsInsideTheCallersTransactionWithoutASecondConnection(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}
@@ -139,11 +138,11 @@ func TestPolicyReplica_ReadsInsideTheCallersTransactionWithoutASecondConnection(
 	t.Cleanup(one.Close)
 	tx := pg.NewTransactor(one)
 	repo := adapters.NewPolicyReplicaRepository(one, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 
 	done := make(chan error, 1)
 	go func() {
-		done <- tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		done <- tx.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 			if _, err := repo.StoreIfNewer(ctx, tid, commercepolicy.Versioned{Version: 3, Policy: policyAt(8)}); err != nil {
 				return err
 			}

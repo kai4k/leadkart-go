@@ -3,9 +3,9 @@ package query
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
@@ -15,10 +15,10 @@ import (
 
 // InboxLister lists a page of a recipient's inbox.
 type InboxLister interface {
-	ListPageForRecipient(ctx context.Context, tenantID tenant.ID, recipient membership.ID, filter notification.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*notification.Notification], error)
+	ListPageForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID, filter notification.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*notification.Notification], error)
 }
 
 // UnreadCounter counts a recipient's unread notifications.
 type UnreadCounter interface {
-	CountUnreadForRecipient(ctx context.Context, tenantID tenant.ID, recipient membership.ID) (int64, error)
+	CountUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (int64, error)
 }

@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 // CorrectProductCommand changes a product's HSN code, pack size and dosage form typed wrong.
 type CorrectProductCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ProductID         product.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Correction        product.Correction
 	Reason            string
 }

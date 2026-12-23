@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 60,000 leads in one statement as the schema owner and reads the plans of
-// the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -141,6 +139,7 @@ func leadWalkRow(t *testing.T, name string, g leadWalkGate, tenantID uuid.UUID, 
 // keyset in the index condition, every filter the index does not serve a residual of the row the seek returns, at most scan_budget + 1 entries read and a
 // walk that judges nothing reads its page and no more. This is the gate the sort statements' plan rows were, converted to walks (LF-SB-3).
 func TestLeadWalks_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ls")
 	// 6 companies x 10,000 leads, each member holding about 1,000 of them, each of the 6 stages and 8 cities about 1 in 6 and 1 in 8 of every company (stage and
@@ -148,9 +147,9 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 	// each member, whose g is fixed modulo 60, holds both the leads that have a value and the ones that do not: a segment that reads nothing proves nothing)
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id,
 			created_at, last_contacted_at, next_follow_up_at, city)
-		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, (ARRAY['new','contacted','interested','negotiation','converted','lost'])[1 + (g / 6) % 6], (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
+		SELECT gen_random_uuid(), left(encode(sha256(convert_to('ls' || (g % 6), 'UTF8')), 'hex'), 32)::uuid, (ARRAY['new','contacted','interested','negotiation','converted','lost'])[1 + (g / 6) % 6], (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
 		       'Lead ' || md5(g::text), '+9198' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('la' || (g % 60))::uuid END,
+		       CASE WHEN g % 5 = 0 THEN NULL ELSE left(encode(sha256(convert_to('la' || (g % 60), 'UTF8')), 'hex'), 32)::uuid END,
 		       now() - (g || ' minutes')::interval,
 		       CASE WHEN (g / 7) % 10 < 7 THEN now() - ((g * 7) % 100000 || ' minutes')::interval END,
 		       CASE WHEN (g / 5) % 5 < 2 THEN now() + ((g * 13) % 50000 || ' minutes')::interval END,
@@ -162,11 +161,11 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 	require.NoError(t, err)
 	pgtest.Seeded(t, owner, "crm.crm_leads")
 	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ls0')::uuid`).Scan(&tenantID))
+	require.NoError(t, owner.QueryRow(ctx, `SELECT left(encode(sha256(convert_to('ls0', 'UTF8')), 'hex'), 32)::uuid`).Scan(&tenantID))
 	var members []uuid.UUID
 	for _, i := range []string{"6", "12", "18"} { // three members of company 0
 		var m uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('la' || $1::text)::uuid`, i).Scan(&m))
+		require.NoError(t, owner.QueryRow(ctx, `SELECT left(encode(sha256(convert_to('la' || $1::text, 'UTF8')), 'hex'), 32)::uuid`, i).Scan(&m))
 		members = append(members, m)
 	}
 
@@ -227,7 +226,7 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 		}
 		rows = append(rows, leadWalkRow(t, "name prefix as a residual", g, tenantID, g.company, map[string]any{"has_residual": true, "name_prefix": "lead 0"}, 0))
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // rowQuerier is what segmentCount needs of the owner's connection.

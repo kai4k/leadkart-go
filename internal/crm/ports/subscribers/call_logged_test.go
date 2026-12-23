@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
@@ -14,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // pinnedSubNow gives deterministic timestamps to the subscriber-test
@@ -25,7 +25,7 @@ func pinnedSubNow() time.Time {
 
 // seedLeadForCallback inserts a CrmLead into the supplied fake so the
 // CreateReminderHandler's parent-lead probe succeeds.
-func seedLeadForCallback(t *testing.T, leads *crmleadtest.FakeRepository, tid tenant.ID) crmlead.ID {
+func seedLeadForCallback(t *testing.T, leads *crmleadtest.FakeRepository, tid tenancy.ID) crmlead.ID {
 	t.Helper()
 	l, err := crmlead.New(
 		crmlead.ID(ids.NewV7().String()),
@@ -52,7 +52,7 @@ func TestCallbackReminderCreator_NoWindow_NoOp(t *testing.T) {
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
 	tid := uuid.New()
-	leadID := seedLeadForCallback(t, leads, tenant.ID(tid.String()))
+	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
 
 	create := command.NewCreateReminderHandler(
 		leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
@@ -82,7 +82,7 @@ func TestCallbackReminderCreator_WithWindow_CreatesReminder(t *testing.T) {
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
 	tid := uuid.New()
-	leadID := seedLeadForCallback(t, leads, tenant.ID(tid.String()))
+	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
 	callID := uuid.New()
 	loggedBy := uuid.New()
 	due := pinnedSubNow().Add(2 * time.Hour)
@@ -130,7 +130,7 @@ func TestCallbackReminderCreator_DuplicateBrokerDelivery_Ack(t *testing.T) {
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
 	tid := uuid.New()
-	leadID := seedLeadForCallback(t, leads, tenant.ID(tid.String()))
+	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
 
 	create := command.NewCreateReminderHandler(
 		leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
@@ -169,8 +169,8 @@ func TestCallbackReminderCreator_ALostLeadIsAcknowledgedAndGetsNothing(t *testin
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
 	tid := uuid.New()
-	leadID := seedLeadForCallback(t, leads, tenant.ID(tid.String()))
-	if err := leads.UpdateByID(t.Context(), tenant.ID(tid.String()), leadID, func(l *crmlead.CrmLead) (bool, error) {
+	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
+	if err := leads.UpdateByID(t.Context(), tenancy.ID(tid.String()), leadID, func(l *crmlead.CrmLead) (bool, error) {
 		return true, l.Lose(uuid.NewString(), "gone", pinnedSubNow())
 	}); err != nil {
 		t.Fatalf("lose: %v", err)

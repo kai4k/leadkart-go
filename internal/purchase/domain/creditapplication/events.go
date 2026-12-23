@@ -3,7 +3,7 @@ package creditapplication
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every credit application domain event satisfies.
@@ -22,7 +22,7 @@ type AppliedItem struct {
 // Applied — credit of one source was set against one or more targets of the same supplier (Items in the
 // order the write named them).
 type Applied struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	PartyID    string
 	SourceKind SourceKind
 	SourceID   string
@@ -34,7 +34,7 @@ func (Applied) isCreditApplicationEvent() {}
 
 // Reversed — an application was undone: its amount went back to the source and onto the target again.
 type Reversed struct {
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	ApplicationID ID
 	ReversalID    ID
 	PartyID       string

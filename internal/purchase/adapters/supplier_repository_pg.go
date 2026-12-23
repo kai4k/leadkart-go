@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
@@ -75,7 +75,7 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 }
 
 // GetByID returns the supplier or [supplier.ErrNotFound].
-func (r *SupplierRepository) GetByID(ctx context.Context, tenantID tenant.ID, id supplier.ID) (*supplier.Supplier, error) {
+func (r *SupplierRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id supplier.ID) (*supplier.Supplier, error) {
 	var out *supplier.Supplier
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("supplier id", id.String())
@@ -93,7 +93,7 @@ func (r *SupplierRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 }
 
 // UpdateByID row-locks the supplier, runs mutator and persists the change with its events.
-func (r *SupplierRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id supplier.ID, mutator func(*supplier.Supplier) (bool, error)) error {
+func (r *SupplierRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id supplier.ID, mutator func(*supplier.Supplier) (bool, error)) error {
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("supplier id", id.String())
 		if err != nil {
@@ -136,7 +136,7 @@ func supplierLookupErr(err error) error {
 
 func rowToSupplier(row db.PurchaseSupplier) *supplier.Supplier {
 	return supplier.UnmarshalFromDB(supplier.Snapshot{
-		ID: supplier.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: supplier.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Details: supplier.Details{
 			Name: row.Name, Kind: supplier.Kind(row.Kind), GSTIN: derefText(row.Gstin), PAN: derefText(row.Pan), StateCode: row.StateCode,
 			Address: row.Address, Phone: row.Phone, Email: row.Email, PaymentTermsDays: int(row.PaymentTermsDays),

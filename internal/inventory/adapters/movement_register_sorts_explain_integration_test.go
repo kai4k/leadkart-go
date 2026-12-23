@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 30,000 movements, their medicines and batches and a tail of 5,000 small companies in
-// bulk statements as the schema owner (foreign keys off: the plan, not the stock graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -26,16 +24,13 @@ import (
 // list scan budget, never a Sort. The gated company holds a catalogue of 5,000 medicines, 15,000 movements of 500 of them and 1,500 batches (one in a
 // hundred a write-off), beside four companies of 3,750 and a tail of 5,000 companies of one movement each.
 func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
+	t.Parallel()
 	const seed = "mvr"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	movementRows, batchRows, productRows := companies, companies, companies
-	movementRows.Table, batchRows.Table, productRows.Table = "inventory.stock_movements", "inventory.batches", "inventory.products"
-	sharedPG.GiveBack(t, movementRows, batchRows, productRows, tail.Rows("inventory.stock_movements"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
@@ -131,13 +126,13 @@ func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
 		add("a later page", map[string]any{"cursor_at": later, "cursor_id": uuid.NewString()})
 		add("a range of days", map[string]any{"occurred_from": now.AddDate(0, 0, -9), "occurred_before": now.AddDate(0, 0, -2)})
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 
 	// A residual no movement matches spends the budget and no more.
 	t.Run("a type the medicine never moved", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{Name: "residual", Statement: pgtest.ShippedStatement(t, "sql/movement_register.sql", "WalkMovementsDesc"),
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{Name: "residual", Statement: pgtest.ShippedStatement(t, "sql/movement_register.sql", "WalkMovementsDesc"),
 			Named: map[string]any{"walk_tenant": tid, "product_id": nil, "batch_id": nil, "types": []string{"release", "quarantine"}, "occurred_from": nil,
 				"occurred_before": nil, "scan_budget": pagination.ScanBudget, "page_size": 51, "has_residual": true,
 				"cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String()},
@@ -150,7 +145,7 @@ func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	t.Run("the page's rows by id", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/movement_register.sql", "ListRegisterMovementsByIDs"),
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/movement_register.sql", "ListRegisterMovementsByIDs"),
 			Named: map[string]any{"tenant_id": tid, "ids": ids}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"products_pkey", "stock_movements_pkey", "uq_batches_id_tenant"}}})
 	})

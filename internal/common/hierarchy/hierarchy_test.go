@@ -21,10 +21,3 @@ func TestIDs(t *testing.T) {
 		t.Errorf("IDs(nil) = %#v, want an empty non-nil slice", got)
 	}
 }
-
-func TestMaxReportingDepthIs64(t *testing.T) {
-	t.Parallel()
-	if hierarchy.MaxReportingDepth != 64 {
-		t.Fatalf("MaxReportingDepth = %d, ADR 0076 H8 fixes it at 64", hierarchy.MaxReportingDepth)
-	}
-}

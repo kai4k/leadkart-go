@@ -1,0 +1,5 @@
+package ports
+
+type Row struct {
+	Price int64 `db:"price"`
+}

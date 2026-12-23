@@ -3,18 +3,17 @@ package query_test
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"testing"
+	"time"
 )
 
 // fakeAuditReader is an inline minimal [audit.Reader] that records args
@@ -131,16 +130,6 @@ const auditUserUUID = "22222222-2222-2222-2222-222222222222"
 
 // ----- ListAuditEventsByTenantHandler --------------------------------------
 
-func TestNewListAuditEventsByTenantHandler_PanicsOnNilReader(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListAuditEventsByTenantHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestListAuditByTenant_RejectsZeroTenant(t *testing.T) {
 	t.Parallel()
 	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{})
@@ -154,7 +143,7 @@ func TestListAuditByTenant_RejectsNonUUIDTenant(t *testing.T) {
 	t.Parallel()
 	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{})
 	_, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID("not-a-uuid"),
+		TenantID: tenancy.ID("not-a-uuid"),
 	})
 	if err == nil {
 		t.Fatal("expected error on malformed tenant uuid")
@@ -167,10 +156,10 @@ func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
 	t.Parallel()
 	r := &fakeAuditReader{}
 	h := query.NewListAuditEventsByTenantHandler(r)
-	actor := membership.ID("33333333-3333-3333-3333-333333333333")
+	actor := memberid.ID("33333333-3333-3333-3333-333333333333")
 	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID), ActorMembershipID: actor, From: from, To: to,
+		TenantID: tenancy.ID(auditTenantUUID), ActorMembershipID: actor, From: from, To: to,
 	}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
@@ -183,7 +172,7 @@ func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
 	}
 	// no filter: the zero filter, so the feed is unchanged
 	r2 := &fakeAuditReader{}
-	if _, err := query.NewListAuditEventsByTenantHandler(r2).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)}); err != nil {
+	if _, err := query.NewListAuditEventsByTenantHandler(r2).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenancy.ID(auditTenantUUID)}); err != nil {
 		t.Fatal(err)
 	}
 	if f := r2.tenantArgs[0].filter; cmp.Diff(audit.TenantFilter{}, f) != "" {
@@ -192,7 +181,7 @@ func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
 	// a malformed actor id is refused before the reader is asked
 	r3 := &fakeAuditReader{}
 	if _, err := query.NewListAuditEventsByTenantHandler(r3).Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID), ActorMembershipID: "nope"}); err == nil || len(r3.tenantArgs) != 0 {
+		TenantID: tenancy.ID(auditTenantUUID), ActorMembershipID: "nope"}); err == nil || len(r3.tenantArgs) != 0 {
 		t.Errorf("a malformed actor id: err=%v reader calls=%d, want an error and no call", err, len(r3.tenantArgs))
 	}
 }
@@ -203,7 +192,7 @@ func TestListAuditByTenant_PropagatesReaderError(t *testing.T) {
 	r := &fakeAuditReader{tenantErr: sentinel}
 	h := query.NewListAuditEventsByTenantHandler(r)
 	_, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID),
+		TenantID: tenancy.ID(auditTenantUUID),
 	})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("err = %v, want sentinel", err)
@@ -236,7 +225,7 @@ func TestListAuditByTenant_HappyPath_BuildsView(t *testing.T) {
 	}
 	h := query.NewListAuditEventsByTenantHandler(r)
 	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID),
+		TenantID: tenancy.ID(auditTenantUUID),
 		PageSize: 50,
 	})
 	if err != nil {
@@ -303,7 +292,7 @@ func TestListAuditByTenant_NilFieldsProjectAsEmpty(t *testing.T) {
 	}
 	h := query.NewListAuditEventsByTenantHandler(r)
 	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID),
+		TenantID: tenancy.ID(auditTenantUUID),
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -324,7 +313,7 @@ func TestListAuditByTenant_CursorOverridesSentinel(t *testing.T) {
 	cursorTime := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
 	cursorID := uuid.MustParse("cccccccc-cccc-cccc-cccc-cccccccccccc")
 	if _, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID),
+		TenantID: tenancy.ID(auditTenantUUID),
 		Cursor:   pagination.Cursor{SortValue: cursorTime, ID: cursorID.String()},
 		PageSize: 25,
 	}); err != nil {
@@ -343,7 +332,7 @@ func TestListAuditByTenant_MalformedCursorIDFallsBackToSentinel(t *testing.T) {
 	r := &fakeAuditReader{}
 	h := query.NewListAuditEventsByTenantHandler(r)
 	if _, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenant.ID(auditTenantUUID),
+		TenantID: tenancy.ID(auditTenantUUID),
 		Cursor:   pagination.Cursor{SortValue: testNow, ID: "not-a-uuid"},
 	}); err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -354,16 +343,6 @@ func TestListAuditByTenant_MalformedCursorIDFallsBackToSentinel(t *testing.T) {
 }
 
 // ----- ListAuditEventsByUserHandler ----------------------------------------
-
-func TestNewListAuditEventsByUserHandler_PanicsOnNilReader(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListAuditEventsByUserHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestListAuditByUser_RejectsZeroUser(t *testing.T) {
 	t.Parallel()
@@ -464,7 +443,7 @@ func TestListAuditEventsByTenant_HidesTheOperatorPersonIdOfImpersonatedRows(t *t
 		{ID: uuid.New(), Action: "identity.membership_left.v1", UserID: operator, ActOperatorID: operator, OccurredAtUTC: auditAt},
 		{ID: uuid.New(), Action: "identity.person_created.v1", UserID: member, OccurredAtUTC: auditAt},
 	}}
-	page, err := query.NewListAuditEventsByTenantHandler(reader).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)})
+	page, err := query.NewListAuditEventsByTenantHandler(reader).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenancy.ID(auditTenantUUID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,11 +461,176 @@ func TestListAuditByTenant_AStoppedWalkAnswersItsPosition(t *testing.T) {
 	t.Parallel()
 	stop := &audit.Position{At: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), ID: uuid.MustParse(auditUserUUID)}
 	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{tenantStop: stop})
-	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)})
+	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenancy.ID(auditTenantUUID)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 0 || !page.HasMore || page.NextCursor == "" {
 		t.Errorf("page = %+v, want an empty page with more and a cursor", page)
 	}
+}
+
+// fakeActors is a [query.ActorDirectory] over fixed people; it records every ask, so a test can
+// prove a page costs one lookup and that a hidden operator is never asked about.
+type fakeActors struct {
+	members  map[person.ID]query.ActorRef // by person, in the one company
+	names    map[person.ID]string
+	inTenant [][]person.ID
+	byName   [][]person.ID
+	err      error
+}
+
+func (f *fakeActors) InTenant(_ context.Context, _ tenancy.ID, ids []person.ID) ([]query.ActorRef, error) {
+	f.inTenant = append(f.inTenant, ids)
+	var out []query.ActorRef
+	for _, id := range ids {
+		if a, ok := f.members[id]; ok {
+			out = append(out, a)
+		}
+	}
+	return out, f.err
+}
+
+func (f *fakeActors) Persons(_ context.Context, ids []person.ID) ([]query.ActorRef, error) {
+	f.byName = append(f.byName, ids)
+	var out []query.ActorRef
+	for _, id := range ids {
+		if n, ok := f.names[id]; ok {
+			out = append(out, query.ActorRef{PersonID: id, Name: n})
+		}
+	}
+	return out, f.err
+}
+
+// C4-2: the company feed names who did it, in one lookup for the page, a leaver included; an
+// impersonated row shows neither the operator's id nor their name.
+func TestListAuditEventsByTenant_NamesTheActorsInOneLookup(t *testing.T) {
+	t.Parallel()
+	ann, bob, operator := uuid.New(), uuid.New(), uuid.New()
+	annM, bobM := uuid.New(), uuid.New()
+	reader := &fakeAuditReader{tenantEntries: []audit.Entry{
+		{ID: uuid.New(), Action: "a", UserID: ann, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: "b", UserID: ann, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: "c", UserID: bob, OccurredAtUTC: auditAt}, // bob has left: still named
+		{ID: uuid.New(), Action: "d", UserID: operator, ActOperatorID: operator, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: "e", OccurredAtUTC: auditAt}, // a system event: no actor
+	}}
+	actors := &fakeActors{members: map[person.ID]query.ActorRef{
+		person.ID(ann.String()): {PersonID: person.ID(ann.String()), MembershipID: memberid.ID(annM.String()), Name: "Ann Rao"},
+		person.ID(bob.String()): {PersonID: person.ID(bob.String()), MembershipID: memberid.ID(bobM.String()), Name: "Bob Iyer"},
+	}}
+	page, err := query.NewListAuditEventsByTenantHandler(reader, query.WithActors(actors)).
+		Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenancy.ID(auditTenantUUID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actors.inTenant) != 1 || len(actors.inTenant[0]) != 2 {
+		t.Fatalf("lookups = %v, want one lookup of the two distinct people (not the operator, not a system row)", actors.inTenant)
+	}
+	got := page.Items
+	if got[0].ActorMembershipID != annM.String() || got[0].ActorName != "Ann Rao" || got[1].ActorName != "Ann Rao" {
+		t.Errorf("ann's rows = %+v / %+v", got[0], got[1])
+	}
+	if got[2].ActorMembershipID != bobM.String() || got[2].ActorName != "Bob Iyer" {
+		t.Errorf("bob's row = %+v", got[2])
+	}
+	for _, v := range []query.AuditEventView{got[3], got[4]} {
+		if v.ActorID != "" || v.ActorMembershipID != "" || v.ActorName != "" {
+			t.Errorf("a support or system row names nobody: %+v", v)
+		}
+	}
+}
+
+func TestListAuditEventsByTenant_ADirectoryFailureIsReturned(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	reader := &fakeAuditReader{tenantEntries: []audit.Entry{{ID: uuid.New(), Action: "a", UserID: uuid.New(), OccurredAtUTC: auditAt}}}
+	_, err := query.NewListAuditEventsByTenantHandler(reader, query.WithActors(&fakeActors{err: boom})).
+		Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenancy.ID(auditTenantUUID)})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the directory failure", err)
+	}
+}
+
+// The caller's own feed: the actor is the caller, named once; the membership id is the caller's
+// own, and only on events of the company they are in now.
+func TestListAuditEventsByUser_NamesTheCallerAndTheirMembershipHere(t *testing.T) {
+	t.Parallel()
+	me, here, elsewhere := uuid.New(), uuid.MustParse(auditTenantUUID), uuid.New()
+	reader := &fakeAuditReader{userEntries: []audit.Entry{
+		{ID: uuid.New(), Action: "a", UserID: me, TenantID: here, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: "b", UserID: me, TenantID: elsewhere, OccurredAtUTC: auditAt},
+	}}
+	actors := &fakeActors{names: map[person.ID]string{person.ID(me.String()): "Me Myself"}}
+	page, err := query.NewListAuditEventsByUserHandler(reader, query.WithActors(actors)).Handle(t.Context(), query.ListAuditEventsByUserQuery{
+		UserID: person.ID(me.String()), CallerTenantID: tenancy.ID(auditTenantUUID), CallerMembershipID: "0190a000-0000-7000-8000-0000000000a1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actors.byName) != 1 || page.Items[0].ActorName != "Me Myself" || page.Items[1].ActorName != "Me Myself" {
+		t.Fatalf("lookups %v, items %+v", actors.byName, page.Items)
+	}
+	if page.Items[0].ActorMembershipID == "" || page.Items[1].ActorMembershipID != "" {
+		t.Errorf("membership ids = %q / %q, want the caller's only on this company's event", page.Items[0].ActorMembershipID, page.Items[1].ActorMembershipID)
+	}
+}
+
+// The platform trail names the staff member; one lookup for the page.
+func TestListPlatformAccess_NamesTheOperatorsInOneLookup(t *testing.T) {
+	t.Parallel()
+	op1, op2 := uuid.New(), uuid.New()
+	reader := &fakeAuditReader{accessEntries: []audit.Entry{
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, UserID: op1, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeWrite, UserID: op1, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, UserID: op2, OccurredAtUTC: auditAt},
+	}}
+	actors := &fakeActors{names: map[person.ID]string{person.ID(op1.String()): "Staff One"}} // op2 has no name on file
+	page, err := query.NewListPlatformAccessHandler(reader, query.WithActors(actors)).Handle(t.Context(), query.ListPlatformAccessQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actors.byName) != 1 || len(actors.byName[0]) != 2 {
+		t.Fatalf("lookups = %v, want one lookup of the two operators", actors.byName)
+	}
+	if page.Items[0].OperatorName != "Staff One" || page.Items[1].OperatorName != "Staff One" || page.Items[2].OperatorName != "" {
+		t.Errorf("operator names = %q %q %q", page.Items[0].OperatorName, page.Items[1].OperatorName, page.Items[2].OperatorName)
+	}
+}
+
+// LF-SB-2 (I1): a feed whose cursor the query handler mints over an injected reader issues a next_cursor that opens under its own list and scope.
+
+func twoAuditEntries() []audit.Entry {
+	at := time.Date(2026, 11, 26, 9, 30, 0, 0, time.UTC)
+	return []audit.Entry{
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, OccurredAtUTC: at},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, OccurredAtUTC: at.Add(-time.Minute)},
+	}
+}
+
+func TestListAuditEventsByTenant_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(auditTenantUUID)
+	page, err := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{tenantEntries: twoAuditEntries()}).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tid, PageSize: 1})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListIdentityAuditEvents, tid), query.AuditFeedSort, pagination.ValueTime)
+}
+
+func TestListPlatformAccess_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
+	t.Parallel()
+	page, err := query.NewListPlatformAccessHandler(&fakeAuditReader{accessEntries: twoAuditEntries()}).Handle(t.Context(), query.ListPlatformAccessQuery{PageSize: 1})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	bindtest.Opens(t, page.NextCursor, pagination.BindPlatform(pagination.ListIdentityPlatformAccess))
+}
+
+func TestNewListAuditEventsHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"ByTenant": func() { query.NewListAuditEventsByTenantHandler(nil) },
+		"ByUser":   func() { query.NewListAuditEventsByUserHandler(nil) },
+	})
 }

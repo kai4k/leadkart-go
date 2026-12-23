@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -23,8 +25,8 @@ import (
 // ActorInput carries the verified facts NewActor validates. TenantID is the
 // caller's OWN (claims) tenant, never the request's re-bound scope tenant.
 type ActorInput struct {
-	MembershipID         membership.ID
-	TenantID             tenant.ID
+	MembershipID         memberid.ID
+	TenantID             tenancy.ID
 	Rank                 *int     // the rank claim; nil (claim absent) is RankNone, never owner
 	EffectivePermissions []string // satisfied in the caller's own tenant; a tenant.admin entry is expanded by NewActor
 	IsSuperUser          bool
@@ -44,11 +46,11 @@ type ActorInput struct {
 	// and a rule that needs the person then refuses.
 	OperatorPersonID person.ID
 	// PlatformTenantID is the id of LeadKart's own tenant, read from the database and supplied by
-	// authn.AuthorityFrom for every caller (G2p). "Is this the platform tenant?" is decided on the
+	// query.AuthorityFrom for every caller (G2p). "Is this the platform tenant?" is decided on the
 	// TARGET tenant against this id, never on the actor's kind (G2o B1). Empty is the safe default:
 	// every tenant is then treated as a company. A slug-anchored platform operator with no value
 	// here is taken to be in its own tenant (a convenience for tests; authn always supplies it).
-	PlatformTenantID tenant.ID
+	PlatformTenantID tenancy.ID
 }
 
 // Actor is the authority of the caller performing a write. Carried
@@ -56,16 +58,16 @@ type ActorInput struct {
 // Actor holds no authority: every decision denies.
 type Actor struct {
 	valid            bool
-	membershipID     membership.ID
-	tenantID         tenant.ID
+	membershipID     memberid.ID
+	tenantID         tenancy.ID
 	rank             Rank
 	effective        map[string]struct{}
 	superUser        bool
 	platformOperator bool
 	impersonation    bool
 	mayManageRoles   bool
-	personID         person.ID // see ActorInput.OperatorPersonID
-	platformTenantID tenant.ID // canonical, or empty when unknown (see ActorInput.PlatformTenantID)
+	personID         person.ID  // see ActorInput.OperatorPersonID
+	platformTenantID tenancy.ID // canonical, or empty when unknown (see ActorInput.PlatformTenantID)
 	// holdUntil is, for a permission the actor holds ONLY through a time-bound
 	// override, when that override ends. Set by NarrowedBy from the fresh read;
 	// never present on a token-only actor.
@@ -98,14 +100,14 @@ func NewActor(in ActorInput) (Actor, error) {
 	if in.IsImpersonation {
 		rank = RankAdmin
 	}
-	ptid := tenant.ID("")
+	ptid := tenancy.ID("")
 	switch {
 	case in.PlatformTenantID != "":
 		if ptid, err = tenant.ParseID(string(in.PlatformTenantID)); err != nil {
 			return Actor{}, fmt.Errorf("%w: platform tenant id is not a canonical uuid", ErrNoAuthority)
 		}
 	case in.IsPlatformOperator:
-		// Test convenience only: authn.AuthorityFrom always supplies PlatformTenantID for a platform
+		// Test convenience only: query.AuthorityFrom always supplies PlatformTenantID for a platform
 		// operator (from the database, or the token's own tenant when the lookup is unavailable).
 		ptid = tid
 	}
@@ -115,7 +117,7 @@ func NewActor(in ActorInput) (Actor, error) {
 }
 
 // PlatformTenantID is the canonical id of LeadKart's own tenant the actor was built with, or empty when unknown.
-func (a Actor) PlatformTenantID() tenant.ID { return a.platformTenantID }
+func (a Actor) PlatformTenantID() tenancy.ID { return a.platformTenantID }
 
 // OperatorPersonID is the person behind the call (see [ActorInput.OperatorPersonID]), or empty.
 func (a Actor) OperatorPersonID() person.ID { return a.personID }
@@ -123,7 +125,7 @@ func (a Actor) OperatorPersonID() person.ID { return a.personID }
 // ActsAsMemberOf reports whether the actor's own membership is a member of tenantID and acts as
 // itself there: not platform staff in a foreign company and not an impersonation session. Only
 // then is [Actor.MembershipID] a member of that company; otherwise attribution is the operator.
-func (a Actor) ActsAsMemberOf(tenantID tenant.ID) bool {
+func (a Actor) ActsAsMemberOf(tenantID tenancy.ID) bool {
 	return a.valid && !a.impersonation && sameTenant(a.tenantID, tenantID)
 }
 
@@ -131,10 +133,10 @@ func (a Actor) ActsAsMemberOf(tenantID tenant.ID) bool {
 func (a Actor) Valid() bool { return a.valid }
 
 // MembershipID is the caller's own membership id (canonical, from claims).
-func (a Actor) MembershipID() membership.ID { return a.membershipID }
+func (a Actor) MembershipID() memberid.ID { return a.membershipID }
 
 // TenantID is the caller's own tenant (canonical, from claims), never the re-bound scope tenant.
-func (a Actor) TenantID() tenant.ID { return a.tenantID }
+func (a Actor) TenantID() tenancy.ID { return a.tenantID }
 
 // IsSuperUser reports whether the caller is a platform super user.
 func (a Actor) IsSuperUser() bool { return a.valid && a.superUser }
@@ -164,7 +166,7 @@ func (a Actor) Rank() Rank {
 // tenant.admin itself, which only the ceiling in mayChangePermissions grants);
 // everyone else holds their own effective set. It is NOT the grant ceiling
 // (see MayChangePermissions): holding tenant.admin does not allow conferring it.
-func (a Actor) holds(name string, tenantID tenant.ID) bool {
+func (a Actor) holds(name string, tenantID tenancy.ID) bool {
 	switch {
 	case !a.valid || !permission.IsKnown(name):
 		return false
@@ -212,7 +214,7 @@ func effectiveSet(names []string, mayManageRoles bool) map[string]struct{} {
 // acting in their OWN tenant (the platform tenant, where they hold the super
 // admin role through a real membership) is re-read like anyone else. The zero
 // Actor needs nothing: it already denies.
-func (a Actor) NeedsFreshFacts(tenantID tenant.ID) bool {
+func (a Actor) NeedsFreshFacts(tenantID tenancy.ID) bool {
 	if !a.valid || a.impersonation || a.exemptOperatorIn(tenantID) {
 		return false
 	}

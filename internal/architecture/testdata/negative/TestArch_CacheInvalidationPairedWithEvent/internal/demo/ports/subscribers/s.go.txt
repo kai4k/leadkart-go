@@ -1,0 +1,3 @@
+package subscribers
+
+func run() { cache.Delete("k") }

@@ -1,0 +1,5 @@
+package app
+
+func wire(router *Router) {
+	router.AddSubscriber("x", nil)
+}

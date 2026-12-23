@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds a PRE-migration self-loop (reports_to = id) that no typed helper can produce any more, then asserts the post-Up rows and the constraint.
+// arch-test:raw-sql-reason — goose data-migration test: seeds a PRE-migration self-loop (reports_to = id) that no typed helper can produce any more, then asserts the post-Up rows and the constraint.
 package pg_test
 
 import (
@@ -32,6 +32,7 @@ func seedMembership(ctx context.Context, t *testing.T, db *sql.DB, tenantID stri
 // recorded; afterwards the database refuses a self-loop; Down drops the
 // constraint and restores exactly the recorded loop.
 func TestMigration_MembershipReportsToNotSelf(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

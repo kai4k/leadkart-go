@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation;
-// every name carries a per-test marker.
 // arch-test:no-timeout-needed — each call is a single statement on t.Context() (bounded by the test
 // run's own deadline).
 
@@ -13,12 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // C4-2: the directory names the members of ONE company among the people asked, a leaver included, and
@@ -34,15 +32,15 @@ func TestActorDirectoryPG_NamesMembersOfOneCompanyAndPersonsAnywhere(t *testing.
 
 	type seeded struct {
 		person person.ID
-		member membership.ID
+		member memberid.ID
 	}
-	seed := func(tn tenant.ID, first, last string, active bool) seeded {
+	seed := func(tn tenancy.ID, first, last string, active bool) seeded {
 		t.Helper()
 		base := newPerson(t, "ad-"+ids.NewV7().String()+"@example.test")
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: first, LastName: last,
 			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		if !active {
 			require.NoError(t, m.MarkLeft("left", membership.HandoverPlan{}, testNow))
@@ -58,7 +56,7 @@ func TestActorDirectoryPG_NamesMembersOfOneCompanyAndPersonsAnywhere(t *testing.
 	got, err := dir.InTenant(t.Context(), tnA, []person.ID{live.person, left.person, foreign.person, stranger})
 	require.NoError(t, err)
 	byPerson := map[person.ID]string{}
-	memberOf := map[person.ID]membership.ID{}
+	memberOf := map[person.ID]memberid.ID{}
 	for _, a := range got {
 		byPerson[a.PersonID], memberOf[a.PersonID] = a.Name, a.MembershipID
 	}

@@ -1,0 +1,8 @@
+package pagination
+
+const (
+	ListGood = "good"
+	ListNoMint = "nomint"
+	ListNoDecode = "nodecode"
+	ListTwoScopes = "twoscopes"
+)

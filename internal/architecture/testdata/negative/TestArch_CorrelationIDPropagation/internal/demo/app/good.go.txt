@@ -1,0 +1,5 @@
+package app
+
+func Do2(ctx context.Context) {
+	slog.InfoContext(ctx, "x")
+}

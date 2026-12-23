@@ -1,0 +1,5 @@
+package adapters
+
+import "os"
+
+var _ = os.Getenv("X")

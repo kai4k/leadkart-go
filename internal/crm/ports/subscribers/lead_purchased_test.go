@@ -3,22 +3,20 @@ package subscribers_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
-	"slices"
-	"testing"
-	"time"
-
-	"github.com/google/uuid"
-
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
+	"github.com/stretchr/testify/require"
+	"slices"
+	"testing"
+	"time"
 )
 
 // Subscriber tests use the canonical co-located crmleadtest.FakeRepository
@@ -66,32 +64,12 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	if err := h.Handle(t.Context(), &evt); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	got, err := leads.GetBySourcePurchaseID(t.Context(), tenant.ID(tenantID), purchase)
+	got, err := leads.GetBySourcePurchaseID(t.Context(), tenancy.ID(tenantID), purchase)
 	if err != nil {
 		t.Fatalf("GetBySourcePurchaseID: %v", err)
 	}
 	if got.TenantID().String() != tenantID {
 		t.Fatalf("tenant: %q", got.TenantID())
-	}
-}
-
-func TestPurchasedLeadIngestor_IdempotentOnReplay(t *testing.T) {
-	t.Parallel()
-	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, leads, assignmenthistorytest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, everyoneCurrent{}, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }))
-	tenantID := uuid.NewString()
-	purchase := uuid.NewString()
-	evt := validEvent(tenantID, purchase)
-
-	if err := h.Handle(t.Context(), &evt); err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	if err := h.Handle(t.Context(), &evt); err != nil {
-		t.Fatalf("replay: %v", err)
-	}
-	// Still ONE lead.
-	if len(leads.ByPurchase) != 1 {
-		t.Fatalf("ByPurchase entries: %d", len(leads.ByPurchase))
 	}
 }
 
@@ -169,7 +147,7 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 }
 
 // Review ops I-3: the purchased-lead ingest is replay-safe (a timed-out delivery is replayed): a
-// redelivery creates nothing twice (TestPurchasedLeadIngestor_IdempotentOnReplay; in Postgres the
+// redelivery creates nothing twice (in Postgres the
 // unique uq_crm_leads_source_purchase holds it, crm/adapters TestH9_DoubleDeliveryIdempotent).
 func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
 	t.Parallel()
@@ -179,6 +157,12 @@ func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
 	if !slices.Contains(names, subscribers.HandlerIngestLeadPurchased) {
 		t.Fatalf("replay-safe handlers %v, want %s", names, subscribers.HandlerIngestLeadPurchased)
 	}
+
+	evt := validEvent(uuid.NewString(), uuid.NewString())
+	for range 2 {
+		require.NoError(t, h.Handle(t.Context(), &evt))
+	}
+	require.Len(t, fakeLeads.ByPurchase, 1, "a replayed purchase must not create a second lead")
 }
 
 // everyoneCurrent is a member directory in which nobody has left.

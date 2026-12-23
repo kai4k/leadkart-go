@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // TeamReader answers who is under a member in the reporting tree: the one read of
@@ -27,7 +26,7 @@ type TeamReader interface {
 // [bulkimport.ErrHeldRowNotFound] only for a row the inbox does not hold; an unbound or failing reader
 // answers any other error, so a retry route answers 500 and a release is redelivered, never skipped.
 type HeldRowReader interface {
-	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
+	HeldRow(ctx context.Context, tenantID tenancy.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
 }
 
 // ImportEventEnqueuer writes the chunk events no aggregate carries to the outbox, in the transaction
@@ -42,17 +41,17 @@ type ImportEventEnqueuer interface {
 // moves forward, a value recomputed from state).
 type LeadProjection interface {
 	// SetLastContacted records a call logged at loggedAt: the column only moves forward.
-	SetLastContacted(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, loggedAt time.Time) error
+	SetLastContacted(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, loggedAt time.Time) error
 	// RecomputeNextFollowUp sets the lead's next follow-up to the earliest due time of its pending
 	// reminders, NULL when it has none.
-	RecomputeNextFollowUp(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error
+	RecomputeNextFollowUp(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) error
 }
 
 // ReminderLeadOwnerProjector keeps the owner of a lead on the lead's pending reminders (the follow-ups worklist's read
 // model): a projection written by its own statement, never by the reminder aggregate.
 type ReminderLeadOwnerProjector interface {
 	// ProjectLeadOwner sets, for the lead's pending reminders, the lead's current owner read now (NULL = the pool).
-	ProjectLeadOwner(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error
+	ProjectLeadOwner(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) error
 }
 
 // PendingStep is the next step an imported lead's workbook row named, waiting on the lead for its import
@@ -72,7 +71,7 @@ type PendingStep struct {
 // ImportStepStore reads and forgets the next steps of imported leads (the CRM lead repository).
 type ImportStepStore interface {
 	// PendingSteps are the leads among ids that still carry a next step.
-	PendingSteps(ctx context.Context, tenantID tenant.ID, ids []string) ([]PendingStep, error)
+	PendingSteps(ctx context.Context, tenantID tenancy.ID, ids []string) ([]PendingStep, error)
 	// ClearStep makes the lead forget its next step (idempotent).
-	ClearStep(ctx context.Context, tenantID tenant.ID, leadID string) error
+	ClearStep(ctx context.Context, tenantID tenancy.ID, leadID string) error
 }

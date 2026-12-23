@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // documentRenderer answers the archived PDF of a document, printing it when none is archived.
@@ -21,7 +21,7 @@ type documentRenderer interface {
 
 // CreateShareLinkCommand asks for a public link to one business document.
 type CreateShareLinkCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     kind.Slug
 	SourceID string
 	// Variant is which copy the link opens; empty means the share copy.

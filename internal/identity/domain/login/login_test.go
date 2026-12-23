@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
@@ -26,7 +27,7 @@ func hash(t *testing.T, salt string) person.PasswordHash {
 
 func fresh(t *testing.T) *login.Login {
 	t.Helper()
-	l, err := login.New(owner())
+	l, err := login.New(owner(), person.NewSecurityStamp(ids.NewV7()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestNew_HasNoCredentialAFreshStampAndNoEvent(t *testing.T) {
 		"no person":     {MembershipID: "m", TenantID: "t"},
 		"no company":    {MembershipID: "m", PersonID: "p"},
 	} {
-		if _, err := login.New(o); !errors.Is(err, login.ErrInvalid) {
+		if _, err := login.New(o, person.NewSecurityStamp(ids.NewV7())); !errors.Is(err, login.ErrInvalid) {
 			t.Errorf("%s: err %v, want ErrInvalid", name, err)
 		}
 	}
@@ -54,7 +55,7 @@ func TestIssueInitialPassword_IsThisMembershipsTemporaryPassword(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	before := l.SecurityStamp()
-	if err := l.IssueInitialPassword(hash(t, "a"), "admin", now.Add(time.Hour), now); err != nil {
+	if err := l.IssueInitialPassword(hash(t, "a"), person.NewSecurityStamp(ids.NewV7()), "admin", now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
 	if !l.HasCredential() || !l.MustChangePassword() || l.SecurityStamp() == before || !l.TemporaryPasswordExpiresAt().Equal(now.Add(time.Hour)) {
@@ -72,9 +73,9 @@ func TestIssueInitialPassword_IsThisMembershipsTemporaryPassword(t *testing.T) {
 		t.Fatalf("second event %#v", evs[1])
 	}
 	for name, err := range map[string]error{
-		"no hash":     fresh(t).IssueInitialPassword(person.PasswordHash{}, "", now.Add(time.Hour), now),
-		"by themself": fresh(t).IssueInitialPassword(hash(t, "a"), "p-1", now.Add(time.Hour), now),
-		"no lifetime": fresh(t).IssueInitialPassword(hash(t, "a"), "", now, now),
+		"no hash":     fresh(t).IssueInitialPassword(person.PasswordHash{}, person.NewSecurityStamp(ids.NewV7()), "", now.Add(time.Hour), now),
+		"by themself": fresh(t).IssueInitialPassword(hash(t, "a"), person.NewSecurityStamp(ids.NewV7()), "p-1", now.Add(time.Hour), now),
+		"no lifetime": fresh(t).IssueInitialPassword(hash(t, "a"), person.NewSecurityStamp(ids.NewV7()), "", now, now),
 	} {
 		if !errors.Is(err, login.ErrInvalid) {
 			t.Errorf("%s: err %v, want ErrInvalid", name, err)
@@ -86,7 +87,7 @@ func TestResetPasswordByAdmin_ReplacesOnlyThisLogin(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	before := l.SecurityStamp()
-	if err := l.ResetPasswordByAdmin(hash(t, "b"), "admin", now.Add(time.Hour), now); err != nil {
+	if err := l.ResetPasswordByAdmin(hash(t, "b"), person.NewSecurityStamp(ids.NewV7()), "admin", now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
 	if !l.MustChangePassword() || l.SecurityStamp() == before || l.PasswordHash() != hash(t, "b") {
@@ -97,10 +98,10 @@ func TestResetPasswordByAdmin_ReplacesOnlyThisLogin(t *testing.T) {
 		t.Fatalf("events %#v", evs)
 	}
 	for name, err := range map[string]error{
-		"no hash":     fresh(t).ResetPasswordByAdmin(person.PasswordHash{}, "admin", now.Add(time.Hour), now),
-		"no author":   fresh(t).ResetPasswordByAdmin(hash(t, "b"), "", now.Add(time.Hour), now),
-		"by themself": fresh(t).ResetPasswordByAdmin(hash(t, "b"), "p-1", now.Add(time.Hour), now),
-		"no lifetime": fresh(t).ResetPasswordByAdmin(hash(t, "b"), "admin", now, now),
+		"no hash":     fresh(t).ResetPasswordByAdmin(person.PasswordHash{}, person.NewSecurityStamp(ids.NewV7()), "admin", now.Add(time.Hour), now),
+		"no author":   fresh(t).ResetPasswordByAdmin(hash(t, "b"), person.NewSecurityStamp(ids.NewV7()), "", now.Add(time.Hour), now),
+		"by themself": fresh(t).ResetPasswordByAdmin(hash(t, "b"), person.NewSecurityStamp(ids.NewV7()), "p-1", now.Add(time.Hour), now),
+		"no lifetime": fresh(t).ResetPasswordByAdmin(hash(t, "b"), person.NewSecurityStamp(ids.NewV7()), "admin", now, now),
 	} {
 		if !errors.Is(err, login.ErrInvalid) {
 			t.Errorf("%s: err %v, want ErrInvalid", name, err)
@@ -111,12 +112,12 @@ func TestResetPasswordByAdmin_ReplacesOnlyThisLogin(t *testing.T) {
 func TestChangePassword_EndsTheForcedChangeAndRotatesTheStamp(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	if err := l.IssueInitialPassword(hash(t, "a"), "", now.Add(time.Hour), now); err != nil {
+	if err := l.IssueInitialPassword(hash(t, "a"), person.NewSecurityStamp(ids.NewV7()), "", now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
 	_ = l.PullEvents()
 	before := l.SecurityStamp()
-	if err := l.ChangePassword(hash(t, "c"), now); err != nil {
+	if err := l.ChangePassword(hash(t, "c"), person.NewSecurityStamp(ids.NewV7()), now); err != nil {
 		t.Fatal(err)
 	}
 	if l.MustChangePassword() || !l.TemporaryPasswordExpiresAt().IsZero() || l.SecurityStamp() == before {
@@ -125,7 +126,7 @@ func TestChangePassword_EndsTheForcedChangeAndRotatesTheStamp(t *testing.T) {
 	if evs := l.PullEvents(); len(evs) != 1 {
 		t.Fatalf("events %#v", evs)
 	}
-	if err := l.ChangePassword(person.PasswordHash{}, now); !errors.Is(err, login.ErrInvalid) {
+	if err := l.ChangePassword(person.PasswordHash{}, person.NewSecurityStamp(ids.NewV7()), now); !errors.Is(err, login.ErrInvalid) {
 		t.Fatalf("zero hash: %v", err)
 	}
 }
@@ -136,7 +137,7 @@ func TestTemporaryPassword_LifetimeAndExpiry(t *testing.T) {
 	if l.ExpireTemporaryPassword(now) {
 		t.Fatal("no temporary password to end")
 	}
-	if err := l.IssueInitialPassword(hash(t, "a"), "", now.Add(time.Hour), now); err != nil {
+	if err := l.IssueInitialPassword(hash(t, "a"), person.NewSecurityStamp(ids.NewV7()), "", now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
 	if l.TemporaryPasswordExpired(now) || !l.TemporaryPasswordExpired(now.Add(time.Hour)) {
@@ -151,21 +152,21 @@ func TestRotateSecurityStamp_RecordsTheReason(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	before := l.SecurityStamp()
-	if err := l.RotateSecurityStamp("role_assigned", now); err != nil {
+	if err := l.RotateSecurityStamp("role_assigned", person.NewSecurityStamp(ids.NewV7()), now); err != nil {
 		t.Fatal(err)
 	}
 	evs := l.PullEvents()
 	if r, ok := evs[0].(login.SecurityStampRotatedEvent); !ok || r.Reason != "role_assigned" || l.SecurityStamp() == before {
 		t.Fatalf("events %#v", evs)
 	}
-	if err := l.RotateSecurityStamp(" ", now); !errors.Is(err, login.ErrInvalid) {
+	if err := l.RotateSecurityStamp(" ", person.NewSecurityStamp(ids.NewV7()), now); !errors.Is(err, login.ErrInvalid) {
 		t.Fatalf("blank reason: %v", err)
 	}
 }
 
 func TestUnmarshalFromDB_IsSilent(t *testing.T) {
 	t.Parallel()
-	l := login.UnmarshalFromDB(login.Snapshot{Owner: owner(), PasswordHash: hash(t, "a"), SecurityStamp: person.NewSecurityStamp(), MustChangePassword: true})
+	l := login.UnmarshalFromDB(login.Snapshot{Owner: owner(), PasswordHash: hash(t, "a"), SecurityStamp: person.NewSecurityStamp(ids.NewV7()), MustChangePassword: true})
 	if l.PullEvents() != nil || l.Owner() != owner() || !l.MustChangePassword() {
 		t.Fatal("rehydration")
 	}

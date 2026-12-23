@@ -15,9 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func picture(w, h int) image.Image {
@@ -116,8 +116,8 @@ func TestNormalise_RefusesAPictureThatGrowsPastTheCap(t *testing.T) {
 func TestFile_NewNeedsExactlyOneAuthor(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	tid := tenant.ID(uuid.NewString())
-	member, operator := membership.ID(uuid.NewString()), uuid.NewString()
+	tid := tenancy.ID(uuid.NewString())
+	member, operator := memberid.ID(uuid.NewString()), uuid.NewString()
 	body := pngOf(t, 4, 3)
 	build := func(a file.Author) (*file.File, error) {
 		return file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, body, 4, 3, "sign.png", a, now)
@@ -134,8 +134,8 @@ func TestFile_NewNeedsExactlyOneAuthor(t *testing.T) {
 
 func TestFile_NewKeepsTheNameShortAndKnownPurposes(t *testing.T) {
 	t.Parallel()
-	author := file.Author{MembershipID: membership.ID(uuid.NewString())}
-	tid := tenant.ID(uuid.NewString())
+	author := file.Author{MembershipID: memberid.ID(uuid.NewString())}
+	tid := tenancy.ID(uuid.NewString())
 	long := "C:\\photos\\" + string(bytes.Repeat([]byte("é"), 300)) + ".png"
 	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, pngOf(t, 2, 2), 2, 2, long, author, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)

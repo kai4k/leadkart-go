@@ -12,10 +12,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoleHoldersPG implements [query.RoleHolderCounter] under the TENANT scope (RLS on
@@ -36,13 +36,13 @@ func NewRoleHoldersPG(pool *pgxpool.Pool, tx *pg.Transactor) *RoleHoldersPG {
 var _ query.RoleHolderCounter = (*RoleHoldersPG)(nil)
 
 // CountActiveHolders satisfies [query.RoleHolderCounter]: one grouped read.
-func (h *RoleHoldersPG) CountActiveHolders(ctx context.Context, tenantID tenant.ID) (map[role.ID]int, error) {
+func (h *RoleHoldersPG) CountActiveHolders(ctx context.Context, tenantID tenancy.ID) (map[role.ID]int, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("role holders: tenant id: %w", err)
 	}
 	var out map[role.ID]int
-	err = h.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := h.q.WithTx(tx).CountActiveHoldersByRole(ctx, pgconv.PgUUID(tid))
 		if qerr != nil {
 			return qerr
@@ -60,7 +60,7 @@ func (h *RoleHoldersPG) CountActiveHolders(ctx context.Context, tenantID tenant.
 }
 
 // CountActiveHoldersOf satisfies [query.RoleHolderCounter]: the holders of one role.
-func (h *RoleHoldersPG) CountActiveHoldersOf(ctx context.Context, tenantID tenant.ID, roleID role.ID) (int, error) {
+func (h *RoleHoldersPG) CountActiveHoldersOf(ctx context.Context, tenantID tenancy.ID, roleID role.ID) (int, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return 0, fmt.Errorf("role holders: tenant id: %w", err)
@@ -70,7 +70,7 @@ func (h *RoleHoldersPG) CountActiveHoldersOf(ctx context.Context, tenantID tenan
 		return 0, fmt.Errorf("role holders: role id: %w", err)
 	}
 	var n int64
-	err = h.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		n, qerr = h.q.WithTx(tx).CountActiveHoldersOfRole(ctx, db.CountActiveHoldersOfRoleParams{TenantID: pgconv.PgUUID(tid), RoleID: pgconv.PgUUID(rid)})
 		return qerr

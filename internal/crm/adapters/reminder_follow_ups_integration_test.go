@@ -18,21 +18,22 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The worklist pages to its end in both directions, for the company and for two owners read one at a time and
 // merged, with equal due times in the way: every reminder once, in the database's own order of the company read.
 func TestReminderRepository_ListFollowUpsPagesBothWays(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	reminders := adapters.NewReminderRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, ann, bob, cy := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -84,11 +85,12 @@ func TestReminderRepository_ListFollowUpsPagesBothWays(t *testing.T) {
 // the unassigned pool's only when the scope names it; an empty scope reads nothing; no scope reads everything. Both
 // sorts, and every reminder once.
 func TestReminderRepository_ListFollowUpsHonoursTheLeadScope(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	reminders := adapters.NewReminderRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(t.Context(), tid.String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, ann, bob := uuid.NewString(), uuid.NewString(), uuid.NewString()

@@ -17,8 +17,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
@@ -104,9 +104,9 @@ var ErrCreditNoteRecorded = errors.New("debitnote: the supplier's credit note is
 // NewInput is the constructor input.
 type NewInput struct {
 	ID         ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	NumberSeq  int64
-	Actor      membership.ID
+	Actor      memberid.ID
 	SupplierID string
 	// BillID is the bill whose outstanding amount the note lowers; empty for none.
 	BillID string
@@ -120,7 +120,7 @@ type NewInput struct {
 // DebitNote is the aggregate root.
 type DebitNote struct {
 	id                ID
-	tenantID          tenant.ID
+	tenantID          tenancy.ID
 	numberSeq         int64
 	supplierID        string
 	billID            string
@@ -137,7 +137,7 @@ type DebitNote struct {
 	roundOff  int64 // the bill's invoice round-off, on the note that debits its last units
 	version   int64
 	createdAt time.Time
-	createdBy membership.ID
+	createdBy memberid.ID
 	events    []Event
 }
 
@@ -421,7 +421,7 @@ func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	NumberSeq         int64
 	SupplierID        string
 	BillID            string
@@ -436,7 +436,7 @@ type Snapshot struct {
 	RoundOffPaise     int64
 	Version           int64
 	CreatedAt         time.Time
-	CreatedBy         membership.ID
+	CreatedBy         memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -469,7 +469,7 @@ func (d *DebitNote) Heads() (cgst, sgst, igst int64) {
 func (d *DebitNote) ID() ID { return d.id }
 
 // TenantID returns the owning company.
-func (d *DebitNote) TenantID() tenant.ID { return d.tenantID }
+func (d *DebitNote) TenantID() tenancy.ID { return d.tenantID }
 
 // NumberSeq is the sequence value of the display number (DN-0001).
 func (d *DebitNote) NumberSeq() int64 { return d.numberSeq }
@@ -522,7 +522,7 @@ func (d *DebitNote) Amount() int64 {
 func (d *DebitNote) CreatedAt() time.Time { return d.createdAt }
 
 // CreatedBy returns the member that issued the note.
-func (d *DebitNote) CreatedBy() membership.ID { return d.createdBy }
+func (d *DebitNote) CreatedBy() memberid.ID { return d.createdBy }
 
 // PullEvents drains the recorded domain events.
 func (d *DebitNote) PullEvents() []Event {

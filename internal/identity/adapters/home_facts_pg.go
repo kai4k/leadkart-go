@@ -48,7 +48,7 @@ func (h *HomeFacts) MemberNames(ctx context.Context, tenantID tenancy.ID, member
 		asked = append(asked, pgconv.PgUUID(u))
 	}
 	out := make(map[string]homefacts.MemberName, len(asked))
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		list, qerr := h.q.WithTx(tx).HomeMemberNames(ctx, db.HomeMemberNamesParams{TenantID: pgconv.PgUUID(tid), Ids: asked})
 		if qerr != nil {
 			return fmt.Errorf("identity home: member names: %w", qerr)
@@ -70,7 +70,7 @@ func (h *HomeFacts) ActiveMembers(ctx context.Context, tenantID tenancy.ID) (int
 		return 0, fmt.Errorf("identity home: parse tenant id: %w", err)
 	}
 	var n int64
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		v, qerr := h.q.WithTx(tx).HomeActiveMembers(ctx, pgconv.PgUUID(tid))
 		if qerr != nil {
 			return fmt.Errorf("identity home: active members: %w", qerr)

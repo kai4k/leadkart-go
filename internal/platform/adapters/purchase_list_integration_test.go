@@ -159,6 +159,7 @@ func sameIDs(t *testing.T, what string, got []query.PurchaseView, want ...string
 }
 
 func TestListPurchasesReader_SortsAndShowsAFailedOneWithNoLead(t *testing.T) {
+	t.Parallel()
 	w := newPurchaseWorld(t)
 	got := w.list(t, w.tenant, nil, newestPurchases, query.PurchaseFilter{})
 	sameIDs(t, "newest first", got, w.pC, w.pB, w.pA)
@@ -182,6 +183,7 @@ func TestListPurchasesReader_SortsAndShowsAFailedOneWithNoLead(t *testing.T) {
 }
 
 func TestListPurchasesReader_Filters(t *testing.T) {
+	t.Parallel()
 	w := newPurchaseWorld(t)
 	from, to := leadaccount.BusinessDayStart(time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)), leadaccount.BusinessDayStart(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
 	for _, c := range []struct {
@@ -210,6 +212,7 @@ func TestListPurchasesReader_Filters(t *testing.T) {
 }
 
 func TestListPurchasesReader_PagesEverySortWithNoRowTwice(t *testing.T) {
+	t.Parallel()
 	w := newPurchaseWorld(t)
 	for _, s := range []listquery.Sort{newestPurchases, oldestPurchases} {
 		seen := map[string]bool{}
@@ -250,6 +253,7 @@ func (w *purchaseWorld) statement(t *testing.T, sort listquery.Sort, f query.Wal
 // The statement lists the two free uses, newest first, each with the lead's masked name and city; the declined request
 // is not a line, whatever the filter.
 func TestWalletEntriesReader_ListsUsesAndNeverADeclinedOne(t *testing.T) {
+	t.Parallel()
 	w := newPurchaseWorld(t)
 	got := w.statement(t, query.WalletEntrySortNewest, query.WalletEntryFilter{})
 	if len(got) != 2 || got[0].PurchaseID != w.pB || got[1].PurchaseID != w.pA {

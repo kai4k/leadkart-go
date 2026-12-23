@@ -53,6 +53,7 @@ func (c *completions) EnqueueInTx(_ context.Context, events ...integrationevents
 // every time: the store serialises the results of one handover, so the second waits for the first
 // and its read sees both.
 func TestHandoverResults_TwoKindsAtOnceCompleteExactlyOnce(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	persons, members := adapters.NewPersonRepository(pool, tx), adapters.NewMembershipRepository(pool, tx)

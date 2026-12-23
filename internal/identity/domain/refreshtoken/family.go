@@ -28,9 +28,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FamilyID is the per-family primary key (UUIDv7).
@@ -106,7 +105,7 @@ const RevokeReasonReuseAfterExpiry = "reuse_after_expiry"
 type Family struct {
 	id           FamilyID
 	personID     person.ID
-	tenantID     tenant.ID
+	tenantID     tenancy.ID
 	deviceLabel  string
 	createdAt    time.Time
 	lastUsedAt   time.Time
@@ -141,14 +140,15 @@ type Proof struct {
 // [FamilyCreatedEvent].
 func NewFamily(
 	id FamilyID,
+	firstTokenID TokenID,
 	personID person.ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	deviceLabel string,
 	firstHash TokenHash,
 	ttl time.Duration,
 	now time.Time,
 ) (*Family, error) {
-	return NewFamilyWithProof(id, personID, tenantID, deviceLabel, firstHash, ttl, nil, now)
+	return NewFamilyWithProof(id, firstTokenID, personID, tenantID, deviceLabel, firstHash, ttl, nil, now)
 }
 
 // NewFamilyWithProof is [NewFamily] for a sign-in that proved the passwords of proven (the
@@ -156,8 +156,9 @@ func NewFamily(
 // unchanged ([Family.Proves]). Every proof needs its membership and stamp.
 func NewFamilyWithProof(
 	id FamilyID,
+	firstTokenID TokenID,
 	personID person.ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	deviceLabel string,
 	firstHash TokenHash,
 	ttl time.Duration,
@@ -166,6 +167,9 @@ func NewFamilyWithProof(
 ) (*Family, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: family id required", ErrInvalid)
+	}
+	if firstTokenID == "" {
+		return nil, fmt.Errorf("%w: first token id required", ErrInvalid)
 	}
 	for _, p := range proven {
 		if p.MembershipID == "" || p.Stamp == "" {
@@ -190,7 +194,7 @@ func NewFamilyWithProof(
 
 	now = now.UTC()
 	first := Token{
-		id:         TokenID(ids.NewV7().String()),
+		id:         firstTokenID,
 		hash:       firstHash,
 		generation: 0,
 		issuedAt:   now,
@@ -220,7 +224,7 @@ func NewFamilyWithProof(
 type FamilySnapshot struct {
 	ID           FamilyID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	DeviceLabel  string
 	CreatedAt    time.Time
 	LastUsedAt   time.Time
@@ -275,7 +279,7 @@ func (f *Family) ID() FamilyID { return f.id }
 func (f *Family) PersonID() person.ID { return f.personID }
 
 // TenantID returns the active tenant context for this session.
-func (f *Family) TenantID() tenant.ID { return f.tenantID }
+func (f *Family) TenantID() tenancy.ID { return f.tenantID }
 
 // DeviceLabel returns the human-readable session label.
 func (f *Family) DeviceLabel() string { return f.deviceLabel }
@@ -368,8 +372,8 @@ const MaxGraceReplays = 3
 
 // Rotate is the strict rotation: no grace window, no absolute lifetime (see
 // [Family.RotateWithGrace]).
-func (f *Family) Rotate(presentedHash TokenHash, newHash TokenHash, ttl time.Duration, now time.Time) error {
-	_, err := f.RotateWithGrace(RotationParams{Presented: presentedHash, Candidate: newHash, TTL: ttl, Now: now})
+func (f *Family) Rotate(presentedHash TokenHash, newHash TokenHash, nextID TokenID, ttl time.Duration, now time.Time) error {
+	_, err := f.RotateWithGrace(RotationParams{Presented: presentedHash, Candidate: newHash, NextTokenID: nextID, TTL: ttl, Now: now})
 	return err
 }
 
@@ -380,6 +384,8 @@ type RotationParams struct {
 	// Candidate is the successor the caller derived from the presented token
 	// (deterministic, so a replay derives the hash that is already stored).
 	Candidate TokenHash
+	// NextTokenID is the id the caller minted for the successor token.
+	NextTokenID TokenID
 	// TTL is the idle lifetime of a token minted by this rotation (never beyond the
 	// family's absolute deadline).
 	TTL time.Duration
@@ -396,6 +402,19 @@ type RotationParams struct {
 	// Now is the explicit instant: consumed-at, issued-at, last-used-at,
 	// revoked-at and the grace and absolute measurements all use it.
 	Now time.Time
+}
+
+// checkRotationShape refuses a rotation that cannot mint a successor.
+func checkRotationShape(rp RotationParams) error {
+	switch {
+	case rp.Candidate.IsZero():
+		return fmt.Errorf("%w: new token hash required", ErrInvalid)
+	case rp.NextTokenID == "":
+		return fmt.Errorf("%w: next token id required", ErrInvalid)
+	case rp.TTL <= 0:
+		return fmt.Errorf("%w: ttl must be positive", ErrInvalid)
+	}
+	return nil
 }
 
 // RotateWithGrace consumes the current token (presented by hash match) and
@@ -437,11 +456,8 @@ func (f *Family) RotateWithGrace(rp RotationParams) (RotationOutcome, error) {
 		}
 		return 0, fmt.Errorf("%w", ErrRevoked)
 	}
-	if candidateSuccessor.IsZero() {
-		return 0, fmt.Errorf("%w: new token hash required", ErrInvalid)
-	}
-	if ttl <= 0 {
-		return 0, fmt.Errorf("%w: ttl must be positive", ErrInvalid)
+	if err := checkRotationShape(rp); err != nil {
+		return 0, err
 	}
 
 	idx := f.findToken(presentedHash)
@@ -529,7 +545,7 @@ func (f *Family) RotateWithGrace(rp RotationParams) (RotationOutcome, error) {
 	}
 
 	// Mint next generation.
-	nextID := TokenID(ids.NewV7().String())
+	nextID := rp.NextTokenID
 	expiresAt := now.Add(ttl)
 	if !deadline.IsZero() && expiresAt.After(deadline) {
 		expiresAt = deadline

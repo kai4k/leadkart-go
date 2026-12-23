@@ -1,0 +1,5 @@
+package app
+
+import "github.com/ThreeDotsLabs/watermill/message"
+
+func run(p message.Publisher) { _ = p.Publish("t") }

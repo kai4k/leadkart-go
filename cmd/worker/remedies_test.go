@@ -151,7 +151,7 @@ func TestWorker_EveryHandlerThatIsNotReplaySafeHasARemedy(t *testing.T) {
 
 	// the negative fixture: a runbook missing a section, a check, a runnable check and the replay-safe
 	// section, with a ghost
-	fixture := "## Handlers that wait for a person\n\n### a.NeedsPerson\n\n- **Does:** x\n\n### a.Prose\n\n- **Check:** look at the order in the app.\n\n### a.Ghost\n\n- **Check:** `SELECT 1;`\n"
+	fixture := "## Handlers that wait for a person\n\n### a.NeedsPerson\n\n- **Does:** x\n\n### a.Prose\n\n- **Check:** look at the order in the app.\n\n### a.Ghost\n\n- **Check:** `go run ./cmd/worker list-dead-letters`\n"
 	gaps := remedyGaps(fixture, []string{"a.NeedsPerson", "a.Prose", "a.Missing", "a.Safe"}, map[string]bool{"a.Safe": true})
 	if len(gaps) != 5 {
 		t.Fatalf("the gate over a broken runbook found %d gaps, want 5 (no check, a prose check, missing, ghost, no replay-safe section): %v", len(gaps), gaps)
@@ -188,7 +188,7 @@ func TestWorker_EverySagaReportsItsStall(t *testing.T) {
 // unnamed engineer.
 func TestRemedyGaps_TheReplaySafeSectionNamesTheReplayCommand(t *testing.T) {
 	t.Parallel()
-	section := "## Replay-safe handlers that failed without timing out\n\n- **Check:** `SELECT 1;`\n"
+	section := "## Replay-safe handlers that failed without timing out\n\n- **Check:** `go run ./cmd/worker list-dead-letters`\n"
 	if gaps := remedyGaps(section, nil, nil); len(gaps) != 1 || !strings.Contains(gaps[0], "replay command") {
 		t.Fatalf("a section without the command: %v, want one gap naming the replay command", gaps)
 	}

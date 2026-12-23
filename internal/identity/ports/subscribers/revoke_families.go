@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -85,7 +85,7 @@ func (h *RevokeFamiliesOnSecurityChange) HandlePasswordChanged(
 	ctx context.Context, evt *integrationevents.PersonPasswordChangedV1,
 ) error {
 	if evt.TenantID != uuid.Nil {
-		return h.revokeForTenantOpenedBy(ctx, evt.PersonID.String(), evt.TenantID.String(), "password_changed", evt.OccurredAtUTC)
+		return h.revokeForTenantOpenedBy(ctx, evt.PersonID.String(), tenancy.ID(evt.TenantID.String()), "password_changed", evt.OccurredAtUTC)
 	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "password_changed")
 }
@@ -109,7 +109,7 @@ func (h *RevokeFamiliesOnSecurityChange) HandleEmailChanged(
 	ctx context.Context, evt *integrationevents.PersonEmailChangedV1,
 ) error {
 	if evt.TenantID != uuid.Nil {
-		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID.String(), "email_changed")
+		return h.revokeForTenant(ctx, evt.PersonID.String(), tenancy.ID(evt.TenantID.String()), "email_changed")
 	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "email_changed")
 }
@@ -120,7 +120,7 @@ func (h *RevokeFamiliesOnSecurityChange) HandleEmailChanged(
 func (h *RevokeFamiliesOnSecurityChange) HandleMembershipLeft(
 	ctx context.Context, evt *integrationevents.MembershipLeftV1,
 ) error {
-	return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantIDClaim.String(), "membership_left")
+	return h.revokeForTenant(ctx, evt.PersonID.String(), tenancy.ID(evt.TenantIDClaim.String()), "membership_left")
 }
 
 // HandleMembershipSwitchedOff is the same per-(PersonID, TenantID) revoke for a member switched
@@ -129,7 +129,7 @@ func (h *RevokeFamiliesOnSecurityChange) HandleMembershipLeft(
 func (h *RevokeFamiliesOnSecurityChange) HandleMembershipSwitchedOff(
 	ctx context.Context, evt *integrationevents.MembershipSwitchedOffV1,
 ) error {
-	return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantIDClaim.String(), "membership_switched_off")
+	return h.revokeForTenant(ctx, evt.PersonID.String(), tenancy.ID(evt.TenantIDClaim.String()), "membership_switched_off")
 }
 
 // tenantRevokePage is how many families one pass of the tenant cascade loads and
@@ -147,7 +147,7 @@ const (
 func (h *RevokeFamiliesOnSecurityChange) HandleTenantSuspended(
 	ctx context.Context, evt *integrationevents.TenantSuspendedV1,
 ) error {
-	return h.revokeAllForTenant(ctx, evt.TenantID.String(), "tenant_suspended")
+	return h.revokeAllForTenant(ctx, tenancy.ID(evt.TenantID.String()), "tenant_suspended")
 }
 
 // revokeAllForTenant revokes every active family bound to the tenant, a page at a
@@ -156,13 +156,12 @@ func (h *RevokeFamiliesOnSecurityChange) HandleTenantSuspended(
 // families leave the active list, so the loop ends when the page is empty. Idempotent
 // like every cascade here: a redelivery finds nothing active, and Family.Revoke is a
 // no-op on an already revoked family.
-func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context, tenantID, reason string) error {
-	tid := tenant.ID(tenantID)
+func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context, tid tenancy.ID, reason string) error {
 	total := 0
 	for range tenantRevokeMaxPages {
 		page, err := h.families.ListActiveForTenant(ctx, tid, tenantRevokePage)
 		if err != nil {
-			return fmt.Errorf("subscribers: list families for tenant %s: %w", tenantID, err)
+			return fmt.Errorf("subscribers: list families for tenant %s: %w", tid, err)
 		}
 		if len(page) == 0 {
 			return nil
@@ -180,7 +179,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 				return true, nil
 			}); err != nil {
 				h.log.ErrorContext(ctx, "revoke family failed",
-					"tenant_id", tenantID, "family_id", fid, "reason", reason, "err", err)
+					"tenant_id", tid, "family_id", fid, "reason", reason, "err", err)
 				return fmt.Errorf("revoke family %s: %w", fid, err)
 			}
 			total++
@@ -188,7 +187,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 	}
 	// More than tenantRevokeMaxPages pages: return an error so the router retries
 	// (the next delivery continues with what is left).
-	return fmt.Errorf("subscribers: tenant %s still has active families after %d pages", tenantID, tenantRevokeMaxPages)
+	return fmt.Errorf("subscribers: tenant %s still has active families after %d pages", tid, tenantRevokeMaxPages)
 }
 
 // revokeForTenant lists families for the Person + revokes ONLY those
@@ -196,15 +195,15 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 // cascade, distinct from the broader [revokeAll] used by Person-level
 // security events.
 func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
-	ctx context.Context, personID, tenantID, reason string,
+	ctx context.Context, personID string, tid tenancy.ID, reason string,
 ) error {
-	return h.revokeForTenantOpenedBy(ctx, personID, tenantID, reason, time.Time{})
+	return h.revokeForTenantOpenedBy(ctx, personID, tid, reason, time.Time{})
 }
 
 // revokeForTenantOpenedBy is [revokeForTenant] limited to the families opened at or before
 // openedBy (the zero time: every family).
 func (h *RevokeFamiliesOnSecurityChange) revokeForTenantOpenedBy(
-	ctx context.Context, personID, tenantID, reason string, openedBy time.Time,
+	ctx context.Context, personID string, tid tenancy.ID, reason string, openedBy time.Time,
 ) error {
 	pid := person.ID(personID)
 	actives, err := h.families.ListActiveForPerson(ctx, pid)
@@ -214,7 +213,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenantOpenedBy(
 	now := h.now()
 	count := 0
 	for _, f := range actives {
-		if f.TenantID().String() != tenantID || (!openedBy.IsZero() && f.CreatedAt().After(openedBy)) {
+		if f.TenantID() != tid || (!openedBy.IsZero() && f.CreatedAt().After(openedBy)) {
 			continue
 		}
 		fid := f.ID()
@@ -226,7 +225,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenantOpenedBy(
 		})
 		if err != nil {
 			h.log.ErrorContext(ctx, "revoke family failed",
-				"person_id", personID, "tenant_id", tenantID, "family_id", fid, "reason", reason, "err", err)
+				"person_id", personID, "tenant_id", tid, "family_id", fid, "reason", reason, "err", err)
 			return fmt.Errorf("revoke family %s: %w", fid, err)
 		}
 		count++

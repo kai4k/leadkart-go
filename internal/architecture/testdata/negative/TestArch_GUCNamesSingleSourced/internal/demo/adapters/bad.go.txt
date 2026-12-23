@@ -1,0 +1,3 @@
+package adapters
+
+const guc = "app.tenant_id"

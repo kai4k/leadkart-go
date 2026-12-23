@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -50,7 +50,7 @@ func (s *StockOutcomesSubscriber) HandleReceived(ctx context.Context, evt *inven
 		batches = append(batches, goodsreceipt.BatchOfLine{LineNo: l.LineNo, BatchID: l.BatchID.String()})
 	}
 	if err := s.confirmReceipt.Handle(ctx, command.ConfirmReceiptCommand{
-		TenantID:  tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:  tenancy.ID(evt.TenantIDClaim.String()),
 		ReceiptID: goodsreceipt.ID(evt.ReceiptID.String()),
 		Batches:   batches,
 	}); err != nil {
@@ -66,7 +66,7 @@ func (s *StockOutcomesSubscriber) HandleRefused(ctx context.Context, evt *invent
 		return messaging.NonRetryable(fmt.Errorf("purchase purchased-stock-refused: %w", err))
 	}
 	if err := s.failReceipt.Handle(ctx, command.FailReceiptCommand{
-		TenantID:  tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:  tenancy.ID(evt.TenantIDClaim.String()),
 		ReceiptID: goodsreceipt.ID(evt.ReceiptID.String()),
 		Failure:   goodsreceipt.Failure{Code: code, LineNo: evt.LineNo, Field: evt.Field, FieldCode: evt.FieldCode},
 	}); err != nil {
@@ -78,7 +78,7 @@ func (s *StockOutcomesSubscriber) HandleRefused(ctx context.Context, evt *invent
 // HandleReturned is the typed cqrs handler for `inventory.stock_returned_to_maker.v1`.
 func (s *StockOutcomesSubscriber) HandleReturned(ctx context.Context, evt *inventoryevents.StockReturnedToMakerV1) error {
 	if err := s.issueNote.Handle(ctx, command.IssueDebitNoteOnReturnCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()),
 		NoteID:   debitnote.ID(evt.NoteID.String()),
 	}); err != nil {
 		return fmt.Errorf("purchase stock-returned-to-maker: %w", err)
@@ -97,7 +97,7 @@ func (s *StockOutcomesSubscriber) HandleReturnRefused(ctx context.Context, evt *
 		batch = evt.BatchID.String()
 	}
 	if err := s.failNote.Handle(ctx, command.FailDebitNoteCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()),
 		NoteID:   debitnote.ID(evt.NoteID.String()),
 		Failure:  debitnote.Failure{Code: code, BatchID: batch},
 	}); err != nil {

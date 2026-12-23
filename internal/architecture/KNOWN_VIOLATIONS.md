@@ -2,21 +2,51 @@
 
 This file records the relaxations (categorical allowlists, each with its
 rationale) of the `internal/architecture/` suite (Ford / Parsons / Kua
-canon — see `doc.go`) and its history. Since Task X5 every gate is strict:
-no ratchet, no known-findings file, no ceiling and no skip path. A gate the
-tree fails is fixed in the code; an allowlist is never grown to pass one.
+canon — see `doc.go`) and its history. Since Task X5 every gate is strict in
+four ways: **no blanket ceiling** (a gate the tree fails is fixed in the code;
+an allowlist is never grown to pass one), **no unexamined exemption** (every
+allowlisted entry must name a unit the gate actually examined — a dead entry
+fails the suite, see item 1 of the 2026-12-22 audit), **no known-findings
+file**, and **no skip path** (TD25 fails the suite on any `t.Skip` written
+under `internal/architecture/`; TD13 fails the repo on any unguarded one
+elsewhere). Two allowlists are ratchets by construction, and say so where they
+are declared: `rawSQLInTestsAllowList` is an exact-count list that can only
+shrink, and the file-existence check re-derives every other entry from the tree
+on every run.
 
-## Current state — 2026-05-25 (full closure)
+## Current state — measured 2026-12-22
 
-**230 tests total. 0 currently skipped.**
+**384 top-level tests in this package: 338 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
 
-The prior PR (`fix(arch): close all 20 fitness-function skips`) shipped
-207 tests with zero skips. This stacked PR adds 23 new Principle TD
-(Test Discipline) tests targeting unit + integration test quality:
-naming, parallelism, lifecycle, time, IO isolation, modern Go 1.24+
-idioms. All 23 land with their initial violation count closed in one
-sweep (~604 fixes across 150 test files), per the user's "do the same
-level of audit for unit and integration tests" directive.
+**Negative-fixture catalog — 297 directories under `testdata/negative/`: 297 live, 0 stubs.**
+
+Both lines are read by `TestArch_KnownViolationsCountsMatchTheCode`, so each
+stays on one line and neither can rot the way this file's old "230 tests total"
+did. 0 skipped: TD25 fails the suite on any `t.Skip` / `t.Skipf` / `t.SkipNow`
+written under `internal/architecture/`, and TD13 fails the repo on any unguarded
+one anywhere else.
+
+| State | Count | What it proves |
+|---|---|---|
+| Live | 297 | The directory holds the fixture its test reads. 294 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 3 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
+| Stub | 0 | A `PLACEHOLDER.md` and nothing else. Satisfies `TestMeta_EveryFitnessFunctionHasNegativeFixture`'s presence check and proves nothing about the gate. Filling one means writing a fixture the test is shown to fail on. |
+
+The stubs are counted, not hidden: `TestMeta_EveryFitnessFunctionHasNegativeFixture`
+logs the live/stub split on every run. The 294 gates driven by `runGate` prove
+they bite on every run — `runGate` fails a gate whose fixture it cannot make
+report. A gate whose fixture directory is a stub is the case that proves
+nothing.
+
+## History — 2026-05-25 (the PR that added Principle TD)
+
+At that PR: 230 tests, 0 skipped. The prior PR
+(`fix(arch): close all 20 fitness-function skips`) shipped 207 tests with
+zero skips. The 2026-05-25 PR added 23 new Principle TD (Test Discipline)
+tests targeting unit + integration test quality: naming, parallelism,
+lifecycle, time, IO isolation, modern Go 1.24+ idioms. All 23 landed with
+their initial violation count closed in one sweep (~604 fixes across 150
+test files), per the user's "do the same level of audit for unit and
+integration tests" directive.
 
 See **Test discipline (Principle TD) — 2026-05-25** section below for
 the per-test catalog + closure details.
@@ -37,7 +67,7 @@ the per-test catalog + closure details.
 | 12 | `TestArch_PgxpoolConfigBounded` (P13) | `internal/common/pg/pool.go` PoolConfig + NewPool extended with explicit `MaxConns/MinConns/MaxConnLifetime/MaxConnIdleTime/HealthCheckPeriod` fields with sensible defaults (Brandur sizing). Test predicate tightened to skip files that only mention `pgxpool` in godoc. |
 | 13 | `TestArch_NoUnboundedQueriesOnUserInput` (P13) | **Test renamed + repurposed** to `TestArch_ListHandlersBoundedByPaginationShape` — the previous "every List handler MUST call ClampPageSize" was too narrow. New predicate accepts any of: `ClampPageSize`, `Page[`, `pagination.Cursor`, `HasMore`, `NextCursor`, `Paged.Handle`, plus a domain-bounded allow-list with cited invariants (sessions per JWT, by-slug single-result lookup, omni-search per-category limit, etc.). |
 | 14 | `TestArch_GoleakInIntegrationTests` (P8) | All integration-test packages already wire `goleak.VerifyTestMain` via per-pkg `testmain_integration_test.go`. Skip → `t.Errorf` so future packages MUST add one. |
-| 15 | `TestMeta_EveryFitnessFunctionHasNegativeFixture` (P14) | Static catalog presence shipped — 204 placeholder directories under `internal/architecture/testdata/negative/<TestArch_Name>/` (each carries a PLACEHOLDER.md explaining the fixture-fill TODO). Test now passes when EITHER a fixture dir exists OR the test godoc carries `arch-test:no-negative-fixture (<rationale>)`. Runtime fixture-runner (re-invoking each test against its negative sample) is the next escalation; static catalog presence is the load-bearing first gate. |
+| 15 | `TestMeta_EveryFitnessFunctionHasNegativeFixture` (P14) | Static catalog presence shipped — 204 placeholder directories under `internal/architecture/testdata/negative/<TestArch_Name>/` (each a PLACEHOLDER.md explaining the fixture-fill TODO). Test passes when EITHER a fixture dir exists OR the test godoc carries `arch-test:no-negative-fixture (<rationale>)` — a placeholder dir satisfies it, and proves nothing about the gate. Runtime fixture-runner (re-invoking each test against its negative sample) is the next escalation; `runGate` is the part that has landed. See "Current state — measured 2026-12-22" above for the live/stub split. |
 | 16 | `TestArch_NoMessageStringMatching` (M5) | Typed sentinels `command.ErrNewPasswordRequired` + `command.ErrPersonIDRequired` shipped in `change_password.go`; `internal/identity/ports/http.go` now uses `errors.Is` instead of `strings.Contains(err.Error(), ...)` (the emailed password reset that also used them went with ADR 0078). Russ Cox "Working with Errors in Go 1.13" canon. Unconditional skip removed. |
 | 17 | `TestArch_IntegrationTestSuffix` (T5) | **Test repurposed** — the previous "every integration file MUST end in `_integration_test.go`" was style-not-correctness per Go canon (`//go:build integration` is the load-bearing separator; filename is cosmetic per `cmd/go` docs §Build constraints). New predicate enforces the bidirectional rule that DOES matter: every `*_integration_test.go` file MUST carry the `//go:build integration` directive (drift catch). |
 | 18 | `TestArch_EveryHandlerHasTestFile` (T6) | 4 new test files in `internal/identity/app/command/`: `create_user_test.go`, `hard_delete_tenant_test.go`, `create_impersonation_session_test.go`, `request_email_change_test.go` (the emailed email change it covered went with ADR 0078). Each carries a `PanicsOnNilDep` + `RejectsZeroX` shape-test (full coverage stays in flow_integration_test). Unconditional skip removed. |
@@ -63,33 +93,11 @@ review rejects it.
 
 | Test | Relaxation | Rationale |
 |---|---|---|
-| `TestArch_AdaptersJoinParentUoW` | `internal/identity/adapters/audit_reader_pg.go`, `internal/identity/adapters/auth_router_pg.go`, `internal/identity/adapters/conversion.go`, `internal/identity/adapters/keyset_explain_integration_test.go`, `internal/identity/adapters/outbox_forwarder.go`, `internal/identity/adapters/outbox_writer.go`, `internal/identity/adapters/passwordpolicy_offline_list.go`, `internal/identity/adapters/platform_stats_pg.go`, `internal/identity/adapters/role_hierarchy_edges_pg.go`, `internal/identity/adapters/search_index_pg.go`, `internal/identity/adapters/security_stamp_cache.go` | Adapters that never join a parent transaction: read-only adapters, the outbox forwarder and writer. |
-| `TestArch_AuditChainColumnsOnTenantTables` | `identity.tenants`, `identity.persons`, `identity.refresh_token_families`, `identity.refresh_tokens`, `identity.auth_routing`, `identity.processed_messages`, `identity.outbox`, `platform.outbox`, `inventory.outbox`, `crm.outbox`, `common.audit_log_entry`, `common.admin_impersonation_audit`, `common.command_idempotency`, `identity.membership_permission_overrides`, `identity.permission_requests`, `identity.role_hierarchy_edges`, `inventory.stock_movements`, `inventory.alert_emissions`, `platform.verification_calls`, `crm.call_logs`, `crm.assignment_history`, `identity.reporting_line_history`, `tasks.work_item_assignment_history`, `crm.reminder_assignment_history`, `tasks.lead_owner`, `platform.platform_leads`, `platform.lead_credits`, `platform.lead_accounts`, `platform.lead_account_entries`, `crm.lead_purchase_links`, `crm.distribution_rules`, `crm.distribution_picks`, `platform.unverified_contacts`, `orders.invoices`, `orders.credit_notes`, `orders.payments`, `inventory.policy_replica`, `inventory.product_stock_facts`, `orders.policy_replica`, `purchase.policy_replica`, `companysettings.commerce_policy`, `companysettings.policy_history`, `orders.invoice_number_sequences`, `orders.document_number_sequences`, `imports.import_log`, `imports.import_chunks`, `imports.claimed_keys` | Tables with tenant_id that carry no created_by_membership_id: global and infra tables, audit sinks, permission-family tables with their own audit columns, and imports.claimed_keys, the event-fed read model of source keys with no human author (ADR 0084). |
-| `TestArch_CmdHoldsNoSQL` | `cmd/api/wire_host.go`, `cmd/worker/main.go`, `cmd/worker/wire_host.go` | The files that build the pool may import pgxpool and nothing else of the driver (ADR 0085); cmd/bootstrap and cmd/migrate are exempt wholesale. |
-| `TestArch_CommonPackagesAreClassified` | `errs`, `ids`, `slug`, `email`, `phone`, `pan`, `gst`, `gststate`, `postaladdress`, `druglicence`, `pagination`, `tenancy`, `money`, `expiry`, `gsttax`, `commercepolicy`, `parcel`, `textlimit`, `fieldcheck`, `humantext`, `lifecycle`, `completeness`, `homefacts`, `leadscope`, `hierarchy`, `bulkimport`, `drugschedule`, `refdata/pincode`, `leadcontact`, `settlement`, `authorship`, `listquery`, `reportperiod`, `amountwords` | Kernel list 1, the pure leaf packages every module may import, one line each (ADR 0051 amended; Vernon IDDD ch. 13 Shared Kernel). Each leaf is held pure by TestArch_KernelLeavesArePure. |
-| `TestArch_CommonPackagesAreClassified` | `handover`, `bulktransfer` | Kernel list 2, protocols co-owned by the modules named (ADR 0051 amended). |
-| `TestArch_CommonPackagesAreClassified` | `pg`, `pg/rlstest`, `pagination/bindtest`, `pgconv`, `pgtest`, `messaging`, `messaging/messagingtest`, `cache`, `jobs`, `obs`, `config`, `httpmw`, `httpanswer`, `openapi`, `listsqlgen`, `realtime`, `realtime/realtimetest`, `idempotency`, `audit`, `audit/audittest`, `actor`, `actclaim`, `csvsafe` | Kernel list 3, the infrastructure every module uses (ADR 0051 amended). |
-| `TestArch_CommonPackagesAreClassified` | `completenesshttp`, `bulkimporthttp`, `tablehttp` | Kernel list 4, helpers importable only from ports and cmd (ADR 0051 amended). |
-| `TestArch_ConstructorsEnumerateAllDeps` | `internal/identity/app/app.go`, `internal/inventory/app/app.go`, `internal/platform/app/app.go` | Per-module Application facades compose sub-constructors through keyword-argument structs. |
-| `TestArch_CursorParamsCanonical` | `GET /api/v1/search`, `GET /api/v1/users/search` | Typeahead and omni-search take a hard `limit` cap, not a page size (ADR 0040). |
-| `TestArch_EveryAuthenticatedRouteHasMiddleware` | `GET /{$}`, `GET /favicon.ico`, `GET /docs`, `GET /docs/`, `GET /openapi.yaml`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/login/challenges`, `POST /api/v1/auth/login/companies`, `POST /api/v1/auth/login/company`, `POST /api/v1/auth/login/mfa`, `POST /api/v1/auth/login/mfa/enrolment`, `POST /api/v1/auth/login/mfa/enrolment/confirmation`, `GET /api/v1/shared-documents/{shareTokenId}` | Public routes without an auth gate: sign-in, refresh, logout-adjacent, docs and the root redirect. Asserted exactly: a listed route that gains a gate fails too. |
-| `TestArch_HTTPTimeoutsSetExplicit` | `internal/common/obs/admin.go` | The pprof admin server omits ReadTimeout for streaming probes. |
-| `TestArch_ListHandlersBoundedByPaginationShape` | `handleListSessions`, `handleListTenantsByFilter`, `handleListPersonMemberships`, `handleSearch`, `handleSearchMembers`, `handleListImpersonationSessions`, `handleListScheduleClasses`, `handleListGSTRates`, `handleListRoles`, `handleListAllTenants`, `handleListUsers`, `handleListProducts`, `handleListBatchesForProduct`, `handleListBatchMovements`, `handleListUnverifiedContacts`, `handleListPayments`, `handleListCreditNotes`, `handleListProductCategories`, `handleListSavedViews` | List handlers bounded by a domain invariant or another pagination shape; each entry cites its bound. |
-| `TestArch_MutatorsEmitEventsOnStateChange` | `PullEvents`, `Validate`, `IsActive`, `IsDeleted`, `Equal` | Methods that carry state but emit no event by design (the drain, validators, is-getters). |
-| `TestArch_MutatorsEmitEventsOnStateChange` | `Batch ApplyMovement`, `Batch applyOutbound`, `Batch applyQuarantineMovement`, `Role ChangeHierarchyLevel`, `Order AttachInvoice`, `Order AttachConsignment`, `Product applyCatalogueUpdates`, `Product applyExtendedUpdates` | Aggregate methods whose event is recorded by a paired ledger aggregate or by the state-machine advance (ADR 0058, ADR 0063 §4). |
-| `TestArch_NoBareTenantIDStrings` | `internal/common/email/gateway.go`, `internal/identity/ports/subscribers/revoke_families.go`, `internal/common/pg/rlstest/rlstest.go`, `internal/common/pg/tenancy.go`, `internal/common/pg/transactor.go` | Substrate boundaries where the tenant id is a plain string (email gateway, Watermill metadata, pg tenancy and transactor); callers convert tenant.ID at the boundary (ADR 0047). |
-| `TestArch_NoCrossModuleImports` | `github.com/leadkart/leadkart-go/internal/identity/domain/tenant`, `github.com/leadkart/leadkart-go/internal/identity/domain/membership`, `github.com/leadkart/leadkart-go/internal/identity/domain/permission`, `github.com/leadkart/leadkart-go/internal/identity/ports/authn`, `github.com/leadkart/leadkart-go/internal/common/actclaim` | The identity packages every module may import, a closed list (Vernon IDDD ch. 13 Shared Kernel, ADR 0051). |
-| `TestArch_NoCrossSchemaForeignKeys` | `migrations/20260603000001_inventory_init.sql:inventory.products->identity.tenants`, `migrations/20260605000002_inventory_reorder_and_refdata.sql:inventory.alert_emissions->identity.tenants`, `migrations/20260605000007_notifications_init.sql:notifications.notifications->identity.tenants`, `migrations/20261123000001_companysettings_init.sql:companysettings.commerce_policy->identity.tenants`, `migrations/20261123000001_companysettings_init.sql:companysettings.gst_rates->identity.tenants`, `migrations/20261123000001_companysettings_init.sql:companysettings.policy_history->identity.tenants`, `migrations/20261130040006_companysettings_bank_accounts.sql:companysettings.bank_accounts->identity.tenants`, `migrations/20261212090003_inventory_stock_requests.sql:inventory.stock_requests->identity.tenants` | The eight foreign keys to identity.tenants that predate the separate-database rule (owner 2026-12-15); dropped only if identity is split out, never extended. |
-| `TestArch_NoCrossSchemaJoins` | `common`, `app`, `pg_catalog`, `information_schema`, `public`, `shared` | Schemas that are no module's private schema: common, app, catalog schemas and shared reference data (BRD §8.5). |
-| `TestArch_NoGoroutinesInDomain` | `internal/identity/domain/permission/permission.go` | The permission catalogue is a Flyweight intern guarded by sync.Once; it spawns no goroutine (Vernon IDDD ch. 6, Gang of Four Flyweight). |
-| `TestArch_NoNPlusOneInLoops` | `_test.go`, `/cmd/`, `/app/seed/` | Test code, the composition root and one-shot boot-time seeds iterate a small known set (Brandur: one-shot DDL-shaped initialisation is no request-path concern). |
-| `TestArch_NoPackageSingletons` | `errors`, `errs`, `regexp`, `slog`, `time`, `uuid`, `prometheus`, `ids` | Packages whose New* call at package scope only constructs a value (errors.New, regexp.MustCompile); not a service locator. |
-| `TestArch_NoSyncOnceOutsideAdapters` | `internal/identity/domain/permission/permission.go` | The permission catalogue is a Flyweight intern (Vernon IDDD ch. 6). |
-| `TestArch_NoTextWhereVarcharSufficient` | `hsn_code`, `outcome_code`, `admin_address_state_code` | Columns whose bounded length is not tightly knowable; Postgres documents text and varchar(n) as equal in performance. |
-| `TestArch_NoUUIDGenerationInDomain` | `internal/identity/domain/refreshtoken/family.go`, `internal/identity/domain/person/credential.go`, `internal/identity/domain/impersonation/session.go` | Sub-entity ids minted inside their own aggregate (Wild Workouts, Vernon IDDD ch. 5 sub-entity composition). |
+| `TestArch_CmdHoldsNoSQL` | `internal/host/wire_host.go` | The files that build the pool may import pgxpool and nothing else of the driver (ADR 0085); cmd/bootstrap and cmd/migrate are exempt wholesale. |
+| `TestArch_NoRawSQLInTests` | (none) | Test files that still seed through raw SQL, each with its literal count (ADR 0004; the 2026-05-25 SQL-leak finding). Asserted exactly: a file whose count grows fails, and a file whose count falls to zero must be removed. |
 | `TestArch_PasswordFieldsTyped` | `PasswordSettings`, `PasswordRequirements`, `RedisConfig`, `TemporaryPasswordResponse`, `ActivatedUser`, `ActivatedUserDto`, `ReactivateUserResult`, `ReactivateUserResponse` | Domain value objects, config structs and the one-time temporary-password responses that legitimately carry a string password (ADR 0078, ADR 0079: no-store, never logged). |
-| `TestArch_PortsAdaptersDontDefineInterfaces` | `identity/adapters/security_stamp_cache.go PersonStampReader`, `identity/ports/subscribers/invalidate_cache.go SecurityStampInvalidator`, `identity/ports/authn/authn.go Verifier`, `identity/ports/authn/security_stamp.go StampValidator`, `identity/ports/authn/security_stamp.go SessionValidator` | Consumer-side interfaces for middleware-local substitution points where the consumer and the implementation ship in one bundle (Go proverb: accept interfaces at the consumer). |
-| `TestArch_RepoTenantScopedReadsUseTxScopeTenant` | `internal/identity/adapters/auth_router_pg.go`, `internal/identity/adapters/preference_repository_pg.go`, `internal/identity/adapters/audit_reader_pg.go`, `internal/identity/adapters/impersonation_store_pg.go`, `internal/identity/adapters/mfa_repository_pg.go`, `internal/identity/adapters/mfa_challenge_strikes_pg.go`, `internal/identity/adapters/mfa_reseal_pg.go`, `internal/identity/adapters/outbox_forwarder.go`, `internal/identity/adapters/platform_stats_pg.go`, `internal/identity/adapters/refresh_token_repository_pg.go`, `internal/identity/adapters/search_index_pg.go`, `internal/identity/adapters/security_stamp_cache.go`, `internal/identity/adapters/passwordpolicy_offline_list.go`, `internal/identity/adapters/tenant_repository_pg.go`, `internal/identity/adapters/person_repository_pg.go`, `internal/identity/adapters/login_counters_pg.go`, `internal/platform/adapters/unverified_contact_repository_pg.go`, `internal/platform/adapters/do_not_contact_repository_pg.go`, `internal/platform/adapters/contact_upload_repository_pg.go`, `internal/platform/adapters/unverified_contact_reader_pg.go`, `internal/platform/adapters/verification_call_repository_pg.go`, `internal/platform/adapters/platform_lead_reader_pg.go`, `internal/platform/adapters/outbox_forwarder.go`, `internal/crm/adapters/mature_lead_scanner_pg.go`, `internal/companysettings/adapters/stored_tenants_lister_pg.go`, `internal/purchase/adapters/saga_stall_pg.go`, `internal/dispatch/adapters/saga_stall_pg.go` | Adapters that run under TxScopePlatform by design, each documented in its godoc (platform-wide scans, cross-tenant listers). |
+| `TestArch_PortsAdaptersDontDefineInterfaces` | `internal/identity/adapters/security_stamp_cache.go PersonStampReader`, `internal/identity/ports/subscribers/invalidate_cache.go SecurityStampInvalidator` | Consumer-side interfaces for middleware-local substitution points where the consumer and the implementation ship in one bundle (Go proverb: accept interfaces at the consumer). |
+| `TestArch_RepoTenantScopedReadsUseTxScopeTenant` | `internal/identity/adapters/auth_router_pg.go`, `internal/identity/adapters/preference_repository_pg.go`, `internal/identity/adapters/audit_reader_pg.go`, `internal/identity/adapters/impersonation_store_pg.go`, `internal/identity/adapters/mfa_repository_pg.go`, `internal/identity/adapters/mfa_challenge_strikes_pg.go`, `internal/identity/adapters/mfa_reseal_pg.go`, `internal/identity/adapters/platform_stats_pg.go`, `internal/identity/adapters/refresh_token_repository_pg.go`, `internal/identity/adapters/search_index_pg.go`, `internal/identity/adapters/security_stamp_cache.go`, `internal/identity/adapters/passwordpolicy_offline_list.go`, `internal/identity/adapters/tenant_repository_pg.go`, `internal/identity/adapters/person_repository_pg.go`, `internal/identity/adapters/login_counters_pg.go`, `internal/platform/adapters/unverified_contact_repository_pg.go`, `internal/platform/adapters/do_not_contact_repository_pg.go`, `internal/platform/adapters/contact_upload_repository_pg.go`, `internal/platform/adapters/unverified_contact_reader_pg.go`, `internal/platform/adapters/verification_call_repository_pg.go`, `internal/crm/adapters/mature_lead_scanner_pg.go`, `internal/companysettings/adapters/stored_tenants_lister_pg.go`, `internal/purchase/adapters/saga_stall_pg.go`, `internal/dispatch/adapters/saga_stall_pg.go` | Adapters that run under TxScopePlatform by design, each documented in its godoc (platform-wide scans, cross-tenant listers). |
 | `TestArch_RoutesPrefixedAPIV1` | `/`, `/docs`, `/openapi.yaml`, `/favicon.ico`, `/health`, `/alive`, `/ready` | Root, docs, openapi, favicon and the probe routes sit outside /api/v1. |
 | `TestArch_SpecImportKindListsAreComponents` | `components/schemas/ImportKind`, `components/schemas/ImportRowKind` | The two import kind lists the spec holds as components; any other inline copy fails. |
 | `TestArch_TDL_RepositoryGrammar` | `internal/identity/domain/login.Repository.UpdateByIDsOnFailedLogins`, `internal/identity/domain/login.Repository.UpdateByIDOnSuccessfulLogin`, `internal/identity/domain/login.Repository.UpdateByIDOnAcceptedElsewhere`, `internal/identity/domain/login.Repository.AddLockEvents`, `internal/identity/domain/impersonation.Store.Remove`, `internal/notifications/domain/notification.Repository.UpdateAllUnreadForRecipient` | Closed list, one reason each: login's atomic lockout statements (ADR 0068 D12 as amended, M1), impersonation Store.Remove (a time-boxed grant revoked at once, ADR 0045, RFC 7009) and notification UpdateAllUnreadForRecipient (one set-based statement, EF Core ExecuteUpdate canon) (ADR 0085). |
@@ -105,6 +113,34 @@ review rejects it.
 | `TestArch_NoBannedDeps` | Filters to **direct** `require` entries | `sirupsen/logrus` is transitively pulled by testcontainers-go; the ban applies to direct deps only. |
 | `TestArch_NoDropTableWithoutADRRef` | Only flags DROP TABLE in `-- +goose Up` section | DROP in the Down section is a rollback declaration, not destructive. |
 | `TestArch_SubscribersAreIdempotent` | An inline `arch-test:idempotency-via-<mechanism> — <reason>` marker | Each marked subscriber documents its idempotency rationale in its own file. |
+
+## TD25 — the arch suite skips nothing
+
+`TestArch_NoTSkipInArchSuite` (TD25) fails on any `t.Skip` / `t.Skipf` /
+`t.SkipNow` in `internal/architecture/*_test.go`, guarded or not. TD13 bans
+only the unguarded kind, repo-wide; the arch suite gets the stricter rule
+because every subject it reads — `Taskfile.yml`, `.github/workflows/ci.yml`,
+`docker/Dockerfile`, `docs/adr/`, `internal/orders/domain/`, the tree itself —
+is committed, so a skip can only mean the subject was missing on the machine
+that ran it, and the run then proves nothing about the tree.
+
+The four `t.Skip` sites this closed (2026-12-22):
+
+| Test | It skipped when | Now |
+|---|---|---|
+| `TestArch_CIOpenAPIJobInvokesReusable` | `ci.yml` held no `openapi-lint:` job — the violation, read as a reason to pass | Fails: the job MUST exist |
+| `TestArch_ADRsHaveFrontmatter` | `docs/adr/` was unreadable | Fails: the tree is committed (77 entries) |
+| `TestArch_LdFlagsTrimpathInTaskfile` | the `go build` line lacked `-trimpath` — the property under test, read backwards | Fails, anchored to the build line |
+| `TestArch_OrdersAggregatesDoNotImportPgx` | `internal/orders/domain` was absent | Fails: every module owns a `domain/` |
+
+Two more of the same class were found while auditing those, and fixed the same
+way — an assertion whose subject did not exist, so it ran on nothing:
+`TestArch_DockerfileGoVersionMatchesGoMod` `os.Stat`ed `repoRoot/Dockerfile`
+(absent) while the image build lives in `docker/Dockerfile`, and
+`TestArch_OrdersInvoiceNumberHasGaplessAllocation` read
+`internal/orders/adapters/invoice_number_repository_pg.go` (absent; the gapless
+`UPDATE … RETURNING` lives in `internal/orders/adapters/sql/invoice_number_sequences.sql`).
+Both now read the real path and fail when it is missing.
 
 ## Test discipline (Principle TD) — 2026-05-25
 

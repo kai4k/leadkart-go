@@ -4,24 +4,24 @@ package documentsettingstest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository keeps settings in memory. Not safe for concurrent use.
 type FakeRepository struct {
-	stored map[tenant.ID]documentsettings.Snapshot
+	stored map[tenancy.ID]documentsettings.Snapshot
 }
 
 // NewFakeRepository answers an empty fake.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{stored: map[tenant.ID]documentsettings.Snapshot{}}
+	return &FakeRepository{stored: map[tenancy.ID]documentsettings.Snapshot{}}
 }
 
 var _ documentsettings.Repository = (*FakeRepository)(nil)
 
 // GetByID satisfies [documentsettings.Repository].
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID) (*documentsettings.Settings, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID) (*documentsettings.Settings, error) {
 	if s, ok := r.stored[tenantID]; ok {
 		return documentsettings.UnmarshalFromDB(s), nil
 	}
@@ -29,7 +29,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID) (*docume
 }
 
 // UpdateByID satisfies [documentsettings.Repository].
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, mutator func(*documentsettings.Settings) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, mutator func(*documentsettings.Settings) (bool, error)) error {
 	s, err := r.GetByID(ctx, tenantID)
 	if err != nil {
 		return err

@@ -15,10 +15,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
@@ -42,7 +42,7 @@ var _ openingpayable.Repository = (*OpeningPayableRepository)(nil)
 // AddMany satisfies [openingpayable.Repository]: one insert of every entry. It joins the transaction on
 // ctx (an import chunk's), else runs in its own tenant transaction. A natural key already posted (the
 // unique indexes of migrations 20261211000001 and 20261214210001) is [openingpayable.ErrDuplicate].
-func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
+func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ps []*openingpayable.OpeningPayable) error {
 	if len(ps) == 0 {
 		return nil
 	}
@@ -69,7 +69,7 @@ func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.
 	})
 }
 
-func insertOpeningPayablesParams(tenantID tenant.ID, ps []*openingpayable.OpeningPayable) (db.InsertOpeningPayablesParams, error) {
+func insertOpeningPayablesParams(tenantID tenancy.ID, ps []*openingpayable.OpeningPayable) (db.InsertOpeningPayablesParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertOpeningPayablesParams{}, err
@@ -126,7 +126,7 @@ func optionalUUID(what, s string) (pgtype.UUID, error) {
 }
 
 // GetByID satisfies [openingpayable.Repository]; a malformed id names nothing ([openingpayable.ErrNotFound]).
-func (r *OpeningPayableRepository) GetByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error) {
+func (r *OpeningPayableRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error) {
 	key, err := openingPayableKey(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -149,7 +149,7 @@ func (r *OpeningPayableRepository) GetByID(ctx context.Context, tenantID tenant.
 // (uq_purchase_opening_payables_bill) is [openingpayable.ErrDuplicate]. The row lock keeps the number's fill and a
 // write of the settlement from losing each other's change; a change of the settlement (paid, applied, outstanding) is
 // refused unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
-func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
+func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
 	key, err := openingPayableKey(tenantID, id)
 	if err != nil {
 		return err
@@ -195,7 +195,7 @@ func moneyOfOpening(o *openingpayable.OpeningPayable) openingMoney {
 
 type openingPayableKeyOf struct{ TenantID, ID pgtype.UUID }
 
-func openingPayableKey(tenantID tenant.ID, id openingpayable.ID) (openingPayableKeyOf, error) {
+func openingPayableKey(tenantID tenancy.ID, id openingpayable.ID) (openingPayableKeyOf, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return openingPayableKeyOf{}, err
@@ -216,19 +216,19 @@ func openingPayableLookupErr(err error) error {
 
 func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.OpeningPayable {
 	return openingpayable.UnmarshalFromDB(openingpayable.Snapshot{
-		ID: openingpayable.ID(idStr(row.ID)), TenantID: tenant.ID(idStr(row.TenantID)), SupplierID: idStr(row.SupplierID),
+		ID: openingpayable.ID(idStr(row.ID)), TenantID: tenancy.ID(idStr(row.TenantID)), SupplierID: idStr(row.SupplierID),
 		Kind: openingpayable.Kind(row.Kind), Number: row.Number, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), TermsDays: int(row.TermsDays), BillAmountPaise: row.BillAmountPaise,
 		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, AppliedPaise: row.AppliedPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPerson: optionalID(row.OperatorPersonID),
+		CreatedBy: memberid.ID(optionalID(row.CreatedByMembershipID)), OperatorPerson: optionalID(row.OperatorPersonID),
 		Origin: openingPayableOrigin(row),
 	})
 }
 
 // ListIDsByKey satisfies [openingpayable.Repository]: one read of every key, in the ambient transaction
 // or a tenant-scoped read of its own.
-func (r *OpeningPayableRepository) ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {
+func (r *OpeningPayableRepository) ListIDsByKey(ctx context.Context, tenantID tenancy.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {
 	out := make(map[openingpayable.Key]openingpayable.ID, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -274,7 +274,7 @@ func openingPayableOrigin(row db.PurchaseOpeningPayable) *bulkimport.Origin {
 
 // ListIDsBySourceKeys satisfies [openingpayable.Repository]: one read of every key, in the ambient
 // transaction or a tenant-scoped read of its own.
-func (r *OpeningPayableRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.Keyed, error) {
+func (r *OpeningPayableRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]openingpayable.Keyed, error) {
 	out := make(map[string]openingpayable.Keyed, len(keys))
 	if len(keys) == 0 {
 		return out, nil

@@ -5,27 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
-
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -42,6 +32,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 // claimsVerifier answers every token with the claims given: the routes' own permission gates are under test.
@@ -57,7 +57,7 @@ func (freshStamps) IsFresh(context.Context, string, string, string) (bool, bool,
 
 // routedAs serves one request through the module's routes for a caller holding perms (Bearer token, verified as those
 // claims), with the app given.
-func routedAs(t *testing.T, a app.Application, tid tenant.ID, perms []string, method, path, body string) *httptest.ResponseRecorder {
+func routedAs(t *testing.T, a app.Application, tid tenancy.ID, perms []string, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
 	AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, claimsVerifier{&jwt.Claims{RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()}, SecurityStamp: "s", FamilyID: uuid.NewString(),
@@ -84,25 +84,25 @@ func TestOrdersHTTP_ReceiptRoutesNeedPaymentsRecord(t *testing.T) {
 		"/api/v1/orders/credit-applications/" + id + "/reversals",
 	}
 	for _, path := range writes {
-		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), []string{p.Payments.Read, p.Orders.Read, p.Orders.ReadAll}, http.MethodPost, path, `{}`)
+		rec := routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), []string{p.Payments.Read, p.Orders.Read, p.Orders.ReadAll}, http.MethodPost, path, `{}`)
 		require.Equal(t, http.StatusForbidden, rec.Code, "POST %s without payments.record: %s", path, rec.Body)
 	}
 	for _, path := range []string{"/api/v1/orders/receipts", "/api/v1/orders/receipts/" + id} {
-		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), []string{p.Orders.Read, p.Quotations.Read}, http.MethodGet, path, "")
+		rec := routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), []string{p.Orders.Read, p.Quotations.Read}, http.MethodGet, path, "")
 		require.Equal(t, http.StatusForbidden, rec.Code, "GET %s without payments.read: %s", path, rec.Body)
 	}
 }
 
 // approvedOrderApp is an app whose orders hold one quotation_approved order, served to a whole-company caller: the
 // payments route (refunds only) and the receipts route reach their commands.
-func approvedOrderApp(t *testing.T) (app.Application, tenant.ID, order.ID) {
+func approvedOrderApp(t *testing.T) (app.Application, tenancy.ID, order.ID) {
 	t.Helper()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	orders := ordertest.NewFakeRepository()
 	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
 		CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()), ConfirmedItems: []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S",
 			Quantity: 1, UnitMrpPaise: 1_000, ListRatePaise: 1_000, UnitSalePaise: 1_000, HSN: "30049099"}},
-		CreatedByMembershipID: membership.ID(uuid.NewString()), Now: testNow(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
+		CreatedByMembershipID: memberid.ID(uuid.NewString()), Now: testNow(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
 	now := testNow
@@ -284,45 +284,45 @@ func TestMapCreditWrite_DetailIsFixed(t *testing.T) {
 // refusingMoney is a money lock no test above reaches: the refusals under test come before any lock.
 type refusingMoney struct{}
 
-func (refusingMoney) LockMoney(context.Context, tenant.ID, string) error {
+func (refusingMoney) LockMoney(context.Context, tenancy.ID, string) error {
 	return errors.New("unexpected money lock")
 }
 
-func (refusingMoney) LockMoneyOfMany(context.Context, tenant.ID, []string) error {
+func (refusingMoney) LockMoneyOfMany(context.Context, tenancy.ID, []string) error {
 	return errors.New("unexpected money lock")
 }
 
 // noBalances reads nothing: the refusals under test come before any balance read.
 type noBalances struct{}
 
-func (noBalances) Balances(context.Context, tenant.ID, int, []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+func (noBalances) Balances(context.Context, tenancy.ID, int, []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	return nil, errors.New("unexpected balances read")
 }
 
 // noOrderMoney reads nothing: the refusals under test come before any money read.
 type noOrderMoney struct{}
 
-func (noOrderMoney) GetOrderMoneyFacts(context.Context, tenant.ID, string, string) (order.MoneyFacts, error) {
+func (noOrderMoney) GetOrderMoneyFacts(context.Context, tenancy.ID, string, string) (order.MoneyFacts, error) {
 	return order.MoneyFacts{}, errors.New("unexpected money read")
 }
 
-func (noOrderMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
+func (noOrderMoney) ListChequesInHandForOrder(context.Context, tenancy.ID, string) ([]order.ChequeRef, error) {
 	return nil, errors.New("unexpected cheques read")
 }
 
-func (noOrderMoney) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
+func (noOrderMoney) PaymentReferenceTaken(context.Context, tenancy.ID, string) (bool, error) {
 	return false, errors.New("unexpected reference read")
 }
 
-func (noOrderMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+func (noOrderMoney) ChequeReturnedSincePaise(context.Context, tenancy.ID, string, time.Time) (int64, error) {
 	return 0, errors.New("unexpected returns read")
 }
 
 // terms330 is a company on 30-day terms whose business day runs at UTC+05:30.
 type terms330 struct{}
 
-func (terms330) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 330, nil }
-func (terms330) AdvanceRules(context.Context, tenant.ID) (commercepolicy.Payment, error) {
+func (terms330) InvoiceTerms(context.Context, tenancy.ID) (int, int, error) { return 30, 330, nil }
+func (terms330) AdvanceRules(context.Context, tenancy.ID) (commercepolicy.Payment, error) {
 	return commercepolicy.Payment{}, nil
 }
 
@@ -334,7 +334,7 @@ func testNow() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) 
 // runs (it is not wired here: reaching it would be a 500).
 func TestOrdersHTTP_CreditWritesRefuseAnUnknownCustomerForTheWholeCompany(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	a := app.Application{Leads: oneLead{id: uuid.NewString()}, LeadTeam: noTeam{}}
 	unknown := uuid.NewString()
 	for path, body := range map[string]string{
@@ -370,7 +370,7 @@ func TestOrdersHTTP_MalformedIDsAnswerInvalidID(t *testing.T) {
 		{http.MethodPost, "/api/v1/orders/receipts/nope/refunds"},
 		{http.MethodGet, "/api/v1/orders/customers/nope/credits"},
 	} {
-		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), wholeCompany(), c.method, c.path, `{"reason":"wrong bill"}`)
+		rec := routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), wholeCompany(), c.method, c.path, `{"reason":"wrong bill"}`)
 		require.Equal(t, http.StatusBadRequest, rec.Code, "%s %s: %s", c.method, c.path, rec.Body)
 		var got struct {
 			Error string `json:"error"`
@@ -392,4 +392,60 @@ func TestReceiptToDto_CreatedBySupport(t *testing.T) {
 	staff := receiptToDto(query.ReceiptView{CreatedByOperatorPersonID: "p-1"})
 	require.True(t, staff.CreatedBySupport)
 	require.Empty(t, staff.CreatedByMembershipID)
+}
+
+// Final review contract Minor 4: one rule on the wire for "LeadKart staff did it", CreditApplicationDto's: a boolean
+// *_by_support, the operator's person never named to the company. An invoice issued and a receipt cancelled inside the
+// operator scope answer issued_by_support / cancelled_by_support true and no person id; a member's answer false.
+func TestSupportAuthor_IsABooleanNeverThePerson(t *testing.T) {
+	t.Parallel()
+	person := uuid.NewString()
+	for _, c := range []struct {
+		name, key string
+		dto       func(operator string) any
+	}{
+		{"invoice", "issued_by_support", func(op string) any { return invoiceToDto(query.InvoiceView{IssuedByOperatorPersonID: op}) }},
+		{"receipt", "cancelled_by_support", func(op string) any {
+			return receiptToDto(query.ReceiptView{CancelledByOperatorPersonID: op})
+		}},
+	} {
+		for op, want := range map[string]bool{person: true, "": false} {
+			raw, err := json.Marshal(c.dto(op))
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "operator_person", "%s: the person is never on the wire", c.name)
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(raw, &got))
+			require.Equal(t, want, got[c.key], "%s %s", c.name, c.key)
+		}
+	}
+
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	require.NoError(t, err)
+	var spec map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	schemas := spec["components"].(map[string]any)["schemas"].(map[string]any)
+	for schema, key := range map[string]string{"InvoiceDto": "issued_by_support", "ReceiptDto": "cancelled_by_support"} {
+		body, err := yaml.Marshal(schemas[schema])
+		require.NoError(t, err)
+		require.NotContains(t, string(body), "operator_person_id", "%s names no person", schema)
+		require.Contains(t, string(body), key, "%s carries %s", schema, key)
+	}
+}
+
+// Final review contract Minor 5: an opening takes no payments (its money comes by credit applications), so its
+// received_paise was 0 for good; OpeningReceivableDto no longer carries it, in the answer or in api/openapi.yaml.
+func TestOpeningReceivableDto_CarriesNoReceived(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(openingReceivableToDto(query.OpeningReceivableView{OpenPaise: 5_000, AppliedInPaise: 2_000, OutstandingPaise: 3_000}))
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "received_paise")
+
+	spec, err := os.ReadFile("../../../api/openapi.yaml")
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(spec, &doc))
+	body, err := yaml.Marshal(doc["components"].(map[string]any)["schemas"].(map[string]any)["OpeningReceivableDto"])
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "received_paise")
+	require.NotContains(t, string(body), "− received", "the outstanding adds up without it")
 }

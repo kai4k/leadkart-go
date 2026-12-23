@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 )
@@ -34,15 +34,15 @@ func NewClaimedKeys(pool *pgxpool.Pool, tx *pg.Transactor) *ClaimedKeys {
 var _ command.ClaimedKeys = (*ClaimedKeys)(nil)
 
 // runInTx runs fn in the caller's tenant transaction, or a new one (a join, ADR 0047).
-func (c *ClaimedKeys) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries) error) error {
-	return c.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+func (c *ClaimedKeys) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, q *db.Queries) error) error {
+	return c.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, c.q.WithTx(tx))
 	})
 }
 
 // AddMissing satisfies [command.ClaimedKeys]: one INSERT ... SELECT FROM unnest, ON CONFLICT DO
 // NOTHING, in (source key) order so two applies never deadlock. A key there already stays as it is.
-func (c *ClaimedKeys) AddMissing(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error {
+func (c *ClaimedKeys) AddMissing(ctx context.Context, tenantID tenancy.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error {
 	if len(claims) == 0 {
 		return nil
 	}
@@ -73,7 +73,7 @@ func (c *ClaimedKeys) AddMissing(ctx context.Context, tenantID tenant.ID, kind b
 }
 
 // ListByKeys satisfies [command.ClaimedKeys]: key → record id of the keys of kind that are claimed.
-func (c *ClaimedKeys) ListByKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]string, error) {
+func (c *ClaimedKeys) ListByKeys(ctx context.Context, tenantID tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]string, error) {
 	if len(keys) == 0 {
 		return map[string]string{}, nil
 	}

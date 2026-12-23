@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	custTenant  = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	custTenant  = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	custImport  = uuid.MustParse("01923400-0000-7000-8000-dddddddd0001")
 	custActor   = uuid.MustParse("01923400-0000-7000-8000-cccccccc00a1")
 	custCommand = uuid.MustParse("01923400-0000-7000-8000-bbbbbbbb0001")
@@ -185,11 +185,11 @@ type racingAccounts struct {
 	*customeraccounttest.FakeRepository
 }
 
-func (racingAccounts) ListIDsBySourceKeys(context.Context, tenant.ID, []string) (map[string]bulkimport.Known, error) {
+func (racingAccounts) ListIDsBySourceKeys(context.Context, tenancy.ID, []string) (map[string]bulkimport.Known, error) {
 	return map[string]bulkimport.Known{}, nil
 }
 
-func (racingAccounts) AddMany(context.Context, tenant.ID, []*customeraccount.Account) error {
+func (racingAccounts) AddMany(context.Context, tenancy.ID, []*customeraccount.Account) error {
 	return customeraccount.ErrSourceKeyTaken
 }
 

@@ -8,14 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // User authorization mutations: role assignment + permission overlay
@@ -34,10 +35,10 @@ import (
 // AssignUserRoleCommand grants a Role to a Membership. Aggregate
 // dedups silently — re-assigning the same Role emits no event.
 type AssignUserRoleCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	RoleID       role.ID
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -53,16 +54,16 @@ type AssignUserRoleHandler struct {
 // it a member made an owner would keep a request their company can still decide, so a zero
 // rerouter panics ([NewEmailChangeRerouter] builds one). `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
-func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, rerouter EmailChangeRerouter, now func() time.Time) AssignUserRoleHandler {
+func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, rerouter EmailChangeRerouter, now func() time.Time) AssignUserRoleHandler {
 	if rerouter.c.requests == nil {
 		panic("command: NewAssignUserRoleHandler the email-change rerouter required")
 	}
-	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now).rotating("NewAssignUserRoleHandler", l), emailChanges: rerouter}
+	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now).rotating("NewAssignUserRoleHandler", l, newStamp), emailChanges: rerouter}
 }
 
 // rerouteEmailChange moves the member's pending request to staff when r is a rank only staff
 // decide a credential of.
-func (h AssignUserRoleHandler) rerouteEmailChange(ctx context.Context, tenantID tenant.ID, r *role.Role, personID person.ID, now time.Time) error {
+func (h AssignUserRoleHandler) rerouteEmailChange(ctx context.Context, tenantID tenancy.ID, r *role.Role, personID person.ID, now time.Time) error {
 	if !r.IsCompanyOwner() && !r.IsSuperAdmin() {
 		return nil
 	}
@@ -119,10 +120,10 @@ func (h AssignUserRoleHandler) Handle(ctx context.Context, cmd AssignUserRoleCom
 
 // RevokeUserRoleCommand removes a Role assignment.
 type RevokeUserRoleCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	RoleID       role.ID
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -131,8 +132,8 @@ type RevokeUserRoleHandler struct{ w authorityWriter }
 
 // NewRevokeUserRoleHandler wires the handler. `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
-func NewRevokeUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) RevokeUserRoleHandler {
-	return RevokeUserRoleHandler{w: newAuthorityWriter("NewRevokeUserRoleHandler", uow, lock, m, r, p, now).rotating("NewRevokeUserRoleHandler", l)}
+func NewRevokeUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) RevokeUserRoleHandler {
+	return RevokeUserRoleHandler{w: newAuthorityWriter("NewRevokeUserRoleHandler", uow, lock, m, r, p, now).rotating("NewRevokeUserRoleHandler", l, newStamp)}
 }
 
 // Handle decides [authority.Actor.MayRevokeRole] under the tenant lock (the
@@ -195,15 +196,15 @@ func (h RevokeUserRoleHandler) Handle(ctx context.Context, cmd RevokeUserRoleCom
 // at the boundary (programmer error, not request error — bad input
 // from the HTTP layer is converted to ErrPermissionUnknown below).
 type ReplaceUserPermissionOverridesCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	GrantedNames []string
 	RevokedNames []string
 	// OverridesVersion is the [authority.Overrides.Version] of the live overrides
 	// the caller's form was opened on (the single-user read hands it out). The
 	// save is applied only while the live overrides still have that version.
 	OverridesVersion string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -239,8 +240,8 @@ type ReplaceUserPermissionOverridesHandler struct{ w authorityWriter }
 
 // NewReplaceUserPermissionOverridesHandler wires the handler. `now` is
 // the explicit time source per the clock-injection refactor. Nil → time.Now.
-func NewReplaceUserPermissionOverridesHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) ReplaceUserPermissionOverridesHandler {
-	return ReplaceUserPermissionOverridesHandler{w: newAuthorityWriter("NewReplaceUserPermissionOverridesHandler", uow, lock, m, r, p, now).rotating("NewReplaceUserPermissionOverridesHandler", l)}
+func NewReplaceUserPermissionOverridesHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) ReplaceUserPermissionOverridesHandler {
+	return ReplaceUserPermissionOverridesHandler{w: newAuthorityWriter("NewReplaceUserPermissionOverridesHandler", uow, lock, m, r, p, now).rotating("NewReplaceUserPermissionOverridesHandler", l, newStamp)}
 }
 
 // Handle resolves each permission name through the closed catalogue,
@@ -382,12 +383,12 @@ func resolvePermissions(names []string) ([]*permission.Permission, error) {
 // pointer. Same-tenant invariant enforced at DB level by the composite
 // FK (membership_id, tenant_id) → tenant_memberships(id, tenant_id).
 type AssignUserManagerCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
-	ManagerID    membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
+	ManagerID    memberid.ID
 	// Reason is the optional why, kept with the reporting-line history (ADR 0076 L12).
 	Reason string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -486,11 +487,11 @@ func (h AssignUserManagerHandler) Handle(ctx context.Context, cmd AssignUserMana
 
 // RemoveUserManagerCommand clears the reports-to pointer.
 type RemoveUserManagerCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	// Reason is the optional why, kept with the reporting-line history (ADR 0076 L12).
 	Reason string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 

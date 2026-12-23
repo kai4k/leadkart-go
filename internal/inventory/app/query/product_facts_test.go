@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
 
@@ -19,15 +19,15 @@ type factsFake struct {
 	limit int
 }
 
-func (f *factsFake) ProductFacts(context.Context, tenant.ID, []string) ([]query.ProductFact, error) {
+func (f *factsFake) ProductFacts(context.Context, tenancy.ID, []string) ([]query.ProductFact, error) {
 	return f.facts, nil
 }
 
-func (f *factsFake) ProductNames(context.Context, tenant.ID, []string) ([]query.ProductName, error) {
+func (f *factsFake) ProductNames(context.Context, tenancy.ID, []string) ([]query.ProductName, error) {
 	return f.names, nil
 }
 
-func (f *factsFake) ProductsBelowReorder(_ context.Context, _ tenant.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
+func (f *factsFake) ProductsBelowReorder(_ context.Context, _ tenancy.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
 	f.today, f.limit = today, limit
 	return f.low, nil
 }

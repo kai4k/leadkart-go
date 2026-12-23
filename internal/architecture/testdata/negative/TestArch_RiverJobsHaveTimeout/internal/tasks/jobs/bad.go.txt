@@ -1,0 +1,3 @@
+package jobs
+
+var _ river.Worker[X]

@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 )
 
 // ----- Session value type ---------------------------------------------------
@@ -98,12 +97,15 @@ const MaxDuration = 4 * time.Hour
 // radius if an operator abandons the session.
 const DefaultDuration = 30 * time.Minute
 
-// NewSession constructs a fresh impersonation session. The session ID
-// is a UUIDv7 (locality + ordering for audit-trail lookups).
+// NewSession constructs a fresh impersonation session. The caller supplies the session ID
+// (a UUIDv7: locality + ordering for audit-trail lookups).
 //
 // duration <= 0 is treated as DefaultDuration. duration > MaxDuration
 // is rejected.
-func NewSession(operatorID, targetTenantID, reason string, duration time.Duration, now time.Time) (Session, error) {
+func NewSession(id, operatorID, targetTenantID, reason string, duration time.Duration, now time.Time) (Session, error) {
+	if id == "" {
+		return Session{}, errors.New("impersonation: session id required")
+	}
 	if operatorID == "" {
 		return Session{}, errors.New("impersonation: operator id required")
 	}
@@ -125,7 +127,7 @@ func NewSession(operatorID, targetTenantID, reason string, duration time.Duratio
 		return Session{}, errors.New("impersonation: duration exceeds max (4h)")
 	}
 	return Session{
-		id:             ids.NewV7().String(),
+		id:             id,
 		operatorID:     operatorID,
 		targetTenantID: targetTenantID,
 		reason:         reason,

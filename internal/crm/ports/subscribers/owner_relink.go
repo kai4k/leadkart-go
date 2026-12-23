@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -115,7 +114,7 @@ func (s *OwnerRelinkSubscriber) HandleEmailChanged(ctx context.Context, evt *ide
 		if evt.MembershipID == uuid.Nil {
 			return nil
 		}
-		out, err := s.claim.Handle(ctx, command.ClaimOwnersCommand{TenantID: tenant.ID(evt.TenantID.String()), Members: []string{evt.MembershipID.String()}})
+		out, err := s.claim.Handle(ctx, command.ClaimOwnersCommand{TenantID: tenancy.ID(evt.TenantID.String()), Members: []string{evt.MembershipID.String()}})
 		return finishOwners(ctx, HandlerOwnerRelinkEmailChanged, out, err)
 	}
 	out, err := s.claim.ClaimForPerson(ctx, command.ClaimForPersonCommand{PersonID: evt.PersonID.String()})
@@ -140,7 +139,7 @@ func (s *OwnerRelinkSubscriber) HandleCustomersImported(ctx context.Context, evt
 	for i, id := range evt.LeadIDs {
 		ids[i] = crmlead.ID(id.String())
 	}
-	out, err := s.claim.ClaimWaiting(ctx, command.ClaimWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadIDs: ids})
+	out, err := s.claim.ClaimWaiting(ctx, command.ClaimWaitingCommand{TenantID: tenancy.ID(evt.TenantIDClaim.String()), LeadIDs: ids})
 	return finishOwners(ctx, HandlerOwnerRelinkCustomers, out, err)
 }
 
@@ -148,7 +147,7 @@ func (s *OwnerRelinkSubscriber) members(ctx context.Context, handler string, ten
 	if err := checkOwnerEnvelope(ctx, "members", tenantID); err != nil {
 		return err
 	}
-	out, err := s.claim.Handle(ctx, command.ClaimOwnersCommand{TenantID: tenant.ID(tenantID.String()), Members: members})
+	out, err := s.claim.Handle(ctx, command.ClaimOwnersCommand{TenantID: tenancy.ID(tenantID.String()), Members: members})
 	return finishOwners(ctx, handler, out, err)
 }
 

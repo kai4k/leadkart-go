@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -20,12 +20,12 @@ import (
 // tenant-scoped one. A tenant with no stored policy reads
 // commercepolicy.Initial().
 type PolicyReader interface {
-	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
+	ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error)
 }
 
 // GetPolicyQuery selects the tenant's policy as Inventory last learned it.
 type GetPolicyQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // GetPolicyHandler reads the replica. Later rounds read the expiry cut-off and the GST list from it.
@@ -55,7 +55,7 @@ func (h GetPolicyHandler) Handle(ctx context.Context, q GetPolicyQuery) (commerc
 
 // saleWindow is the company's expiry rule at now: the policy read through p, resolved by the domain's
 // own [batch.SaleWindowFrom].
-func saleWindow(ctx context.Context, p PolicyReader, tenantID tenant.ID, now time.Time) (batch.SaleWindow, error) {
+func saleWindow(ctx context.Context, p PolicyReader, tenantID tenancy.ID, now time.Time) (batch.SaleWindow, error) {
 	v, err := p.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return batch.SaleWindow{}, fmt.Errorf("read the company policy: %w", err)

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to prove the
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to prove the
 // database itself refuses a rate the domain already refuses.
 package pg_test
 
@@ -24,6 +24,7 @@ const gstSlabChecksMigration = 20261130080007
 // retired 12% is refused by the database (23514), a slab is taken; the Down restores the old bounds and
 // the Up runs again.
 func TestMigration_GSTRateColumnsTakeOnlyTheSlabs(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

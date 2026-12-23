@@ -14,10 +14,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderRepository is the pgx/sqlc-backed implementation of
@@ -50,7 +50,7 @@ func (r *ReminderRepository) Add(ctx context.Context, rem *reminder.Reminder) er
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, rem)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, rem.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(rem.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, rem)
 	})
 }
@@ -69,14 +69,14 @@ func (r *ReminderRepository) addOnTx(ctx context.Context, tx pgx.Tx, rem *remind
 // carries one.
 func (r *ReminderRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id reminder.ID,
 	updateFn func(*reminder.Reminder) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	})
 }
@@ -84,7 +84,7 @@ func (r *ReminderRepository) UpdateByID(
 func (r *ReminderRepository) updateOnTx(
 	ctx context.Context,
 	tx pgx.Tx,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id reminder.ID,
 	updateFn func(*reminder.Reminder) (bool, error),
 ) error {
@@ -108,9 +108,9 @@ func (r *ReminderRepository) updateOnTx(
 }
 
 // GetByID satisfies [reminder.Repository]. Tenant-scoped read.
-func (r *ReminderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id reminder.ID) (*reminder.Reminder, error) {
+func (r *ReminderRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id reminder.ID) (*reminder.Reminder, error) {
 	var out *reminder.Reminder
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		got, err := loadReminder(ctx, q, tenantID, id, false)
 		if err != nil {
@@ -130,7 +130,7 @@ func (r *ReminderRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 // tenantID.
 func (r *ReminderRepository) ListPagePending(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	filter reminder.PendingFilter,
 	cursor pagination.Cursor,
 	pageSize int,
@@ -157,7 +157,7 @@ func (r *ReminderRepository) ListPagePending(
 	var rows []db.CrmReminder
 	// JoinTx: inside a unit of work (the assignment moving a lead's reminders) the list reads on the
 	// caller's transaction, so it sees that transaction's own writes and takes no second connection.
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := read(ctx, r.q.WithTx(tx))
 		if err != nil {
 			return fmt.Errorf("crm reminder repo: list page: %w", err)
@@ -199,7 +199,7 @@ func (r *ReminderRepository) ListPagePending(
 
 // GetPendingMatureForLead satisfies [reminder.Repository]. Tenant-
 // scoped hot-path probe for the mature-lead scheduler.
-func (r *ReminderRepository) GetPendingMatureForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
+func (r *ReminderRepository) GetPendingMatureForLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm reminder repo: parse tenant id %q: %w", tenantID, err)
@@ -209,7 +209,7 @@ func (r *ReminderRepository) GetPendingMatureForLead(ctx context.Context, tenant
 		return nil, fmt.Errorf("crm reminder repo: parse lead id %q: %w", leadID, err)
 	}
 	var out *reminder.Reminder
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.FindPendingMatureForLead(ctx, db.FindPendingMatureForLeadParams{
 			TenantID: pgconv.PgUUID(tid),
@@ -238,7 +238,7 @@ func (r *ReminderRepository) GetPendingMatureForLead(ctx context.Context, tenant
 
 // loadReminder reads one reminder by (tenant, id). forUpdate is the UpdateByID load path: the row
 // stays locked until the transaction ends, so concurrent writers on one reminder are serialised.
-func loadReminder(ctx context.Context, q *db.Queries, tenantID tenant.ID, id reminder.ID, forUpdate bool) (*reminder.Reminder, error) {
+func loadReminder(ctx context.Context, q *db.Queries, tenantID tenancy.ID, id reminder.ID, forUpdate bool) (*reminder.Reminder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm reminder repo: parse tenant id %q: %w", tenantID, err)
@@ -381,7 +381,7 @@ func rowToReminder(row db.CrmReminder) (*reminder.Reminder, error) {
 	}
 	return reminder.UnmarshalFromDB(reminder.Snapshot{
 		ID:                       reminder.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:                 tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:                 tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		LeadID:                   crmlead.ID(pgconv.UUIDFromPg(row.LeadID).String()),
 		AssignedToMembershipID:   pgconv.UUIDFromPg(row.AssignedToMembershipID).String(),
 		ResponsibleMembershipID:  uuidStringOrEmpty(row.ResponsibleMembershipID),

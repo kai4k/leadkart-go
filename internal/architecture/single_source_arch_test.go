@@ -35,7 +35,6 @@ package architecture_test
 import (
 	"go/ast"
 	"go/token"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -63,78 +62,54 @@ import (
 // imported by app-layer tests but are themselves non-_test.go production
 // files (walkGoFiles includeTests=false skips _test.go). Test files may
 // invoke updateFn however they like.
-//
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (re-add `_ = commit` to one fixed fake
-// → this gate goes RED). A committed fixture fake under <aggregate>test/
-// would itself be the banned shape (it would have to satisfy the real
-// Repository interface) — the AST commit-flag-branch matcher IS the
-// fitness function.
 func TestArch_FakeHonorsCommitFlag(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_FakeHonorsCommitFlag", checkFakeHonorsCommitFlag)
+}
 
-	type violation struct {
-		file   string
-		line   int
-		method string
-		why    string
-	}
-	var violations []violation
+func checkFakeHonorsCommitFlag(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			slash := pathToSlash(path)
-			// Only the co-located fake packages: .../<aggregate>/<aggregate>test/...
-			if !strings.Contains(slash, "test/") {
-				return
-			}
-			fset, f := parseFile(t, path, src)
+	var out []finding
+	examined := 0
 
-			for _, decl := range f.Decls {
-				fd, ok := decl.(*ast.FuncDecl)
-				if !ok || fd.Recv == nil || fd.Body == nil {
-					continue
-				}
-				if fd.Name.Name != "UpdateByID" {
-					continue
-				}
-				// Require an updateFn param returning (bool, error). If the
-				// method doesn't take such a closure, it's not the
-				// load→mutate→persist shape this gate governs.
-				commitFnParam := updateFnReturnsBoolError(fd)
-				if !commitFnParam {
-					continue
-				}
-
-				commitVar := commitResultVarName(fd.Body)
-				switch {
-				case commitVar == "":
-					violations = append(violations, violation{
-						file: slash, line: fset.Position(fd.Pos()).Line, method: fd.Name.Name,
-						why: "could not find the commit-flag result of updateFn(...) — the method must capture and branch on the persist decision",
-					})
-				case identBlankDiscarded(fd.Body, commitVar):
-					violations = append(violations, violation{
-						file: slash, line: fset.Position(fd.Pos()).Line, method: fd.Name.Name,
-						why: "blank-discards the commit flag (`_ = " + commitVar + "`) — mirror the pg adapter: on (false,nil) persist nothing",
-					})
-				case !identUsedInBranch(fd.Body, commitVar):
-					violations = append(violations, violation{
-						file: slash, line: fset.Position(fd.Pos()).Line, method: fd.Name.Name,
-						why: "never branches on the commit flag " + commitVar + " — require `if !" + commitVar + " { return nil }` (or equivalent) so commit==false persists nothing",
-					})
-				}
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Errorf("%d FakeRepository persist-method(s) ignore the updateFn commit flag — LSP violation: the fake must honor the pg adapter's (false,nil)=no-persist contract:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — %s: %s", v.file, v.line, v.method, v.why)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		// Only the co-located fake packages: .../<aggregate>/<aggregate>test/...
+		if !inModuleLayer(rel, "domain") || !strings.Contains(rel, "test/") {
+			return
 		}
-	}
+		examined++
+		_, f := parseFile(t, rel, src)
+
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || fd.Body == nil {
+				continue
+			}
+			if fd.Name.Name != "UpdateByID" {
+				continue
+			}
+			// Require an updateFn param returning (bool, error). If the
+			// method doesn't take such a closure, it's not the
+			// load→mutate→persist shape this gate governs.
+			commitFnParam := updateFnReturnsBoolError(fd)
+			if !commitFnParam {
+				continue
+			}
+
+			commitVar := commitResultVarName(fd.Body)
+			switch {
+			case commitVar == "":
+				out = append(out, finding{rel, "could not find the commit-flag result of updateFn(...) — the method must capture and branch on the persist decision"})
+			case identBlankDiscarded(fd.Body, commitVar):
+				out = append(out, finding{rel, "blank-discards the commit flag (`_ = " + commitVar + "`) — mirror the pg adapter: on (false,nil) persist nothing"})
+			case !identUsedInBranch(fd.Body, commitVar):
+				out = append(out, finding{rel, "never branches on the commit flag " + commitVar + " — require `if !" + commitVar + " { return nil }` (or equivalent) so commit==false persists nothing"})
+			}
+		}
+	})
+
+	return append(out, vacuous(examined, "domain fake-repository file")...)
 }
 
 // updateFnReturnsBoolError reports whether the FuncDecl has a parameter
@@ -272,31 +247,27 @@ func identUsedInBranch(body *ast.BlockStmt, name string) bool {
 //
 // Scope: production — set_config writers + their test helpers (rlstest)
 // are non-_test.go production files; _test.go files may spell GUCs freely.
-//
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (re-type "app.tenant_id" anywhere →
-// RED). A committed fixture file re-typing the literal would itself be
-// the banned shape; the exact-literal matcher IS the fitness function.
 func TestArch_GUCNamesSingleSourced(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_GUCNamesSingleSourced", checkGUCNamesSingleSourced)
+}
+
+func checkGUCNamesSingleSourced(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	gucLiterals := map[string]bool{
 		"app.tenant_id":   true,
 		"app.is_platform": true,
 	}
 	// The single allowed home: package pg's tenancy.go const declaration.
-	allowedFile := pathToSlash(filepath.Join(internalDir(t), "common", "pg", "tenancy.go"))
+	const allowedFile = "internal/common/pg/tenancy.go"
 
-	type violation struct {
-		file string
-		line int
-		lit  string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		_, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			lit, ok := n.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
@@ -306,22 +277,15 @@ func TestArch_GUCNamesSingleSourced(t *testing.T) {
 			if !gucLiterals[val] {
 				return true
 			}
-			if slash == allowedFile {
+			if rel == allowedFile {
 				return true // the single source of truth
 			}
-			violations = append(violations, violation{
-				file: slash, line: fset.Position(lit.Pos()).Line, lit: val,
-			})
+			out = append(out, finding{rel + ":" + val, "re-typed GUC name " + val + " — reference pg.GUC* instead"})
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d production .go GUC-name literal(s) outside package pg's const declaration — single-source the RLS GUC names via pg.GUCTenantID / pg.GUCIsPlatform so a writer can't desync from the RLS policy:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — re-typed %q (reference pg.GUC* instead)", v.file, v.line, v.lit)
-		}
-	}
+	return append(out, vacuous(examined, "production .go file")...)
 }
 
 // ============================================================================
@@ -341,21 +305,16 @@ func TestArch_GUCNamesSingleSourced(t *testing.T) {
 //
 // Scope: production — adapters translate DB rows to domain; the typed
 // const lives in domain. _test.go files may compare literals freely.
-//
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (re-add `row.Status != "active"` →
-// RED). A committed fixture adapter with the literal compare would itself
-// be the banned shape; the AST selector-vs-literal matcher IS the
-// fitness function.
 func TestArch_StatusComparisonsUseTypedConst(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_StatusComparisonsUseTypedConst", checkStatusComparisonsUseTypedConst)
+}
 
-	type violation struct {
-		file string
-		line int
-		expr string
-	}
-	var violations []violation
+func checkStatusComparisonsUseTypedConst(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	var out []finding
+	examined := 0
 
 	isStatusSelector := func(e ast.Expr) (string, bool) {
 		sel, ok := e.(*ast.SelectorExpr)
@@ -376,43 +335,33 @@ func TestArch_StatusComparisonsUseTypedConst(t *testing.T) {
 		return ok && lit.Kind == token.STRING
 	}
 
-	for _, mod := range modulesUnderInternal(t) {
-		adaptersDir := filepath.Join(internalDir(t), mod, "adapters")
-		walkGoFiles(t, adaptersDir, false, func(path string, src []byte) {
-			slash := pathToSlash(path)
-			if strings.Contains(slash, "/db/") { // sqlc-generated
-				return
-			}
-			fset, f := parseFile(t, path, src)
-			ast.Inspect(f, func(n ast.Node) bool {
-				bin, ok := n.(*ast.BinaryExpr)
-				if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
-					return true
-				}
-				var selName string
-				var matched bool
-				if sn, ok := isStatusSelector(bin.X); ok && isStringLit(bin.Y) {
-					selName, matched = sn, true
-				}
-				if sn, ok := isStatusSelector(bin.Y); ok && isStringLit(bin.X) {
-					selName, matched = sn, true
-				}
-				if matched {
-					violations = append(violations, violation{
-						file: slash, line: fset.Position(bin.Pos()).Line, expr: selName,
-					})
-				}
-				return true
-			})
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Errorf("%d adapter Status/State comparison(s) against a string literal — compare against the typed const's .String() (e.g. membership.StatusActive.String()) so read can't drift from write:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — %s {==,!=} \"<literal>\"", v.file, v.line, v.expr)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "adapters") || strings.Contains(rel, "/db/") { // sqlc-generated
+			return
 		}
-	}
+		examined++
+		_, f := parseFile(t, rel, src)
+		ast.Inspect(f, func(n ast.Node) bool {
+			bin, ok := n.(*ast.BinaryExpr)
+			if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
+				return true
+			}
+			var selName string
+			var matched bool
+			if sn, ok := isStatusSelector(bin.X); ok && isStringLit(bin.Y) {
+				selName, matched = sn, true
+			}
+			if sn, ok := isStatusSelector(bin.Y); ok && isStringLit(bin.X) {
+				selName, matched = sn, true
+			}
+			if matched {
+				out = append(out, finding{rel + ":" + selName, selName + " {==,!=} \"<literal>\" — compare the typed const's .String()"})
+			}
+			return true
+		})
+	})
+
+	return append(out, vacuous(examined, "adapter file")...)
 }
 
 // ============================================================================
@@ -441,12 +390,13 @@ func TestArch_StatusComparisonsUseTypedConst(t *testing.T) {
 // Scope: production — conversion helpers are production adapter code; a
 // converter declared in an adapter _test.go is test scaffolding, not a
 // shipped duplicate (includeTests=false).
-//
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test
-// (re-add a `func pgUUID(id uuid.UUID) pgtype.UUID` to a module adapter →
-// RED; revert → GREEN).
 func TestArch_NoModuleLocalPgConversionHelpers(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoModuleLocalPgConversionHelpers", checkNoModuleLocalPgConversionHelpers)
+}
+
+func checkNoModuleLocalPgConversionHelpers(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	isPgtypeResult := func(results *ast.FieldList) bool {
 		if results == nil || len(results.List) != 1 {
@@ -534,19 +484,15 @@ func TestArch_NoModuleLocalPgConversionHelpers(t *testing.T) {
 		return ok
 	}
 
-	type violation struct {
-		file string
-		line int
-		fn   string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if !strings.Contains(slash, "/adapters/") {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "adapters") {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		examined++
+		_, f := parseFile(t, rel, src)
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil { // methods are not these helpers
@@ -555,21 +501,12 @@ func TestArch_NoModuleLocalPgConversionHelpers(t *testing.T) {
 			pgWrapper := isPgtypeResult(fn.Type.Results) && allParamsWrapScalar(fn.Type.Params)
 			zeroToNil := isPointerResult(fn.Type.Results) && returnsAddressOfParam(fn)
 			if pgWrapper || zeroToNil {
-				violations = append(violations, violation{
-					file: slash,
-					line: fset.Position(fn.Pos()).Line,
-					fn:   fn.Name.Name,
-				})
+				out = append(out, finding{rel + ":" + fn.Name.Name, "module-local pg-conversion helper — use internal/common/pgconv"})
 			}
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d module-local pg-conversion helper(s) — use internal/common/pgconv (ADR 0066) instead of a per-module copy:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — func %s (move to / call pgconv.*)", v.file, v.line, v.fn)
-		}
-	}
+	return append(out, vacuous(examined, "adapter file")...)
 }
 
 // ============================================================================
@@ -590,29 +527,27 @@ func TestArch_NoModuleLocalPgConversionHelpers(t *testing.T) {
 // clearly inline. Only pgtype types pgconv covers are gated; pgtype.Text /
 // Int4 / etc. are out of scope (no pgconv helper, no single source to honor).
 //
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test
-// (re-inline a `pgtype.UUID{Bytes: id, Valid: true}` in an adapter → RED;
-// revert → GREEN).
-//
 // Scope: production — inline construction in adapter _test.go is test
 // scaffolding, not shipped conversion (includeTests=false).
 func TestArch_NoInlinePgtypeConstruction(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoInlinePgtypeConstruction", checkNoInlinePgtypeConstruction)
+}
+
+func checkNoInlinePgtypeConstruction(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	covered := map[string]bool{"UUID": true, "Timestamptz": true, "Date": true}
 
-	type violation struct {
-		file string
-		line int
-		typ  string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		if !strings.Contains(pathToSlash(path), "/adapters/") {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "adapters") {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		examined++
+		_, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok || len(lit.Elts) == 0 { // empty {} = NULL sentinel, allowed
@@ -626,19 +561,10 @@ func TestArch_NoInlinePgtypeConstruction(t *testing.T) {
 			if !ok || pkg.Name != "pgtype" || !covered[sel.Sel.Name] {
 				return true
 			}
-			violations = append(violations, violation{
-				file: pathToSlash(path),
-				line: fset.Position(lit.Pos()).Line,
-				typ:  "pgtype." + sel.Sel.Name,
-			})
+			out = append(out, finding{rel + ":pgtype." + sel.Sel.Name, "inline pgtype." + sel.Sel.Name + "{...} — call pgconv.*"})
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d inline pgtype.{UUID,Timestamptz,Date} construction(s) in adapters — call pgconv.* (ADR 0066), not an inline composite literal:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — %s{...} → pgconv.* helper", v.file, v.line, v.typ)
-		}
-	}
+	return append(out, vacuous(examined, "adapter file")...)
 }

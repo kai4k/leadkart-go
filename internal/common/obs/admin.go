@@ -38,6 +38,8 @@ func NewAdminServer(addr string, health *Health) *http.Server {
 		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		// Admin requests are body-less GETs; ReadTimeout bounds the whole request read.
+		ReadTimeout: 30 * time.Second,
 		// pprof Profile + Trace handlers stream for ≥30s; long
 		// WriteTimeout accommodates while still bounding stuck handlers.
 		WriteTimeout: 5 * time.Minute,

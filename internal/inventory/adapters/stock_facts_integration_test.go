@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each test writes a handful of rows.
+// arch-test:no-timeout-needed — per-test clone database; each test writes a handful of rows.
 // arch-test:sql-contract — the stock facts projection (stock_facts.sql), run on real Postgres under RLS.
-// arch-test:parallel-safe — every test mints a FRESH tenant and the tables are RLS-scoped.
-// arch-test:raw-sql-justified — no production read returns a whole facts row, so the assertion reads it directly.
 
 package adapters_test
 
@@ -18,6 +16,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -42,10 +42,9 @@ func (r *stockRig) facts(t *testing.T, id product.ID) (factsRow, bool) {
 	utx, err := repoFixture(t).Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { _ = utx.Rollback(t.Context()) }()
-	rlstest.SetSessionTenant(t, t.Context(), utx, r.tid.String())
-	var f factsRow
-	err = utx.QueryRow(t.Context(), `SELECT on_hand, stock_value_paise, quarantined_qty FROM inventory.product_stock_facts WHERE product_id = $1`, id.String()).
-		Scan(&f.onHand, &f.value, &f.quarantined)
+	rlstest.SetSessionTenant(t, t.Context(), utx, tenancy.ID(r.tid.String()))
+	row, err := ownerseed.New(utx).StockFactsOfProduct(t.Context(), id.String())
+	f := factsRow{onHand: row.OnHand, value: row.StockValuePaise, quarantined: row.QuarantinedQty}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return factsRow{}, false
 	}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no application for the (tenant, id) pair (404).
@@ -21,8 +21,8 @@ type Repository interface {
 	Add(ctx context.Context, b *Batch) error
 
 	// GetByID returns the entry with its ReversedByID (the reversal's id, or ""), or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Application, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Application, error)
 
 	// ListLiveBySource returns the source's applications that stand: neither a reversal nor reversed.
-	ListLiveBySource(ctx context.Context, tenantID tenant.ID, sourceID string) ([]*Application, error)
+	ListLiveBySource(ctx context.Context, tenantID tenancy.ID, sourceID string) ([]*Application, error)
 }

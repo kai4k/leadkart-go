@@ -8,9 +8,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
@@ -28,7 +29,7 @@ type membershipsWithSuperAdmin struct {
 	hasErr  error
 }
 
-func (m *membershipsWithSuperAdmin) ExistsActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
+func (m *membershipsWithSuperAdmin) ExistsActiveSuperAdmin(_ context.Context, _ tenancy.ID) (bool, error) {
 	if m.hasErr != nil {
 		return false, m.hasErr
 	}
@@ -55,8 +56,8 @@ func boomingPlatformGuard(err error) *membershipsWithSuperAdmin {
 	}
 }
 
-// _ = membership.ID compile-time guard.
-var _ = membership.ID("")
+// _ = memberid.ID compile-time guard.
+var _ = memberid.ID("")
 
 // The tenant-side fake lives in internal/identity/domain/tenant/tenanttest/
 // per TDL Wild Workouts canon — co-located with the aggregate it
@@ -73,7 +74,7 @@ func newTenant(t *testing.T) *tenant.Tenant {
 	}
 	addr, _ := email.New("admin@acme.test")
 	tn, err := tenant.New(
-		tenant.ID("11111111-1111-1111-1111-111111111111"),
+		tenancy.ID("11111111-1111-1111-1111-111111111111"),
 		tenantSlug, "Acme Pharma Pvt Ltd", "Acme Pharma", addr,
 		testNow,
 	)
@@ -112,7 +113,7 @@ func TestUpdateTenantProfile_NotFound(t *testing.T) {
 	repo := newFakeTenantRepo()
 	h := command.NewUpdateTenantProfileHandler(repo, func() time.Time { return testNow })
 	err := h.Handle(t.Context(), command.UpdateTenantProfileCommand{
-		TenantID:    tenant.ID("99999999-9999-9999-9999-999999999999"),
+		TenantID:    tenancy.ID("99999999-9999-9999-9999-999999999999"),
 		LegalName:   "x",
 		DisplayName: "x",
 	})
@@ -340,7 +341,7 @@ func TestActivateTenant_NotFound(t *testing.T) {
 	repo := newFakeTenantRepo()
 	h := command.NewActivateTenantHandler(repo, func() time.Time { return testNow })
 	err := h.Handle(t.Context(), command.ActivateTenantCommand{
-		TenantID: tenant.ID("99999999-9999-9999-9999-999999999999"),
+		TenantID: tenancy.ID("99999999-9999-9999-9999-999999999999"),
 	})
 	if !errors.Is(err, command.ErrTenantNotFound) {
 		t.Fatalf("err = %v, want ErrTenantNotFound", err)
@@ -354,7 +355,7 @@ func TestSuspendTenant_NotFound(t *testing.T) {
 	repo := newFakeTenantRepo()
 	h := command.NewSuspendTenantHandler(repo, newFakeMembershipRepo(), func() time.Time { return testNow })
 	err := h.Handle(t.Context(), command.SuspendTenantCommand{
-		TenantID: tenant.ID("99999999-9999-9999-9999-999999999999"),
+		TenantID: tenancy.ID("99999999-9999-9999-9999-999999999999"),
 		Reason:   "ops",
 	})
 	if !errors.Is(err, command.ErrTenantNotFound) {

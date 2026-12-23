@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -65,5 +65,5 @@ func unmarshalCancelRequest(raw []byte, at *time.Time) (*receipt.CancelRequest, 
 		}
 		f.Refund = &order.RefundInstruction{Method: j.Refund.Method, Reference: j.Refund.Reference, RefundedOn: on}
 	}
-	return &receipt.CancelRequest{Actor: membership.ID(j.Actor), ForOrder: f, RequestedAt: at.UTC()}, nil
+	return &receipt.CancelRequest{Actor: memberid.ID(j.Actor), ForOrder: f, RequestedAt: at.UTC()}, nil
 }

@@ -40,9 +40,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -82,7 +82,7 @@ func (r *FakeRepository) Add(_ context.Context, e *assignmenthistory.Entry) erro
 // GetByID returns the entry from the supplied tenant or
 // [assignmenthistory.ErrNotFound]. Cross-tenant rows return
 // ErrNotFound to mirror the SQL adapter's RLS-bound behavior.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id assignmenthistory.ID) (*assignmenthistory.Entry, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id assignmenthistory.ID) (*assignmenthistory.Entry, error) {
 
 	e, ok := r.ByID[id]
 	if !ok {
@@ -95,7 +95,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id assig
 }
 
 // ListPageByLead mirrors the adapter's keyset page: newest first on (assigned_at, id).
-func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
+func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
 	rows := r.ForLead(tenantID, leadID)
 	slices.SortFunc(rows, func(a, b *assignmenthistory.Entry) int {
 		if c := b.AssignedAt().Compare(a.AssignedAt()); c != 0 {
@@ -117,7 +117,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 // ForLead is a test helper, not part of [assignmenthistory.Repository]: every entry of the
 // (tenant, leadID) in unspecified order. Cross-tenant rows are filtered out to mirror the SQL
 // adapter's RLS-bound behavior. The newest-first keyset order is [FakeRepository.ListPageByLead].
-func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*assignmenthistory.Entry {
+func (r *FakeRepository) ForLead(tenantID tenancy.ID, leadID crmlead.ID) []*assignmenthistory.Entry {
 	out := []*assignmenthistory.Entry{}
 	for _, e := range r.ByID {
 		if e.TenantID() != tenantID {
@@ -131,7 +131,7 @@ func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*assig
 }
 
 // AddMany satisfies [assignmenthistory.Repository]: every entry, each of tenantID.
-func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, es []*assignmenthistory.Entry) error {
+func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenancy.ID, es []*assignmenthistory.Entry) error {
 	for _, e := range es {
 		if e.TenantID() != tenantID {
 			return errors.New("fake: an entry of another tenant in the batch")

@@ -1,0 +1,4 @@
+tasks:
+  build:
+    cmds:
+      - go build ./cmd/app

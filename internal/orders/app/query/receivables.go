@@ -12,7 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
@@ -117,15 +116,15 @@ type ReceivableFilter struct {
 type ReceivableReader interface {
 	// ListOpen returns open receivables (stored outstanding > 0: net of the credit applied), invoices and
 	// opening receivables, in filter.Sort's order (ties by document_id) after cursor, at most limit.
-	ListOpen(ctx context.Context, tenantID tenant.ID, filter ReceivableFilter, cursor pagination.Cursor, limit int) ([]ReceivableView, error)
+	ListOpen(ctx context.Context, tenantID tenancy.ID, filter ReceivableFilter, cursor pagination.Cursor, limit int) ([]ReceivableView, error)
 	// Get returns one receivable, paid or open, or [ErrReceivableNotFound].
-	Get(ctx context.Context, tenantID tenant.ID, invoiceID string) (ReceivableView, error)
+	Get(ctx context.Context, tenantID tenancy.ID, invoiceID string) (ReceivableView, error)
 	// Reminders returns the invoice's reminder log, newest first.
-	Reminders(ctx context.Context, tenantID tenant.ID, invoiceID string) ([]ReminderView, error)
+	Reminders(ctx context.Context, tenantID tenancy.ID, invoiceID string) ([]ReminderView, error)
 }
 
 // businessToday is the company's business date and its "due soon" window, read once per request.
-func businessToday(ctx context.Context, policy PolicyReader, tid tenant.ID, now time.Time) (today time.Time, dueSoonDays int, err error) {
+func businessToday(ctx context.Context, policy PolicyReader, tid tenancy.ID, now time.Time) (today time.Time, dueSoonDays int, err error) {
 	if policy == nil {
 		return time.Time{}, 0, errors.New("receivables need the commerce policy wired")
 	}
@@ -156,7 +155,7 @@ func intersect(from, to, nf, nt *time.Time) (*time.Time, *time.Time) {
 
 // ListReceivablesPageQuery is the cursor-paginated list of what customers owe.
 type ListReceivablesPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	// Status and Bucket narrow by due status and ageing bucket ("" = all). The port validates them.
@@ -294,7 +293,7 @@ func receivableCursor(sort listquery.Sort, v ReceivableView) pagination.Cursor {
 	return c
 }
 
-func fillReceivableCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ReceivableView) error {
+func fillReceivableCustomers(ctx context.Context, c customerNames, tid tenancy.ID, rows []ReceivableView) error {
 	return fill(ctx, c, tid, rows,
 		func(v *ReceivableView) string { return v.CustomerLeadID },
 		func(v *ReceivableView, k leadcontact.Contact) {
@@ -304,7 +303,7 @@ func fillReceivableCustomers(ctx context.Context, c customerNames, tid tenant.ID
 
 // GetReceivableQuery selects one invoice's receivable under the caller's lead scope.
 type GetReceivableQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID string
 	Scope     leadscope.Scope
 }

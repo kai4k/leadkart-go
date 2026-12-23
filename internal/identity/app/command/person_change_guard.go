@@ -8,13 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrPersonMembershipsChanging means the person's active memberships kept
@@ -72,8 +73,8 @@ type PersonChangeGuard struct{ w authorityWriter }
 
 // NewPersonChangeGuard wires the guard over the same facts loader the
 // membership commands use.
-func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) PersonChangeGuard {
-	return PersonChangeGuard{w: newAuthorityWriter("NewPersonChangeGuard", uow, lock, m, r, p, now).rotating("NewPersonChangeGuard", l)}
+func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) PersonChangeGuard {
+	return PersonChangeGuard{w: newAuthorityWriter("NewPersonChangeGuard", uow, lock, m, r, p, now).rotating("NewPersonChangeGuard", l, newStamp)}
 }
 
 // guardPlan is what one guarded change decides with: the actor (zero for a change no
@@ -84,7 +85,7 @@ func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.
 type guardPlan struct {
 	actor    authority.Actor
 	admit    func(current []*membership.Membership) error
-	check    func(ctx context.Context, tenantID tenant.ID, actor authority.Actor, member authority.Member) error
+	check    func(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, member authority.Member) error
 	platform bool
 }
 
@@ -96,7 +97,7 @@ func (g PersonChangeGuard) Run(ctx context.Context, personID person.ID, change f
 
 // lastOwner is the check of [PersonChangeGuard.Run]: an active owner stays only when
 // another active owner of the tenant remains.
-func (g PersonChangeGuard) lastOwner(ctx context.Context, tenantID tenant.ID, _ authority.Actor, member authority.Member) error {
+func (g PersonChangeGuard) lastOwner(ctx context.Context, tenantID tenancy.ID, _ authority.Actor, member authority.Member) error {
 	if !member.IsOwner() {
 		return nil
 	}
@@ -116,7 +117,7 @@ func (g PersonChangeGuard) lastOwner(ctx context.Context, tenantID tenant.ID, _ 
 // command that spends an attempt or hashes calls it first; RunCredentialChange calls it
 // again and re-decides under the lock, where the person's companies are read (that read
 // is the guard's runOnce's alone).
-func (g PersonChangeGuard) PrecheckCredentialChange(ctx context.Context, tenantID tenant.ID, target membership.ID, actor authority.Actor) (person.ID, error) {
+func (g PersonChangeGuard) PrecheckCredentialChange(ctx context.Context, tenantID tenancy.ID, target memberid.ID, actor authority.Actor) (person.ID, error) {
 	if err := actor.MayManageCredentialsIn(tenantID); err != nil {
 		return "", err
 	}
@@ -143,7 +144,7 @@ func (g PersonChangeGuard) PrecheckCredentialChange(ctx context.Context, tenantI
 // ([ErrCredentialsMemberInactive]). change runs in that tenant's transaction with the member and
 // the person row held (the lock order of every credential change: tenant authority, membership,
 // person; a session step of the person waits on it).
-func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID tenant.ID, target membership.ID, actor authority.Actor,
+func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID tenancy.ID, target memberid.ID, actor authority.Actor,
 	change func(ctx context.Context, actor authority.Actor, m *membership.Membership) error,
 ) error {
 	if g.w.uow == nil {

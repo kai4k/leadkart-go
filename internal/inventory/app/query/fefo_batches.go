@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -17,7 +17,7 @@ import (
 // the HTTP layer). No cursor pagination — the dispatch picker needs
 // the full set to compute multi-batch allocations.
 type FefoBatchesQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ProductID product.ID
 }
 

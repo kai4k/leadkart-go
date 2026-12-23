@@ -1,0 +1,3 @@
+package app
+
+func NewThing() (*Thing, error) { return nil, nil }

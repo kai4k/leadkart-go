@@ -1,0 +1,11 @@
+package architecture
+
+import "testing"
+
+func TestArch_Bad(t *testing.T) {
+	walkGoFiles(t, "x", false, func(path string, src []byte) {})
+}
+
+func TestArch_BadSources(t *testing.T) {
+	walkSources(t, "x", "internal", ".go", false, func(rel string, src []byte) {})
+}

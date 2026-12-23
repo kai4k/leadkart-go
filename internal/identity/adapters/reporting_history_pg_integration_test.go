@@ -1,6 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 L12): an appended row round-trips with its nullable fields, the
+// list is newest first and keyset-paged, a tenant sees only its own rows, a row cannot name a
+// member of another company (the composite foreign keys), and the rows ride the caller's transaction.
 // arch-test:no-timeout-needed — each test is a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 L12): an appended row round-trips with its nullable fields, the
@@ -18,22 +21,22 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // seedHistoryMember adds a person and an active membership of tn.
-func seedHistoryMember(t *testing.T, persons *adapters.PersonRepository, members *adapters.MembershipRepository, tn tenant.ID) (membership.ID, person.ID) {
+func seedHistoryMember(t *testing.T, persons *adapters.PersonRepository, members *adapters.MembershipRepository, tn tenancy.ID) (memberid.ID, person.ID) {
 	t.Helper()
 	addr, err := email.New("rh-" + ids.NewV7().String() + "@example.test")
 	require.NoError(t, err)
 	p := newPerson(t, addr.String())
 	require.NoError(t, persons.Add(t.Context(), p))
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn, memberid.ID(""), testNow)
 	require.NoError(t, err)
 	require.NoError(t, members.Add(tenancy.WithID(t.Context(), tenancy.ID(tn.String())), m))
 	return m.ID(), p.ID()

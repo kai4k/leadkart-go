@@ -6,36 +6,41 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// Serial: the gate ANALYZEs a table every other plan gate of the package reads, so it must not run
-// beside them (G5 fix wave, RG1 cross-finding).
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 
 package adapters_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
-// TestKeysetStockMovementsPage_UsesIndexUnderRLS asserts the per-batch
-// keyset query plans as an Index Scan against idx_movements_batch_keyset
-// (batch_id, occurred_at DESC, id DESC) — ADR 0038 + migration 20260603000001.
-// Seeds 200 inbound movements so the planner has enough rows to prefer the index.
+// TestKeysetStockMovementsPage_UsesIndexUnderRLS asserts the SHIPPED per-batch ledger read
+// (ListMovementsByBatchPage, as internal/inventory/adapters/sql/stock_movements.sql states it) is an index
+// read of idx_movements_batch_keyset (batch_id, occurred_at DESC, id DESC) — ADR 0038 + migration
+// 20260603000001. Seeds 200 inbound movements through the batch aggregate so the planner has enough rows to
+// prefer the index.
 func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
+	// the rows, their pages and their statistics go back: the package's other plan gates read these tables
 	ctx := tenantCtx(t, tid)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -44,7 +49,7 @@ func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
 	products := adapters.NewProductRepository(pool, tx)
 	batches := adapters.NewBatchRepository(pool, tx)
 	movements := adapters.NewStockMovementRepository(pool, tx)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 
 	p, err := product.New(product.ID(ids.NewV7().String()), tid, actor,
 		product.Spec{SKU: "MOV-EXPL", Name: "MovExpl", DosageForm: "Tablet",
@@ -113,54 +118,16 @@ func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
 	// only a warning, which left the plan to whatever statistics an earlier test had left behind
 	sharedPG.Analyze(t, "inventory.stock_movements")
 
-	// the company's tenant, for this transaction only (a session-level setting stays on the pooled connection)
-	conn, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = conn.Rollback(context.WithoutCancel(ctx)) }()
-	rlstest.SetSessionTenant(t, ctx, conn, tid.String())
-
-	// Same predicate shape as sqlc's ListMovementsByBatchPage.
-	const explainSQL = `
-		EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)
-		SELECT id, batch_id, product_id, tenant_id,
-		       type, quantity, quantity_on_hand_after,
-		       reason, actor_membership_id, source_reference,
-		       occurred_at
-		FROM   inventory.stock_movements
-		WHERE  batch_id = $1::uuid
-		AND    ($4::text = '' OR type = $4::text)
-		AND    (occurred_at, id) < ($2::timestamptz, $3::uuid)
-		ORDER  BY occurred_at DESC, id DESC
-		LIMIT  51
-	`
-
-	// Mirror of internal/inventory/adapters/cursor.go sentinels.
-	sentinelTime := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	sentinelID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
-
-	var rawPlan []byte
-	if err := conn.QueryRow(ctx, explainSQL,
-		b.ID().String(), sentinelTime, sentinelID, "",
-	).Scan(&rawPlan); err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-
-	planText := string(rawPlan)
-	t.Logf("EXPLAIN plan:\n%s", planText)
-
-	if !strings.Contains(planText, "Index Scan") &&
-		!strings.Contains(planText, "Bitmap Index Scan") {
-		t.Errorf("expected plan to contain Index Scan (any flavour); got:\n%s", planText)
-	}
-	if strings.Contains(planText, `"Node Type": "Seq Scan"`) &&
-		strings.Contains(planText, `"Relation Name": "stock_movements"`) {
-		t.Errorf("planner fell back to Seq Scan on inventory.stock_movements:\n%s", planText)
-	}
-
-	var parsed []map[string]any
-	if err := json.Unmarshal(rawPlan, &parsed); err != nil {
-		t.Fatalf("plan JSON malformed: %v", err)
+	st := pgtest.ShippedStatement(t, "sql/stock_movements.sql", "ListMovementsByBatchPage")
+	// the repository's own first-page bound (the cursor is empty, so the repo sends the sentinels)
+	args := st.Args(t, []any{b.ID().String()}, map[string]any{
+		"type":               "",
+		"cursor_occurred_at": pgconv.PgRequiredTimestamp(pagination.FirstPageSortValue()),
+		"cursor_id":          pgconv.PgUUID(uuid.Max),
+		"limit":              51,
+	})
+	for mode, plan := range st.PlanBoth(t, pool, tid.String(), args...) {
+		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan scans the whole table:\n%s", mode, plan)
+		require.Contains(t, plan, "idx_movements_batch_keyset", "%s plan does not use the per-batch keyset index:\n%s", mode, plan)
 	}
 }

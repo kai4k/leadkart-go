@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
@@ -251,10 +252,10 @@ func TestLogin_AnAdminIssuedPasswordClearsItsOwnLock(t *testing.T) {
 	t.Parallel()
 	for name, issue := range map[string]func(l *login.Login) error{
 		"reset": func(l *login.Login) error {
-			return l.ResetPasswordByAdmin(hash(t, "r"), "admin", now.Add(time.Hour), now)
+			return l.ResetPasswordByAdmin(hash(t, "r"), person.NewSecurityStamp(ids.NewV7()), "admin", now.Add(time.Hour), now)
 		},
 		"initial": func(l *login.Login) error {
-			return l.IssueInitialPassword(hash(t, "i"), "admin", now.Add(time.Hour), now)
+			return l.IssueInitialPassword(hash(t, "i"), person.NewSecurityStamp(ids.NewV7()), "admin", now.Add(time.Hour), now)
 		},
 	} {
 		l := fresh(t)
@@ -279,7 +280,7 @@ func TestLogin_AnAdminIssuedPasswordClearsItsOwnLock(t *testing.T) {
 	}
 	l := fresh(t)
 	l.RegisterFailedLogin(now)
-	if err := l.ChangePassword(hash(t, "own"), now); err != nil {
+	if err := l.ChangePassword(hash(t, "own"), person.NewSecurityStamp(ids.NewV7()), now); err != nil {
 		t.Fatal(err)
 	}
 	if l.FailedLoginCount() != 1 {
@@ -314,9 +315,13 @@ func TestLogin_EveryPasswordWriteStampsItsTime(t *testing.T) {
 	h := hash(t, "")
 	by := person.ID("p-admin")
 	for name, write := range map[string]func(*login.Login) error{
-		"the member's change": func(l *login.Login) error { return l.ChangePassword(h, at) },
-		"an admin's reset":    func(l *login.Login) error { return l.ResetPasswordByAdmin(h, by, at.Add(time.Hour), at) },
-		"an initial password": func(l *login.Login) error { return l.IssueInitialPassword(h, by, at.Add(time.Hour), at) },
+		"the member's change": func(l *login.Login) error { return l.ChangePassword(h, person.NewSecurityStamp(ids.NewV7()), at) },
+		"an admin's reset": func(l *login.Login) error {
+			return l.ResetPasswordByAdmin(h, person.NewSecurityStamp(ids.NewV7()), by, at.Add(time.Hour), at)
+		},
+		"an initial password": func(l *login.Login) error {
+			return l.IssueInitialPassword(h, person.NewSecurityStamp(ids.NewV7()), by, at.Add(time.Hour), at)
+		},
 	} {
 		l := fresh(t)
 		if !l.PasswordSetAt().IsZero() {

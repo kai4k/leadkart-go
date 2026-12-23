@@ -1,0 +1,5 @@
+package cache
+
+type Cache struct{}
+
+func (c *Cache) Get(key string) (string, bool) { return "", false }

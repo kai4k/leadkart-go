@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
@@ -25,7 +25,7 @@ func TestGetHeldRow_AnswersVersionAndOpen(t *testing.T) {
 	require.JSONEq(t, `{"source_key":"P9"}`, string(v.Payload))
 
 	require.NoError(t, rows.UpdateByID(t.Context(), inboxTenant, p9, func(r *inbox.Row) (bool, error) {
-		return true, r.Dismiss("duplicate", importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, inboxAt)
+		return true, r.Dismiss("duplicate", importlog.Actor{MembershipID: memberid.ID(uuid.NewString())}, inboxAt)
 	}))
 	v, err = h.Handle(t.Context(), query.GetHeldRowQuery{TenantID: inboxTenant, RowID: p9})
 	require.NoError(t, err)

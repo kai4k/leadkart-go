@@ -4,7 +4,7 @@ package dispatchrequesttest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 )
 
@@ -39,7 +39,7 @@ func (r *FakeRepository) Add(_ context.Context, req *dispatchrequest.Request) er
 }
 
 // GetByID satisfies [dispatchrequest.Repository].
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
 	req, ok := r.Store[id]
 	if !ok || req.TenantID() != tenantID {
 		return nil, dispatchrequest.ErrNotFound
@@ -49,7 +49,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id dispa
 
 // UpdateByID satisfies [dispatchrequest.Repository]: the mutated copy is stored only when the mutator
 // reports a change and no error.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id dispatchrequest.ID, mutator func(*dispatchrequest.Request) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id dispatchrequest.ID, mutator func(*dispatchrequest.Request) (bool, error)) error {
 	req, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

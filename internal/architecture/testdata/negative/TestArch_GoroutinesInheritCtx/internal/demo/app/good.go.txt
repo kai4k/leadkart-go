@@ -1,0 +1,7 @@
+package app
+
+func g(ctx context.Context) {
+	go func() {
+		db.Exec(ctx, "x")
+	}()
+}

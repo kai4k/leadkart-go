@@ -34,11 +34,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is the sentinel for membership invariant violations.
@@ -71,12 +72,6 @@ type GrantedOverride struct {
 	ExpiresAt  time.Time
 }
 
-// ID is the Membership primary key (UUIDv7).
-type ID string
-
-// IsZero reports whether the ID is unset.
-func (i ID) IsZero() bool { return i == "" }
-
 // ParseID canonicalises an untrusted membership id (any RFC 4122 spelling) to
 // the lowercase hyphenated form repositories store (ADR 0069, finding 1).
 func ParseID(raw string) (ID, error) {
@@ -87,8 +82,8 @@ func ParseID(raw string) (ID, error) {
 	return ID(c), nil
 }
 
-// String returns the underlying UUID string.
-func (i ID) String() string { return string(i) }
+// ID is the Membership primary key (UUIDv7), the kernel type the other modules name.
+type ID = memberid.ID
 
 // Membership is the aggregate root.
 //
@@ -100,7 +95,7 @@ func (i ID) String() string { return string(i) }
 type Membership struct {
 	id       ID
 	personID person.ID
-	tenantID tenant.ID
+	tenantID tenancy.ID
 	status   Status
 	joinedAt time.Time
 	leftAt   time.Time // zero unless left
@@ -177,7 +172,7 @@ type Membership struct {
 // Returns [ErrInvalid] (wrapped) on invariant violation. The aggregate
 // records [Registered] which the repository drains via [PullEvents] when
 // persisting + appends to the outbox same-tx (per ADR 0004 + ADR 0008).
-func New(id ID, personID person.ID, tenantID tenant.ID, createdBy ID, now time.Time) (*Membership, error) {
+func New(id ID, personID person.ID, tenantID tenancy.ID, createdBy ID, now time.Time) (*Membership, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -214,7 +209,7 @@ func New(id ID, personID person.ID, tenantID tenant.ID, createdBy ID, now time.T
 type Snapshot struct {
 	ID                 ID
 	PersonID           person.ID
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	Status             Status
 	JoinedAt           time.Time
 	LeftAt             time.Time
@@ -274,7 +269,7 @@ func (m *Membership) ID() ID { return m.id }
 func (m *Membership) PersonID() person.ID { return m.personID }
 
 // TenantID returns the FK to [tenant.Tenant].
-func (m *Membership) TenantID() tenant.ID { return m.tenantID }
+func (m *Membership) TenantID() tenancy.ID { return m.tenantID }
 
 // Status returns the current Active/Inactive state.
 func (m *Membership) Status() Status { return m.status }

@@ -1,0 +1,8 @@
+package widget
+
+import "context"
+
+type Repository interface {
+	Get(id string) error
+	Add(ctx context.Context, id string) error
+}

@@ -6,7 +6,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 )
@@ -20,12 +20,12 @@ var _ command.ClaimedKeys = (*FakeClaimedKeys)(nil)
 // NewFakeClaimedKeys returns an empty fake.
 func NewFakeClaimedKeys() *FakeClaimedKeys { return &FakeClaimedKeys{Keys: map[string]string{}} }
 
-func fakeKey(tid tenant.ID, kind bulkimport.Kind, key string) string {
+func fakeKey(tid tenancy.ID, kind bulkimport.Kind, key string) string {
 	return tid.String() + "/" + string(kind) + "/" + key
 }
 
 // AddMissing satisfies [command.ClaimedKeys]: a key that is there keeps its record.
-func (f *FakeClaimedKeys) AddMissing(_ context.Context, tid tenant.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error {
+func (f *FakeClaimedKeys) AddMissing(_ context.Context, tid tenancy.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error {
 	for _, c := range claims {
 		if _, ok := f.Keys[fakeKey(tid, kind, c.SourceKey)]; !ok {
 			f.Keys[fakeKey(tid, kind, c.SourceKey)] = c.RecordID
@@ -35,7 +35,7 @@ func (f *FakeClaimedKeys) AddMissing(_ context.Context, tid tenant.ID, kind bulk
 }
 
 // ListByKeys satisfies [command.ClaimedKeys].
-func (f *FakeClaimedKeys) ListByKeys(_ context.Context, tid tenant.ID, kind bulkimport.Kind, keys []string) (map[string]string, error) {
+func (f *FakeClaimedKeys) ListByKeys(_ context.Context, tid tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, k := range keys {
 		if rec, ok := f.Keys[fakeKey(tid, kind, k)]; ok {

@@ -7,7 +7,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -42,7 +42,7 @@ func (r *FakeRepository) Add(_ context.Context, p *payment.Payment) error {
 
 // GetByID satisfies [payment.Repository].
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id payment.ID,
+	_ context.Context, tenantID tenancy.ID, id payment.ID,
 ) (*payment.Payment, error) {
 	p, ok := r.Store[id]
 	if !ok || p.TenantID() != tenantID {
@@ -54,7 +54,7 @@ func (r *FakeRepository) GetByID(
 // ListByOrder satisfies [payment.Repository]. Returns receipt-order
 // (oldest first by ReceivedAt then by ID for determinism).
 func (r *FakeRepository) ListByOrder(
-	_ context.Context, tenantID tenant.ID, orderID order.ID,
+	_ context.Context, tenantID tenancy.ID, orderID order.ID,
 ) ([]*payment.Payment, error) {
 	out := make([]*payment.Payment, 0)
 	for _, p := range r.Store {

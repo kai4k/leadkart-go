@@ -22,6 +22,7 @@ package money
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -102,7 +103,7 @@ func FormatPaiseINR(paise int64) string {
 // consistent two-decimal display width.
 func Format(minor int64, c Currency) string {
 	div := c.MinorUnitsPerMajor()
-	if div == 0 {
+	if div <= 0 {
 		// Unknown currency — fall back to bare integer with the wire
 		// code as suffix (e.g. "12345 XYZ"). Operators see this only
 		// when migration adds a new currency without extending the
@@ -111,12 +112,18 @@ func Format(minor int64, c Currency) string {
 	}
 
 	negative := minor < 0
-	abs := minor
-	if negative {
-		abs = -minor
+	// Take the magnitude in uint64. Negating in int64 overflows for
+	// math.MinInt64, whose magnitude (2^63) has no int64 form and would
+	// come back negative, garbling the grouping below.
+	var abs uint64
+	if minor >= 0 {
+		abs = uint64(minor)
+	} else if m := -(minor + 1); m >= 0 { // always true; the guard tells gosec the conversion is safe
+		abs = uint64(m) + 1
 	}
-	majorPart := abs / div
-	minorPart := abs % div
+	udiv := uint64(div)
+	majorPart := abs / udiv
+	minorPart := abs % udiv
 
 	var grouped string
 	if c == INR {
@@ -189,6 +196,12 @@ func ParsePaise(raw string) (int64, error) {
 		}
 	}
 
+	// major and minor are both non-negative here (the sign was stripped
+	// above), so guard the multiply against int64 overflow rather than
+	// letting it wrap silently into a wrong amount.
+	if major > (math.MaxInt64-minor)/100 {
+		return 0, fmt.Errorf("%w: %q overflows int64 paise", ErrInvalid, raw)
+	}
 	v := major*100 + minor
 	if negative {
 		v = -v
@@ -199,8 +212,8 @@ func ParsePaise(raw string) (int64, error) {
 // groupINR returns the integer part formatted in the Indian
 // lakhs/crores style: last 3 digits, then every subsequent group of 2.
 // Example: 12345678 → "1,23,45,678".
-func groupINR(n int64) string {
-	s := strconv.FormatInt(n, 10)
+func groupINR(n uint64) string {
+	s := strconv.FormatUint(n, 10)
 	if len(s) <= 3 {
 		return s
 	}
@@ -221,8 +234,8 @@ func groupINR(n int64) string {
 
 // groupWestern returns the integer part formatted in the standard
 // group-of-3 Western style: 12345678 → "12,345,678".
-func groupWestern(n int64) string {
-	s := strconv.FormatInt(n, 10)
+func groupWestern(n uint64) string {
+	s := strconv.FormatUint(n, 10)
 	if len(s) <= 3 {
 		return s
 	}

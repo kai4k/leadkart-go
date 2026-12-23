@@ -11,9 +11,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The field codes of the product gaps, in the order [Product.MissingFields] lists them.
@@ -120,7 +120,7 @@ func isUUID(s string) bool {
 // present must be valid ([NormaliseImport] drops the invalid ones first). It records [Registered]
 // (source import, with origin), which the repository batches into one integration event per chunk. actor and operator are its author ([completeness.CheckAuthor]). Returns
 // [ErrInvalid] (wrapped) on violation.
-func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, origin bulkimport.Origin, spec ImportSpec, now time.Time) (*Product, error) {
+func NewImported(id ID, tenantID tenancy.ID, actor memberid.ID, operator uuid.UUID, origin bulkimport.Origin, spec ImportSpec, now time.Time) (*Product, error) {
 	if origin == (bulkimport.Origin{}) {
 		return nil, fmt.Errorf("%w: origin required (the import and the row's source key)", ErrInvalid)
 	}
@@ -257,7 +257,7 @@ type Fill struct {
 // value is checked before any is set, so a refused fill changes nothing. A fill that sets a
 // field records an UpdatedEvent naming the filled fields, by actorID; the same values again
 // change nothing and record nothing.
-func (p *Product) Fill(actorID membership.ID, f Fill, now time.Time) error {
+func (p *Product) Fill(actorID memberid.ID, f Fill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}
@@ -327,7 +327,7 @@ func (p *Product) PendingMakerKey() string { return p.pendingMakerKey }
 // event and a late one change nothing and a hand edit always wins. A change records an UpdatedEvent
 // naming the manufacturer, by actorID (the importing member; empty for LeadKart staff). Reports
 // whether the product changed.
-func (p *Product) LinkMaker(supplierKey, name string, actorID membership.ID, now time.Time) (bool, error) {
+func (p *Product) LinkMaker(supplierKey, name string, actorID memberid.ID, now time.Time) (bool, error) {
 	if p.pendingMakerKey == "" || p.pendingMakerKey != supplierKey {
 		return false, nil
 	}

@@ -11,10 +11,8 @@ func TestPerson_RoundTripAndAbsent(t *testing.T) {
 	if _, ok := actor.PersonFromContext(t.Context()); ok {
 		t.Fatal("empty ctx reports an actor")
 	}
-	if ctx := actor.WithPerson(t.Context(), ""); ctx != t.Context() {
-		if _, ok := actor.PersonFromContext(ctx); ok {
-			t.Fatal("empty id stored")
-		}
+	if _, ok := actor.PersonFromContext(actor.WithPerson(t.Context(), "")); ok {
+		t.Fatal("empty id stored")
 	}
 	id, ok := actor.PersonFromContext(actor.WithPerson(t.Context(), "p-1"))
 	if !ok || id != "p-1" {

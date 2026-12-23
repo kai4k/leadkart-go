@@ -17,11 +17,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -38,8 +38,8 @@ import (
 type openingBooks struct {
 	t        *testing.T
 	tx       *pg.Transactor
-	tid      tenant.ID
-	actor    membership.ID
+	tid      tenancy.ID
+	actor    memberid.ID
 	supplier supplier.ID
 	openings *adapters.OpeningPayableRepository
 	reader   *adapters.Reader
@@ -48,7 +48,7 @@ type openingBooks struct {
 func newOpeningBooks(t *testing.T) openingBooks {
 	t.Helper()
 	pool := purchasePool(t)
-	b := openingBooks{t: t, tx: pg.NewTransactor(pool), tid: tenant.ID(ids.NewV7().String()), actor: membership.ID(ids.NewV7().String())}
+	b := openingBooks{t: t, tx: pg.NewTransactor(pool), tid: tenancy.ID(ids.NewV7().String()), actor: memberid.ID(ids.NewV7().String())}
 	b.openings, b.reader = adapters.NewOpeningPayableRepository(pool, b.tx), adapters.NewReader(pool, b.tx)
 	b.supplier = b.newSupplier()
 	return b
@@ -87,6 +87,7 @@ func (b openingBooks) post(sup supplier.ID, number, due string, open int64) open
 // past due (31-60), kind opening_bill, its old number as the invoice number; the not-yet-due one is not due;
 // an advance paid is never listed or aged.
 func TestPayables_OpeningPayableIsListedAndAged(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	late := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
 	notDue := b.post(b.supplier, "OLD-8", "2026-07-01", 20_000)
@@ -138,6 +139,7 @@ func TestPayables_OpeningPayableIsListedAndAged(t *testing.T) {
 // Task 9 review m6: the payables list merges bills and opening payables on one (due_on, id) keyset; paged
 // one row at a time over a bill and two openings due the same day it lists each once and skips none.
 func TestPayables_PagesOverBillsAndOpeningsDueTheSameDay(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	billDate := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
 	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
@@ -176,6 +178,7 @@ func TestPayables_PagesOverBillsAndOpeningsDueTheSameDay(t *testing.T) {
 // What the company paid a supplier before the cut-over stands on account in the supplier's balance; what
 // it owed is outstanding.
 func TestSupplierBalance_OpeningAdvanceIsOnAccount(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
 	b.post(b.supplier, "", "2026-04-01", -12_000)
@@ -189,6 +192,7 @@ func TestSupplierBalance_OpeningAdvanceIsOnAccount(t *testing.T) {
 // more than it owes, never an advance, never one of another supplier, and a refusal writes nothing. An
 // advance held on account is applied to one too.
 func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	op := b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
 	advance := b.post(b.supplier, "", "2026-04-01", -12_000)
@@ -240,6 +244,7 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 // An import LeadKart staff run inside the company's operator scope names the operator's person, not a
 // membership (ADR 0080, preflight H1).
 func TestOpeningPayables_AStaffImportNamesTheOperator(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	operator := ids.NewV7().String()
 	o, err := openingpayable.New(openingpayable.NewInput{
@@ -254,13 +259,14 @@ func TestOpeningPayables_AStaffImportNamesTheOperator(t *testing.T) {
 	require.Empty(t, got.CreatedBy())
 	require.Equal(t, operator, got.OperatorPersonID())
 	require.Equal(t, "2026-04-16", got.DueOn().Format(time.DateOnly))
-	_, err = b.openings.GetByID(t.Context(), tenant.ID(ids.NewV7().String()), o.ID())
+	_, err = b.openings.GetByID(t.Context(), tenancy.ID(ids.NewV7().String()), o.ID())
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 }
 
 // Preflight M4: the due-bill alert reads an open opening payable as a bill due, keyed by its own id; a
 // company whose only open purchase work is an opening payable is scanned; an advance paid is never due.
 func TestDueScan_ListsAnOpenOpeningPayable(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	late := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
 	b.post(b.supplier, "", "2026-04-01", -15_000)
@@ -287,6 +293,7 @@ func TestDueScan_ListsAnOpenOpeningPayable(t *testing.T) {
 // company's credit with its supplier, exactly the supplier balance's on_account_paise (lane OA round 1,
 // review N-1): its on-account payments, an opening advance and a supplier payment's unapplied advance.
 func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	o, err := openingpayable.New(openingpayable.NewInput{
@@ -330,6 +337,7 @@ func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *tes
 // bill date), a difference per supplier. ListIDsByKey answers the posted ones by key; a second entry of
 // a key is ErrDuplicate and posts nothing.
 func TestOpeningPayables_ANaturalKeyIsPostedOnce(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := b.newSupplier()
 	bill := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
@@ -344,7 +352,7 @@ func TestOpeningPayables_ANaturalKeyIsPostedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[openingpayable.Key]openingpayable.ID{billKey: bill, diffKey: advance}, got)
 
-	none, err := b.openings.ListIDsByKey(b.t.Context(), tenant.ID(ids.NewV7().String()), []openingpayable.Key{billKey})
+	none, err := b.openings.ListIDsByKey(b.t.Context(), tenancy.ID(ids.NewV7().String()), []openingpayable.Key{billKey})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company holds none of them")
 
@@ -384,7 +392,7 @@ func (b openingBooks) landed(sup supplier.ID, imp uuid.UUID, key, number string)
 }
 
 // postedOf is the opening_payables_posted events of one company in the outbox, in order.
-func postedOf(t *testing.T, tid tenant.ID) []integrationevents.OpeningPayablesPostedV1 {
+func postedOf(t *testing.T, tid tenancy.ID) []integrationevents.OpeningPayablesPostedV1 {
 	t.Helper()
 	var out []integrationevents.OpeningPayablesPostedV1
 	for _, r := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, purchasePool(t)), integrationevents.Topic) {
@@ -402,6 +410,7 @@ func postedOf(t *testing.T, tid tenant.ID) []integrationevents.OpeningPayablesPo
 // is its supplier, number and date): either clash refuses the whole chunk, with its own sentinel; the
 // chunk's Registered events leave as one batched event.
 func TestOpeningPayableRepository_SourceKeyAndNaturalKeyUnique(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	imp := uuid.New()
@@ -414,7 +423,7 @@ func TestOpeningPayableRepository_SourceKeyAndNaturalKeyUnique(t *testing.T) {
 	byKey, err := b.openings.ListIDsBySourceKeys(ctx, b.tid, []string{"B1", "B2", "B3"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]openingpayable.Keyed{"B1": {ID: a.ID(), ImportID: imp}, "B2": {ID: c.ID(), ImportID: imp}}, byKey)
-	none, err := b.openings.ListIDsBySourceKeys(ctx, tenant.ID(ids.NewV7().String()), []string{"B1"})
+	none, err := b.openings.ListIDsBySourceKeys(ctx, tenancy.ID(ids.NewV7().String()), []string{"B1"})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company's keys are not this one's")
 
@@ -452,6 +461,7 @@ func (b openingBooks) onAccount(sup supplier.ID, number, date string, open int64
 // without one both stand. It stands on account in the supplier's balance, is never listed, aged or due,
 // takes no payment, and the statement names it as what it is.
 func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
 	numbered, err := b.onAccount(b.supplier, "PMT-1", "2026-03-05", -7_000)
@@ -518,6 +528,7 @@ func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *tes
 // A bill without its number (MARG invoice type I; owner 2026-12-14) is posted, incomplete: it has no natural
 // key, so two of one supplier on one date both stand and ListIDsByKey answers neither; both are owed.
 func TestOpeningPayables_BillsWithoutANumberAllStand(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	numberless := func() *openingpayable.OpeningPayable {
@@ -549,6 +560,7 @@ func TestOpeningPayables_BillsWithoutANumberAllStand(t *testing.T) {
 // supplier's bill of that date holds is ErrDuplicate and changes nothing; a free one is stored with a new
 // version, keys the bill from then on and is the payable's number; another number is refused.
 func TestOpeningPayables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	bill := func(number string) *openingpayable.OpeningPayable {
@@ -587,6 +599,7 @@ func TestOpeningPayables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
 // AC3b item 5: every payables row carries its supplier's unapplied credit (the credits read's sum), from one aggregate
 // read for the page's suppliers: an advance paid shows on the supplier's bills, another supplier's bills show none.
 func TestPayables_RowsCarryTheirSuppliersCredit(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := b.newSupplier()
 	b.post(b.supplier, "SB-1", "2026-07-01", 30_000)

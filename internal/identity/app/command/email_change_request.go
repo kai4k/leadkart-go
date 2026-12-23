@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -15,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Email-change requests (ADR 0078): a member asks, with a reason, for their sign-in email
@@ -66,7 +67,7 @@ type EmailChangeRequestHandlers struct {
 // newPersonID mints the person an approved request moves the membership to when the new address
 // has none.
 func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, lock AuthorityLocker, memberships membership.Repository,
-	roles role.Repository, persons person.Repository, logins login.Repository, families refreshtoken.Repository, requests emailchange.Repository,
+	roles role.Repository, persons person.Repository, logins login.Repository, newStamp func() person.SecurityStamp, families refreshtoken.Repository, requests emailchange.Repository,
 	now func() time.Time, newID func() emailchange.ID, newPersonID func() person.ID,
 ) EmailChangeRequestHandlers {
 	if logins == nil || families == nil || requests == nil || newID == nil || newPersonID == nil {
@@ -75,7 +76,7 @@ func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, l
 	w := newAuthorityWriter("NewEmailChangeRequestHandlers", uow, lock, memberships, roles, persons, now)
 	c := emailChangeCore{
 		w: w, guard: guard, staff: staffScope{memberships: memberships, guard: guard},
-		store:    newCredentialStore(persons, logins, families, requests).moving(w, newPersonID),
+		store:    newCredentialStore(persons, logins, families, requests, newStamp).moving(w, newPersonID),
 		requests: requests,
 	}
 	return EmailChangeRequestHandlers{
@@ -98,7 +99,7 @@ func approverFor(member authority.Member) emailchange.Approver {
 // mayDecide reports whether actor may decide req from inside the company: a company
 // request whose requester actor may manage ([authority.Actor.MayManageCredentials] on
 // the token's actor; the command re-decides under the lock).
-func (c emailChangeCore) mayDecide(ctx context.Context, tenantID tenant.ID, req *emailchange.Request, actor authority.Actor) bool {
+func (c emailChangeCore) mayDecide(ctx context.Context, tenantID tenancy.ID, req *emailchange.Request, actor authority.Actor) bool {
 	if req.Approver() != emailchange.ApproverCompany || actor.MayManageCredentialsIn(tenantID) != nil {
 		return false
 	}
@@ -109,8 +110,8 @@ func (c emailChangeCore) mayDecide(ctx context.Context, tenantID tenant.ID, req 
 // apply records the decision and, on approval, moves the requester's membership to the new
 // address (in the caller's transaction, [credentialStore.moveEmail]). author is the person the
 // email change is recorded as made by; staff is LeadKart's own tenant.
-func (c emailChangeCore) apply(ctx context.Context, scope tenant.ID, id emailchange.ID, approve bool, reason string,
-	by emailchange.Decider, author person.ID, staff tenant.ID, now time.Time,
+func (c emailChangeCore) apply(ctx context.Context, scope tenancy.ID, id emailchange.ID, approve bool, reason string,
+	by emailchange.Decider, author person.ID, staff tenancy.ID, now time.Time,
 ) error {
 	var approved *emailchange.Request
 	err := c.requests.UpdateByID(ctx, scope, id, func(r *emailchange.Request) (bool, error) {
@@ -148,8 +149,8 @@ func translateRequestWrite(op string, err error) error {
 
 // CreateEmailChangeRequestCommand is the caller's own request.
 type CreateEmailChangeRequestCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID // the caller's, from the token
+	TenantID     tenancy.ID
+	MembershipID memberid.ID // the caller's, from the token
 	NewEmail     email.Address
 	Reason       string
 	Actor        authority.Actor
@@ -245,7 +246,7 @@ func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateE
 }
 
 // supersede cancels the person's pending request in the company, if any.
-func (h CreateEmailChangeRequestHandler) supersede(ctx context.Context, tenantID tenant.ID, id person.ID, by membership.ID, now time.Time) error {
+func (h CreateEmailChangeRequestHandler) supersede(ctx context.Context, tenantID tenancy.ID, id person.ID, by memberid.ID, now time.Time) error {
 	old, err := h.c.requests.GetPendingForPerson(ctx, tenantID, id)
 	if errors.Is(err, emailchange.ErrNotFound) {
 		return nil
@@ -262,9 +263,9 @@ func (h CreateEmailChangeRequestHandler) supersede(ctx context.Context, tenantID
 
 // CancelEmailChangeRequestCommand withdraws Caller's own request RequestID of TenantID.
 type CancelEmailChangeRequestCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RequestID emailchange.ID
-	Caller    membership.ID // from the token
+	Caller    memberid.ID // from the token
 }
 
 // CancelEmailChangeRequestHandler withdraws the caller's own pending request.
@@ -289,7 +290,7 @@ func (h CancelEmailChangeRequestHandler) Handle(ctx context.Context, cmd CancelE
 // DecideEmailChangeRequestCommand approves (Approve) or denies (with DecisionReason) a
 // request of TenantID, by Actor from inside the company.
 type DecideEmailChangeRequestCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	RequestID      emailchange.ID
 	Approve        bool
 	DecisionReason string
@@ -389,7 +390,7 @@ func NewEmailChangeLeavers(requests emailchange.Repository) EmailChangeLeavers {
 
 // CancelForLeaver cancels the leaver's pending request (requester_left), inside the
 // deactivation's transaction. by is the admin who deactivated them (zero: staff).
-func (h EmailChangeLeavers) CancelForLeaver(ctx context.Context, tenantID tenant.ID, personID person.ID, by membership.ID, now time.Time) error {
+func (h EmailChangeLeavers) CancelForLeaver(ctx context.Context, tenantID tenancy.ID, personID person.ID, by memberid.ID, now time.Time) error {
 	old, err := h.c.requests.GetPendingForPerson(ctx, tenantID, personID)
 	if errors.Is(err, emailchange.ErrNotFound) {
 		return nil
@@ -421,7 +422,7 @@ func NewEmailChangeRerouter(requests emailchange.Repository) EmailChangeRerouter
 // RouteToStaff moves the person's pending company request in tenantID to staff, inside the
 // rank change's transaction; the request's event tells staff it waits. No pending request, or
 // one already staff's, changes nothing.
-func (h EmailChangeRerouter) RouteToStaff(ctx context.Context, tenantID tenant.ID, personID person.ID, now time.Time) error {
+func (h EmailChangeRerouter) RouteToStaff(ctx context.Context, tenantID tenancy.ID, personID person.ID, now time.Time) error {
 	pending, err := h.c.requests.GetPendingForPerson(ctx, tenantID, personID)
 	if errors.Is(err, emailchange.ErrNotFound) {
 		return nil
@@ -437,7 +438,7 @@ func (h EmailChangeRerouter) RouteToStaff(ctx context.Context, tenantID tenant.I
 // AuthorizeEmailChangeRequestViewCommand asks whether Actor may read request RequestID of
 // TenantID on the company surface.
 type AuthorizeEmailChangeRequestViewCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RequestID emailchange.ID
 	Actor     authority.Actor
 }

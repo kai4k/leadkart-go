@@ -2,13 +2,11 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
 // is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gate seeds 27,000 openings and their receivables in one statement each as the
-// schema owner (foreign keys off: the plan, not the document graph, is under test), plans the SHIPPED statement text
-// and gives every row back; the isolation test inserts one LeadKart invoice's receivable the same way.
 
 package adapters_test
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"testing"
@@ -17,18 +15,18 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
 // postImport posts one customer's openings under the import: an opening credit of 1,000 (a difference) when withCredit, and bills.
-func postImport(t *testing.T, repo *adapters.OpeningReceivableRepository, tid tenant.ID, importID, lead string, withCredit bool, bills ...int64) (credit openingreceivable.ID,
+func postImport(t *testing.T, repo *adapters.OpeningReceivableRepository, tid tenancy.ID, importID, lead string, withCredit bool, bills ...int64) (credit openingreceivable.ID,
 	billIDs []openingreceivable.ID) {
 	t.Helper()
 	rs := []*openingreceivable.OpeningReceivable{}
@@ -36,7 +34,7 @@ func postImport(t *testing.T, repo *adapters.OpeningReceivableRepository, tid te
 		due := date(t, bill)
 		o, err := openingreceivable.New(openingreceivable.NewInput{ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead,
 			Kind: kind, Number: number, BillDate: due.AddDate(0, 0, -30), DueOn: due, TermsDays: 30, OpenPaise: open, ImportID: importID,
-			Actor: membership.ID(uuid.NewString()), Now: nowUTC()})
+			Actor: memberid.ID(uuid.NewString()), Now: nowUTC()})
 		require.NoError(t, err)
 		rs = append(rs, o)
 		return o.ID()
@@ -55,11 +53,12 @@ func postImport(t *testing.T, repo *adapters.OpeningReceivableRepository, tid te
 // the same customer are not read; a paid bill is not read; an import nobody posted is settlement.ErrImportNotFound; the
 // party read answers the one customer.
 func TestImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
 	reader := adapters.NewImportCredits(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	mine, other := uuid.NewString(), uuid.NewString()
 	lead, lead2 := uuid.NewString(), uuid.NewString()
 
@@ -96,26 +95,17 @@ func TestImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
 
 	_, err = reader.ImportDocuments(t.Context(), tid, uuid.NewString())
 	require.ErrorIs(t, err, settlement.ErrImportNotFound)
-	_, err = reader.ImportDocuments(t.Context(), tenant.ID(uuid.NewString()), mine)
+	_, err = reader.ImportDocuments(t.Context(), tenancy.ID(uuid.NewString()), mine)
 	require.ErrorIs(t, err, settlement.ErrImportNotFound, "another company's import id is not found")
 }
 
 // invoiceReceivableOf gives the customer a LeadKart invoice's receivable owing 500 (the projection's invoice row), the
 // kind of document an import's proposal must never read.
-func invoiceReceivableOf(t *testing.T, tid tenant.ID, lead string) {
+func invoiceReceivableOf(t *testing.T, tid tenancy.ID, lead string) {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	defer func() { _ = owner.Close(t.Context()) }()
-	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise,
-	        received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-	   VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, 'INV/1', now(), 500, 0, 0, 500, now(), gen_random_uuid(), current_date)`, tid.String(), lead)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = owner.Exec(t.Context(), `DELETE FROM orders.receivables WHERE tenant_id = $1`, tid.String())
-	})
+	_, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedInvoiceReceivable(t.Context(), ownerseed.OrdersIZSeedInvoiceReceivableParams{TenantID: tid.String(), CustomerLeadID: lead}))
+	t.Cleanup(func() { _ = q.OrdersIZDeleteReceivablesOfTenant(context.WithoutCancel(t.Context()), tid.String()) })
 }
 
 var importGateTables = []string{"orders.opening_receivables", "orders.receivables"}
@@ -125,41 +115,11 @@ var importGateTables = []string{"orders.opening_receivables", "orders.receivable
 func seedImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(ctx) })
+	owner, q := replicaOwner(t)
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	var give []pgtest.Rows
-	for _, table := range importGateTables {
-		give = append(give, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-			tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, give...)
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	const rows = `(SELECT g, g % 3 AS m, (g / 3) % 600 AS j, (g / 1800) % 3 AS i, g / 5400 AS k FROM generate_series(0, 26999) g) s`
-	for _, stmt := range []string{
-		`INSERT INTO orders.opening_receivables (id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, open_paise, import_id,
-		        created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'op' || s.g)::uuid, md5($1::text || s.k)::uuid, md5($1::text || 'c' || s.k || '-' || s.j)::uuid,
-		          CASE WHEN s.m = 0 THEN 'on_account' ELSE 'bill' END, CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g,
-		          current_date - 200 + s.m, current_date - 200 + s.m + CASE WHEN s.m = 0 THEN 0 ELSE 30 END, CASE WHEN s.m = 0 THEN 0 ELSE 30 END,
-		          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, md5($1::text || 'imp' || s.k || '-' || s.i)::uuid, now(), gen_random_uuid()
-		   FROM ` + rows,
-		`INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise,
-		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		   SELECT md5($1::text || s.k)::uuid, md5($1::text || 'op' || s.g)::uuid, md5($1::text || 'c' || s.k || '-' || s.j)::uuid,
-		          CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g, now(), CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, 0, 0,
-		          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, now(), gen_random_uuid(), current_date - 170 + s.m
-		   FROM ` + rows,
-	} {
-		_, err := owner.Exec(ctx, stmt, seed)
-		require.NoError(t, err)
-	}
-	for _, table := range importGateTables {
-		_, err := owner.Exec(ctx, `ANALYZE `+table)
-		require.NoError(t, err)
-	}
+	require.NoError(t, q.OrdersIZSeedImportOpenings(ctx, seed))
+	require.NoError(t, q.OrdersIZSeedImportReceivables(ctx, seed))
+	pgtest.Analyze(t, owner, importGateTables...)
 	pgtest.SeedTail(t, owner, tail, importGateTables...) // and analysed
 	return owner, pgtest.Company(seed, 0)
 }
@@ -170,13 +130,13 @@ func seedImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 // each opening's receivable by the projection's key; ImportPartyCreditDocuments the customer's own index
 // (idx_orders_opening_receivables_customer), never the import. No Seq Scan.
 func TestImportCreditDocuments_UsesTheImportIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "icd"
 	owner, tid := seedImportGate(t, seed)
-	var importID, party string
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5($1::text || 'imp0-0')::uuid::text, md5($1::text || 'c0-7')::uuid::text`, seed).Scan(&importID, &party))
-	var n int
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FROM orders.opening_receivables WHERE tenant_id = $1 AND import_id = $2`, tid, importID).Scan(&n))
-	require.Equal(t, 1800, n, "an import is 600 customers of three openings")
+	importID, party := md5UUID(seed, "imp0-0"), md5UUID(seed, "c0-7")
+	n, err := ownerseed.New(owner).OrdersIZCountImportOpenings(t.Context(), ownerseed.OrdersIZCountImportOpeningsParams{TenantID: tid, ImportID: importID})
+	require.NoError(t, err)
+	require.EqualValues(t, 1800, n, "an import is 600 customers of three openings")
 
 	// the projection's key (tenant_id, document_kind, document_id), its kind a cast varchar the key probe matcher does not read
 	pkCond := regexp.MustCompile(`\btenant_id = .*\(document_kind\)::text = [^A].*\bdocument_id = [^A]`)

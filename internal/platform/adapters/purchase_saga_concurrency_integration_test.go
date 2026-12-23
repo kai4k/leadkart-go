@@ -120,6 +120,7 @@ func (r sagaRace) answers(t *testing.T) (entries, events int) {
 // A Try again that arrives while the original request is still being answered waits for it, then repeats the recorded
 // answer: one ledger entry, one unit of the allowance, and the same charged event twice.
 func TestChargeAccount_ARetryRacingTheOriginalDeliveryChargesOnce(t *testing.T) {
+	t.Parallel()
 	r := newSagaRace(t, 5)
 	hold := holdingAccounts{Repository: r.accounts, in: make(chan struct{}), holder: make(chan uint32, 1), release: make(chan struct{})}
 	firstDone := make(chan error, 1)
@@ -131,7 +132,7 @@ func TestChargeAccount_ARetryRacingTheOriginalDeliveryChargesOnce(t *testing.T) 
 	go func() {
 		secondDone <- r.charge(signallingAccounts{Repository: r.accounts, passed: passed}).Handle(t.Context(), r.cmd())
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.lead_accounts%FOR UPDATE%", <-hold.holder, passed); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.lead_accounts%FOR UPDATE%", <-hold.holder, passed); err != nil {
 		close(hold.release)
 		t.Fatalf("the retry must queue behind the original delivery's account lock: %v", err)
 	}
@@ -155,6 +156,7 @@ func TestChargeAccount_ARetryRacingTheOriginalDeliveryChargesOnce(t *testing.T) 
 
 // Several Try again requests at once charge once: whoever comes second to the lock repeats the recorded answer.
 func TestChargeAccount_SeveralRetriesAtOnceChargeOnce(t *testing.T) {
+	t.Parallel()
 	const n = 6
 	r := newSagaRace(t, 5)
 	cmd := r.cmd()
@@ -196,6 +198,7 @@ func (f fixedCompany) Company(context.Context, leadaccount.TenantID) (command.Co
 // holds the first insert open, staff queue behind it, and when it commits there is one account (the registration's name)
 // carrying staff's entitlement.
 func TestLeadAccount_StaffCreatingTheAccountWhileTheRegistrationDoesLeavesOne(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	accounts := adapters.NewLeadAccountRepository(pool, tx)
@@ -231,7 +234,7 @@ func TestLeadAccount_StaffCreatingTheAccountWhileTheRegistrationDoesLeavesOne(t 
 		})
 		close(done)
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.lead_accounts%", <-holder, done); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.lead_accounts%", <-holder, done); err != nil {
 		close(release)
 		t.Fatalf("staff's insert must queue behind the registration's: %v", err)
 	}

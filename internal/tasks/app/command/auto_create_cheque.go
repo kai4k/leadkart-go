@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -18,7 +18,7 @@ import (
 // recorded the step; the customer lead it is about is linked, so the task follows it on reassignment
 // (ADR 0076 W7). Idempotent via the source-uniqueness partial index on (entity type, cheque id).
 type AutoCreateChequeFollowUpCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// SourceEntityType names the step ("cheque_demand_notice" or "cheque_payment_window"); with ChequeID
 	// it is the idempotency key.
 	SourceEntityType string

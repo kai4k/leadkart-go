@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
@@ -50,7 +50,7 @@ func (r *FakeRepository) Add(_ context.Context, s *supplier.Supplier) error {
 // AddMany stores the chunk's suppliers, all or none, as the one statement does: a supplier of another
 // tenant is refused, supplier.ErrGSTINTaken when one would be a second live supplier of its GSTIN
 // (the store's, or an earlier one of the chunk) and supplier.ErrSourceKeyTaken when a key is taken.
-func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ss []*supplier.Supplier) error {
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ss []*supplier.Supplier) error {
 	if r.AddErr != nil {
 		return r.AddErr
 	}
@@ -89,7 +89,7 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ss []*su
 }
 
 // ListIDsBySourceKeys answers the keys among keys that a supplier of the tenant carries, with its id.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.Keyed, error) {
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string]supplier.Keyed, error) {
 	out := map[string]supplier.Keyed{}
 	for _, o := range r.Suppliers {
 		if og := o.Origin(); og != nil && o.TenantID() == tenantID && slices.Contains(keys, og.SourceKey) {
@@ -100,7 +100,7 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 }
 
 // ListLiveGSTINs answers the GSTINs among gstins a live supplier of the tenant holds, with its id.
-func (r *FakeRepository) ListLiveGSTINs(_ context.Context, tenantID tenant.ID, gstins []string) (map[string]supplier.ID, error) {
+func (r *FakeRepository) ListLiveGSTINs(_ context.Context, tenantID tenancy.ID, gstins []string) (map[string]supplier.ID, error) {
 	out := map[string]supplier.ID{}
 	for _, o := range r.Suppliers {
 		if g := o.Details().GSTIN; o.TenantID() == tenantID && o.IsActive() && slices.Contains(gstins, g) {
@@ -111,7 +111,7 @@ func (r *FakeRepository) ListLiveGSTINs(_ context.Context, tenantID tenant.ID, g
 }
 
 // GetByID returns the supplier of the tenant or supplier.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id supplier.ID) (*supplier.Supplier, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id supplier.ID) (*supplier.Supplier, error) {
 	s, ok := r.Suppliers[id]
 	if !ok || s.TenantID() != tenantID {
 		return nil, supplier.ErrNotFound
@@ -120,7 +120,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id suppl
 }
 
 // UpdateByID runs the mutator on a copy of the stored supplier, stored when it asks to persist, and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id supplier.ID, mutator func(*supplier.Supplier) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id supplier.ID, mutator func(*supplier.Supplier) (bool, error)) error {
 	s, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err
@@ -136,7 +136,7 @@ func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 }
 
 // ListPaymentTermsByIDs satisfies [supplier.Repository].
-func (r *FakeRepository) ListPaymentTermsByIDs(_ context.Context, tenantID tenant.ID, ids []supplier.ID) (map[supplier.ID]supplier.PaymentTerms, error) {
+func (r *FakeRepository) ListPaymentTermsByIDs(_ context.Context, tenantID tenancy.ID, ids []supplier.ID) (map[supplier.ID]supplier.PaymentTerms, error) {
 	out := make(map[supplier.ID]supplier.PaymentTerms, len(ids))
 	for _, id := range ids {
 		if s, ok := r.Suppliers[id]; ok && s.TenantID() == tenantID {

@@ -1,0 +1,2 @@
+internal/demo/integrationevents/b.go:GadgetCreatedV1
+internal/demo/integrationevents/b.go:SprocketV1

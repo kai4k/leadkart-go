@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
@@ -23,7 +23,7 @@ import (
 
 var (
 	at       = time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
-	tenantA  = tenant.ID("0190a000-0000-7000-8000-00000000000a")
+	tenantA  = tenancy.ID("0190a000-0000-7000-8000-00000000000a")
 	importID = uuid.MustParse("0190b000-0000-7000-8000-000000000001")
 	actor    = uuid.MustParse("0190a000-0000-7000-8000-0000000000aa")
 )
@@ -31,8 +31,8 @@ var (
 // tenantUoW runs fn inline and counts the units of work; it records the tenant each was opened for.
 type tenantUoW struct{ tenants *[]string }
 
-func (u tenantUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(context.Context) error) error {
-	*u.tenants = append(*u.tenants, tenantID)
+func (u tenantUoW) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(context.Context) error) error {
+	*u.tenants = append(*u.tenants, tenantID.String())
 	return fn(ctx)
 }
 

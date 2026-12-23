@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type noPending struct{}
 
-func (noPending) ListPending(context.Context, tenant.ID, emailchange.Approver, int, pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
+func (noPending) ListPending(context.Context, tenancy.ID, emailchange.Approver, int, pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	return pagination.Page[*emailchange.Request]{}, errors.New("must not be read")
 }
 

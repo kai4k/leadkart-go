@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -45,13 +45,13 @@ func TestMayCreateMembers_OnlyOwnerAdminAndOperators(t *testing.T) {
 	p := permission.IdentityPermissions
 	holds := []string{p.Users.Create}
 	at := func(rank authority.Rank) authority.Actor {
-		return mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(40)), TenantID: tA, Rank: rk(rank), EffectivePermissions: holds})
+		return mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(40)), TenantID: tA, Rank: rk(rank), EffectivePermissions: holds})
 	}
 	var zero authority.Actor
 	op := func(perms ...string) authority.Actor {
-		return mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: perms})
+		return mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: perms})
 	}
-	noRank := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(41)), TenantID: tA, EffectivePermissions: holds})
+	noRank := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(41)), TenantID: tA, EffectivePermissions: holds})
 	cases := []decision{
 		{"owner", at(authority.RankOwner).MayCreateMembers(tA), nil},
 		{"administrator", at(authority.RankAdmin).MayCreateMembers(tA), nil},
@@ -64,13 +64,13 @@ func TestMayCreateMembers_OnlyOwnerAdminAndOperators(t *testing.T) {
 		{"token without a rank claim", noRank.MayCreateMembers(tA), authority.ErrAdminTierOnly},
 		{"admin in another tenant", at(authority.RankAdmin).MayCreateMembers(tB), authority.ErrNoAuthority},
 		{"zero actor", zero.MayCreateMembers(tA), authority.ErrNoAuthority},
-		{"super user in a customer tenant", mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, IsSuperUser: true}).MayCreateMembers(tA), nil},
+		{"super user in a customer tenant", mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(90)), TenantID: tP, IsSuperUser: true}).MayCreateMembers(tA), nil},
 		{"operator with platform.users.create", op(p.Platform.UsersCreate).MayCreateMembers(tA), nil},
 		{"operator with platform.users.manage", op(p.Platform.UsersManage).MayCreateMembers(tA), nil},
 		{"operator with platform.users.create in the platform tenant", op(p.Platform.UsersCreate).MayCreateMembers(tP), nil},
 		{"operator with neither", op(p.Platform.TenantsView).MayCreateMembers(tA), authority.ErrNoAuthority},
-		{"impersonation session", mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(93)), TenantID: tA, IsImpersonation: true, EffectivePermissions: adminEffective()}).MayCreateMembers(tA), nil},
-		{"admin without the permission", mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(42)), TenantID: tA, Rank: rk(authority.RankAdmin), EffectivePermissions: []string{p.Users.View}}).MayCreateMembers(tA), authority.ErrNoAuthority},
+		{"impersonation session", mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(93)), TenantID: tA, IsImpersonation: true, EffectivePermissions: adminEffective()}).MayCreateMembers(tA), nil},
+		{"admin without the permission", mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(42)), TenantID: tA, Rank: rk(authority.RankAdmin), EffectivePermissions: []string{p.Users.View}}).MayCreateMembers(tA), authority.ErrNoAuthority},
 	}
 	for _, m := range mismatches(cases) {
 		t.Error(m)
@@ -98,8 +98,8 @@ func TestAdminTierOnly_NoRouteBelowTheTierConfersIt(t *testing.T) {
 	aOwner := actorOf(t, owner, authority.RankOwner, adminEffective()...)
 	aAdmin := actorOf(t, admin, authority.RankAdmin, adminEffective()...)
 	aMgr := actorOf(t, mgr, authority.RankManager, p.Roles.Approve, p.Crm.Leads.Read)
-	aSuper := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, IsSuperUser: true})
-	aOp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: []string{p.Platform.UsersManage, p.Platform.RolesManage}})
+	aSuper := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(90)), TenantID: tP, IsSuperUser: true})
+	aOp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: []string{p.Platform.UsersManage, p.Platform.RolesManage}})
 	none := authority.RoleHolders{}
 	cases := []decision{
 		// a role below the tier cannot contain it

@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put rows
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put rows
 // under constraints, a trigger and a Down that must refuse them.
 package pg_test
 
@@ -133,6 +133,7 @@ const insertApplication = `INSERT INTO purchase.credit_applications (id, tenant_
 	VALUES ($1, $2, $3, 'payment', $4, 'bill', $5, 100, $6, $7, '2026-12-14', now(), $8, $9)`
 
 func TestPurchaseCreditApplicationsMigration_AppendOnlyAndChecks(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -231,6 +232,7 @@ func stateOf(t *testing.T, err error) string {
 }
 
 func TestPurchaseCreditApplicationsMigration_OpeningAppliedAddsUp(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, creditApplicationsKept)
 	f := newCreditFixture(ctx, t, db)
 
@@ -254,6 +256,7 @@ func TestPurchaseCreditApplicationsMigration_OpeningAppliedAddsUp(t *testing.T) 
 }
 
 func TestPurchaseCreditApplicationsMigration_SupplierOnAccountReadsStoredCredit(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, creditApplicationsKept)
 	f := newCreditFixture(ctx, t, db)
 
@@ -277,6 +280,7 @@ func TestPurchaseCreditApplicationsMigration_SupplierOnAccountReadsStoredCredit(
 
 // A payment cancelled keeps its number but must be whole; a note applies only while issued and bill-less.
 func TestPurchaseCreditApplicationsMigration_StoredColumnChecks(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, creditApplicationsKept)
 	f := newCreditFixture(ctx, t, db)
 
@@ -324,6 +328,7 @@ func TestPurchaseCreditApplicationsMigration_StoredColumnChecks(t *testing.T) {
 }
 
 func TestPurchaseCreditApplicationsMigration_DownRefusesWithRows(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, creditApplicationsKept)
 	f := newCreditFixture(ctx, t, db)
 	app := uuid.NewString()

@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the insert and the read of inventory.stock_requests,
 // the decision ledger of the saga requests, against real Postgres under RLS.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant and the table is RLS-scoped, so tests
-// are isolated by tenant.
 
 package adapters_test
 
@@ -19,8 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
@@ -35,7 +34,7 @@ func TestStockRequestRepository_AddThenGetReturnsTheDecision(t *testing.T) {
 	t.Parallel()
 	repo := newStockRequests(t)
 	tid := seedTenant(t, repoFixture(t))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	id := stockrequest.ID(ids.NewV7().String())
 	at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	want, err := stockrequest.NewRefused(id, tid, stockrequest.KindOrderShipment, "order-1", stockrequest.ReasonOrderStockMismatch,
@@ -60,7 +59,7 @@ func TestStockRequestRepository_AddTwiceConflicts(t *testing.T) {
 	t.Parallel()
 	repo := newStockRequests(t)
 	tid := seedTenant(t, repoFixture(t))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	id := stockrequest.ID(ids.NewV7().String())
 	mk := func() *stockrequest.Request {
 		r, err := stockrequest.NewDone(id, tid, stockrequest.KindMakerReturn, "note-1", []byte(`{}`), actor, time.Now().UTC())
@@ -85,7 +84,7 @@ func TestStockRequestRepository_RLS(t *testing.T) {
 	repo := newStockRequests(t)
 	a, b := seedTenant(t, repoFixture(t)), seedTenant(t, repoFixture(t))
 	id := stockrequest.ID(ids.NewV7().String())
-	r, err := stockrequest.NewDone(id, a, stockrequest.KindPurchaseReceipt, "receipt-1", []byte(`{}`), membership.ID(ids.NewV7().String()), time.Now().UTC())
+	r, err := stockrequest.NewDone(id, a, stockrequest.KindPurchaseReceipt, "receipt-1", []byte(`{}`), memberid.ID(ids.NewV7().String()), time.Now().UTC())
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), r))
 
@@ -96,8 +95,8 @@ func TestStockRequestRepository_RLS(t *testing.T) {
 
 	// a row of company A written under company B's scope is refused by the policy
 	mine, err := stockrequest.NewDone(stockrequest.ID(ids.NewV7().String()), a, stockrequest.KindPurchaseReceipt, "receipt-2", []byte(`{}`),
-		membership.ID(ids.NewV7().String()), time.Now().UTC())
+		memberid.ID(ids.NewV7().String()), time.Now().UTC())
 	require.NoError(t, err)
 	tx := pg.NewTransactor(repoFixture(t))
-	require.Error(t, tx.WithinTenantTx(t.Context(), b.String(), func(ctx context.Context) error { return repo.Add(ctx, mine) }))
+	require.Error(t, tx.WithinTenantTx(t.Context(), tenancy.ID(b), func(ctx context.Context) error { return repo.Add(ctx, mine) }))
 }

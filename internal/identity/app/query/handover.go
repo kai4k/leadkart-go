@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/handover"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Handover statuses of [HandoverView.StatusAt] (ADR 0077).
@@ -35,8 +36,8 @@ var handoverKinds = []string{handover.KindLeads, handover.KindTasks}
 type HandoverView struct {
 	ID                string
 	WorkTo            membership.HandoverTo
-	WorkTarget        membership.ID
-	ReportsTo         membership.ID
+	WorkTarget        memberid.ID
+	ReportsTo         memberid.ID
 	ReportsMoved      int
 	ReportsSkipped    int
 	RequestsCancelled int
@@ -46,9 +47,9 @@ type HandoverView struct {
 	// team lead, MovedReports who moved under the new manager, RequestsWaiting how many permission
 	// requests waited on the leaver and RequestsMoved how many of them went with the moved reports to
 	// their new manager (the rest wait on the team lead): what the digests of a finished handover tell.
-	RequestedBy     membership.ID
-	Lead            membership.ID
-	MovedReports    []membership.ID
+	RequestedBy     memberid.ID
+	Lead            memberid.ID
+	MovedReports    []memberid.ID
 	RequestsWaiting int
 	RequestsMoved   int
 
@@ -64,7 +65,7 @@ type HandoverView struct {
 // HandoverResultView is one kind's result.
 type HandoverResultView struct {
 	Kind      string
-	Target    membership.ID
+	Target    memberid.ID
 	Chosen    string
 	Assigned  int
 	Remaining int
@@ -106,21 +107,21 @@ func (v HandoverView) StatusAt(now time.Time) string {
 
 // HandoverReader reads a leaver's latest handover; (nil, nil) when there is none.
 type HandoverReader interface {
-	Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*HandoverView, error)
+	Latest(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*HandoverView, error)
 	// LatestOf is Latest for a page of members in a fixed number of reads: only the members that
 	// have a handover are in the answer.
-	LatestOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]*HandoverView, error)
+	LatestOf(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID) (map[memberid.ID]*HandoverView, error)
 }
 
 // HandoverLatestReader is the one read a handover's completion needs: the leaver's latest handover.
 type HandoverLatestReader interface {
-	Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*HandoverView, error)
+	Latest(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*HandoverView, error)
 }
 
 // GetHandoversQuery asks for the latest handover of each of several members (a page of the list).
 type GetHandoversQuery struct {
-	TenantID      tenant.ID
-	MembershipIDs []membership.ID
+	TenantID      tenancy.ID
+	MembershipIDs []memberid.ID
 }
 
 // GetHandoversHandler answers the latest handovers of a page of members.
@@ -142,9 +143,9 @@ func NewGetHandoversHandler(r HandoverReader, now func() time.Time) GetHandovers
 
 // Handle returns the handover of each member that has one, keyed by member, each with its status at
 // the handler's clock. No members, no read.
-func (h GetHandoversHandler) Handle(ctx context.Context, q GetHandoversQuery) (map[membership.ID]*HandoverView, error) {
+func (h GetHandoversHandler) Handle(ctx context.Context, q GetHandoversQuery) (map[memberid.ID]*HandoverView, error) {
 	if h.reads == nil || len(q.MembershipIDs) == 0 {
-		return map[membership.ID]*HandoverView{}, nil
+		return map[memberid.ID]*HandoverView{}, nil
 	}
 	out, err := h.reads.LatestOf(ctx, q.TenantID, q.MembershipIDs)
 	now := h.now()
@@ -156,8 +157,8 @@ func (h GetHandoversHandler) Handle(ctx context.Context, q GetHandoversQuery) (m
 
 // GetHandoverQuery asks for a member's latest handover.
 type GetHandoverQuery struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 }
 
 // GetHandoverHandler answers the latest handover of a member.
@@ -193,11 +194,11 @@ func (h GetHandoverHandler) Handle(ctx context.Context, q GetHandoverQuery) (*Ha
 type HandoverPreviewView struct {
 	// EffectiveManager is the team lead the reports go to by default: the nearest active manager
 	// above the member, else an active Company Owner; empty when there is nobody.
-	EffectiveManager membership.ID
+	EffectiveManager memberid.ID
 	// WorkManager is who "the team lead" means for the work: the nearest member up the chain (else a
 	// Company Owner) who may take every kind of it inside the caller's scope; empty when nobody may,
 	// and the work then waits for an owner.
-	WorkManager   membership.ID
+	WorkManager   memberid.ID
 	DirectReports int
 	// PendingRequestsRaised are the member's Pending permission requests, which the deactivation cancels.
 	PendingRequestsRaised int
@@ -210,8 +211,8 @@ type HandoverPreviewView struct {
 // HandoverPreviewQuery asks what deactivating a member would do. Actor and the reaches are the
 // caller's, as for the deactivation itself: the preview is refused as the deactivation would be.
 type HandoverPreviewQuery struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	Actor        authority.Actor
 	LeadReach    membership.HandoverReach
 	TaskReach    membership.HandoverReach
@@ -220,7 +221,7 @@ type HandoverPreviewQuery struct {
 // HandoverPlanner decides a hand-over by the deactivation's own rules (the deactivate command
 // implements it), so the preview and the deactivation can never disagree (LVR-M1).
 type HandoverPlanner interface {
-	PlanFor(ctx context.Context, tenantID tenant.ID, id membership.ID, actor authority.Actor, leads, tasks membership.HandoverReach) (membership.PlannedHandover, error)
+	PlanFor(ctx context.Context, tenantID tenancy.ID, id memberid.ID, actor authority.Actor, leads, tasks membership.HandoverReach) (membership.PlannedHandover, error)
 }
 
 // HandoverPreviewHandler computes [HandoverPreviewView]: the plan from the deactivation's planner,

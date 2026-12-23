@@ -1,0 +1,5 @@
+package app
+
+func f() {
+	_ = g() //nolint:errcheck // best-effort close on shutdown
+}

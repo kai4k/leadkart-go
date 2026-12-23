@@ -11,7 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
@@ -41,7 +41,7 @@ var (
 var ErrPolicyReplicaNotFound = errors.New("purchase policy replica: not found")
 
 // StoreIfNewer satisfies [command.PolicyReplicaStore].
-func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID tenant.ID, policy commercepolicy.Versioned) (bool, error) {
+func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID tenancy.ID, policy commercepolicy.Versioned) (bool, error) {
 	tid, err := parseID("tenant id", tenantID.String())
 	if err != nil {
 		return false, err
@@ -66,7 +66,7 @@ func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID ten
 
 // ReadPolicy answers the stored policy, or the defaults at version 0 (commercepolicy.Initial) when
 // none is stored.
-func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error) {
+func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error) {
 	tid, err := parseID("tenant id", tenantID.String())
 	if err != nil {
 		return commercepolicy.Versioned{}, err
@@ -98,7 +98,7 @@ func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenan
 
 // PurchaseTolerances satisfies [command.TolerancesReader]: the policy's purchase group (the defaults
 // where none is stored).
-func (r *PolicyReplicaRepository) PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (command.Tolerances, error) {
+func (r *PolicyReplicaRepository) PurchaseTolerances(ctx context.Context, tenantID tenancy.ID) (command.Tolerances, error) {
 	v, err := r.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return command.Tolerances{}, err

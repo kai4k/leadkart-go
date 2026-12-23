@@ -10,9 +10,9 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -138,8 +138,8 @@ func (h *MfaNoticesSubscriber) tell(ctx context.Context, n mfaNotice) error {
 		return nil // the person is Active nowhere: no inbox to tell
 	}
 	if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(n.tenantID),
-		RecipientMembershipID: membership.ID(n.membershipID),
+		TenantID:              tenancy.ID(n.tenantID),
+		RecipientMembershipID: memberid.ID(n.membershipID),
 		Category:              notification.CategoryAccountSecurity,
 		Title:                 n.title,
 		Body:                  n.body,

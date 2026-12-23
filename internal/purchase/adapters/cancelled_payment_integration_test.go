@@ -25,6 +25,7 @@ import (
 // A cancelled payment keeps its number but its money no longer counts: not in the statement (which must agree
 // with the balance) and not in the cash paid that draws the s.40A(3) warning.
 func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
@@ -61,6 +62,7 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 // A cancelled payment stays in the payment list, newest first like any other, marked with when it was cancelled;
 // a payment that stands has no cancelled_at.
 func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	standing := b.paid(b.supplier, 1, 3_000, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
@@ -90,6 +92,7 @@ func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
 // AC3b item 3: the operator person who recorded a payment inside the company's operator scope round trips, and a member's
 // payment has none.
 func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
 	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
@@ -122,6 +125,7 @@ func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 // AC3b item 15: every status a list can filter by is read from the stored state of the payment, so a payment in each state
 // answers to its own status and to no other (cancelled beats the rest).
 func TestPaymentList_EveryStatusMapsFromItsStoredState(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)

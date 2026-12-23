@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -32,7 +32,7 @@ func buildCancelHandlerOn(
 	)
 }
 
-func seedPendingNote(t *testing.T, repo *consignmentnotetest.FakeRepository, tenantID tenant.ID, orderID consignmentnote.OrderID) *consignmentnote.ConsignmentNote {
+func seedPendingNote(t *testing.T, repo *consignmentnotetest.FakeRepository, tenantID tenancy.ID, orderID consignmentnote.OrderID) *consignmentnote.ConsignmentNote {
 	t.Helper()
 	cn, err := consignmentnote.New(consignmentnote.NewInput{
 		ID:                    consignmentnote.ID(ids.NewV7().String()),
@@ -42,7 +42,7 @@ func seedPendingNote(t *testing.T, repo *consignmentnotetest.FakeRepository, ten
 		CarrierName:           "BlueDart",
 		BoxCount:              1,
 		WeightGrams:           500,
-		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
+		CreatedByMembershipID: memberid.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
 	})
 	require.NoError(t, err)
@@ -68,7 +68,7 @@ func cancelledEvent(tenantID, orderID, priorState string) *ordersevents.OrderCan
 func TestOrderCancelled_FailsConsignment(t *testing.T) {
 	t.Parallel()
 	h, repo := buildCancelHandler(t)
-	tenantID := tenant.ID(ids.NewV7().String())
+	tenantID := tenancy.ID(ids.NewV7().String())
 	orderID := consignmentnote.OrderID(ids.NewV7().String())
 	cn := seedPendingNote(t, repo, tenantID, orderID)
 	evt := cancelledEvent(tenantID.String(), orderID.String(), "packed")
@@ -127,7 +127,7 @@ func TestOrderCancelled_WithNoNoteRecordsTheCancel(t *testing.T) {
 	got, ok := cancellations.ByOrder[consignmentnote.OrderID(evt.OrderID)]
 	require.True(t, ok)
 	require.Equal(t, "customer withdrew", got.Reason)
-	require.Equal(t, membership.ID(evt.CancelledByMembership), got.By)
+	require.Equal(t, memberid.ID(evt.CancelledByMembership), got.By)
 	require.Equal(t, fixedNow(), got.At)
 	require.NoError(t, h.Handle(t.Context(), evt), "a redelivery acks")
 }

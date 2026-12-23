@@ -5,16 +5,16 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoleHolderCounter is the consumer-side port of the holder count: for ONE tenant, how many ACTIVE
 // members hold each role, in a single grouped read. A role nobody holds is absent from the map.
 type RoleHolderCounter interface {
-	CountActiveHolders(ctx context.Context, tenantID tenant.ID) (map[role.ID]int, error)
+	CountActiveHolders(ctx context.Context, tenantID tenancy.ID) (map[role.ID]int, error)
 	// CountActiveHoldersOf counts the active holders of ONE role (the single-role read, RG2-M12).
-	CountActiveHoldersOf(ctx context.Context, tenantID tenant.ID, roleID role.ID) (int, error)
+	CountActiveHoldersOf(ctx context.Context, tenantID tenancy.ID, roleID role.ID) (int, error)
 }
 
 // CountRoleHoldersHandler answers "how many members hold each role" for the roles read (C4-1). The
@@ -31,7 +31,7 @@ func NewCountRoleHoldersHandler(c RoleHolderCounter) CountRoleHoldersHandler {
 
 // HandleOne returns the active holders of one role: GET /roles/{id} counts its own holders, not every
 // role of the company.
-func (h CountRoleHoldersHandler) HandleOne(ctx context.Context, tenantID tenant.ID, roleID role.ID) (int, error) {
+func (h CountRoleHoldersHandler) HandleOne(ctx context.Context, tenantID tenancy.ID, roleID role.ID) (int, error) {
 	if tenantID.IsZero() || roleID == "" {
 		return 0, errors.New("count_role_holders: tenant id and role id required")
 	}
@@ -43,7 +43,7 @@ func (h CountRoleHoldersHandler) HandleOne(ctx context.Context, tenantID tenant.
 }
 
 // Handle returns the active holders per role of the tenant, one read whatever the number of roles.
-func (h CountRoleHoldersHandler) Handle(ctx context.Context, tenantID tenant.ID) (map[role.ID]int, error) {
+func (h CountRoleHoldersHandler) Handle(ctx context.Context, tenantID tenancy.ID) (map[role.ID]int, error) {
 	if tenantID.IsZero() {
 		return nil, errors.New("count_role_holders: tenant id required")
 	}

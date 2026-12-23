@@ -1,0 +1,5 @@
+package command
+
+type Cmd struct {
+	Name string `validate:"required"`
+}

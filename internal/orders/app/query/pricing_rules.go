@@ -4,14 +4,14 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // PricingRulesQuery asks what the caller may do when they price a quotation line.
 type PricingRulesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Caller   approval.Caller
 	// MayOverrideRate is whether the caller holds orders.quotations.override_rate.
 	MayOverrideRate bool

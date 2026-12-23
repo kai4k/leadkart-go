@@ -6,11 +6,11 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CapabilitiesView is the DB-enrichment for GET /v1/auth/me/capabilities.
@@ -36,8 +36,8 @@ type CapabilityRoleView struct {
 // SecurityStamp is from the JWT and used only as a cache-key component.
 type GetCapabilitiesQuery struct {
 	PersonID      person.ID
-	MembershipID  membership.ID
-	TenantID      tenant.ID
+	MembershipID  memberid.ID
+	TenantID      tenancy.ID
 	SecurityStamp string
 }
 
@@ -146,7 +146,7 @@ func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.Hyb
 		},
 		func(ctx context.Context, k capabilitiesCacheKey) (CapabilitiesView, error) {
 			// One DB hit per miss to resolve PersonID; TenantID explicit per ADR 0062.
-			mem, err := m.GetByID(ctx, tenant.ID(k.TenantID), membership.ID(k.MembershipID))
+			mem, err := m.GetByID(ctx, tenancy.ID(k.TenantID), memberid.ID(k.MembershipID))
 			if err != nil {
 				return CapabilitiesView{}, fmt.Errorf("capabilities cache factory: load membership: %w", err)
 			}
@@ -195,8 +195,8 @@ type GetMyCompaniesQuery struct {
 
 // MyCompanyView is one company a session may switch to.
 type MyCompanyView struct {
-	MembershipID membership.ID
-	TenantID     tenant.ID
+	MembershipID memberid.ID
+	TenantID     tenancy.ID
 	DisplayName  string
 }
 

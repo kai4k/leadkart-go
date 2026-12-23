@@ -21,6 +21,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -54,54 +55,48 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RepositoriesHaveUpdateByIDFn", checkRepositoriesHaveUpdateByIDFn)
+}
 
-	migrations := readAllMigrations(t)
-	var violations []string
+func checkRepositoriesHaveUpdateByIDFn(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	migrations := readAllMigrations(t, root)
+	adaptersOf := map[string][]string{}
+	var out []finding
 	marked := 0
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		entries, err := readDirSafe(domainDir)
+	walkModuleSub(t, root, ext, "domain", func(rel string, src []byte) {
+		mod, rest, _ := internalModuleOf(goModule + rel)
+		if strings.Count(rest, "/") < 2 { // only internal/<mod>/domain/<pkg>/..., not domain's own files
+			return
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.ParseComments) // the marker lives in a doc comment
 		if err != nil {
-			continue
+			t.Fatalf("parse %s: %v", rel, err)
 		}
-		adapters := readAdapterSources(t, filepath.Join(internalDir(t), mod, "adapters"))
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
+		adapters, ok := adaptersOf[mod]
+		if !ok {
+			adapters = readAdapterSources(t, filepath.Join(root, "internal", mod, "adapters"), ext)
+			adaptersOf[mod] = adapters
+		}
+		for _, repo := range repositoryInterfaces(f) {
+			if appendOnlyMarker.MatchString(repo.doc) {
+				marked++
 			}
-			pkgDir := filepath.Join(domainDir, e.Name())
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				for _, repo := range repositoryInterfaces(f) {
-					if appendOnlyMarker.MatchString(repo.doc) {
-						marked++
-					}
-					for _, finding := range appendOnlyFindings(repo, adapters, migrations) {
-						violations = append(violations, path+" — "+finding)
-					}
-				}
-			})
+			for _, fd := range appendOnlyFindings(repo, adapters, migrations) {
+				out = append(out, finding{key: rel, msg: fd})
+			}
 		}
-	}
+	})
 
 	// A floor: a walk that finds nothing must not pass. Nine repositories carry the marker today; the floor
 	// only rises when more do, and falls only when a marked repository stops being append-only (lane OA:
 	// the opening receivables gained UpdateByID, a bill's missing number is filled once).
 	const markedFloor = 9
-	if marked < markedFloor {
+	if ext == ".go" && marked < markedFloor {
 		t.Errorf("the append-only walk found %d marked repositories, want at least %d: the gate is not reading them", marked, markedFloor)
 	}
-
-	if len(violations) > 0 {
-		t.Logf("REPOSITORY UpdateByID VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0004 (TDL Sep 2024 canon): command handlers MUST mutate")
-		t.Logf("state via Repository.UpdateByID(ctx, id, func(*Agg) (bool, error)),")
-		t.Logf("or the Repository is marked `// arch-test:append-only table=<schema.table> — <reason>` and proven so.")
-		for _, v := range violations {
-			t.Error(v)
-		}
-	}
+	return out
 }
 
 // repoInterface is a Repository interface as the gate reads it.
@@ -198,14 +193,14 @@ func appendOnlyFindings(r repoInterface, adapters []string, migrations string) [
 }
 
 // readAdapterSources is the text of every .sql and non-test .go file under an adapters dir.
-func readAdapterSources(t *testing.T, dir string) []string {
+func readAdapterSources(t *testing.T, dir, ext string) []string {
 	t.Helper()
 	var out []string
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasSuffix(path, "_test.go") {
+		if err != nil || d.IsDir() || strings.HasSuffix(path, "_test"+ext) {
 			return nil
 		}
-		if strings.HasSuffix(path, ".sql") || strings.HasSuffix(path, ".go") {
+		if strings.HasSuffix(path, ".sql") || strings.HasSuffix(path, ext) {
 			b, rerr := os.ReadFile(path)
 			if rerr != nil {
 				t.Fatalf("read %s: %v", path, rerr)
@@ -218,15 +213,16 @@ func readAdapterSources(t *testing.T, dir string) []string {
 }
 
 // readAllMigrations is the text of every migration, joined.
-func readAllMigrations(t *testing.T) string {
+func readAllMigrations(t *testing.T, root string) string {
 	t.Helper()
-	entries, err := os.ReadDir(migrationsDir(t))
+	dir := filepath.Join(root, "migrations")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read migrations: %v", err)
 	}
 	var sb strings.Builder
 	for _, e := range entries {
-		b, rerr := os.ReadFile(filepath.Join(migrationsDir(t), e.Name()))
+		b, rerr := os.ReadFile(filepath.Join(dir, e.Name()))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", e.Name(), rerr)
 		}
@@ -311,7 +307,12 @@ func TestAppendOnlyGate_CatchesItsPlants(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoDBTypesInDomainSignatures(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoDBTypesInDomainSignatures", checkNoDBTypesInDomainSignatures)
+}
 
+func checkNoDBTypesInDomainSignatures(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	bannedPkgs := map[string]bool{
 		"pgtype":  true,
 		"pgx":     true,
@@ -325,9 +326,9 @@ func TestArch_NoDBTypesInDomainSignatures(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			// Also catch the import directly.
 			for _, imp := range parseImports(t, path, src) {
 				for banned := range bannedPkgs {
@@ -362,14 +363,10 @@ func TestArch_NoDBTypesInDomainSignatures(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("DB-TYPES-IN-DOMAIN VIOLATIONS — %d", len(violations))
-		t.Logf("pgtype / pgx / pgxpool types in a domain signature drag the")
-		t.Logf("entire driver into the dependency graph. Convert in the adapter.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s", v.file, v.line, v.why)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d — %s", v.file, v.line, v.why)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -384,7 +381,12 @@ func TestArch_NoDBTypesInDomainSignatures(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CtxFirstArgInRepoMethods(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CtxFirstArgInRepoMethods", checkCtxFirstArgInRepoMethods)
+}
 
+func checkCtxFirstArgInRepoMethods(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file   string
 		line   int
@@ -392,9 +394,9 @@ func TestArch_CtxFirstArgInRepoMethods(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			fset, f := parseFile(t, path, src)
 			ast.Inspect(f, func(n ast.Node) bool {
 				ts, ok := n.(*ast.TypeSpec)
@@ -435,15 +437,10 @@ func TestArch_CtxFirstArgInRepoMethods(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("REPO METHOD ctx-FIRST VIOLATIONS — %d", len(violations))
-		t.Logf("Per Cheney + Brandur: ctx is the FIRST parameter of every")
-		t.Logf("repository method. Cancellation + deadline + tx-stashing all flow")
-		t.Logf("through it.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s does not take ctx as first arg", v.file, v.line, v.method)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.method, msg: fmt.Sprintf("%s:%d — %s does not take ctx as first arg", v.file, v.line, v.method)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -465,24 +462,12 @@ func TestArch_CtxFirstArgInRepoMethods(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AdaptersJoinParentUoW", checkAdaptersJoinParentUoW)
+}
 
-	// Allow-list: adapters that never need to join a parent tx (read-
-	// only adapters; outbox forwarder).
-	// arch-relaxation: TestArch_AdaptersJoinParentUoW | Adapters that never join a parent transaction: read-only adapters, the outbox forwarder and writer.
-	allowList := []string{
-		"internal/identity/adapters/audit_reader_pg.go",
-		"internal/identity/adapters/auth_router_pg.go",
-		"internal/identity/adapters/conversion.go",
-		"internal/identity/adapters/keyset_explain_integration_test.go",
-		"internal/identity/adapters/outbox_forwarder.go",
-		"internal/identity/adapters/outbox_writer.go",
-		"internal/identity/adapters/passwordpolicy_offline_list.go",
-		"internal/identity/adapters/platform_stats_pg.go",
-		"internal/identity/adapters/role_hierarchy_edges_pg.go",
-		"internal/identity/adapters/search_index_pg.go",
-		"internal/identity/adapters/security_stamp_cache.go",
-	}
-
+func checkAdaptersJoinParentUoW(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -490,16 +475,10 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		adaptersDir := filepath.Join(internalDir(t), mod, "adapters")
-		walkGoFiles(t, adaptersDir, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			for _, allowed := range allowList {
-				if strings.HasSuffix(slashPath, allowed) {
-					return
-				}
-			}
-			if !strings.HasSuffix(slashPath, "_pg.go") {
+	for _, mod := range fxaModules(root) {
+		adaptersDir := filepath.Join(filepath.Join(root, "internal"), mod, "adapters")
+		fxaWalk(t, ext, adaptersDir, false, func(path string, src []byte) {
+			if !strings.HasSuffix(pathToSlash(path), "_pg.go") {
 				return
 			}
 			fset, f := parseFile(t, path, src)
@@ -528,16 +507,10 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("ADAPTER UoW-JOIN VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0047: every Add/Update/Delete in *_pg.go must check")
-		t.Logf("pg.TxFromContext(ctx) (or call addOnTx) to join a parent UoW.")
-		t.Logf("Without this, multi-aggregate writes silently split into")
-		t.Logf("separate transactions.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s lacks TxFromContext / addOnTx hook", v.file, v.line, v.fn)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.fn, msg: fmt.Sprintf("%s:%d — %s lacks TxFromContext / addOnTx hook", v.file, v.line, v.fn)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -556,54 +529,39 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RepoErrorsAreTypedSentinels(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RepoErrorsAreTypedSentinels", checkRepoErrorsAreTypedSentinels)
+}
 
-	type violation struct {
-		file string
-		fn   string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		adaptersDir := filepath.Join(internalDir(t), mod, "adapters")
-		walkGoFiles(t, adaptersDir, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			if !strings.HasSuffix(slashPath, "_pg.go") {
-				return
-			}
-			fset, f := parseFile(t, path, src)
-			for _, decl := range f.Decls {
-				fd, ok := decl.(*ast.FuncDecl)
-				if !ok || fd.Body == nil {
-					continue
-				}
-				bodyStart := fset.Position(fd.Body.Lbrace).Offset
-				bodyEnd := fset.Position(fd.Body.Rbrace).Offset
-				if bodyStart < 0 || bodyEnd > len(src) {
-					continue
-				}
-				fragment := string(src[bodyStart:bodyEnd])
-				if !strings.Contains(fragment, "pgx.ErrNoRows") {
-					continue
-				}
-				if strings.Contains(fragment, "NotFound") {
-					continue
-				}
-				violations = append(violations, violation{
-					file: path,
-					fn:   fd.Name.Name,
-				})
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("REPO SENTINEL-MAPPING VIOLATIONS — %d", len(violations))
-		t.Logf("Per Cheney: callers branch on errors.Is(err, repo.ErrNotFound).")
-		t.Logf("A bare %%w wrap of pgx.ErrNoRows leaks the driver type to app/.")
-		for _, v := range violations {
-			t.Errorf("%s — %s references pgx.ErrNoRows but no NotFound sentinel", v.file, v.fn)
+func checkRepoErrorsAreTypedSentinels(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "adapters", func(rel string, src []byte) {
+		if !strings.HasSuffix(rel, "_pg.go") {
+			return
 		}
-	}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %s: %v", rel, err)
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			bodyStart := fset.Position(fd.Body.Lbrace).Offset
+			bodyEnd := fset.Position(fd.Body.Rbrace).Offset
+			if bodyStart < 0 || bodyEnd > len(src) {
+				continue
+			}
+			fragment := string(src[bodyStart:bodyEnd])
+			if !strings.Contains(fragment, "pgx.ErrNoRows") || strings.Contains(fragment, "NotFound") {
+				continue
+			}
+			out = append(out, finding{key: rel + ":" + fd.Name.Name, msg: fd.Name.Name + " references pgx.ErrNoRows but no NotFound sentinel (Cheney: callers branch on errors.Is(err, repo.ErrNotFound))"})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -622,60 +580,60 @@ func TestArch_RepoErrorsAreTypedSentinels(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PortsAdaptersDontDefineInterfaces", checkPortsAdaptersDontDefineInterfaces)
+}
+
+func checkPortsAdaptersDontDefineInterfaces(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type key struct{ fileSuffix, ifaceName string }
 	// arch-relaxation: TestArch_PortsAdaptersDontDefineInterfaces | Consumer-side interfaces for middleware-local substitution points where the consumer and the implementation ship in one bundle (Go proverb: accept interfaces at the consumer).
 	allowed := map[key]bool{
-		{"identity/adapters/security_stamp_cache.go", "PersonStampReader"}:             true,
-		{"identity/ports/subscribers/invalidate_cache.go", "SecurityStampInvalidator"}: true,
-		{"identity/ports/authn/authn.go", "Verifier"}:                                  true,
-		{"identity/ports/authn/security_stamp.go", "StampValidator"}:                   true,
-		{"identity/ports/authn/security_stamp.go", "SessionValidator"}:                 true, // same consumer (RequireFreshStamp), same validator value
+		{"internal/identity/adapters/security_stamp_cache.go", "PersonStampReader"}:             true,
+		{"internal/identity/ports/subscribers/invalidate_cache.go", "SecurityStampInvalidator"}: true,
 	}
 
-	type violation struct {
-		file string
-		typ  string
-	}
-	var violations []violation
+	var out []finding
+	examined := map[string]bool{}
 
-	for _, mod := range modulesUnderInternal(t) {
-		for _, layer := range []string{"ports", "adapters"} {
-			layerDir := filepath.Join(internalDir(t), mod, layer)
-			walkGoFiles(t, layerDir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok {
-						return true
-					}
-					if !ast.IsExported(ts.Name.Name) {
-						return true
-					}
-					if _, ok := ts.Type.(*ast.InterfaceType); !ok {
-						return true
-					}
-					normalised := strings.ReplaceAll(pathToSlash(path), "\\", "/")
-					for k := range allowed {
-						if strings.HasSuffix(normalised, k.fileSuffix) && ts.Name.Name == k.ifaceName {
-							return true
-						}
-					}
-					violations = append(violations, violation{file: path, typ: ts.Name.Name})
+	for _, layer := range []string{"ports", "adapters"} {
+		walkModuleSub(t, root, ext, layer, func(rel string, src []byte) {
+			f := parseSource(t, rel, src)
+			if f == nil {
+				return
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				ts, ok := n.(*ast.TypeSpec)
+				if !ok {
 					return true
-				})
+				}
+				if !ast.IsExported(ts.Name.Name) {
+					return true
+				}
+				if _, ok := ts.Type.(*ast.InterfaceType); !ok {
+					return true
+				}
+				examined[rel+":"+ts.Name.Name] = true
+				for k := range allowed {
+					if strings.HasSuffix(rel, k.fileSuffix) && ts.Name.Name == k.ifaceName {
+						return true
+					}
+				}
+				out = append(out, finding{key: rel + ":" + ts.Name.Name, msg: "interface " + ts.Name.Name + " declared in " + layer + "/ (should live with its consumer)"})
+				return true
 			})
-		}
+		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("INTERFACE-IN-WRONG-LAYER VIOLATIONS — %d", len(violations))
-		t.Logf("Per Cheney + ADR 0047: interfaces belong with their CONSUMER")
-		t.Logf("(domain or app/), not with their implementation.")
-		for _, v := range violations {
-			t.Errorf("%s — type %s interface (should live with consumer)", v.file, v.typ)
+	if ext == ".go" { // the allowlist names real repo files, not the fixture's
+		entries := make([]string, 0, len(allowed))
+		for k := range allowed {
+			entries = append(entries, k.fileSuffix+":"+k.ifaceName)
 		}
+		requireEntriesExamined(t, "TestArch_PortsAdaptersDontDefineInterfaces", entries, examined)
 	}
+
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -687,16 +645,21 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AppDoesntImportPorts(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AppDoesntImportPorts", checkAppDoesntImportPorts)
+}
 
+func checkAppDoesntImportPorts(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		imp  string
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(internalDir(t), mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		appDir := filepath.Join(filepath.Join(root, "internal"), mod, "app")
+		fxaWalk(t, ext, appDir, false, func(path string, src []byte) {
 			for _, imp := range parseImports(t, path, src) {
 				if strings.Contains(imp, "/internal/") && strings.Contains(imp, "/ports") {
 					violations = append(violations, violation{file: path, imp: imp})
@@ -705,13 +668,10 @@ func TestArch_AppDoesntImportPorts(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("APP→PORTS DEPENDENCY-FLOW VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0047: dependency flow is ports → app → domain.")
-		for _, v := range violations {
-			t.Errorf("%s\n  imports: %s", v.file, v.imp)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s\n  imports: %s", v.file, v.imp)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -724,7 +684,12 @@ func TestArch_AppDoesntImportPorts(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_DomainHasNoInfraImports(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DomainHasNoInfraImports", checkDomainHasNoInfraImports)
+}
 
+func checkDomainHasNoInfraImports(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// A leaf with an import finding (I/O, a driver, a non-leaf) is no leaf for a domain
 	// (TestArch_KernelLeavesArePure fails on it too): the gate stays as strict as its old closed list of pure packages.
 	impure := impureKernelLeaves(t)
@@ -748,9 +713,9 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			imports := parseImports(t, path, src)
 			for _, imp := range imports {
 				for pref, reason := range forbiddenPrefixes {
@@ -784,14 +749,10 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("DOMAIN-PURITY VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0002 + 0047 + Vernon IDDD ch. 4: domain is pure Go.")
-		t.Logf("Allowed common/* packages: the kernel leaves in kernel_arch_test.go: %s.", listKernel(kernelLeaves))
-		for _, v := range violations {
-			t.Errorf("%s\n  imports: %s\n  why: %s", v.file, v.imp, v.reason)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s\n  imports: %s\n  why: %s", v.file, v.imp, v.reason)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -807,7 +768,12 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_DomainAndAppDontImportPgxDriver(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DomainAndAppDontImportPgxDriver", checkDomainAndAppDontImportPgxDriver)
+}
 
+func checkDomainAndAppDontImportPgxDriver(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	forbiddenPrefixes := []string{
 		"github.com/jackc/pgx",
 	}
@@ -818,10 +784,10 @@ func TestArch_DomainAndAppDontImportPgxDriver(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
+	for _, mod := range fxaModules(root) {
 		for _, layer := range []string{"domain", "app"} {
-			layerDir := filepath.Join(internalDir(t), mod, layer)
-			walkGoFiles(t, layerDir, false, func(path string, src []byte) {
+			layerDir := filepath.Join(filepath.Join(root, "internal"), mod, layer)
+			fxaWalk(t, ext, layerDir, false, func(path string, src []byte) {
 				for _, imp := range parseImports(t, path, src) {
 					for _, pref := range forbiddenPrefixes {
 						if strings.HasPrefix(imp, pref) {
@@ -833,14 +799,10 @@ func TestArch_DomainAndAppDontImportPgxDriver(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("PGX-IN-DOMAIN-OR-APP VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0047: pgx + pgxpool + pgtype live ONLY in adapters/")
-		t.Logf("+ internal/common/pg/. domain + app stay pgx-free.")
-		for _, v := range violations {
-			t.Errorf("%s — imports %s", v.file, v.imp)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s — imports %s", v.file, v.imp)})
 	}
+	return out
 }
 
 // ============================================================================
@@ -860,26 +822,26 @@ func TestArch_DomainAndAppDontImportPgxDriver(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AppCommandDoesNotImportAppQuery(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AppCommandDoesNotImportAppQuery", checkAppCommandDoesNotImportAppQuery)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkAppCommandDoesNotImportAppQuery(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
-		cmdDir := filepath.Join(root, mod, "app", "command")
-		walkGoFiles(t, cmdDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		cmdDir := filepath.Join(internalRoot, mod, "app", "command")
+		fxaWalk(t, ext, cmdDir, false, func(path string, src []byte) {
 			imports := parseImports(t, path, src)
 			for _, im := range imports {
 				if strings.Contains(im, "/app/query") {
-					bad = append(bad, pathToSlash(path)+": imports "+im)
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": imports " + im})
 				}
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("app/command/ imports app/query/ — CQRS write side can't read its own projections (ADR 0009):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -897,13 +859,17 @@ func TestArch_AppCommandDoesNotImportAppQuery(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CommandHandlersReturnResult(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CommandHandlersReturnResult", checkCommandHandlersReturnResult)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkCommandHandlersReturnResult(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
-		cmdDir := filepath.Join(root, mod, "app", "command")
-		walkGoFiles(t, cmdDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		cmdDir := filepath.Join(internalRoot, mod, "app", "command")
+		fxaWalk(t, ext, cmdDir, false, func(path string, src []byte) {
 			_, file := parseFile(t, path, src)
 			ast.Inspect(file, func(n ast.Node) bool {
 				fd, ok := n.(*ast.FuncDecl)
@@ -922,7 +888,7 @@ func TestArch_CommandHandlersReturnResult(t *testing.T) {
 					return true
 				}
 				if len(results) != 2 {
-					bad = append(bad, pathToSlash(path)+": Handle returns "+itoa(len(results))+" results")
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": Handle returns " + itoa(len(results)) + " results"})
 					return true
 				}
 				// First result should be a pointer or a typed value.
@@ -930,17 +896,13 @@ func TestArch_CommandHandlersReturnResult(t *testing.T) {
 				case *ast.StarExpr, *ast.Ident, *ast.SelectorExpr:
 					// OK
 				default:
-					bad = append(bad, pathToSlash(path)+": Handle first return is unusual shape")
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": Handle first return is unusual shape"})
 				}
 				return true
 			})
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("command handler Handle method return shape non-canonical:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -952,25 +914,21 @@ func TestArch_CommandHandlersReturnResult(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_QueryHandlersDontMutate(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_QueryHandlersDontMutate", checkQueryHandlersDontMutate)
+}
 
-	root := internalDir(t)
+func checkQueryHandlersDontMutate(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
 	mutRE := regexp.MustCompile(`\.(?:Add|UpdateByID|UpdateBy\w+|Delete|Insert|Save)\(`)
-	var bad []string
+	var out []finding
 
-	for _, mod := range modulesUnderInternal(t) {
-		qDir := filepath.Join(root, mod, "app", "query")
-		walkGoFiles(t, qDir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			if mutRE.MatchString(body) {
-				bad = append(bad, pathToSlash(path))
-			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("query handler calls a mutator (.Add/.UpdateBy/.Delete) — reads MUST be side-effect-free (ADR 0009):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	walkModuleSub(t, root, ext, "app/query", func(rel string, src []byte) {
+		if mutRE.MatchString(stripGoComments(string(src))) {
+			out = append(out, finding{key: rel, msg: "query handler calls a mutator (.Add/.UpdateBy/.Delete) — reads MUST be side-effect-free (ADR 0009)"})
+		}
+	})
+	return out
 }
 
 // calledNames is the name of everything the code of body calls (a function or a method), comments never

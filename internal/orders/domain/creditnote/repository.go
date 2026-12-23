@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
@@ -28,9 +28,9 @@ type Repository interface {
 	Add(ctx context.Context, c *CreditNote) error
 
 	// GetByID returns the aggregate or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*CreditNote, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*CreditNote, error)
 
 	// ListByInvoice returns every CreditNote attached to the supplied
 	// Invoice in issue order. Empty list (not error) when none exist.
-	ListByInvoice(ctx context.Context, tenantID tenant.ID, invoiceID invoice.ID) ([]*CreditNote, error)
+	ListByInvoice(ctx context.Context, tenantID tenancy.ID, invoiceID invoice.ID) ([]*CreditNote, error)
 }

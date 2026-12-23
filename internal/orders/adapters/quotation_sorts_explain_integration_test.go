@@ -1,8 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
-// arch-test:raw-sql-justified — seeds 116,000 quotations and their pending requests as the schema owner (FK triggers
-// off: the plan, not the quotation graph, is under test) for realistic statistics.
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 
 package adapters_test
 
@@ -18,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -33,12 +31,11 @@ var quotationStatementOf = map[string]string{
 // scope read the customer index and sort what it returns, bounded by that customer's or that scope's rows (as
 // TestListPages_WalkTheirIndexes).
 func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := "tenant_id IN (SELECT md5('qs' || g)::uuid FROM generate_series(0, 57) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.quotations", Where: seeded}, pgtest.Rows{Table: "orders.approval_requests", Where: seeded})
 	// 58 companies of 2,000 quotations in three states, a tenth of each company's for its large customer and the rest for
 	// a hundred others; one draft in ten waits for a discount approval, beside as many decided requests
 	const lead = `CASE WHEN (g / 58) % 10 = 0 THEN md5('qsbig' || (g % 58)) ELSE md5('qsc' || (g % 5800)) END::uuid`
@@ -67,7 +64,7 @@ func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 
 	placedAfter := time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC)
 	amountAfter := int64(500000)
@@ -127,10 +124,15 @@ func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
 				WantIndexes: []string{walked}, WantIndexCond: map[string]string{walked: keyset}, MinRows: 1,
 			}
 			if c.name == "needs approval" {
+				// the flag's semi-join probes one quotation's pending request: the ordered decide-box index or the
+				// pending-quotation key, whichever the planner prices lower
 				row.WantIndexes = append(row.WantIndexes, "idx_orders_approval_requests_tenant_pending")
+				row.AltIndexes = map[string][]string{
+					"idx_orders_approval_requests_tenant_pending": {"uq_orders_approval_requests_pending_quotation"},
+				}
 			}
 			gate = append(gate, row)
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 }

@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ScheduleUsageReader is what Inventory knows about drug schedule use. This
@@ -18,7 +18,7 @@ import (
 type ScheduleUsageReader interface {
 	// ProductsWithSchedule counts the company's products that carry any
 	// drug schedule class.
-	ProductsWithSchedule(ctx context.Context, tenantID tenant.ID) (int64, error)
+	ProductsWithSchedule(ctx context.Context, tenantID tenancy.ID) (int64, error)
 }
 
 // ScheduleClassResult is the class list after a command and the policy version
@@ -41,11 +41,11 @@ func scheduleResult(s *commercesettings.Settings, classID string) ScheduleClassR
 
 // AddScheduleClassCommand adds a class to the company's list.
 type AddScheduleClassCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Label    string
 	Reason   string
 
-	ActorMembershipID      membership.ID
+	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
 }
 
@@ -93,12 +93,12 @@ func (h AddScheduleClassHandler) Handle(ctx context.Context, cmd AddScheduleClas
 
 // RenameScheduleClassCommand renames a class.
 type RenameScheduleClassCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ClassID  string
 	Label    string
 	Reason   string
 
-	ActorMembershipID      membership.ID
+	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
 }
 
@@ -146,11 +146,11 @@ func (h RenameScheduleClassHandler) Handle(ctx context.Context, cmd RenameSchedu
 // ChangeScheduleClassStatusCommand moves a class between active and inactive. A class is never
 // deleted (ADR 0073).
 type ChangeScheduleClassStatusCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ClassID  string
 	Reason   string
 
-	ActorMembershipID      membership.ID
+	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
 }
 

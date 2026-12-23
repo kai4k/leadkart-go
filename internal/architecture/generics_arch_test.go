@@ -18,35 +18,23 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PaginationUsesGenericPage(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PaginationUsesGenericPage", checkPaginationUsesGenericPage)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "app", "query")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			// Find function returns that look like `*FooPage` /
-			// `FooPage` (not `pagination.Page`).
-			re := regexp.MustCompile(`\)\s*\(\s*\*?(\w+Page)\b,\s*error\s*\)`)
-			for _, m := range re.FindAllStringSubmatch(body, -1) {
-				name := m[1]
-				if name == "Page" {
-					// Bare `Page` is the generic alias usage. OK.
-					continue
-				}
-				// Ensure pagination.Page is referenced somewhere in the file.
-				if !strings.Contains(body, "pagination.Page[") {
-					bad = append(bad, pathToSlash(path)+": returns "+name)
-				}
+func checkPaginationUsesGenericPage(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	// Function returns that look like `*FooPage` / `FooPage` (not the generic `Page`).
+	re := regexp.MustCompile(`\)\s*\(\s*\*?(\w+Page)\b,\s*error\s*\)`)
+	var out []finding
+	walkModuleSub(t, root, ext, "app/query", func(rel string, src []byte) {
+		body := stripGoComments(string(src))
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			if m[1] != "Page" && !strings.Contains(body, "pagination.Page[") {
+				out = append(out, finding{key: rel, msg: "returns hand-rolled " + m[1] + "; use pagination.Page[T] (ADR 0038)"})
 			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("query handler returns hand-rolled *Page type — use pagination.Page[T] (ADR 0038):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+		}
+	})
+	return out
 }
 
 // TestArch_NoAnyInExportedReturns asserts exported functions in app/ and
@@ -54,14 +42,18 @@ func TestArch_PaginationUsesGenericPage(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoAnyInExportedReturns(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoAnyInExportedReturns", checkNoAnyInExportedReturns)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoAnyInExportedReturns(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	base := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
+	for _, mod := range fxaModules(root) {
 		for _, layer := range []string{"app", "adapters"} {
-			dir := filepath.Join(root, mod, layer)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
+			dir := filepath.Join(base, mod, layer)
+			fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 				slash := pathToSlash(path)
 				if strings.Contains(slash, "/adapters/db/") {
 					return
@@ -77,10 +69,10 @@ func TestArch_NoAnyInExportedReturns(t *testing.T) {
 					}
 					for _, r := range fd.Type.Results.List {
 						if id, ok := r.Type.(*ast.Ident); ok && id.Name == "any" {
-							bad = append(bad, slash+": "+fd.Name.Name+" returns any")
+							out = append(out, finding{fxaKey(root, path) + ":" + fd.Name.Name, slash + ": " + fd.Name.Name + " returns any"})
 						}
 						if it, ok := r.Type.(*ast.InterfaceType); ok && it.Methods != nil && len(it.Methods.List) == 0 {
-							bad = append(bad, slash+": "+fd.Name.Name+" returns interface{}")
+							out = append(out, finding{fxaKey(root, path) + ":" + fd.Name.Name, slash + ": " + fd.Name.Name + " returns interface{}"})
 						}
 					}
 					return true
@@ -89,10 +81,7 @@ func TestArch_NoAnyInExportedReturns(t *testing.T) {
 		}
 	}
 
-	if len(bad) > 0 {
-		t.Fatalf("exported fn returns any/interface{} — use typed result or generics:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_GenericConstraintsExplicit asserts exported generic types/funcs
@@ -100,12 +89,16 @@ func TestArch_NoAnyInExportedReturns(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_GenericConstraintsExplicit(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_GenericConstraintsExplicit", checkGenericConstraintsExplicit)
+}
 
-	root := internalDir(t)
+func checkGenericConstraintsExplicit(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	base := filepath.Join(root, "internal")
 	bareAnyRE := regexp.MustCompile(`\[(\w+)\s+any\]`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, base, false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		if strings.Contains(slash, "/adapters/db/") {
 			return
@@ -143,12 +136,9 @@ func TestArch_GenericConstraintsExplicit(t *testing.T) {
 					continue
 				}
 			}
-			bad = append(bad, slash+":"+itoa(i+1))
+			out = append(out, finding{fxaKey(root, path), slash + ":" + itoa(i+1) + " exported generic uses [T any] without explicit constraint"})
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("exported generic uses `[T any]` without explicit constraint (forward-compat hazard):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }

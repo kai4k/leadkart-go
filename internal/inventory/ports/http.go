@@ -11,15 +11,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
@@ -136,7 +136,7 @@ func handleListProductMovements(log *slog.Logger, a app.Application) http.Handle
 			return
 		}
 		page, err := a.Queries.ListProductMovementsPage.Handle(r.Context(), query.ListProductMovementsPageQuery{
-			TenantID:  tenant.ID(effTenant),
+			TenantID:  tenancy.ID(effTenant),
 			ProductID: product.ID(productID.String()),
 			Cursor:    cursor,
 			PageSize:  size,
@@ -185,8 +185,8 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.CreateProduct.Handle(r.Context(), command.CreateProductCommand{
-			TenantID:                 tenant.ID(effTenant),
-			ActorMembershipID:        membership.ID(c.MembershipID),
+			TenantID:                 tenancy.ID(effTenant),
+			ActorMembershipID:        memberid.ID(c.MembershipID),
 			SKU:                      req.SKU,
 			Name:                     req.Name,
 			DosageForm:               req.DosageForm,
@@ -244,7 +244,7 @@ func handleGetProduct(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		dto, err := readProductDto(r.Context(), a, tenant.ID(effTenant), product.ID(id.String()))
+		dto, err := readProductDto(r.Context(), a, tenancy.ID(effTenant), product.ID(id.String()))
 		switch {
 		case errors.Is(err, product.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
@@ -283,9 +283,9 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.UpdateProduct.Handle(r.Context(), command.UpdateProductCommand{
-			TenantID:                 tenant.ID(effTenant),
+			TenantID:                 tenancy.ID(effTenant),
 			ProductID:                product.ID(id.String()),
-			ActorMembershipID:        membership.ID(c.MembershipID),
+			ActorMembershipID:        memberid.ID(c.MembershipID),
 			Name:                     req.Name,
 			GSTRateID:                trimmed(req.GSTRateID),
 			Manufacturer:             req.Manufacturer,
@@ -302,13 +302,13 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			HSNCode:                  req.HSNCode,
 			OwnBrand:                 req.OwnBrand,
 		})
-		writeProductResult(w, log, r, a, tenant.ID(effTenant), product.ID(id.String()), "update product", err)
+		writeProductResult(w, log, r, a, tenancy.ID(effTenant), product.ID(id.String()), "update product", err)
 	})
 }
 
 // readProductDto is the single-product read shared by GET /inventory/products/{id} and
 // every product write's answer (ADR 0074).
-func readProductDto(ctx context.Context, a app.Application, tid tenant.ID, id product.ID) (ProductDto, error) {
+func readProductDto(ctx context.Context, a app.Application, tid tenancy.ID, id product.ID) (ProductDto, error) {
 	v, err := a.Queries.GetProduct.Handle(ctx, query.GetProductQuery{TenantID: tid, ProductID: id})
 	if err != nil {
 		return ProductDto{}, err
@@ -319,7 +319,7 @@ func readProductDto(ctx context.Context, a app.Application, tid tenant.ID, id pr
 // writeProductResult answers a product write (ADR 0074): the product as GET
 // /inventory/products/{id} returns it, to a caller who holds inventory.catalog.read;
 // otherwise 204 once the write committed.
-func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id product.ID, op string, err error) {
+func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id product.ID, op string, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[ProductDto]{
 		Log: log, What: "read product after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) {
@@ -370,9 +370,9 @@ func handleChangeProductStatus(log *slog.Logger, a app.Application, reactivate b
 			return
 		}
 		cmd := command.ChangeProductStatusCommand{
-			TenantID:          tenant.ID(effTenant),
+			TenantID:          tenancy.ID(effTenant),
 			ProductID:         product.ID(id.String()),
-			ActorMembershipID: membership.ID(c.MembershipID),
+			ActorMembershipID: memberid.ID(c.MembershipID),
 		}
 		var err error
 		if reactivate {
@@ -393,17 +393,22 @@ func handleListProductCategories(log *slog.Logger, a app.Application) http.Handl
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
 		views, err := a.Queries.ListProductCategories.Handle(r.Context(), query.ListProductCategoriesQuery{})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list product categories failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		items := make([]ProductCategoryDto, 0, len(views))
-		for _, v := range views {
+		page := pagination.FirstPage(views, size)
+		items := make([]ProductCategoryDto, 0, len(page.Items))
+		for _, v := range page.Items {
 			items = append(items, ProductCategoryDto{Category: v.Category})
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, ListProductCategoriesResponse{Items: items})
+		httpanswer.WriteJSON(w, http.StatusOK, ListProductCategoriesResponse{Items: items, HasMore: page.HasMore})
 	})
 }
 
@@ -443,9 +448,9 @@ func handleAddBatch(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.AddBatch.Handle(r.Context(), command.AddBatchCommand{
-			TenantID:                   tenant.ID(effTenant),
+			TenantID:                   tenancy.ID(effTenant),
 			ProductID:                  product.ID(productID.String()),
-			ActorMembershipID:          membership.ID(c.MembershipID),
+			ActorMembershipID:          memberid.ID(c.MembershipID),
 			BatchNumber:                req.BatchNumber,
 			ManufactureDate:            req.ManufactureDate,
 			ExpiryDate:                 expiryDate,
@@ -514,7 +519,7 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 		page, err := a.Queries.ListBatchesByProduct.Handle(r.Context(), query.ListBatchesByProductQuery{
-			TenantID:       tenant.ID(effTenant),
+			TenantID:       tenancy.ID(effTenant),
 			ProductID:      product.ID(productID.String()),
 			Cursor:         cursor,
 			PageSize:       size,
@@ -554,7 +559,7 @@ func handleGetBatch(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		v, err := a.Queries.GetBatch.Handle(r.Context(), query.GetBatchQuery{
-			TenantID: tenant.ID(effTenant),
+			TenantID: tenancy.ID(effTenant),
 			BatchID:  batch.ID(id.String()),
 		})
 		switch {
@@ -608,9 +613,9 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 			}
 			fill.ExpiryDate = &exp
 		}
-		tid, bid := tenant.ID(effTenant), batch.ID(id.String())
+		tid, bid := tenancy.ID(effTenant), batch.ID(id.String())
 		err := a.Commands.FillBatch.Handle(r.Context(), command.FillBatchCommand{
-			TenantID: tid, ActorMembershipID: membership.ID(c.MembershipID), BatchID: bid, Fill: fill,
+			TenantID: tid, ActorMembershipID: memberid.ID(c.MembershipID), BatchID: bid, Fill: fill,
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[BatchDto]{
 			Log: log, What: "read batch after fill", Status: http.StatusOK, Err: err,
@@ -679,9 +684,9 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.LogStockMovement.Handle(r.Context(), command.LogStockMovementCommand{
-			TenantID:          tenant.ID(effTenant),
+			TenantID:          tenancy.ID(effTenant),
 			BatchID:           batch.ID(batchID.String()),
-			ActorMembershipID: membership.ID(c.MembershipID),
+			ActorMembershipID: memberid.ID(c.MembershipID),
 			Type:              batch.MovementType(req.Type),
 			Direction:         batch.Direction(req.Direction),
 			Quantity:          req.Quantity,
@@ -761,7 +766,7 @@ func handleListBatchMovements(log *slog.Logger, a app.Application) http.Handler 
 			return
 		}
 		page, err := a.Queries.ListBatchMovementsPage.Handle(r.Context(), query.ListBatchMovementsPageQuery{
-			TenantID: tenant.ID(effTenant),
+			TenantID: tenancy.ID(effTenant),
 			BatchID:  batch.ID(batchID.String()),
 			Cursor:   cursor,
 			PageSize: size,
@@ -805,7 +810,7 @@ func handleFefoBatches(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		batches, err := a.Queries.FefoBatches.Handle(r.Context(), query.FefoBatchesQuery{
-			TenantID:  tenant.ID(effTenant),
+			TenantID:  tenancy.ID(effTenant),
 			ProductID: product.ID(productID.String()),
 		})
 		if err != nil {

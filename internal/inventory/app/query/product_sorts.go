@@ -6,7 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -50,7 +50,7 @@ type ProductScan struct {
 
 // ProductSortReader reads the medicines in a name or stock order, at most limit.
 type ProductSortReader interface {
-	ListProductsSorted(ctx context.Context, tenantID tenant.ID, filter ProductListFilter, w batch.SaleWindow, sort listquery.Sort, cursor pagination.Cursor, limit int) (ProductScan, error)
+	ListProductsSorted(ctx context.Context, tenantID tenancy.ID, filter ProductListFilter, w batch.SaleWindow, sort listquery.Sort, cursor pagination.Cursor, limit int) (ProductScan, error)
 }
 
 // defaultProductSort is newest first, the one order read without a walk.

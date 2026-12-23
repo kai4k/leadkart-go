@@ -1,0 +1,14 @@
+package architecture_test
+
+import "testing"
+
+// TestArch_One is one gate, so the fixture's own document has one TestArch_ to
+// count against.
+func TestArch_One(t *testing.T) {
+	t.Parallel()
+}
+
+// TestMeta_Two is the supporting kind, counted separately.
+func TestMeta_Two(t *testing.T) {
+	t.Parallel()
+}

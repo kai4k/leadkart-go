@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -117,7 +117,7 @@ func handleReverseCreditApplication(log *slog.Logger, a app.Application) http.Ha
 
 // answerSource answers a write on a source's credit (ADR 0074): the source as its own GET (a receipt, an opening
 // receivable, an invoice's receivable) to a holder of orders.payments.read who sees it, else 204.
-func answerSource(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, c creditWrite, src command.SourceRef,
+func answerSource(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, c creditWrite, src command.SourceRef,
 	err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[any]{
 		Log: log, What: "orders: read the source after " + c.op, Status: http.StatusOK, Err: err,
@@ -134,7 +134,7 @@ func answerSource(w http.ResponseWriter, log *slog.Logger, r *http.Request, a ap
 }
 
 // readSource is the GET of a source, the same conversion its own GET route answers, so the bytes are equal.
-func readSource(ctx context.Context, a app.Application, tid tenant.ID, src command.SourceRef) (any, error) {
+func readSource(ctx context.Context, a app.Application, tid tenancy.ID, src command.SourceRef) (any, error) {
 	switch src.Kind {
 	case creditapplication.SourceReceipt:
 		return readReceiptDto(ctx, a, tid, receipt.ID(src.ID))

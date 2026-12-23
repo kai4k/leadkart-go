@@ -8,9 +8,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -25,12 +25,12 @@ import (
 // fakeMoneyLock records the customers whose money lock a handler took, in the order taken.
 type fakeMoneyLock struct{ locked []string }
 
-func (f *fakeMoneyLock) LockMoney(_ context.Context, _ tenant.ID, lead string) error {
+func (f *fakeMoneyLock) LockMoney(_ context.Context, _ tenancy.ID, lead string) error {
 	f.locked = append(f.locked, lead)
 	return nil
 }
 
-func (f *fakeMoneyLock) LockMoneyOfMany(_ context.Context, _ tenant.ID, leads []string) error {
+func (f *fakeMoneyLock) LockMoneyOfMany(_ context.Context, _ tenancy.ID, leads []string) error {
 	sorted := slices.Clone(leads)
 	slices.Sort(sorted)
 	f.locked = append(f.locked, slices.Compact(sorted)...)
@@ -44,7 +44,7 @@ type hookedLock struct {
 	then func()
 }
 
-func (l *hookedLock) LockMoney(ctx context.Context, tid tenant.ID, lead string) error {
+func (l *hookedLock) LockMoney(ctx context.Context, tid tenancy.ID, lead string) error {
 	if then := l.then; then != nil {
 		l.then = nil
 		then()
@@ -59,7 +59,7 @@ type noOrderLocks struct {
 	t *testing.T
 }
 
-func (r noOrderLocks) UpdateByID(context.Context, tenant.ID, order.ID, func(*order.Order) (bool, error)) error {
+func (r noOrderLocks) UpdateByID(context.Context, tenancy.ID, order.ID, func(*order.Order) (bool, error)) error {
 	r.t.Helper()
 	r.t.Fatal("a money write locked an order row (orders.UpdateByID)")
 	return nil
@@ -86,7 +86,7 @@ func TestPostWriteOff_TakesTheMoneyLockNotTheOrder(t *testing.T) {
 // issuer pair as the command gave it: a member's membership, or an operator's person with no membership.
 func TestInvoiceOrder_PublishesInvoiceIssued(t *testing.T) {
 	t.Parallel()
-	member := membership.ID(uuid.NewString())
+	member := memberid.ID(uuid.NewString())
 	operator := uuid.NewString()
 	for name, author := range map[string]invoice.Issuer{
 		"a member":    {MembershipID: member},
@@ -134,7 +134,7 @@ type fakeReceivables struct {
 	unlocked  int
 }
 
-func (f *fakeReceivables) RefreshReceivable(_ context.Context, _ tenant.ID, oid order.ID) error {
+func (f *fakeReceivables) RefreshReceivable(_ context.Context, _ tenancy.ID, oid order.ID) error {
 	if len(f.money.locked) == 0 {
 		f.unlocked++
 	}

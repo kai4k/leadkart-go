@@ -9,14 +9,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var (
 	at     = time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
-	author = companylicence.Author{MembershipID: membership.ID(uuid.NewString())}
+	author = companylicence.Author{MembershipID: memberid.ID(uuid.NewString())}
 )
 
 func day(d int) time.Time { return time.Date(2026, 4, d, 0, 0, 0, 0, time.UTC) }
@@ -34,7 +34,7 @@ func fields() companylicence.Fields {
 
 func newLicence(t *testing.T, f companylicence.Fields) *companylicence.Licence {
 	t.Helper()
-	l, err := companylicence.New(companylicence.ID(uuid.NewString()), tenant.ID(uuid.NewString()), f, author, at)
+	l, err := companylicence.New(companylicence.ID(uuid.NewString()), tenancy.ID(uuid.NewString()), f, author, at)
 	require.NoError(t, err)
 	return l
 }
@@ -60,7 +60,7 @@ func TestLicence_FieldsAreChecked(t *testing.T) {
 			t.Parallel()
 			f := fields()
 			tc.change(&f)
-			_, err := companylicence.New(companylicence.ID(uuid.NewString()), tenant.ID(uuid.NewString()), f, author, at)
+			_, err := companylicence.New(companylicence.ID(uuid.NewString()), tenancy.ID(uuid.NewString()), f, author, at)
 			require.ErrorIs(t, err, companylicence.ErrInvalid)
 			fe, ok := fieldcheck.Of(err)
 			require.True(t, ok)

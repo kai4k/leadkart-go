@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -30,7 +30,7 @@ import (
 // both act on the same snapshot and wipe a hold that another order shares (review G2e).
 //
 // The result is ordered by batch id: the order the rows were locked in.
-func lockedOrderHold(ctx context.Context, batches batch.Repository, ledger ReservationLedger, tenantID tenant.ID, orderID string) ([]stockmovement.OutstandingReservation, error) {
+func lockedOrderHold(ctx context.Context, batches batch.Repository, ledger ReservationLedger, tenantID tenancy.ID, orderID string) ([]stockmovement.OutstandingReservation, error) {
 	first, err := ledger.ListOutstandingReservationsForOrder(ctx, tenantID, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("load outstanding: %w", err)

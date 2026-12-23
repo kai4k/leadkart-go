@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
@@ -227,12 +227,12 @@ type partialAfterLock struct {
 	after  int64
 }
 
-func (p *partialAfterLock) LockMoney(ctx context.Context, tid tenant.ID, lead string) error {
+func (p *partialAfterLock) LockMoney(ctx context.Context, tid tenancy.ID, lead string) error {
 	p.locked = true
 	return p.FakeExposure.LockMoney(ctx, tid, lead)
 }
 
-func (p *partialAfterLock) LiveTokenPaise(context.Context, tenant.ID, order.TokenRef) (int64, error) {
+func (p *partialAfterLock) LiveTokenPaise(context.Context, tenancy.ID, order.TokenRef) (int64, error) {
 	if p.locked {
 		return p.after, nil
 	}

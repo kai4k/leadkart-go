@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // requireTenant refuses a command that carries no company: every write is scoped by an explicit tenant (ADR 0062).
-func requireTenant(op string, id tenant.ID) error {
+func requireTenant(op string, id tenancy.ID) error {
 	if id.IsZero() {
 		return fmt.Errorf("%s: tenant id required", op)
 	}
@@ -23,8 +23,8 @@ func requireTenant(op string, id tenant.ID) error {
 
 // CreateSupplierCommand is the input of POST /purchase/suppliers.
 type CreateSupplierCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	Details  supplier.Details
 }
 
@@ -103,7 +103,7 @@ const (
 
 // ChangeSupplierCommand is the input of PATCH /suppliers/{id} and its deactivate / reactivate routes.
 type ChangeSupplierCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID supplier.ID
 	Change     SupplierChange
 	// Details is the whole new set for [SupplierUpdate]; ignored otherwise.

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; short
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; short
 // tenant-scoped txs only.
 
 package adapters_test
@@ -11,10 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -25,10 +24,11 @@ import (
 // Revise, Approve freezes state + approver, and Reject persists the reason —
 // none of which the fake-backed lifecycle test proves.
 func TestQuotationRepository_UpdateByID_ReviseApproveReject(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	repo := adapters.NewQuotationRepository(ordersPool(t), tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 
 	newQuote := func() quotation.ID {
 		q, err := quotation.New(quotation.NewInput{NumberSeq: nextDocSeq(),

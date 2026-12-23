@@ -12,9 +12,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
@@ -91,8 +91,8 @@ type TargetPlanInput struct {
 // SetTargetsCommand saves plans in one transaction, all or none: the grid (one month) or a
 // quarter spread over its months (up to [MaxTargetPeriods]).
 type SetTargetsCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	// ActSub names the platform operator when platform staff acts (Actor is then empty).
 	ActSub string
 	Reason string
@@ -109,7 +109,7 @@ type SetTargetsHandler struct {
 	plans    targetplan.Repository
 	people   targetplan.MemberLister
 	products targetplan.Products
-	offset   func(ctx context.Context, tenantID tenant.ID) (int, error)
+	offset   func(ctx context.Context, tenantID tenancy.ID) (int, error)
 	now      func() time.Time
 }
 
@@ -118,7 +118,7 @@ type SetTargetsHandler struct {
 // months of one save in one transaction.
 func NewSetTargetsHandler(
 	uow pg.UnitOfWork, plans targetplan.Repository, people targetplan.MemberLister, products targetplan.Products,
-	offset func(ctx context.Context, tenantID tenant.ID) (int, error), now func() time.Time,
+	offset func(ctx context.Context, tenantID tenancy.ID) (int, error), now func() time.Time,
 ) SetTargetsHandler {
 	if uow == nil || plans == nil || people == nil || products == nil || offset == nil {
 		panic("command: NewSetTargetsHandler uow, plans, people, products and offset required")
@@ -168,17 +168,17 @@ func (h SetTargetsHandler) Handle(ctx context.Context, cmd SetTargetsCommand) er
 }
 
 func (h SetTargetsHandler) saveMonth(
-	ctx context.Context, tenantID tenant.ID, period targetplan.Period, plans []TargetPlanInput,
+	ctx context.Context, tenantID tenancy.ID, period targetplan.Period, plans []TargetPlanInput,
 	known map[string]targetplan.Member, change targetplan.Change, now time.Time,
 ) error {
-	members := make([]membership.ID, 0, len(plans))
+	members := make([]memberid.ID, 0, len(plans))
 	for _, in := range plans {
-		members = append(members, membership.ID(in.MembershipID))
+		members = append(members, memberid.ID(in.MembershipID))
 	}
-	err := h.plans.UpdateByPeriod(ctx, tenantID, period, members, func(stored map[membership.ID]*targetplan.Plan) (bool, error) {
+	err := h.plans.UpdateByPeriod(ctx, tenantID, period, members, func(stored map[memberid.ID]*targetplan.Plan) (bool, error) {
 		changed := false
 		for _, in := range plans {
-			did, err := applyPlan(stored[membership.ID(in.MembershipID)], in, known[in.MembershipID].Active, change, now)
+			did, err := applyPlan(stored[memberid.ID(in.MembershipID)], in, known[in.MembershipID].Active, change, now)
 			if err != nil {
 				return false, err
 			}
@@ -289,7 +289,7 @@ func (h SetTargetsHandler) checkPeople(ctx context.Context, cmd SetTargetsComman
 }
 
 // checkProducts refuses a product line that names a product that is not active.
-func (h SetTargetsHandler) checkProducts(ctx context.Context, tenantID tenant.ID, productIDs []string) error {
+func (h SetTargetsHandler) checkProducts(ctx context.Context, tenantID tenancy.ID, productIDs []string) error {
 	if len(productIDs) == 0 {
 		return nil
 	}

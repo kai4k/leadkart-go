@@ -87,16 +87,6 @@ func TestParseDeltaWindow_ClosedSet(t *testing.T) {
 
 // ----- PlatformStatsHandler -----------------------------------------------
 
-func TestNewPlatformStatsHandler_PanicsOnNilReader(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewPlatformStatsHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestPlatformStats_BaseError(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("base boom")
@@ -197,17 +187,6 @@ func TestPlatformStats_DeltasError(t *testing.T) {
 
 // ----- CachedPlatformStatsHandler -----------------------------------------
 
-func TestNewCachedPlatformStatsHandler_PanicsOnNilCache(t *testing.T) {
-	t.Parallel()
-	inner := query.NewPlatformStatsHandler(&fakePlatformStatsReader{})
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewCachedPlatformStatsHandler(inner, nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestCachedPlatformStats_HappyPath_CachesAndReturns(t *testing.T) {
 	t.Parallel()
 	r := &fakePlatformStatsReader{base: query.PlatformStatsBase{TenantsTotal: 5}}
@@ -242,4 +221,13 @@ func TestCachedPlatformStats_InvalidWindowKey_FactoryError(t *testing.T) {
 	if !errors.Is(err, query.ErrPlatformStatsInvalidWindow) {
 		t.Fatalf("err = %v, want ErrPlatformStatsInvalidWindow", err)
 	}
+}
+
+func TestNewPlatformStatsHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	statsInner := query.NewPlatformStatsHandler(&fakePlatformStatsReader{})
+	requirePanics(t, map[string]func(){
+		"PlatformStats":       func() { query.NewPlatformStatsHandler(nil) },
+		"CachedPlatformStats": func() { query.NewCachedPlatformStatsHandler(statsInner, nil) },
+	})
 }

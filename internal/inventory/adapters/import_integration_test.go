@@ -1,8 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped
 // statements on a fresh tenant.
-// arch-test:parallel-safe — every test mints a fresh tenant; the tables are RLS-scoped.
 
 package adapters_test
 
@@ -20,7 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -31,14 +30,14 @@ import (
 // noSuppliers answers no supplier: these proofs are about keys and stock, not makers.
 type noSuppliers struct{}
 
-func (noSuppliers) Facts(context.Context, tenant.ID, command.SupplierFactsAsk) (command.SupplierFactSet, error) {
+func (noSuppliers) Facts(context.Context, tenancy.ID, command.SupplierFactsAsk) (command.SupplierFactSet, error) {
 	return command.SupplierFactSet{}, nil
 }
 
 // noHeldRows holds nothing: these proofs commit chunks, they retry none.
 type noHeldRows struct{}
 
-func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
+func (noHeldRows) HeldRow(context.Context, tenancy.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
 	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 

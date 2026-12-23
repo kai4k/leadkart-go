@@ -10,7 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	db "github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -38,14 +38,14 @@ func NewGateFacts(pool *pgxpool.Pool, tx *pg.Transactor) *GateFacts {
 }
 
 // GateFacts satisfies [query.GateFactsReader], joining the transaction on ctx when there is one.
-func (g *GateFacts) GateFacts(ctx context.Context, tid tenant.ID, o *order.Order) (query.GateFacts, error) {
+func (g *GateFacts) GateFacts(ctx context.Context, tid tenancy.ID, o *order.Order) (query.GateFacts, error) {
 	var f query.GateFacts
 	read := func(ctx context.Context) error { return g.read(ctx, tid, o, &f) }
 	var err error
 	if _, joined := pg.TxFromContext(ctx); joined {
 		err = read(ctx)
 	} else {
-		err = g.tx.WithinTenantTx(ctx, tid.String(), read)
+		err = g.tx.WithinTenantTx(ctx, tenancy.ID(tid), read)
 	}
 	if err != nil {
 		return query.GateFacts{}, fmt.Errorf("orders gate facts: %w", err)
@@ -53,7 +53,7 @@ func (g *GateFacts) GateFacts(ctx context.Context, tid tenant.ID, o *order.Order
 	return f, nil
 }
 
-func (g *GateFacts) read(ctx context.Context, tid tenant.ID, o *order.Order, f *query.GateFacts) error {
+func (g *GateFacts) read(ctx context.Context, tid tenancy.ID, o *order.Order, f *query.GateFacts) error {
 	v, err := g.policy.ReadPolicy(ctx, tid)
 	if err != nil {
 		return err
@@ -86,13 +86,13 @@ func (g *GateFacts) read(ctx context.Context, tid tenant.ID, o *order.Order, f *
 }
 
 // chequeShare is the sum the order's uncleared cheques allocate to it.
-func (g *GateFacts) chequeShare(ctx context.Context, tid tenant.ID, id order.ID) (int64, error) {
+func (g *GateFacts) chequeShare(ctx context.Context, tid tenancy.ID, id order.ID) (int64, error) {
 	tenantID, orderID, err := tenantAndID(tid, id.String())
 	if err != nil {
 		return 0, fmt.Errorf("cheques in hand: %w", err)
 	}
 	var total int64
-	err = g.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = g.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		total, qerr = g.q.WithTx(tx).SumChequesInHandAllocatedToOrder(ctx, db.SumChequesInHandAllocatedToOrderParams{TenantID: tenantID, OrderID: orderID})
 		return qerr
@@ -104,7 +104,7 @@ func (g *GateFacts) chequeShare(ctx context.Context, tid tenant.ID, id order.ID)
 }
 
 // DispatchMet judges the company's dispatch rule on the order's money, for the step that lets goods leave.
-func (g *GateFacts) DispatchMet(ctx context.Context, tid tenant.ID, o *order.Order) (bool, error) {
+func (g *GateFacts) DispatchMet(ctx context.Context, tid tenancy.ID, o *order.Order) (bool, error) {
 	f, err := g.GateFacts(ctx, tid, o)
 	if err != nil {
 		return false, err

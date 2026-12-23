@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the constraints and privileges of
+// arch-test:raw-sql-reason — goose schema-migration test: the constraints and privileges of
 // identity.company_drug_licences are asserted against the SQL itself.
 package pg_test
 
@@ -18,6 +18,7 @@ const insertDrugLicence = `INSERT INTO identity.company_drug_licences (tenant_id
 	VALUES ($1, $2, $3::text[], $4, '27', '2026-01-01', '2027-01-01', true, 1, now(), now(), $5)`
 
 func TestIdentityDrugLicencesMigration(t *testing.T) {
+	t.Parallel()
 	setup, db := documentsDB(t)
 	ctx, cancel := context.WithTimeout(setup, time.Minute)
 	defer cancel()

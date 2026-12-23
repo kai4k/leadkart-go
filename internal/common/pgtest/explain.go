@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
@@ -28,9 +29,12 @@ var (
 // replaced by the numbered placeholder sqlc itself emits, so an EXPLAIN gate plans the text the
 // repository ships, not a hand-copied approximation that can drift from it.
 type Statement struct {
-	SQL   string
-	count int
-	named map[string]namedArg
+	SQL string
+	// count is the highest placeholder number; positional is the highest hand-written $n (a slot the
+	// repository always sends, unlike a sqlc.narg it may never leave NULL).
+	count      int
+	positional int
+	named      map[string]namedArg
 }
 
 // namedArg is one sqlc macro's placeholder number and whether it may be NULL (sqlc.narg).
@@ -76,6 +80,7 @@ func numberPlaceholders(sql string) Statement {
 	for _, m := range sqlcPositional.FindAllStringSubmatch(sql, -1) {
 		n, _ := strconv.Atoi(m[1])
 		st.count = max(st.count, n)
+		st.positional = max(st.positional, n)
 	}
 	st.SQL = sqlcNamed.ReplaceAllStringFunc(sql, func(macro string) string {
 		m := sqlcNamed.FindStringSubmatch(macro)
@@ -99,6 +104,18 @@ func numberPlaceholders(sql string) Statement {
 // (a NOT NULL argument added to a statement after its gate was written).
 func (s Statement) Args(t testing.TB, positional []any, named map[string]any) []any {
 	t.Helper()
+	// A hand-written $n is the same kind of slot as a sqlc.arg: the repository always sends it, so an
+	// omitted or nil one is a mistake in the call, not a NULL the gate means to plan — the mistake is
+	// silent otherwise, the statement plans as `WHERE … = NULL`, the planner folds it to false and the
+	// gate judges a plan with no relation in it.
+	if len(positional) != s.positional {
+		t.Fatalf("pgtest: Statement.Args: the statement takes %d positional placeholder(s), got %d value(s)", s.positional, len(positional))
+	}
+	for i, v := range positional {
+		if v == nil {
+			t.Fatalf("pgtest: Statement.Args: positional $%d is nil", i+1)
+		}
+	}
 	out := make([]any, s.count)
 	copy(out, positional)
 	var missing []string
@@ -265,6 +282,15 @@ func literal(v any) string {
 		return "'" + x.Time.Format(time.DateOnly) + "'"
 	case []string:
 		return "'{" + strings.Join(x, ",") + "}'"
+	case driver.Valuer:
+		// A pgtype wrapper (pgconv's Timestamptz, UUID, Text …) renders its own value; without this the
+		// default branch quotes the struct's formatting ("{2026-01-01 00:00:00 +0000 UTC finite true}"),
+		// which Postgres refuses — a generic plan that fails to run, not a plan the gate judged.
+		v, err := x.Value()
+		if err != nil {
+			return "NULL"
+		}
+		return literal(v)
 	default:
 		return "'" + strings.ReplaceAll(fmt.Sprint(x), "'", "''") + "'"
 	}

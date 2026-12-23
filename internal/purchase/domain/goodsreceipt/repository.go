@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no goods receipt for the (tenant, id) pair (404).
@@ -16,21 +16,21 @@ type Repository interface {
 	Add(ctx context.Context, g *GoodsReceipt) error
 
 	// GetByID returns the receipt or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*GoodsReceipt, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*GoodsReceipt, error)
 
 	// GetByIDs returns those of the receipts that exist, in no order; an id with none is left out.
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*GoodsReceipt, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*GoodsReceipt, error)
 
 	// UpdateByID row-locks the receipt, runs mutator, persists and drains events when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*GoodsReceipt) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*GoodsReceipt) (bool, error)) error
 
 	// GetBooking answers the receipt that already booked any of the delivered lines (lineKeys) of the
 	// supplier's challan (refKey), as its number sequence, and whether one did: the early answer of the
 	// duplicate guard. Add's unique key stays the final guard ([*DuplicateError]).
-	GetBooking(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (numberSeq int64, found bool, err error)
+	GetBooking(ctx context.Context, tenantID tenancy.ID, supplierID, refKey string, lineKeys []string) (numberSeq int64, found bool, err error)
 
 	// GetLatestWithBatch returns the supplier's latest receipt that took stock into the Inventory batch,
 	// or [ErrNotFound]: the receipt line a return to the supplier is valued and taxed from.
-	GetLatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*GoodsReceipt, error)
+	GetLatestWithBatch(ctx context.Context, tenantID tenancy.ID, supplierID, batchID string) (*GoodsReceipt, error)
 }

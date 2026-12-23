@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
@@ -117,12 +117,12 @@ func (v *InvoiceRowView) derive(today time.Time) {
 // InvoiceReader is the read side of the invoices list, declared with its consumer.
 type InvoiceReader interface {
 	// ListInvoices returns the invoices matching q, in q.Sort's order (ties by id) after cursor, at most limit.
-	ListInvoices(ctx context.Context, tenantID tenant.ID, q InvoiceReadQuery, cursor pagination.Cursor, limit int) ([]InvoiceRowView, error)
+	ListInvoices(ctx context.Context, tenantID tenancy.ID, q InvoiceReadQuery, cursor pagination.Cursor, limit int) ([]InvoiceRowView, error)
 }
 
 // ListInvoicesPageQuery asks for one page of a company's invoices.
 type ListInvoicesPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   InvoiceListFilter
 	Scope    leadscope.Scope
 	Cursor   pagination.Cursor
@@ -219,12 +219,12 @@ func trailingSerial(number string) (int64, bool) {
 
 // InvoiceFinder loads one invoice.
 type InvoiceFinder interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id invoice.ID) (*invoice.Invoice, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id invoice.ID) (*invoice.Invoice, error)
 }
 
 // GetInvoiceQuery selects one invoice by its id.
 type GetInvoiceQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID invoice.ID
 	// Scope is the caller's lead scope, judged on the invoice's order.
 	Scope leadscope.Scope

@@ -1,11 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a few short statements.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a few short statements.
 // arch-test:sql-contract — the Home read of dispatch (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
-//   (set-based SQL) and gathers its statistics as the owner does.
-// arch-test:parallel-safe — the State tests mint FRESH tenant_ids on an RLS-scoped table and assert
-//   no plan; the plan gate is serial (it changes the shared statistics) and so runs before them.
 
 package adapters_test
 
@@ -19,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -26,9 +23,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 )
+
+func tstz(at *time.Time) pgtype.Timestamptz {
+	if at == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *at, Valid: true}
+}
 
 // seedNote writes one consignment note of the customer lead straight into the table (status
 // and dates are the point of the test, not the domain transitions) and returns its id.
@@ -37,20 +42,12 @@ func seedNote(t *testing.T, tenantID, leadID, status string, created time.Time, 
 	tx, err := dispatchPool(t).Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
-	rlstest.SetSessionTenant(t, t.Context(), tx, tenantID)
+	rlstest.SetSessionTenant(t, t.Context(), tx, tenancy.ID(tenantID))
 	id := uuid.NewString()
-	_, err = tx.Exec(t.Context(), `
-		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
-		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at,
-		                                        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at)
-		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9, $8,
-		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN gen_random_uuid() END,
-		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN $8::timestamptz END,
-		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN gen_random_uuid() END,
-		        CASE WHEN $5::text = 'dispatch_failed' THEN 'order_not_invoiced' ELSE '' END,
-		        CASE WHEN $5::text = 'dispatch_failed' THEN $8::timestamptz END)`,
-		id, tenantID, uuid.NewString(), leadID, status, expected, dispatched, created, uuid.NewString())
-	require.NoError(t, err)
+	require.NoError(t, ownerseed.New(tx).SeedConsignmentNote(t.Context(), ownerseed.SeedConsignmentNoteParams{
+		ID: id, TenantID: tenantID, OrderID: uuid.NewString(), LeadID: leadID, Status: status,
+		ExpectedAt: tstz(expected), DispatchedAt: tstz(dispatched),
+		CreatedAt: pgtype.Timestamptz{Time: created, Valid: true}, CreatedBy: uuid.NewString()}))
 	require.NoError(t, tx.Commit(t.Context()))
 	return id
 }
@@ -147,32 +144,19 @@ const (
 func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `
-		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
-		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at)
-		SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('dl' || c.id || (g % c.leads))::uuid,
-		       CASE WHEN g % 100 = 0 THEN 'pending' WHEN g % 100 = 1 THEN 'in_transit' WHEN g % 100 = 2 THEN 'dispatched'
-		            WHEN g % 100 = 3 THEN 'failed' ELSE 'delivered' END,
-		       'Speedline Cargo', 'CN-' || g, 3, 1000,
-		       timestamptz '2026-01-01' + g * interval '80 minutes' + interval '5 days',
-		       timestamptz '2026-01-01' + g * interval '80 minutes' + interval '1 day',
-		       timestamptz '2026-01-01' + g * interval '80 minutes', md5('dm')::uuid, timestamptz '2026-01-01' + g * interval '80 minutes'
-		FROM (SELECT $1::uuid AS id, $2::int AS n, $3::int AS leads
-		      UNION ALL SELECT md5('do' || k)::uuid, 300, 60 FROM generate_series(1, 20) k) c
-		CROSS JOIN LATERAL generate_series(1, c.n) g`, tid, realisticNotes, realisticLeads)
-	require.NoError(t, err)
-	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one note
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one note.
+	// Given back before the seed: the compaction is what prices the plan below, and it cannot see rows
+	// written after it.
 	tail := pgtest.Tail{Seed: "dh", From: 1, To: 5000, Each: 1, Like: tid}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes",
-		Where: `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, Args: []any{tid}},
-		tail.Rows("dispatch.consignment_notes"))
+	seed := ownerseed.New(owner)
+	require.NoError(t, seed.SeedRealisticNotes(ctx, ownerseed.SeedRealisticNotesParams{TenantID: tid, N: realisticNotes, Leads: realisticLeads}))
 	pgtest.SeedTail(t, owner, tail, "dispatch.consignment_notes") // and analysed
 	return func(k int) string {
-		var id string
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dl' || $1::uuid || $2::text)::uuid::text`, tid, strconv.Itoa(k)).Scan(&id))
+		id, err := seed.RealisticNotesLead(ctx, ownerseed.RealisticNotesLeadParams{TenantID: tid, K: strconv.Itoa(k)})
+		require.NoError(t, err)
 		return id
 	}
 }
@@ -191,6 +175,7 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 // the lead's partial index of the rows' statuses in the listed order (no Sort per lead). The company
 // keyset, idx_cn_tenant_lead_created (the whole history), the (tenant, order) key or a sequential scan fails.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tid := uuid.NewString()
 	lead := seedRealisticNotes(t, tid)
@@ -254,7 +239,7 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 			} {
 				tx, err := pool.Begin(t.Context())
 				require.NoError(t, err)
-				rlstest.SetSessionTenant(t, t.Context(), tx, tid)
+				rlstest.SetSessionTenant(t, t.Context(), tx, tenancy.ID(tid))
 				got, err := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, err)

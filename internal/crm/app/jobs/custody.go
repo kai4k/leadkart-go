@@ -9,7 +9,6 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // responsible_membership_id is a DERIVED PROJECTION, not a business fact (ADR 0076 H5 as amended):
@@ -40,16 +39,16 @@ type Directory interface {
 // company's leavers once and each leaver's manager once.
 type custodian struct {
 	dir     Directory
-	leavers map[tenant.ID]map[string]bool
+	leavers map[tenancy.ID]map[string]bool
 	manager map[string]string // key tenant|member
 }
 
 func newCustodian(dir Directory) *custodian {
-	return &custodian{dir: dir, leavers: map[tenant.ID]map[string]bool{}, manager: map[string]string{}}
+	return &custodian{dir: dir, leavers: map[tenancy.ID]map[string]bool{}, manager: map[string]string{}}
 }
 
 // responsible is "" while assignee has not left, else the assignee's effective manager.
-func (c *custodian) responsible(ctx context.Context, tid tenant.ID, assignee string) (string, error) {
+func (c *custodian) responsible(ctx context.Context, tid tenancy.ID, assignee string) (string, error) {
 	left, ok := c.leavers[tid]
 	if !ok {
 		ids, err := c.dir.LeftMemberIDs(ctx, tenancy.ID(tid))
@@ -84,7 +83,7 @@ const ReminderCustodyInterval = time.Hour
 // PendingHolder is one (company, assignee) that holds pending reminders, with the stand-in the
 // rows carry now ("" = none).
 type PendingHolder struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	Assignee    string
 	Responsible string
 }
@@ -98,7 +97,7 @@ type CustodyStore interface {
 	// SetResponsible sets the stand-in of every pending reminder the assignee holds in one
 	// company ("" clears it) and reports how many rows changed. Reminders only ever change
 	// their responsible column here: never the assignee, never a finished reminder.
-	SetResponsible(ctx context.Context, tenantID tenant.ID, assignee, responsible string) (int, error)
+	SetResponsible(ctx context.Context, tenantID tenancy.ID, assignee, responsible string) (int, error)
 }
 
 // ReminderCustodyJob is the [river.JobArgs] payload; empty by design.

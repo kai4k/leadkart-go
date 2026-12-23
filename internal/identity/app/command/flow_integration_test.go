@@ -6,17 +6,6 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test; RLS isolates rows by tenant so parallel
-//   runs cannot see each others state. Brandur "Postgres at scale" +
-//   TDL Wild Workouts canon.
-//
-// arch-test:raw-sql-justified — TestFlow_RegisterDuplicateActiveEmail_
-//   Blocked intentionally bypasses the adapter with a direct SELECT
-//   to assert the pg.UnitOfWork ROLLED BACK after the second register
-//   failed (no tenant B row in identity.tenants). Per ADR 0062 §6 the
-//   rollback is the SQL-specific contract — the observable error is
-//   already mirror-able by the fake.
 
 package command_test
 
@@ -32,27 +21,33 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 const refreshTTL = 14 * 24 * time.Hour
@@ -119,19 +114,19 @@ func newWiredApp(t *testing.T) wiredApp {
 
 	permResolver := permissions.NewResolver(memberships, roles, now)
 	register := command.NewRegisterTenantHandler(
-		tx, tenants, persons, memberships, roles, families, logins, now,
-		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
+		tx, tenants, persons, memberships, roles, families, logins, testNewStamp, now,
+		func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
-		func() membership.ID { return membership.ID(ids.NewV7().String()) },
+		func() memberid.ID { return memberid.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{})
 	authRouter := adapters.NewAuthRouterPG(pool, tx)
 	login := command.NewLoginHandler(
 		authRouter, logins, families, tenants, persons, permResolver, issuer, now, refreshTTL, refreshTTL, dummyHash,
-		func() refreshtoken.FamilyID { return refreshtoken.FamilyID(ids.NewV7().String()) },
+		func() refreshtoken.FamilyID { return refreshtoken.FamilyID(ids.NewV7().String()) }, testNewTokenID,
 		adapters.NewPhantomLockoutRepository(pool, tx, []byte("flow-test-server-secret-0123456789")),
 		tx,
 	)
-	refresh := command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, unlimitedAttempts{}, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
+	refresh := command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, unlimitedAttempts{}, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"), func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) })
 	logout := command.NewLogoutHandler(families, persons, tx, now)
 
 	return wiredApp{
@@ -293,10 +288,10 @@ func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
 	}
 	register := command.NewRegisterTenantHandler(
 		tx, adapters.NewTenantRepository(wired.pool, tx), &staleOwnerLookup{Repository: persons}, adapters.NewMembershipRepository(wired.pool, tx),
-		adapters.NewRoleRepository(wired.pool, tx), adapters.NewRefreshTokenFamilyRepository(wired.pool, tx), wired.logins, wired.now,
-		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
+		adapters.NewRoleRepository(wired.pool, tx), adapters.NewRefreshTokenFamilyRepository(wired.pool, tx), wired.logins, testNewStamp, wired.now,
+		func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
-		func() membership.ID { return membership.ID(ids.NewV7().String()) },
+		func() memberid.ID { return memberid.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{})
 
 	full2 := ids.NewV7().String()
@@ -317,13 +312,7 @@ func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
 		t.Fatalf("Register B: %+v, want A's owner", regB)
 	}
 
-	var count int
-	if err := wired.pool.QueryRow(t.Context(),
-		`SELECT count(*) FROM identity.tenants WHERE slug = $1`,
-		slugB.String(),
-	).Scan(&count); err != nil {
-		t.Fatalf("direct SELECT for tenant B: %v", err)
-	}
+	count := seedtest.TenantsBySlug(t.Context(), t, wired.pool, slugB.String())
 	if count != 1 {
 		t.Fatalf("tenant B rows %d, want 1 (the first attempt's insert rolled back)", count)
 	}
@@ -375,7 +364,8 @@ func TestFlow_CheckSessionTarget_ReadsTheCurrentState(t *testing.T) {
 		if !ok {
 			t.Fatal("no ambient transaction in WithinTx")
 		}
-		if _, err := mtx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, reg.MembershipID.String()); err != nil {
+		if err := db.New(mtx).UpdateMembershipStatus(ctx, db.UpdateMembershipStatusParams{
+			ID: pgconv.PgUUID(uuid.MustParse(reg.MembershipID.String())), Status: "left", LeftAt: pgconv.PgRequiredTimestamp(time.Now())}); err != nil {
 			return err
 		}
 		in, err := router.CheckSessionTarget(ctx, reg.MembershipID)
@@ -393,7 +383,7 @@ func TestFlow_CheckSessionTarget_ReadsTheCurrentState(t *testing.T) {
 		t.Fatalf("after the rollback the membership is active again: %+v %v", after, err)
 	}
 
-	if _, err := router.CheckSessionTarget(ctx, membership.ID(ids.NewV7().String())); !errors.Is(err, membership.ErrNotFound) {
+	if _, err := router.CheckSessionTarget(ctx, memberid.ID(ids.NewV7().String())); !errors.Is(err, membership.ErrNotFound) {
 		t.Fatalf("unknown membership: %v, want ErrNotFound", err)
 	}
 }

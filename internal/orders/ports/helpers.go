@@ -11,15 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -34,10 +34,10 @@ import (
 // ----- actor / tenant / id extraction ---------------------------------------
 
 // actorTenant resolves the caller's membership + tenant, writing the
-// appropriate error + returning ok=false on failure. Returns membership.ID
+// appropriate error + returning ok=false on failure. Returns memberid.ID
 // (not the JWT claims struct) so this port does not import identity/app/jwt
 // (TestArch_NoCrossModuleImports).
-func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, bool) {
+func actorTenant(w http.ResponseWriter, r *http.Request) (memberid.ID, tenancy.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
@@ -48,11 +48,11 @@ func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
-	tid := tenant.ID(effTenant)
-	return membership.ID(c.MembershipID), tid, true
+	tid := tenancy.ID(effTenant)
+	return memberid.ID(c.MembershipID), tid, true
 }
 
-func actorTenantQuotation(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, quotation.ID, bool) {
+func actorTenantQuotation(w http.ResponseWriter, r *http.Request) (memberid.ID, tenancy.ID, quotation.ID, bool) {
 	actor, tid, ok := actorTenant(w, r)
 	if !ok {
 		return "", "", "", false
@@ -64,7 +64,7 @@ func actorTenantQuotation(w http.ResponseWriter, r *http.Request) (membership.ID
 	return actor, tid, id, true
 }
 
-func actorTenantOrder(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, order.ID, bool) {
+func actorTenantOrder(w http.ResponseWriter, r *http.Request) (memberid.ID, tenancy.ID, order.ID, bool) {
 	actor, tid, ok := actorTenant(w, r)
 	if !ok {
 		return "", "", "", false
@@ -139,7 +139,7 @@ func CallerOf(r *http.Request) approval.Caller {
 	ctx := r.Context()
 	p := permission.IdentityPermissions.Orders
 	return approval.Caller{
-		MembershipID:  membership.ID(c.MembershipID),
+		MembershipID:  memberid.ID(c.MembershipID),
 		Rank:          c.Rank,
 		Impersonating: c.IsImpersonation(),
 		MayApprove: func(k approval.Kind) bool {
@@ -173,7 +173,7 @@ func quotationScope(ctx context.Context, a app.Application) (leadscope.Scope, er
 // order must be in the caller's lead scope, else 404 order_not_found (the answer of an
 // order that does not exist) and the command never runs. It reports whether to go on.
 // It runs after the route's own 403 and the request's 400s, and before any 409/422.
-func requireOrderInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, op string) bool {
+func requireOrderInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id order.ID, op string) bool {
 	scope, err := orderScope(r.Context(), a)
 	if err != nil {
 		internal(w, log, r, op+": scope", err)
@@ -192,7 +192,7 @@ func requireOrderInScope(w http.ResponseWriter, log *slog.Logger, r *http.Reques
 }
 
 // requireQuotationInScope is [requireOrderInScope] for a quotation (404 quotation_not_found).
-func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string) bool {
+func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id quotation.ID, op string) bool {
 	_, ok := quotationCustomerInScope(w, log, r, a, tid, id, op)
 	return ok
 }
@@ -200,7 +200,7 @@ func requireQuotationInScope(w http.ResponseWriter, log *slog.Logger, r *http.Re
 // quotationCustomerInScope is [requireQuotationInScope] that also answers the quotation's customer
 // lead, read by the same scope probe: a quotation's customer never changes, so the revise command
 // takes it from here instead of reading the quotation a second time (GOR-M11).
-func quotationCustomerInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string) (string, bool) {
+func quotationCustomerInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id quotation.ID, op string) (string, bool) {
 	scope, err := quotationScope(r.Context(), a)
 	if err != nil {
 		internal(w, log, r, op+": scope", err)
@@ -222,7 +222,7 @@ func quotationCustomerInScope(w http.ResponseWriter, log *slog.Logger, r *http.R
 // /orders/quotations/{id} and every quotation write's answer (ADR 0074), under
 // the same lead scope: a quotation on a lead outside it is query.ErrQuotationNotFound.
 // It carries the current revision's discount against the caller's own limit.
-func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID, caller approval.Caller) (QuotationDto, error) {
+func readQuotationDto(ctx context.Context, a app.Application, tid tenancy.ID, id quotation.ID, caller approval.Caller) (QuotationDto, error) {
 	scope, err := quotationScope(ctx, a)
 	if err != nil {
 		return QuotationDto{}, err
@@ -250,7 +250,7 @@ func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id 
 }
 
 // readOrderDto is [readQuotationDto] for an order (GET /orders/orders/{id}).
-func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id order.ID) (OrderDto, error) {
+func readOrderDto(ctx context.Context, a app.Application, tid tenancy.ID, id order.ID) (OrderDto, error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return OrderDto{}, err
@@ -333,7 +333,7 @@ func heldMoneyDto(v *query.HeldMoneyView) *HeldMoneyDto {
 // note, invoice) with its own envelope, to a caller who sees the order in their lead scope;
 // otherwise 204 once the write committed (ADR 0074 + 0075). A failed scope check after the
 // commit is logged and answers 204, never an error.
-func answerOrderChildWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, op string, status int, body any) {
+func answerOrderChildWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id order.ID, op string, status int, body any) {
 	_, err := readOrderDto(r.Context(), a, tid, id)
 	switch {
 	case err == nil:
@@ -349,7 +349,7 @@ func answerOrderChildWrite(w http.ResponseWriter, log *slog.Logger, r *http.Requ
 // writeQuotationResult answers a quotation write (ADR 0074): the quotation as GET
 // /orders/quotations/{id} returns it, to a caller who holds orders.quotations.read
 // and sees the quotation in their lead scope; otherwise 204 once the write committed.
-func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id quotation.ID, op string, err error) {
+func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id quotation.ID, op string, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[QuotationDto]{
 		Log: log, What: "orders: read quotation after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapQuotationMutation(w, log, r, err, op) },
@@ -365,7 +365,7 @@ func writeQuotationResult(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 }
 
 // writeOrderResult is [writeQuotationResult] for an order (orders.orders.read).
-func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id order.ID, op string, err error) {
+func writeOrderResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id order.ID, op string, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[OrderDto]{
 		Log: log, What: "orders: read order after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapOrderMutation(w, log, r, err, op) },

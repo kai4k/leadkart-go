@@ -8,9 +8,9 @@ import (
 	"io"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrSharedDocumentNotFound is the one answer for a token that opens nothing: malformed, unknown,
@@ -33,7 +33,7 @@ type sharedLinkReadModel interface {
 
 // sharedFileReadModel reads the archived file a link points at.
 type sharedFileReadModel interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id rendition.ID) (*rendition.Rendition, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id rendition.ID) (*rendition.Rendition, error)
 }
 
 // SharedDocumentView is the file a token opens; the caller closes Body.

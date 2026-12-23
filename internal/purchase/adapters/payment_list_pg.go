@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
@@ -38,7 +38,7 @@ type paymentsListArgs struct {
 
 // paymentsListArgsOf binds a payments list read. The first page starts at the sort's bound: above every row for a descending
 // walk, below every row for an ascending one (never a NULL arm, ADR 0089 section 2); a later page, after the cursor's row.
-func paymentsListArgsOf(tenantID tenant.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (paymentsListArgs, error) {
+func paymentsListArgsOf(tenantID tenancy.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (paymentsListArgs, error) {
 	var a paymentsListArgs
 	var err error
 	if a.tenant, err = tenantUUID(tenantID); err != nil {
@@ -129,7 +129,7 @@ func hasResidual(a paymentsListArgs, sort listquery.Sort) bool {
 // ListPage satisfies [query.PaymentReader]: a walk of the sort's index under the list scan budget ([pagination.ScanBudget]), the filters the
 // index does not serve and a typed text residual (ADR 0089; PROGRAM.md, LIST SCAN BUDGET). The walk answers keys; the rows of the page are read
 // by id in the same REPEATABLE READ snapshot ([Reader.readListSnapshot]). A walk that spent its budget before the page filled answers the short page it has and the key to resume after.
-func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.PaymentScan, error) {
+func (r PaymentReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.PaymentScan, error) {
 	a, err := paymentsListArgsOf(tenantID, f, sort, cursor, limit)
 	if err != nil {
 		return query.PaymentScan{}, err

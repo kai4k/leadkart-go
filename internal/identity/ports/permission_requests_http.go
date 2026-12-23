@@ -7,17 +7,16 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // Wave 9.1e — Permission-elevation approval workflow HTTP handlers
@@ -72,12 +71,12 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 
 		out, err := a.Commands.RequestPermissionElevation.Handle(r.Context(),
 			command.RequestPermissionElevationCommand{
-				TenantID:              tenant.ID(tid),
-				RequesterMembershipID: membership.ID(c.MembershipID),
+				TenantID:              tenancy.ID(tid),
+				RequesterMembershipID: memberid.ID(c.MembershipID),
 				Permission:            perm,
 				DurationDays:          req.DurationDays,
 				Reason:                req.Reason,
-				Actor:                 authn.AuthorityFrom(r.Context()),
+				Actor:                 query.AuthorityFrom(r.Context()),
 			})
 		switch {
 		case writeAuthorityError(w, err):
@@ -160,7 +159,7 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			// of the tenant's queue per call (see command.approverQueueWindow),
 			// so a page may hold fewer items than page_size while has_more is true.
 			var decidable command.ListDecidablePermissionRequestsResult
-			approver.Actor = authn.AuthorityFrom(r.Context())
+			approver.Actor = query.AuthorityFrom(r.Context())
 			decidable, qerr = a.Commands.ListDecidablePermissionRequests.Handle(r.Context(), approver)
 			reqs := pagination.Page[*permissionrequest.Request]{HasMore: decidable.Page.HasMore, NextCursor: decidable.Page.NextCursor}
 			for _, d := range decidable.Page.Items {
@@ -171,8 +170,8 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 		default: // requester
 			page, qerr = a.Queries.ListMyPermissionRequests.Handle(r.Context(),
 				query.ListMyPermissionRequestsQuery{
-					TenantID:              tenant.ID(tid),
-					RequesterMembershipID: membership.ID(c.MembershipID),
+					TenantID:              tenancy.ID(tid),
+					RequesterMembershipID: memberid.ID(c.MembershipID),
 					Cursor:                cursor,
 					PageSize:              pageSize,
 				})
@@ -221,7 +220,7 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 		if !ok {
 			return
 		}
-		dto, err := readPermissionRequestDto(r.Context(), a, tenant.ID(tid), id)
+		dto, err := readPermissionRequestDto(r.Context(), a, tenancy.ID(tid), id)
 		switch {
 		case isPermissionRequestHidden(err):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodePermissionRequestNotFound, "")
@@ -239,9 +238,9 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 // approve / deny / cancel answers (ADR 0074), so both carry the same body under
 // the same visibility rule: the requester and anyone who may deny the request
 // see it; everyone else, and a missing id, get the same not-found.
-func readPermissionRequestDto(ctx context.Context, a app.Application, tid tenant.ID, id permissionrequest.ID) (PermissionRequestDto, error) {
+func readPermissionRequestDto(ctx context.Context, a app.Application, tid tenancy.ID, id permissionrequest.ID) (PermissionRequestDto, error) {
 	if err := a.Commands.AuthorizePermissionRequestView.Handle(ctx, command.AuthorizePermissionRequestViewCommand{
-		TenantID: tid, RequestID: id, Actor: authn.AuthorityFrom(ctx),
+		TenantID: tid, RequestID: id, Actor: query.AuthorityFrom(ctx),
 	}); err != nil {
 		return PermissionRequestDto{}, err
 	}
@@ -284,10 +283,10 @@ func handleApprovePermissionRequest(log *slog.Logger, a app.Application) http.Ha
 		}
 		err := a.Commands.ApprovePermissionRequest.Handle(r.Context(),
 			command.ApprovePermissionRequestCommand{
-				TenantID:       tenant.ID(tid),
+				TenantID:       tenancy.ID(tid),
 				RequestID:      id,
 				DecisionReason: req.DecisionReason,
-				Actor:          authn.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
 		switch {
 		case writeAuthorityError(w, err):
@@ -312,7 +311,7 @@ func handleApprovePermissionRequest(log *slog.Logger, a app.Application) http.Ha
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
+		writePermissionRequestResult(w, log, r, a, tenancy.ID(tid), id)
 	})
 }
 
@@ -341,10 +340,10 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 		}
 		err := a.Commands.DenyPermissionRequest.Handle(r.Context(),
 			command.DenyPermissionRequestCommand{
-				TenantID:       tenant.ID(tid),
+				TenantID:       tenancy.ID(tid),
 				RequestID:      id,
 				DecisionReason: req.DecisionReason,
-				Actor:          authn.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
 		switch {
 		case writeAuthorityError(w, err):
@@ -363,7 +362,7 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
+		writePermissionRequestResult(w, log, r, a, tenancy.ID(tid), id)
 	})
 }
 
@@ -387,9 +386,9 @@ func handleCancelPermissionRequest(log *slog.Logger, a app.Application) http.Han
 		}
 		err := a.Commands.CancelPermissionRequest.Handle(r.Context(),
 			command.CancelPermissionRequestCommand{
-				TenantID:              tenant.ID(tid),
+				TenantID:              tenancy.ID(tid),
 				RequestID:             id,
-				RequesterMembershipID: membership.ID(c.MembershipID),
+				RequesterMembershipID: memberid.ID(c.MembershipID),
 			})
 		switch {
 		case errors.Is(err, command.ErrPermissionRequestNotFound):
@@ -403,14 +402,14 @@ func handleCancelPermissionRequest(log *slog.Logger, a app.Application) http.Han
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		writePermissionRequestResult(w, log, r, a, tenant.ID(tid), id)
+		writePermissionRequestResult(w, log, r, a, tenancy.ID(tid), id)
 	})
 }
 
 // writePermissionRequestResult answers a successful decision or cancel (ADR
 // 0074): the request as GET /permission-requests/{requestId} returns it, under
 // the same visibility rule; a decider the rule hides it from gets 204.
-func writePermissionRequestResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id permissionrequest.ID) {
+func writePermissionRequestResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id permissionrequest.ID) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[PermissionRequestDto]{
 		Log: log, What: "read permission request after write", Status: http.StatusOK,
 		Read: func(ctx context.Context) (PermissionRequestDto, error) {

@@ -1,8 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
-// arch-test:raw-sql-justified — seeds 116,000 orders as the schema owner (FK triggers off: the plan, not the order
-// graph, is under test) for realistic statistics.
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 
 package adapters_test
 
@@ -18,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -32,11 +30,11 @@ var orderStatementOf = map[string]string{
 // dispatched flag never sort. One customer and a rep's scope read the customer index and sort what it returns, bounded
 // by that customer's or that scope's rows (as TestListPages_WalkTheirIndexes).
 func TestOrderSorts_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('os' || g)::uuid FROM generate_series(0, 57) g)"})
 	// 58 companies of 2,000 orders in three states, a tenth of each company's for its large customer and the rest for a
 	// hundred others; half are dispatched
 	for _, stmt := range []string{
@@ -59,7 +57,7 @@ func TestOrderSorts_ReadTheirIndex(t *testing.T) {
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 
 	placedAfter := time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC)
 	amountAfter := int64(500000)
@@ -120,5 +118,5 @@ func TestOrderSorts_ReadTheirIndex(t *testing.T) {
 			})
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 }

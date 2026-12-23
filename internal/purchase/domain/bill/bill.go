@@ -31,8 +31,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -173,9 +173,9 @@ type Terms struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID          ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
-	Actor       membership.ID
+	Actor       memberid.ID
 	SupplierID  string
 	InvoiceNo   string
 	BillDate    time.Time
@@ -193,7 +193,7 @@ type NewInput struct {
 // Bill is the aggregate root.
 type Bill struct {
 	id                 ID
-	tenantID           tenant.ID
+	tenantID           tenancy.ID
 	numberSeq          int64
 	supplierID         string
 	invoiceNo          string
@@ -217,12 +217,12 @@ type Bill struct {
 	paid               int64
 	debited            int64
 	outstanding        int64
-	varianceAcceptedBy membership.ID
+	varianceAcceptedBy memberid.ID
 	varianceAcceptedAt time.Time
 	version            int64
 	createdAt          time.Time
 	updatedAt          time.Time
-	createdBy          membership.ID
+	createdBy          memberid.ID
 	status             Status
 	cancellation       Cancellation
 	events             []Event
@@ -411,7 +411,7 @@ func New(in NewInput) (*Bill, error) {
 
 // AcceptVariance releases a bill held for a rate variance. Maker-checker: the member who entered the
 // bill cannot release it ([ErrOwnBill]).
-func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
+func (b *Bill) AcceptVariance(by memberid.ID, now time.Time) error {
 	if b.status == StatusCancelled {
 		return ErrCancelled
 	}
@@ -537,7 +537,7 @@ func (b *Bill) touch(now time.Time) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                 ID
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	NumberSeq          int64
 	SupplierID         string
 	InvoiceNo          string
@@ -561,12 +561,12 @@ type Snapshot struct {
 	Paid               int64
 	Debited            int64
 	Outstanding        int64
-	VarianceAcceptedBy membership.ID
+	VarianceAcceptedBy memberid.ID
 	VarianceAcceptedAt time.Time
 	Version            int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
-	CreatedBy          membership.ID
+	CreatedBy          memberid.ID
 	Status             Status
 	Cancellation       Cancellation
 }
@@ -585,7 +585,7 @@ func UnmarshalFromDB(s Snapshot) *Bill {
 func (b *Bill) ID() ID { return b.id }
 
 // TenantID returns the owning company.
-func (b *Bill) TenantID() tenant.ID { return b.tenantID }
+func (b *Bill) TenantID() tenancy.ID { return b.tenantID }
 
 // NumberSeq is the sequence value of the display number (PB-0001).
 func (b *Bill) NumberSeq() int64 { return b.numberSeq }
@@ -661,7 +661,7 @@ func (b *Bill) Debited() int64 { return b.debited }
 func (b *Bill) Outstanding() int64 { return b.outstanding }
 
 // VarianceAcceptedBy returns who released a held bill, or "".
-func (b *Bill) VarianceAcceptedBy() membership.ID { return b.varianceAcceptedBy }
+func (b *Bill) VarianceAcceptedBy() memberid.ID { return b.varianceAcceptedBy }
 
 // VarianceAcceptedAt returns when a held bill was released, or the zero time.
 func (b *Bill) VarianceAcceptedAt() time.Time { return b.varianceAcceptedAt }
@@ -676,7 +676,7 @@ func (b *Bill) CreatedAt() time.Time { return b.createdAt }
 func (b *Bill) UpdatedAt() time.Time { return b.updatedAt }
 
 // CreatedBy returns the member that entered the bill.
-func (b *Bill) CreatedBy() membership.ID { return b.createdBy }
+func (b *Bill) CreatedBy() memberid.ID { return b.createdBy }
 
 // PullEvents drains the recorded domain events.
 func (b *Bill) PullEvents() []Event {

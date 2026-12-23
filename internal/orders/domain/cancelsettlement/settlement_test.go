@@ -7,16 +7,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 func settled(money cancelsettlement.Money, kept, refunded int64) cancelsettlement.NewInput {
-	return cancelsettlement.NewInput{TenantID: tenant.ID(uuid.NewString()), OrderID: cancelsettlement.ID(uuid.NewString()), Money: money,
-		KeptPaise: kept, RefundedPaise: refunded, Author: creditapplication.Author{MembershipID: membership.ID(uuid.NewString())},
+	return cancelsettlement.NewInput{TenantID: tenancy.ID(uuid.NewString()), OrderID: cancelsettlement.ID(uuid.NewString()), Money: money,
+		KeptPaise: kept, RefundedPaise: refunded, Author: creditapplication.Author{MembershipID: memberid.ID(uuid.NewString())},
 		At: time.Date(2026, 12, 16, 10, 0, 0, 123456789, time.UTC)}
 }
 

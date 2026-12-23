@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product/producttest"
@@ -18,7 +18,7 @@ import (
 
 // landedProduct adds to repo the product an earlier import landed under key (the record carries its own
 // key, design 2026-12-12 section 4.2.1).
-func landedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenant.ID, key string) *product.Product {
+func landedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenancy.ID, key string) *product.Product {
 	t.Helper()
 	p, err := product.NewImported(testNewProductID(), tid, newMembershipID(t), uuid.Nil, bulkimport.Origin{ImportID: uuid.New(), SourceKey: key},
 		product.ImportSpec{SKU: "LANDED-" + key, Name: "Landed " + key, Active: true}, fixedNow)
@@ -60,7 +60,7 @@ func newFakeSuppliers(list ...command.SupplierFact) *fakeSuppliers {
 	return &fakeSuppliers{list: list, keys: map[string]string{}}
 }
 
-func (s *fakeSuppliers) Facts(_ context.Context, _ tenant.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
+func (s *fakeSuppliers) Facts(_ context.Context, _ tenancy.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
 	out := command.SupplierFactSet{ByKey: map[string]command.SupplierFact{}, ByName: map[string]command.SupplierFact{}}
 	for _, f := range s.list {
 		for _, k := range ask.Keys {

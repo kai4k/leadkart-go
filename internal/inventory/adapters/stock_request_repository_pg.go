@@ -8,10 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
@@ -58,7 +58,7 @@ func (r *StockRequestRepository) Add(ctx context.Context, req *stockrequest.Requ
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = r.addOnTx(ctx, tx, insert)
 	} else {
-		err = r.tx.WithinTxPgxTenant(ctx, req.TenantID().String(), insert)
+		err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(req.TenantID()), insert)
 	}
 	if isUniqueViolationOn(err, constraintStockRequestPK) {
 		return stockrequest.ErrAlreadyDecided
@@ -76,7 +76,7 @@ func (r *StockRequestRepository) addOnTx(ctx context.Context, tx pgx.Tx, insert 
 }
 
 // GetByID returns the tenant's decided request, or [stockrequest.ErrNotFound].
-func (r *StockRequestRepository) GetByID(ctx context.Context, tenantID tenant.ID, id stockrequest.ID) (*stockrequest.Request, error) {
+func (r *StockRequestRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id stockrequest.ID) (*stockrequest.Request, error) {
 	rid, err := pgconv.ParseUUID("stock request id", id.String())
 	if err != nil {
 		return nil, fmt.Errorf("stock request repo: %w", err)
@@ -86,7 +86,7 @@ func (r *StockRequestRepository) GetByID(ctx context.Context, tenantID tenant.ID
 		return nil, fmt.Errorf("stock request repo: %w", err)
 	}
 	var out *stockrequest.Request
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetStockRequest(ctx, db.GetStockRequestParams{ID: rid, TenantID: tid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return stockrequest.ErrNotFound
@@ -97,7 +97,7 @@ func (r *StockRequestRepository) GetByID(ctx context.Context, tenantID tenant.ID
 		out = stockrequest.UnmarshalFromDB(stockrequest.Snapshot{
 			ID: stockrequest.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenantID, Kind: stockrequest.Kind(row.Kind), SourceID: row.SourceID,
 			Outcome: stockrequest.Outcome(row.Outcome), Reason: stockrequest.Reason(row.Reason), Answer: row.Answer,
-			Actor: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), DecidedAt: row.DecidedAt.Time,
+			Actor: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), DecidedAt: row.DecidedAt.Time,
 		})
 		return nil
 	})

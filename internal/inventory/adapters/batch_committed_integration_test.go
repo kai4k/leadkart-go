@@ -17,6 +17,7 @@ import (
 // committed_at is written once: neither save path clears or moves a stored value, whatever the
 // aggregate it is handed says.
 func TestBatchRepository_CommittedAtIsNeverOverwritten(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	later := fixedNow.Add(48 * time.Hour)

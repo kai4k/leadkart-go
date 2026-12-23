@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var phoneSeq atomic.Int64
@@ -54,7 +53,7 @@ func TestGetLead_AViewOrNotFound(t *testing.T) {
 
 type fixedDay struct{ offset int }
 
-func (d fixedDay) OffsetMinutes(context.Context, tenant.ID) (int, error) { return d.offset, nil }
+func (d fixedDay) OffsetMinutes(context.Context, tenancy.ID) (int, error) { return d.offset, nil }
 
 type fakeTeam struct{ under map[string][]string }
 

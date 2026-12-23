@@ -8,19 +8,19 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ----- GetRole --------------------------------------------------------------
@@ -36,7 +36,7 @@ func handleGetRole(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		dto, err := readRoleDto(r.Context(), a, tenant.ID(tid), id)
+		dto, err := readRoleDto(r.Context(), a, tenancy.ID(tid), id)
 		switch {
 		case errors.Is(err, role.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeRoleNotFound, "")
@@ -52,7 +52,7 @@ func handleGetRole(log *slog.Logger, a app.Application) http.Handler {
 
 // readRoleDto is the single-role read shared by GET /roles/{id} and every role
 // write's answer (ADR 0074).
-func readRoleDto(ctx context.Context, a app.Application, tid tenant.ID, id role.ID) (RoleDto, error) {
+func readRoleDto(ctx context.Context, a app.Application, tid tenancy.ID, id role.ID) (RoleDto, error) {
 	view, err := a.Queries.GetRole.Handle(ctx, query.GetRoleQuery{TenantID: tid, RoleID: id})
 	if err != nil {
 		return RoleDto{}, err
@@ -71,7 +71,7 @@ func readRoleDto(ctx context.Context, a app.Application, tid tenant.ID, id role.
 // addMemberCounts sets MemberCount on each role for a caller who may read the roster (C4-1: the
 // roster rule, identity.users.view); to anyone else it leaves the field absent and reads nothing.
 // One grouped read serves any number of roles.
-func addMemberCounts(ctx context.Context, a app.Application, tid tenant.ID, dtos ...*RoleDto) error {
+func addMemberCounts(ctx context.Context, a app.Application, tid tenancy.ID, dtos ...*RoleDto) error {
 	if len(dtos) == 0 || !authn.Satisfies(ctx, permission.IdentityPermissions.Users.View) {
 		return nil
 	}
@@ -88,7 +88,7 @@ func addMemberCounts(ctx context.Context, a app.Application, tid tenant.ID, dtos
 
 // answerRole is the shared answer for a role write (ADR 0074): the role as GET
 // /roles/{id} returns it, to a caller who holds roles.view. status is 200 or 201.
-func answerRole(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id role.ID, status int, err error) {
+func answerRole(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id role.ID, status int, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[RoleDto]{
 		Log: log, What: "read role after write", Status: status, CreatedID: id.String(), Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { writeRoleMutationError(w, log, r, err) },
@@ -118,8 +118,12 @@ func handleListRoles(log *slog.Logger, a app.Application) http.Handler {
 				"status must be one of active, inactive, all")
 			return
 		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
 		res, err := a.Queries.ListRoles.Handle(r.Context(), query.ListRolesQuery{
-			TenantID: tenant.ID(tid),
+			TenantID: tenancy.ID(tid),
 			Status:   status,
 		})
 		if err != nil {
@@ -128,15 +132,16 @@ func handleListRoles(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		counts := res.Counts
-		out := ListRolesResponse{Roles: make([]RoleDto, 0, len(res.Roles)), StatusCounts: &counts}
-		for _, v := range res.Roles {
+		page := pagination.FirstPage(res.Roles, size)
+		out := ListRolesResponse{Roles: make([]RoleDto, 0, len(page.Items)), HasMore: page.HasMore, StatusCounts: &counts}
+		for _, v := range page.Items {
 			out.Roles = append(out.Roles, projectRoleViewToDto(v))
 		}
 		counted := make([]*RoleDto, len(out.Roles))
 		for i := range out.Roles {
 			counted[i] = &out.Roles[i]
 		}
-		if err := addMemberCounts(r.Context(), a, tenant.ID(tid), counted...); err != nil {
+		if err := addMemberCounts(r.Context(), a, tenancy.ID(tid), counted...); err != nil {
 			log.ErrorContext(r.Context(), "count role holders failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
@@ -173,12 +178,12 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 		}
 		actor := actorMembershipFromContext(r)
 		out, err := a.Commands.CreateRole.Handle(r.Context(), command.CreateRoleCommand{
-			TenantID:          tenant.ID(tid),
+			TenantID:          tenancy.ID(tid),
 			Name:              req.Name,
 			HierarchyLevel:    req.HierarchyLevel,
 			ParentRoleID:      parent,
 			ActorMembershipID: actor,
-			Actor:             authn.AuthorityFrom(r.Context()),
+			Actor:             query.AuthorityFrom(r.Context()),
 		})
 		switch {
 		case writeAuthorityError(w, err):
@@ -211,7 +216,7 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		answerRole(w, log, r, a, tenant.ID(tid), out.RoleID, http.StatusCreated, nil)
+		answerRole(w, log, r, a, tenancy.ID(tid), out.RoleID, http.StatusCreated, nil)
 	})
 }
 
@@ -244,14 +249,14 @@ func handleSetRoleParent(log *slog.Logger, a app.Application) http.Handler {
 		}
 		actor := actorMembershipFromContext(r)
 		err := a.Commands.SetRoleParent.Handle(r.Context(), command.SetRoleParentCommand{
-			TenantID:          tenant.ID(tid),
+			TenantID:          tenancy.ID(tid),
 			RoleID:            id,
 			NewParentID:       newParent,
 			ActorMembershipID: actor,
 			Reason:            req.Reason,
-			Actor:             authn.AuthorityFrom(r.Context()),
+			Actor:             query.AuthorityFrom(r.Context()),
 		})
-		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -286,13 +291,13 @@ func handleUpdateRole(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.UpdateRole.Handle(r.Context(), command.UpdateRoleCommand{
-			TenantID:       tenant.ID(tid),
+			TenantID:       tenancy.ID(tid),
 			RoleID:         id,
 			Name:           req.Name,
 			HierarchyLevel: hl,
-			Actor:          authn.AuthorityFrom(r.Context()),
+			Actor:          query.AuthorityFrom(r.Context()),
 		})
-		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -317,12 +322,12 @@ func handleReplaceRolePermissions(log *slog.Logger, a app.Application) http.Hand
 		}
 		err := a.Commands.ReplaceRolePermissions.Handle(r.Context(),
 			command.ReplaceRolePermissionsCommand{
-				TenantID:        tenant.ID(tid),
+				TenantID:        tenancy.ID(tid),
 				RoleID:          id,
 				PermissionNames: req.Permissions,
-				Actor:           authn.AuthorityFrom(r.Context()),
+				Actor:           query.AuthorityFrom(r.Context()),
 			})
-		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -346,12 +351,12 @@ func handleGrantRolePermission(log *slog.Logger, a app.Application) http.Handler
 		}
 		err := a.Commands.GrantRolePermission.Handle(r.Context(),
 			command.GrantRolePermissionCommand{
-				TenantID:       tenant.ID(tid),
+				TenantID:       tenancy.ID(tid),
 				RoleID:         id,
 				PermissionName: req.Permission,
-				Actor:          authn.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
-		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -375,12 +380,12 @@ func handleRevokeRolePermission(log *slog.Logger, a app.Application) http.Handle
 		}
 		err := a.Commands.RevokeRolePermission.Handle(r.Context(),
 			command.RevokeRolePermissionCommand{
-				TenantID:       tenant.ID(tid),
+				TenantID:       tenancy.ID(tid),
 				RoleID:         id,
 				PermissionName: req.Permission,
-				Actor:          authn.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
-		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -406,10 +411,10 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 			return
 		}
 		cmd := command.ChangeRoleStatusCommand{
-			TenantID:  tenant.ID(tid),
+			TenantID:  tenancy.ID(tid),
 			RoleID:    id,
 			ChangedBy: c.Subject,
-			Actor:     authn.AuthorityFrom(r.Context()),
+			Actor:     query.AuthorityFrom(r.Context()),
 		}
 		var err error
 		if reactivate {
@@ -417,7 +422,7 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 		} else {
 			err = a.Commands.DeactivateRole.Handle(r.Context(), cmd)
 		}
-		writeRoleResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -449,12 +454,12 @@ func parseRoleIDPath(w http.ResponseWriter, r *http.Request) (role.ID, bool) {
 // Returns zero when no claims, an operator header scope (see authn.ActorMembershipID), OR no membership claim is present
 // (system / bootstrap paths). HTTP callers under RequireFreshStamp
 // always have one.
-func actorMembershipFromContext(r *http.Request) membership.ID {
-	return membership.ID(authn.ActorMembershipID(r.Context()))
+func actorMembershipFromContext(r *http.Request) memberid.ID {
+	return memberid.ID(authn.ActorMembershipID(r.Context()))
 }
 
 // writeRoleResult answers an update of an existing role (see [answerRole]).
-func writeRoleResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id role.ID, err error) {
+func writeRoleResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id role.ID, err error) {
 	answerRole(w, log, r, a, tid, id, http.StatusOK, err)
 }
 

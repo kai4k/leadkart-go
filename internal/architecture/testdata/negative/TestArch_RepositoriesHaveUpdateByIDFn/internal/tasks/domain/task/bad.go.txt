@@ -1,0 +1,5 @@
+package task
+
+type Repository interface {
+	Add() error
+}

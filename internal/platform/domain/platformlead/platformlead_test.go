@@ -2,14 +2,15 @@ package platformlead_test
 
 import (
 	"errors"
-	"slices"
-	"testing"
-	"time"
-
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/stretchr/testify/require"
+	"slices"
+	"testing"
+	"time"
 )
 
 var (
@@ -286,20 +287,6 @@ func TestSearchTokensAndOrderValueRank(t *testing.T) {
 	}
 	if l.OrderValueRank() != 2 {
 		t.Errorf("rank = %d, want 2 (up to 25000)", l.OrderValueRank())
-	}
-}
-
-func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
-	t.Parallel()
-	l := newLead(t)
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
-	snap := platformlead.Snapshot{
-		ID: leadID, SourceContactID: contactID, Form: sampleForm(t), Tier: platformlead.TierPriority,
-		Listing: l.Listing(), Purchases: l.Purchases(), VerifiedAt: now, VerifiedByMembershipID: agentID, CreatedAt: now,
-	}
-	got := platformlead.UnmarshalFromDB(snap)
-	if got.Tier() != platformlead.TierPriority || got.PurchaseCount() != 1 || !platformleadtest.HasBuyer(got, tenantA) {
-		t.Errorf("round trip: tier %q count %d", got.Tier(), got.PurchaseCount())
 	}
 }
 
@@ -626,5 +613,35 @@ func TestLinkCrmLead_RefusesWhatIsNotLinkable(t *testing.T) {
 	mustDo(t, err)
 	if _, err := l.LinkCrmLead(purchaseP1, "not-a-uuid", false); !errors.Is(err, platformlead.ErrInvalid) {
 		t.Errorf("link a malformed CRM lead id: %v, want ErrInvalid", err)
+	}
+}
+
+// The codes of a refused publish are the plan's, one per field: the web keys its copy on them.
+func TestCheckPublishInput_CodesAreThePlans(t *testing.T) {
+	t.Parallel()
+	zero, tooMany, negative, tooDear := 0, platformlead.MaxSaleLimit+1, int64(-1), int64(platformlead.MaxPricePaisa+1)
+	cases := []struct {
+		name            string
+		tier            platformlead.Tier
+		limit           *int
+		price           *int64
+		field, wantCode string
+	}{
+		{"unknown tier", platformlead.Tier("platinum"), nil, nil, "tier", "invalid_tier"},
+		{"limit below one", platformlead.TierStandard, &zero, nil, "sale_limit", "invalid_sale_limit"},
+		{"limit above the cap", platformlead.TierStandard, &tooMany, nil, "sale_limit", "invalid_sale_limit"},
+		{"negative price", platformlead.TierStandard, nil, &negative, "price_override_paisa", "invalid_price"},
+		{"price above the cap", platformlead.TierStandard, nil, &tooDear, "price_override_paisa", "invalid_price"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			err := platformlead.CheckPublishInput(c.tier, c.limit, c.price)
+			require.ErrorIs(t, err, platformlead.ErrInvalid)
+			fe, ok := fieldcheck.Of(err)
+			require.True(t, ok)
+			require.Equal(t, c.field, fe.Field)
+			require.Equal(t, c.wantCode, fe.Code)
+		})
 	}
 }

@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
@@ -19,7 +19,7 @@ import (
 
 type fakeOpeningFigures map[openingreceivable.ID]query.OpeningFigures
 
-func (f fakeOpeningFigures) OpeningFigures(_ context.Context, _ tenant.ID, id openingreceivable.ID) (query.OpeningFigures, error) {
+func (f fakeOpeningFigures) OpeningFigures(_ context.Context, _ tenancy.ID, id openingreceivable.ID) (query.OpeningFigures, error) {
 	got, ok := f[id]
 	if !ok {
 		return query.OpeningFigures{}, openingreceivable.ErrNotFound
@@ -37,7 +37,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	o, err := openingreceivable.New(openingreceivable.NewInput{
 		ID: openingreceivable.ID(uuid.NewString()), TenantID: recTenant, CustomerLeadID: uuid.NewString(),
 		Kind: openingreceivable.KindBill, Number: "OLD-7", BillDate: d("2026-04-10"), DueOn: d("2026-05-10"),
-		OpenPaise: 80000, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: now,
+		OpenPaise: 80000, ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now,
 	})
 	require.NoError(t, err)
 	require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))
@@ -58,7 +58,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	for name, q := range map[string]query.GetOpeningReceivableQuery{
 		"unknown":         {TenantID: recTenant, ID: openingreceivable.ID(uuid.NewString()), Scope: leadscope.All()},
 		"out of scope":    {TenantID: recTenant, ID: o.ID()},
-		"another company": {TenantID: tenant.ID(uuid.NewString()), ID: o.ID(), Scope: leadscope.All()},
+		"another company": {TenantID: tenancy.ID(uuid.NewString()), ID: o.ID(), Scope: leadscope.All()},
 	} {
 		_, err := h.Handle(t.Context(), q)
 		require.ErrorIs(t, err, openingreceivable.ErrNotFound, name)
@@ -75,7 +75,7 @@ func TestGetOpeningReceivable_NamesTheGapAndAnOnAccountReceipt(t *testing.T) {
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: recTenant, CustomerLeadID: uuid.NewString(),
 			Kind: kind, Number: number, BillDate: d("2026-04-10"), OpenPaise: open, ImportID: uuid.NewString(),
-			Actor: membership.ID(uuid.NewString()), Now: now,
+			Actor: memberid.ID(uuid.NewString()), Now: now,
 		})
 		require.NoError(t, err)
 		require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))

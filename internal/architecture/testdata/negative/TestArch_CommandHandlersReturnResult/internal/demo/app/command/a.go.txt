@@ -1,0 +1,5 @@
+package command
+
+type AddHandler struct{}
+
+func (h AddHandler) Handle() (int, string, error) { return 0, "", nil }

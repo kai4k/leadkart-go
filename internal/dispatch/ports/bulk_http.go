@@ -8,17 +8,17 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // parseBulkDispatch reads a bulk dispatch body, each note once, or writes the 400 that names what is wrong.
@@ -88,7 +88,7 @@ func bulkSkipCode(err error) string {
 
 // notesInScope splits the notes into those the caller may act on and those outside their lead scope. A caller who
 // sees the whole company needs no read: the request itself answers a note that is not there.
-func notesInScope(ctx context.Context, a app.Application, tid tenant.ID, notes []command.BulkDispatchNote) (visible []command.BulkDispatchNote, hidden []consignmentnote.ID, err error) {
+func notesInScope(ctx context.Context, a app.Application, tid tenancy.ID, notes []command.BulkDispatchNote) (visible []command.BulkDispatchNote, hidden []consignmentnote.ID, err error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return nil, nil, err
@@ -124,7 +124,7 @@ func handleBulkDispatch(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		notes, ok := parseBulkDispatch(w, r)
 		if !ok {
 			return
@@ -143,7 +143,7 @@ func handleBulkDispatch(log *slog.Logger, a app.Application) http.Handler {
 			skip(id, errCodeConsignmentNoteNotFound)
 		}
 		out, err := a.Commands.BulkDispatch.Handle(r.Context(), command.BulkDispatchCommand{
-			TenantID: tid, Notes: visible, RequestedBy: membership.ID(c.MembershipID),
+			TenantID: tid, Notes: visible, RequestedBy: memberid.ID(c.MembershipID),
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "dispatch: bulk dispatch", "err", err, "dispatched", out.Dispatched)

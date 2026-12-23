@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 )
 
@@ -24,7 +24,7 @@ var ErrCreditOverrideDenied = errors.New("orders confirm_order: overriding a cre
 // StandardTermsReader answers a customer's standard credit terms (the account's own, else the company
 // default): terms asked for beyond them need orders.credit.manage, at the quotation and again at confirm.
 type StandardTermsReader interface {
-	StandardTerms(ctx context.Context, tenantID tenant.ID, customerLeadID string) (int, error)
+	StandardTerms(ctx context.Context, tenantID tenancy.ID, customerLeadID string) (int, error)
 }
 
 // standardTerms is the [StandardTermsReader] over the customer accounts and the company's credit rules.
@@ -42,7 +42,7 @@ func NewStandardTerms(accounts customeraccount.Repository, rules CreditRulesRead
 }
 
 // StandardTerms implements [StandardTermsReader].
-func (s standardTerms) StandardTerms(ctx context.Context, tid tenant.ID, lead string) (int, error) {
+func (s standardTerms) StandardTerms(ctx context.Context, tid tenancy.ID, lead string) (int, error) {
 	rules, err := s.rules.CreditRules(ctx, tid)
 	if err != nil {
 		return 0, fmt.Errorf("read credit rules: %w", err)
@@ -56,7 +56,7 @@ func (s standardTerms) StandardTerms(ctx context.Context, tid tenant.ID, lead st
 
 // checkAskedTerms refuses terms longer than the customer's standard from a caller without
 // orders.credit.manage ([ErrTermsNeedManage]); nil asks for nothing.
-func checkAskedTerms(ctx context.Context, standard StandardTermsReader, tid tenant.ID, lead string, asked *int, canManage bool) error {
+func checkAskedTerms(ctx context.Context, standard StandardTermsReader, tid tenancy.ID, lead string, asked *int, canManage bool) error {
 	if asked == nil || canManage {
 		return nil
 	}
@@ -100,7 +100,7 @@ type CreditRules struct {
 
 // CreditRulesReader reads [CreditRules]; the pg adapter joins the transaction on ctx.
 type CreditRulesReader interface {
-	CreditRules(ctx context.Context, tenantID tenant.ID) (CreditRules, error)
+	CreditRules(ctx context.Context, tenantID tenancy.ID) (CreditRules, error)
 }
 
 // gateInputFor builds the credit gate's input from the rules, the account and the exposure: the limit judged net of the
@@ -121,7 +121,7 @@ func overdueCutoff(rules CreditRules, now time.Time) time.Time {
 
 // SetCustomerAccountCommand replaces a customer's credit terms, limit and hold (orders.credit.manage).
 type SetCustomerAccountCommand struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	CustomerLeadID  string
 	TermsDays       *int
 	LimitPaise      *int64
@@ -129,7 +129,7 @@ type SetCustomerAccountCommand struct {
 	HoldReason      string
 	Reason          string
 	ExpectedVersion int64
-	By              membership.ID
+	By              memberid.ID
 }
 
 // SetCustomerAccountHandler changes an account with a history row.

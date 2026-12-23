@@ -9,11 +9,11 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -45,8 +45,8 @@ func (h *OrderReopenedSubscriber) Handle(ctx context.Context, evt *ordersevents.
 		return messaging.NonRetryable(errors.New("dispatch subscribers: order_reopened envelope missing tenant_id, order_id or reopened_at_utc"))
 	}
 	_, err := h.withdraw.Handle(ctx, command.WithdrawForReopenCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: consignmentnote.OrderID(evt.OrderID), ReopenedAt: evt.ReopenedAtUTC.UTC(),
-		By: membership.ID(evt.ByMembershipID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: consignmentnote.OrderID(evt.OrderID), ReopenedAt: evt.ReopenedAtUTC.UTC(),
+		By: memberid.ID(evt.ByMembershipID),
 	})
 	if err != nil {
 		return fmt.Errorf("dispatch order-reopened: %w", err)

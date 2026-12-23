@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
 // Entries is the read side of the log the queries need (the pg repository implements it).
 type Entries interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id importlog.ID) (*importlog.Entry, error)
-	ListByKind(ctx context.Context, tenantID tenant.ID, kind string, after pagination.Cursor, limit int) ([]*importlog.Entry, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id importlog.ID) (*importlog.Entry, error)
+	ListByKind(ctx context.Context, tenantID tenancy.ID, kind string, after pagination.Cursor, limit int) ([]*importlog.Entry, error)
 }
 
 // ImportView is one import as a reader sees it: the status is read at the query's clock, so a
@@ -44,7 +44,7 @@ func viewOf(e *importlog.Entry, now time.Time) ImportView {
 // ListImportsQuery asks for one page of a company's imports of one kind (the caller has checked
 // the kind and the permission it needs).
 type ListImportsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     string
 	Cursor   pagination.Cursor
 	// PageSize is the caller's page size (0 = the default); it is clamped here.

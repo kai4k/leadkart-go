@@ -11,7 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
@@ -21,7 +21,7 @@ type movementReader struct {
 	resume *pagination.Cursor
 }
 
-func (r *movementReader) ListRegister(_ context.Context, _ tenant.ID, f query.MovementRegisterFilter, _ listquery.Sort, _ pagination.Cursor, _ int) (query.MovementRegisterScan, error) {
+func (r *movementReader) ListRegister(_ context.Context, _ tenancy.ID, f query.MovementRegisterFilter, _ listquery.Sort, _ pagination.Cursor, _ int) (query.MovementRegisterScan, error) {
 	r.filter = f
 	return query.MovementRegisterScan{Resume: r.resume}, nil
 }
@@ -34,7 +34,7 @@ func TestListMovementRegisterHandler_ReadsDaysAsTheCompanysBusinessDays(t *testi
 	first := day(2026, 12, 1)
 
 	_, err := query.NewListMovementRegisterHandler(reader, policytest.Default()).Handle(t.Context(), query.ListMovementRegisterQuery{
-		TenantID: tenant.ID(uuid.NewString()), Sort: listquery.Sort{Key: "occurred", Dir: listquery.Desc}, From: &first, To: &first,
+		TenantID: tenancy.ID(uuid.NewString()), Sort: listquery.Sort{Key: "occurred", Dir: listquery.Desc}, From: &first, To: &first,
 	})
 
 	require.NoError(t, err)
@@ -50,7 +50,7 @@ func TestListMovementRegisterHandler_AShortScanStillOffersTheNextPage(t *testing
 	resume := query.MovementKey{ID: uuid.NewString(), OccurredAt: registerNow()}.Cursor(sort)
 
 	page, err := query.NewListMovementRegisterHandler(&movementReader{resume: &resume}, policytest.Default()).Handle(t.Context(),
-		query.ListMovementRegisterQuery{TenantID: tenant.ID(uuid.NewString()), Sort: sort})
+		query.ListMovementRegisterQuery{TenantID: tenancy.ID(uuid.NewString()), Sort: sort})
 
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)

@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
@@ -18,7 +18,7 @@ import (
 // chunk's transaction when ctx carries one, else its own tenant transaction. Their Registered events drain
 // as one batched integration event, in the same transaction. A second live supplier of a GSTIN is
 // [supplier.ErrGSTINTaken], a key already on a supplier [supplier.ErrSourceKeyTaken].
-func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenant.ID, ss []*supplier.Supplier) error {
+func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ss []*supplier.Supplier) error {
 	if len(ss) == 0 {
 		return nil
 	}
@@ -46,7 +46,7 @@ func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenant.ID, ss
 
 // insertSuppliersParams is the column arrays of [SupplierRepository.AddMany], one element per supplier.
 // A supplier of another tenant, or one no import landed (it has no origin), is refused.
-func insertSuppliersParams(tenantID tenant.ID, ss []*supplier.Supplier) (db.InsertSuppliersParams, error) {
+func insertSuppliersParams(tenantID tenancy.ID, ss []*supplier.Supplier) (db.InsertSuppliersParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertSuppliersParams{}, fmt.Errorf("supplier repo: %w", err)
@@ -95,7 +95,7 @@ func insertSuppliersParams(tenantID tenant.ID, ss []*supplier.Supplier) (db.Inse
 
 // ListLiveGSTINs satisfies [supplier.Repository]: the GSTINs among gstins a live supplier of tenantID
 // holds, with its id; it joins the transaction on ctx.
-func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenant.ID, gstins []string) (map[string]supplier.ID, error) {
+func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenancy.ID, gstins []string) (map[string]supplier.ID, error) {
 	out := map[string]supplier.ID{}
 	if len(gstins) == 0 {
 		return out, nil
@@ -119,7 +119,7 @@ func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenant
 
 // ListIDsBySourceKeys satisfies [supplier.Repository]: the keys among keys that a supplier of tenantID
 // carries, with its id; it joins the transaction on ctx.
-func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.Keyed, error) {
+func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]supplier.Keyed, error) {
 	out := map[string]supplier.Keyed{}
 	if len(keys) == 0 {
 		return out, nil
@@ -143,7 +143,7 @@ func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID t
 
 // ListPaymentTermsByIDs satisfies [supplier.Repository]: the payment terms of the suppliers of tenantID
 // among ids (an id of no supplier of the company is absent); it joins the transaction on ctx.
-func (r *SupplierRepository) ListPaymentTermsByIDs(ctx context.Context, tenantID tenant.ID, ids []supplier.ID) (map[supplier.ID]supplier.PaymentTerms, error) {
+func (r *SupplierRepository) ListPaymentTermsByIDs(ctx context.Context, tenantID tenancy.ID, ids []supplier.ID) (map[supplier.ID]supplier.PaymentTerms, error) {
 	out := make(map[supplier.ID]supplier.PaymentTerms, len(ids))
 	if len(ids) == 0 {
 		return out, nil

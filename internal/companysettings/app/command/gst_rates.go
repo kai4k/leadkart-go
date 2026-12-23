@@ -7,21 +7,21 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AddGSTRateCommand adds a confirmed rate to the company's list.
 type AddGSTRateCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	RateBps     int
 	Label       string
 	ConfirmedBy string
 	ConfirmedOn string
 	Reason      string
 
-	ActorMembershipID      membership.ID
+	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
 }
 
@@ -76,7 +76,7 @@ func (h AddGSTRateHandler) Handle(ctx context.Context, cmd AddGSTRateCommand) (G
 
 // UpdateGSTRateCommand edits or deactivates a rate. A nil field is left alone.
 type UpdateGSTRateCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	RateID      string
 	Label       *string
 	ConfirmedBy *string
@@ -84,7 +84,7 @@ type UpdateGSTRateCommand struct {
 	Active      *bool
 	Reason      string
 
-	ActorMembershipID      membership.ID
+	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
 }
 

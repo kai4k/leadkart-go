@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -35,14 +35,14 @@ func cancellationNoteReason(cancelReason string) string {
 // compensation subscriber (pre-delivery); credit notes by post-delivery
 // returns (ADR 0063 §4, BRD §A-014).
 type MintCreditNoteCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID invoice.ID
 	Kind      string // "credit_note" | "cancellation_note"
 	Reason    string
 	// Lines are the invoice lines credited, by taxable value; the heads are worked out on the
 	// invoice's basis by the sales tax rule (GOR-I6).
 	Lines              []creditnote.LineRequest
-	IssuedByMembership membership.ID
+	IssuedByMembership memberid.ID
 }
 
 // MintCreditNoteResult returns the new credit-note ID + display number.

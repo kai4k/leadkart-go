@@ -3,7 +3,7 @@
 > **Last updated:** 2026-12-17, from the code on `main` (`internal/*`, `migrations/`, sqlc models).
 > A map, not the authority: code, then `docs/adr/`, then this page. Update it when a module gains or loses an aggregate, a schema table or an event family.
 
-Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Postgres schema and its own `integrationevents` package. Modules never import each other's layers; they change each other only by integration events (outbox-first, at-least-once, idempotent handlers) and read each other only through query handlers bound in `cmd/internal/bridges` (ADR 0085). Work another module can refuse is a saga, never a shared transaction (ADR 0086). Every write is audited at the HTTP edge (ADR 0087). Business records are never deleted (ADR 0071).
+Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Postgres schema and its own `integrationevents` package. Modules never import each other's layers; they change each other only by integration events (outbox-first, at-least-once, idempotent handlers) and read each other only through query handlers bound in `internal/host/bridges` (ADR 0085). Work another module can refuse is a saga, never a shared transaction (ADR 0086). Every write is audited at the HTTP edge (ADR 0087). Business records are never deleted (ADR 0071).
 
 ## At a glance
 

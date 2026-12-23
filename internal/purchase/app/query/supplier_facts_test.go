@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -20,7 +20,7 @@ type factsReader struct {
 	askedKeys [][]string
 }
 
-func (r *factsReader) SupplierFactsByIDs(_ context.Context, _ tenant.ID, ids []string) ([]query.SupplierFact, error) {
+func (r *factsReader) SupplierFactsByIDs(_ context.Context, _ tenancy.ID, ids []string) ([]query.SupplierFact, error) {
 	var out []query.SupplierFact
 	for _, f := range r.list {
 		if slices.Contains(ids, f.ID) {
@@ -30,7 +30,7 @@ func (r *factsReader) SupplierFactsByIDs(_ context.Context, _ tenant.ID, ids []s
 	return out, nil
 }
 
-func (r *factsReader) SupplierFactsByKeys(_ context.Context, _ tenant.ID, keys []string) (map[string]query.SupplierFact, error) {
+func (r *factsReader) SupplierFactsByKeys(_ context.Context, _ tenancy.ID, keys []string) (map[string]query.SupplierFact, error) {
 	r.askedKeys = append(r.askedKeys, keys)
 	out := map[string]query.SupplierFact{}
 	for _, f := range r.list {
@@ -41,7 +41,7 @@ func (r *factsReader) SupplierFactsByKeys(_ context.Context, _ tenant.ID, keys [
 	return out, nil
 }
 
-func (r *factsReader) SupplierFactsByNames(_ context.Context, _ tenant.ID, names []string) (map[string][]query.SupplierFact, error) {
+func (r *factsReader) SupplierFactsByNames(_ context.Context, _ tenancy.ID, names []string) (map[string][]query.SupplierFact, error) {
 	r.asked = append(r.asked, names)
 	out := map[string][]query.SupplierFact{}
 	for _, n := range names {
@@ -62,7 +62,7 @@ func TestSupplierFacts_ANameResolvesOnlyToOneSupplier(t *testing.T) {
 		{ID: "c", Name: "Twin Pharma"},
 	}}
 	got, err := query.NewSupplierFactsHandler(r).Handle(t.Context(), query.SupplierFactsQuery{
-		TenantID: tenant.ID("t"), IDs: []string{"b", "zz"}, Names: []string{"medisun labs", "Twin Pharma", "medisun labs", "Nobody"},
+		TenantID: tenancy.ID("t"), IDs: []string{"b", "zz"}, Names: []string{"medisun labs", "Twin Pharma", "medisun labs", "Nobody"},
 	})
 	require.NoError(t, err)
 	require.Equal(t, map[string]query.SupplierFact{"b": {ID: "b", Name: "Twin Pharma"}}, got.ByID)
@@ -74,7 +74,7 @@ func TestSupplierFacts_ANameResolvesOnlyToOneSupplier(t *testing.T) {
 func TestSupplierFacts_NothingAskedReadsNothing(t *testing.T) {
 	t.Parallel()
 	r := &factsReader{}
-	got, err := query.NewSupplierFactsHandler(r).Handle(t.Context(), query.SupplierFactsQuery{TenantID: tenant.ID("t")})
+	got, err := query.NewSupplierFactsHandler(r).Handle(t.Context(), query.SupplierFactsQuery{TenantID: tenancy.ID("t")})
 	require.NoError(t, err)
 	require.Empty(t, got.ByID)
 	require.Empty(t, got.ByName)
@@ -90,7 +90,7 @@ func TestSupplierFacts_ByKey(t *testing.T) {
 		keyOf: map[string]string{"a": "SUP-1", "b": "SUP-2"},
 	}
 	got, err := query.NewSupplierFactsHandler(r).Handle(t.Context(), query.SupplierFactsQuery{
-		TenantID: tenant.ID("t"), Keys: []string{"SUP-1", "NOPE", "SUP-1"},
+		TenantID: tenancy.ID("t"), Keys: []string{"SUP-1", "NOPE", "SUP-1"},
 	})
 	require.NoError(t, err)
 	require.Equal(t, map[string]query.SupplierFact{"SUP-1": {ID: "a", Name: "Medisun Labs", MfgLicence: "ML-1"}}, got.ByKey)

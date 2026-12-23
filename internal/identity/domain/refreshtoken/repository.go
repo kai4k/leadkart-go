@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrNotFound is returned when no family matches the lookup key.
@@ -46,7 +46,7 @@ type Repository interface {
 	// ListActiveForTenant returns at most limit non-revoked families bound to the
 	// tenant (oldest first). The tenant-suspension cascade revokes a page and asks
 	// again until the page is empty.
-	ListActiveForTenant(ctx context.Context, tenantID tenant.ID, limit int) ([]*Family, error)
+	ListActiveForTenant(ctx context.Context, tenantID tenancy.ID, limit int) ([]*Family, error)
 
 	// CountForPerson returns how many families the person ever opened, revoked ones included.
 	// Families are never deleted (TestArch_RefreshFamilies_AreNeverDeleted: no delete method, no

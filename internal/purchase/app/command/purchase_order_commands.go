@@ -8,9 +8,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
@@ -31,7 +31,7 @@ type itemFacts struct {
 	Unit string
 }
 
-func (s itemStamper) facts(ctx context.Context, tenantID tenant.ID, kind, itemID string) (itemFacts, error) {
+func (s itemStamper) facts(ctx context.Context, tenantID tenancy.ID, kind, itemID string) (itemFacts, error) {
 	if kind == string(purchaseorder.LineProduct) {
 		f, err := s.products.Product(ctx, tenantID, itemID)
 		if err != nil {
@@ -50,7 +50,7 @@ func (s itemStamper) facts(ctx context.Context, tenantID tenant.ID, kind, itemID
 // activeFacts is [itemStamper.facts] refused when the item is inactive, and when it has no GST rate: a
 // purchase line taxes with it, so a product imported without one is the one missing_field problem,
 // never a silent 0% input tax (preflight H2). A missing HSN alone does not stop purchasing.
-func (s itemStamper) activeFacts(ctx context.Context, tenantID tenant.ID, kind, itemID string) (itemFacts, error) {
+func (s itemStamper) activeFacts(ctx context.Context, tenantID tenancy.ID, kind, itemID string) (itemFacts, error) {
 	f, err := s.facts(ctx, tenantID, kind, itemID)
 	if err != nil {
 		return itemFacts{}, err
@@ -80,7 +80,7 @@ type POLine struct {
 
 // stampPOLines stamps the lines from the masters, refusing a medicine the supplier's kind does not
 // supply ([refuseMedicineFrom]).
-func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, sup *supplier.Supplier, in []POLine) ([]purchaseorder.LineInput, error) {
+func stampPOLines(ctx context.Context, st itemStamper, tenantID tenancy.ID, sup *supplier.Supplier, in []POLine) ([]purchaseorder.LineInput, error) {
 	out := make([]purchaseorder.LineInput, 0, len(in))
 	for i, l := range in {
 		if err := refuseMedicineFrom(sup, i, l.Kind == purchaseorder.LineProduct); err != nil {
@@ -113,7 +113,7 @@ func boundedProduct(qty, rate int64) int64 {
 }
 
 // requireActiveSupplier loads the supplier and refuses an inactive one.
-func requireActiveSupplier(ctx context.Context, suppliers supplier.Repository, tenantID tenant.ID, id string) (*supplier.Supplier, error) {
+func requireActiveSupplier(ctx context.Context, suppliers supplier.Repository, tenantID tenancy.ID, id string) (*supplier.Supplier, error) {
 	s, err := suppliers.GetByID(ctx, tenantID, supplier.ID(id))
 	if err != nil {
 		return nil, err
@@ -136,8 +136,8 @@ type POHeader struct {
 
 // CreatePurchaseOrderCommand is the input of POST /purchase/orders.
 type CreatePurchaseOrderCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	POHeader
 }
 
@@ -178,7 +178,7 @@ func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurcha
 		return CreatePurchaseOrderResult{}, err
 	}
 	var out CreatePurchaseOrderResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
 		if err != nil {
 			return err
@@ -220,7 +220,7 @@ const (
 
 // ChangePurchaseOrderCommand is the input of PATCH /orders/{id} and its place, cancel and short-close routes.
 type ChangePurchaseOrderCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  purchaseorder.ID
 	Change   POChange
 	// Edit is the whole new draft for [POEdit].
@@ -256,7 +256,7 @@ func (h ChangePurchaseOrderHandler) Handle(ctx context.Context, cmd ChangePurcha
 		return ChangePurchaseOrderResult{}, err
 	}
 	now := h.now()
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(po *purchaseorder.PurchaseOrder) (bool, error) {
 			merr := h.apply(ctx, po, cmd, now)
 			return merr == nil, merr

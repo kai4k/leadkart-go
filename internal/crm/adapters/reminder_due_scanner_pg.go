@@ -10,10 +10,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderDueScannerPG is the pgx/sqlc-backed [jobs.DueScanner]: one read across companies under platform scope
@@ -45,7 +45,7 @@ func (s *ReminderDueScannerPG) DueReminders(ctx context.Context, cutoff time.Tim
 		out = make([]jobs.DueCandidate, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, jobs.DueCandidate{
-				TenantID:   tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				TenantID:   tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 				ReminderID: reminder.ID(pgconv.UUIDFromPg(row.ID).String()),
 			})
 		}

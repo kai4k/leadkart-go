@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the register, the dropped
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the register, the dropped
 // contact columns and the lead's follow columns can be read from.
 package pg_test
 
@@ -23,6 +23,7 @@ const (
 // The register migration moves the do-not-contact mark off the contact onto a table keyed by number, and gives the lead
 // the version and state it follows; its Down restores the contact columns and refuses while a mark is stored.
 func TestMigration_DoNotContactRegisterMovesTheMarkToTheNumber(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

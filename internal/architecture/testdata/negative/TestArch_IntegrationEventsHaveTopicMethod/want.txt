@@ -1,0 +1,1 @@
+internal/demo/integrationevents/a.go:WidgetCreatedV1

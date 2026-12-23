@@ -6,10 +6,6 @@
 //
 // arch-test:no-synctest — real Postgres transactions; no time-dependent logic.
 //
-// arch-test:raw-sql-justified — the table's own CHECKs are proved by writing what the
-// aggregate never would (a decided row with no decider, a deny without its reason), and
-// the application role's privilege by the catalog (has_table_privilege).
-//
 // SQL-CONTRACT COVERAGE (ADR 0078): the email-change request repository round-trips every
 // column, keeps one pending request per person (ErrPendingExists), isolates companies by
 // row-level security (another company's id is ErrNotFound), lists a company's and the
@@ -24,18 +20,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type ecrWorld struct {
@@ -56,16 +58,16 @@ func newECRWorld(t *testing.T) ecrWorld {
 }
 
 // member seeds a person active in tid.
-func (w ecrWorld) member(t *testing.T, tid tenant.ID, addr string) (*person.Person, membership.ID) {
+func (w ecrWorld) member(t *testing.T, tid tenancy.ID, addr string) (*person.Person, memberid.ID) {
 	t.Helper()
 	p := seedPerson(t, w.persons, addr)
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 	require.NoError(t, err)
 	require.NoError(t, w.memberships.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), m))
 	return p, m.ID()
 }
 
-func (w ecrWorld) file(t *testing.T, tid tenant.ID, who membership.ID, p *person.Person, newAddr string, approver emailchange.Approver, at time.Time) *emailchange.Request {
+func (w ecrWorld) file(t *testing.T, tid tenancy.ID, who memberid.ID, p *person.Person, newAddr string, approver emailchange.Approver, at time.Time) *emailchange.Request {
 	t.Helper()
 	to, err := email.New(newAddr)
 	require.NoError(t, err)
@@ -84,11 +86,12 @@ func ecrIDs(p pagination.Page[*emailchange.Request]) []emailchange.ID {
 }
 
 func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	tn, other := seedTenant(t, w.tenants), seedTenant(t, w.tenants)
-	p, requester := w.member(t, tn.ID(), "ecr-rt@example.test")
-	_, admin := w.member(t, tn.ID(), "ecr-rt-admin@example.test")
-	r := w.file(t, tn.ID(), requester, p, "ecr-rt-new@example.test", emailchange.ApproverCompany, testNow)
+	p, requester := w.member(t, tn.ID(), faketest.New(t).Email("ecr-rt"))
+	_, admin := w.member(t, tn.ID(), faketest.New(t).Email("ecr-rt-admin"))
+	r := w.file(t, tn.ID(), requester, p, faketest.New(t).Email("ecr-rt-new"), emailchange.ApproverCompany, testNow)
 
 	got, err := w.requests.GetByID(t.Context(), tn.ID(), r.ID())
 	require.NoError(t, err)
@@ -128,7 +131,7 @@ func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t
 	require.ErrorIs(t, err, emailchange.ErrNotFound)
 
 	// Decided, the person may ask again; a cancel keeps its cause and no decider.
-	again := w.file(t, tn.ID(), requester, p, "ecr-rt-again@example.test", emailchange.ApproverCompany, testNow.Add(2*time.Hour))
+	again := w.file(t, tn.ID(), requester, p, faketest.New(t).Email("ecr-rt-again"), emailchange.ApproverCompany, testNow.Add(2*time.Hour))
 	require.NoError(t, w.requests.UpdateByID(t.Context(), tn.ID(), again.ID(), func(x *emailchange.Request) (bool, error) {
 		return true, x.Cancel(emailchange.CancelWithdrawn, requester, testNow.Add(3*time.Hour))
 	}))
@@ -145,6 +148,7 @@ func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t
 // Re-review 2 RR2-M5: a request moved to staff is stored as staff's: it leaves the company's queue
 // and joins the staff queue (?approver=platform).
 func TestEmailChangeRequestRepository_RouteToStaffIsStored(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	tn := seedTenant(t, w.tenants)
 	p, requester := w.member(t, tn.ID(), "ecr-route-"+ids.NewV7().String()+"@example.test")
@@ -171,28 +175,35 @@ func TestEmailChangeRequestRepository_RouteToStaffIsStored(t *testing.T) {
 // without its reason and a reason on anything else, and the application role may not
 // delete a request (ADR 0071).
 func TestEmailChangeRequestTable_ChecksTheDecisionAndKeepsEveryRow(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	pool := repoFixture(t)
 	tn := seedTenant(t, w.tenants)
-	p, requester := w.member(t, tn.ID(), "ecr-check@example.test")
-	adminP, admin := w.member(t, tn.ID(), "ecr-check-admin@example.test")
-	r := w.file(t, tn.ID(), requester, p, "ecr-check-new@example.test", emailchange.ApproverCompany, testNow)
+	p, requester := w.member(t, tn.ID(), faketest.New(t).Email("ecr-check"))
+	adminP, admin := w.member(t, tn.ID(), faketest.New(t).Email("ecr-check-admin"))
+	r := w.file(t, tn.ID(), requester, p, faketest.New(t).Email("ecr-check-new"), emailchange.ApproverCompany, testNow)
 
-	for _, c := range []struct{ name, set, constraint string }{
-		{"approved with no decider", `state = 'approved', decided_at = now()`, "ck_email_change_requests_decider_named"},
-		{"approved by both", `state = 'approved', decided_at = now(), decided_by_membership_id = $2, decided_by_operator_id = $3`, "ck_email_change_requests_one_decider|ck_email_change_requests_decider_named"},
-		{"denied without its reason", `state = 'denied', decided_at = now(), decided_by_membership_id = $2`, "ck_email_change_requests_decision_reason"},
-		{"approved with a reason", `state = 'approved', decided_at = now(), decided_by_membership_id = $2, decision_reason = 'no'`, "ck_email_change_requests_decision_reason"},
-		{"cancelled naming a decider", `state = 'cancelled', cancel_cause = 'withdrawn', decided_at = now(), decided_by_membership_id = $2`, "ck_email_change_requests_decider_named"},
+	byMember, byOperator := pgconv.PgUUID(uuid.MustParse(admin.String())), pgconv.PgUUID(uuid.MustParse(adminP.ID().String()))
+	reason, withdrawn := "no", "withdrawn"
+	decidedAt := pgconv.PgRequiredTimestamp(testNow)
+	for _, c := range []struct {
+		name       string
+		decision   db.UpdateEmailChangeRequestDecisionParams
+		constraint string
+	}{
+		{"approved with no decider", db.UpdateEmailChangeRequestDecisionParams{State: "approved", DecidedAt: decidedAt}, "ck_email_change_requests_decider_named"},
+		{"approved by both", db.UpdateEmailChangeRequestDecisionParams{State: "approved", DecidedAt: decidedAt, DecidedByMembershipID: byMember, DecidedByOperatorID: byOperator}, "ck_email_change_requests_one_decider|ck_email_change_requests_decider_named"},
+		{"denied without its reason", db.UpdateEmailChangeRequestDecisionParams{State: "denied", DecidedAt: decidedAt, DecidedByMembershipID: byMember}, "ck_email_change_requests_decision_reason"},
+		{"approved with a reason", db.UpdateEmailChangeRequestDecisionParams{State: "approved", DecidedAt: decidedAt, DecidedByMembershipID: byMember, DecisionReason: &reason}, "ck_email_change_requests_decision_reason"},
+		{"cancelled naming a decider", db.UpdateEmailChangeRequestDecisionParams{State: "cancelled", CancelCause: &withdrawn, DecidedAt: decidedAt, DecidedByMembershipID: byMember}, "ck_email_change_requests_decider_named"},
 	} {
 		t.Run(c.name, func(t *testing.T) { // arch-test:serial — every case writes the one row, then rolls back
 			tx, err := pool.Begin(t.Context())
 			require.NoError(t, err)
 			defer func() { require.NoError(t, tx.Rollback(t.Context())) }()
-			_, err = tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`)
-			require.NoError(t, err)
-			_, err = tx.Exec(t.Context(), `UPDATE identity.email_change_requests SET `+c.set+` WHERE id = $1 AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
-				r.ID().String(), admin.String(), adminP.ID().String())
+			rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
+			c.decision.ID, c.decision.Approver, c.decision.UpdatedAt = pgconv.PgUUID(uuid.MustParse(r.ID().String())), string(r.Approver()), decidedAt
+			err = db.New(tx).UpdateEmailChangeRequestDecision(t.Context(), c.decision)
 			require.Error(t, err)
 			named := false
 			for _, want := range strings.Split(c.constraint, "|") {
@@ -203,13 +214,12 @@ func TestEmailChangeRequestTable_ChecksTheDecisionAndKeepsEveryRow(t *testing.T)
 	}
 
 	// The application role holds no DELETE on the table.
-	var mayDelete bool
-	require.NoError(t, pool.QueryRow(t.Context(),
-		`SELECT has_table_privilege('leadkart_app', 'identity.email_change_requests', 'DELETE')`).Scan(&mayDelete))
+	mayDelete := seedtest.MayDeleteEmailChangeRequests(t.Context(), t, pool, "leadkart_app")
 	require.False(t, mayDelete, "the application role may delete an email-change request")
 }
 
 func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	tn, other := seedTenant(t, w.tenants), seedTenant(t, w.tenants)
 
@@ -218,10 +228,10 @@ func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(
 		p, m := w.member(t, tn.ID(), addr+"@example.test")
 		company = append(company, w.file(t, tn.ID(), m, p, addr+"-new@example.test", emailchange.ApproverCompany, testNow.Add(time.Duration(i)*time.Minute)).ID())
 	}
-	op, om := w.member(t, tn.ID(), "ecr-q-owner@example.test")
-	staffs := w.file(t, tn.ID(), om, op, "ecr-q-owner-new@example.test", emailchange.ApproverPlatform, testNow.Add(10*time.Minute))
-	xp, xm := w.member(t, other.ID(), "ecr-q-x@example.test")
-	w.file(t, other.ID(), xm, xp, "ecr-q-x-new@example.test", emailchange.ApproverCompany, testNow)
+	op, om := w.member(t, tn.ID(), faketest.New(t).Email("ecr-q-owner"))
+	staffs := w.file(t, tn.ID(), om, op, faketest.New(t).Email("ecr-q-owner-new"), emailchange.ApproverPlatform, testNow.Add(10*time.Minute))
+	xp, xm := w.member(t, other.ID(), faketest.New(t).Email("ecr-q-x"))
+	w.file(t, other.ID(), xm, xp, faketest.New(t).Email("ecr-q-x-new"), emailchange.ApproverCompany, testNow)
 
 	first, err := w.requests.ListPending(t.Context(), tn.ID(), emailchange.ApproverCompany, 2, pagination.Cursor{})
 	require.NoError(t, err)
@@ -243,7 +253,7 @@ func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(
 	require.NoError(t, w.requests.UpdateByID(t.Context(), tn.ID(), staffs.ID(), func(x *emailchange.Request) (bool, error) {
 		return true, x.Cancel(emailchange.CancelWithdrawn, om, testNow.Add(11*time.Minute))
 	}))
-	newer := w.file(t, tn.ID(), om, op, "ecr-q-owner-newer@example.test", emailchange.ApproverPlatform, testNow.Add(20*time.Minute))
+	newer := w.file(t, tn.ID(), om, op, faketest.New(t).Email("ecr-q-owner-newer"), emailchange.ApproverPlatform, testNow.Add(20*time.Minute))
 	hist, err := w.requests.ListByRequester(t.Context(), tn.ID(), om, 1, pagination.Cursor{})
 	require.NoError(t, err)
 	require.Equal(t, []emailchange.ID{newer.ID()}, ecrIDs(hist))

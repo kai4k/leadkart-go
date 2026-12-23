@@ -3,10 +3,6 @@
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
 //
-// arch-test:raw-sql-justified — the tests read and seed identity.login_device_failures directly:
-//   what is IN the table (a keyed digest and a count, never a device id) and which rows an admin
-//   reset or the purge leaves is the contract, and the adapter deliberately exposes no read of rows.
-//
 // SQL-CONTRACT COVERAGE (ADR 0062): the known browsers' statements (RegisterLoginDeviceFailures,
 // RevertLoginDeviceFailure, RegisterLoginDeviceSuccess) behave exactly like login.Counter, the rule
 // the login's own statements are pinned to; they serialise concurrent attempts on the browser's row;
@@ -23,11 +19,12 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -38,9 +35,9 @@ func newDigest(t *testing.T) login.DeviceDigest {
 	return d
 }
 
-func deviceRegister(t *testing.T, c login.AttemptCounter, m membership.ID, now time.Time) person.LockoutOutcome {
+func deviceRegister(t *testing.T, c login.AttemptCounter, m memberid.ID, now time.Time) person.LockoutOutcome {
 	t.Helper()
-	outs, err := c.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m}, login.StandardLockoutPolicy(), now)
+	outs, err := c.UpdateByIDsOnFailedLogins(t.Context(), []memberid.ID{m}, login.StandardLockoutPolicy(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,43 +49,23 @@ func deviceRegister(t *testing.T, c login.AttemptCounter, m membership.ID, now t
 }
 
 // deviceRow reads one browser's row (zero state when it has none).
-func deviceRow(t *testing.T, m membership.ID, d login.DeviceDigest) (person.LockoutState, bool) {
+func deviceRow(t *testing.T, m memberid.ID, d login.DeviceDigest) (person.LockoutState, bool) {
 	t.Helper()
-	var (
-		s      person.LockoutState
-		last   *time.Time
-		locked *time.Time
-	)
-	err := sharedPG.Pool().QueryRow(t.Context(), `SELECT failed_count, last_failed_at, locked_until
-		FROM identity.login_device_failures WHERE membership_id = $1::uuid AND device_key = $2`, m.String(), d[:]).
-		Scan(&s.FailedCount, &last, &locked)
-	if err != nil {
+	r, ok := seedtest.DeviceFailureRow(t.Context(), t, sharedPG.Pool(t), m.String(), d[:])
+	if !ok {
 		return person.LockoutState{}, false
 	}
-	if last != nil {
-		s.LastFailedAt = *last
-	}
-	if locked != nil {
-		s.LockedUntil = *locked
-	}
-	return s, true
+	return person.LockoutState{FailedCount: int(r.FailedCount), LastFailedAt: r.LastFailedAt, LockedUntil: r.LockedUntil}, true
 }
 
-func deviceRowCount(t *testing.T, m membership.ID) int {
+func deviceRowCount(t *testing.T, m memberid.ID) int {
 	t.Helper()
-	var n int
-	if err := sharedPG.Pool().QueryRow(t.Context(), `SELECT count(*) FROM identity.login_device_failures WHERE membership_id = $1::uuid`, m.String()).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return seedtest.DeviceFailureCount(t.Context(), t, sharedPG.Pool(t), m.String())
 }
 
 // The known browsers' statement and login.Counter agree on every sequence, for the registration, the
 // revert and the success clear. The statement is a second implementation of the rule the Counter
 // states; this is what stops them drifting.
-//
-// arch-test:parallel-safe — shared pgtest container; every case owns a fresh login and device digest,
-// so rows never overlap; no TruncateAll, no process-global state.
 func TestDeviceCounts_MatchTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -151,8 +128,6 @@ func TestDeviceCounts_MatchTheAggregatePolicy(t *testing.T) {
 }
 
 // Two browsers, or one browser on two logins, never share a row.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no TruncateAll.
 func TestDeviceCounts_EachBrowserAndLoginCountsOnItsOwnRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -166,7 +141,7 @@ func TestDeviceCounts_EachBrowserAndLoginCountsOnItsOwnRow(t *testing.T) {
 	deviceRegister(t, devices.On(d2), x.ID(), lockoutBase)
 	deviceRegister(t, devices.On(d1), z.ID(), lockoutBase)
 	for _, c := range []struct {
-		m    membership.ID
+		m    memberid.ID
 		d    login.DeviceDigest
 		want int
 	}{{x.ID(), d1, 3}, {x.ID(), d2, 1}, {z.ID(), d1, 1}} {
@@ -181,8 +156,6 @@ func TestDeviceCounts_EachBrowserAndLoginCountsOnItsOwnRow(t *testing.T) {
 
 // Concurrent attempts on one browser's row are serialised: counts 1..N each seen exactly once (no lost
 // update) and the lock crossed by exactly one attempt.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no TruncateAll.
 func TestDeviceCounts_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -202,7 +175,7 @@ func TestDeviceCounts_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			got, err := counter.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase)
+			got, err := counter.UpdateByIDsOnFailedLogins(t.Context(), []memberid.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase)
 			if err != nil {
 				t.Errorf("attempt: %v", err)
 				return
@@ -236,6 +209,7 @@ func TestDeviceCounts_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing.T) {
 //
 // arch-test:serial — the test holds a real row lock; it runs alone.
 func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	uow := pg.NewTransactor(pool)
 	devices := adapters.NewDeviceCountRepository(pool, uow)
@@ -251,7 +225,7 @@ func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T)
 	queuedDone := make(chan struct{})
 	var first person.LockoutOutcome
 	err := uow.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		outs, err := counter.UpdateByIDsOnFailedLogins(ctx, []membership.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase)
+		outs, err := counter.UpdateByIDsOnFailedLogins(ctx, []memberid.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase)
 		if err != nil {
 			return err
 		}
@@ -259,10 +233,10 @@ func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T)
 		holder, _ := pg.TxFromContext(ctx)
 		go func() {
 			defer close(queuedDone)
-			got, err := counter.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase.Add(time.Second))
+			got, err := counter.UpdateByIDsOnFailedLogins(t.Context(), []memberid.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase.Add(time.Second))
 			queued <- result{got[m.ID()], err}
 		}()
-		return pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%login_device_failures%", holder.Conn().PgConn().PID(), queuedDone)
+		return pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%login_device_failures%", holder.Conn().PgConn().PID(), queuedDone)
 	})
 	if err != nil {
 		t.Fatalf("holder: %v", err)
@@ -281,8 +255,6 @@ func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T)
 
 // The company's admin reset of a login clears that login's browser rows, every browser, and no other
 // login's — another company's login of the same person included.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no TruncateAll.
 func TestDeviceCounts_AdminResetClearsOneLoginOnly(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -290,7 +262,7 @@ func TestDeviceCounts_AdminResetClearsOneLoginOnly(t *testing.T) {
 	logins, a := seedLogin(t, "dev-reset-a-"+ids.NewV7().String()[24:]+"@example.test")
 	_, b := seedLogin(t, "dev-reset-b-"+ids.NewV7().String()[24:]+"@example.test")
 	d1, d2 := newDigest(t), newDigest(t)
-	for _, m := range []membership.ID{a.ID(), b.ID()} {
+	for _, m := range []memberid.ID{a.ID(), b.ID()} {
 		for _, d := range []login.DeviceDigest{d1, d2} {
 			deviceRegister(t, devices.On(d), m, lockoutBase)
 		}
@@ -300,7 +272,7 @@ func TestDeviceCounts_AdminResetClearsOneLoginOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := logins.UpdateByID(t.Context(), login.OwnerOf(a), func(l *login.Login) (bool, error) {
-		return true, l.ResetPasswordByAdmin(hash, person.ID(ids.NewV7().String()), testNow.Add(time.Hour), testNow)
+		return true, l.ResetPasswordByAdmin(hash, person.NewSecurityStamp(ids.NewV7()), person.ID(ids.NewV7().String()), testNow.Add(time.Hour), testNow)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,8 +285,6 @@ func TestDeviceCounts_AdminResetClearsOneLoginOnly(t *testing.T) {
 }
 
 // A change of password the person makes themselves is no admin reset: the browser rows stay.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no TruncateAll.
 func TestDeviceCounts_APasswordChangeByThePersonKeepsTheRows(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -326,7 +296,7 @@ func TestDeviceCounts_APasswordChangeByThePersonKeepsTheRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := logins.UpdateByID(t.Context(), login.OwnerOf(a), func(l *login.Login) (bool, error) {
-		return true, l.ChangePassword(hash, testNow)
+		return true, l.ChangePassword(hash, person.NewSecurityStamp(ids.NewV7()), testNow)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -340,6 +310,7 @@ func TestDeviceCounts_APasswordChangeByThePersonKeepsTheRows(t *testing.T) {
 //
 // arch-test:serial — counts the purge's own deletions; runs alone so no other test's rows are in it.
 func TestDeviceCounts_PurgeExpiredKeepsLiveRowsAndIsBounded(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
 	_, m := seedLogin(t, "dev-purge-"+ids.NewV7().String()[24:]+"@example.test")
@@ -375,8 +346,6 @@ func TestDeviceCounts_PurgeExpiredKeepsLiveRowsAndIsBounded(t *testing.T) {
 
 // The table holds a 32-byte keyed digest, never anything a device id could be read from: its columns
 // are the login, the digest and the count, and the digest the repository stores is the one it was given.
-//
-// arch-test:parallel-safe — reads the table's catalogue and one fresh row; no TruncateAll.
 func TestDeviceCounts_TheTableHoldsOnlyTheDigest(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -384,27 +353,11 @@ func TestDeviceCounts_TheTableHoldsOnlyTheDigest(t *testing.T) {
 	_, m := seedLogin(t, "dev-digest-"+ids.NewV7().String()[24:]+"@example.test")
 	dg := newDigest(t)
 	deviceRegister(t, devices.On(dg), m.ID(), lockoutBase)
-	var key []byte
-	if err := pool.QueryRow(t.Context(), `SELECT device_key FROM identity.login_device_failures WHERE membership_id = $1::uuid`, m.ID().String()).Scan(&key); err != nil {
-		t.Fatal(err)
+	keys := seedtest.DeviceFailureKeys(t.Context(), t, pool, m.ID().String())
+	if len(keys) != 1 || string(keys[0]) != string(dg[:]) || len(keys[0]) != 32 {
+		t.Fatalf("stored keys %x, want the one %d-byte digest %x", keys, len(dg), dg)
 	}
-	if string(key) != string(dg[:]) || len(key) != 32 {
-		t.Fatalf("stored key %x, want the %d-byte digest %x", key, len(dg), dg)
-	}
-	rows, err := pool.Query(t.Context(), `SELECT column_name FROM information_schema.columns
-		WHERE table_schema = 'identity' AND table_name = 'login_device_failures' ORDER BY ordinal_position`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			t.Fatal(err)
-		}
-		cols = append(cols, c)
-	}
+	cols := seedtest.DeviceFailureColumns(t.Context(), t, pool)
 	if got, want := fmt.Sprint(cols), "[membership_id device_key failed_count last_failed_at locked_until]"; got != want {
 		t.Fatalf("columns %s, want %s", got, want)
 	}

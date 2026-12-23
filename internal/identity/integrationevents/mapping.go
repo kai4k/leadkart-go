@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -622,7 +623,7 @@ func handoverPlanV1(p membership.HandoverPlan) *MemberHandoverPlan {
 	if p.IsZero() {
 		return nil
 	}
-	ids := func(in []membership.ID) []uuid.UUID {
+	ids := func(in []memberid.ID) []uuid.UUID {
 		var out []uuid.UUID
 		for _, id := range in {
 			out = append(out, mustParseUUID(id.String()))

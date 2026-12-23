@@ -1,14 +1,11 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — the receivable scan: candidates, the stamp-plus-outbox write and the plans, on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
-// invoice graph, is under test) and plans the SHIPPED candidate statement.
 
 package adapters_test
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -21,14 +18,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
@@ -40,10 +37,11 @@ import (
 // An invoice that falls due the next day is alerted once: the stamp and the outbox event are one
 // transaction, a second scan the same day raises nothing, and another company's scan sees nothing of it.
 func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
 	seedInvoiceGraph(t, tx, other, actor)
 	repo := adapters.NewReceivableScanRepository(pool, tx)
@@ -87,9 +85,10 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 // Task 9 review n1: an opening bill of the old books is scanned like an invoice: due the next day it is
 // alerted once as an opening (its own id, no invoice), and two days later once more as overdue.
 func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, uuid.NewString(), openingAt{"2027-01-01", 50_000})
 	repo := adapters.NewReceivableScanRepository(pool, tx)
 	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
@@ -127,6 +126,7 @@ func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
 // Opening bills of 600 and 800, both overdue, and an opening credit of 1,000: unapplied, the scan answers both bills
 // whole; applied 600 + 400, the 600 is cleared and skipped (no row), the 800 answered at 400.
 func TestReceivablesToAlert_SkipsWhatApplicationsCleared(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, lead,
@@ -153,10 +153,11 @@ func TestReceivablesToAlert_SkipsWhatApplicationsCleared(t *testing.T) {
 // An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
 // reminders: nobody is chased for money already handed over (RCV-M10).
 func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -187,10 +188,9 @@ func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T)
 // The candidate statement walks idx_orders_receivables_tenant_open_due in due-date order (no sort, no
 // scan) under a custom and a generic plan, with realistic statistics (5 companies, 12,000 receivables each).
 func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	owner, q := replicaOwner(t)
 	// the seeded rows and pages go back: the Home's plan gates share the table
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one receivable
 	tail := pgtest.Tail{Seed: "rs", From: 5, To: 5004, Each: 1, Like: pgtest.Company("rs", 0)}
@@ -198,32 +198,14 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	// gate owns their statistics too. It once seeded none and passed only while that table had never been
 	// analysed (the 10-page default made the key probe cheapest); after an earlier gate gave the table back
 	// analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("orders.receivables"),
-		pgtest.Rows{Table: "orders.opening_receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("orders.opening_receivables"))
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
-		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, q.OrdersIZSeedPlanGateInvoiceReceivables(ctx, ownerseed.OrdersIZSeedPlanGateInvoiceReceivablesParams{Seed: "rs", Companies: 5, N: 60000}))
 	// Task 9 (review I1, preflight M4): the opening receivables of the old books are scanned too, 5,000 a
 	// company over the same customers (one in ten an opening credit, one in ten paid); each row's outstanding is
 	// the stored one (plan 2 Task 11: no read-side cover)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
-		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
-		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
-		FROM generate_series(1, 25000) g`)
-	require.NoError(t, err)
+	require.NoError(t, q.OrdersIZSeedScanOpeningReceivables(ctx, ownerseed.OrdersIZSeedScanOpeningReceivablesParams{Seed: "rs", Companies: 5}))
 	seedOpeningEntries(t, owner, "rs", 5)
 	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.opening_receivables") // and analysed
-	var tid uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rs1')::uuid`).Scan(&tid))
+	tid := uuid.MustParse(pgtest.Company("rs", 1))
 
 	st := pgtest.ShippedStatement(t, "sql/receivables_list.sql", "ListReceivablesToAlert")
 	for _, tc := range []struct {
@@ -240,7 +222,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		} {
 			dbtx, err := ordersPool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)

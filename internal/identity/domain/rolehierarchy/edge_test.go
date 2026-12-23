@@ -2,15 +2,15 @@ package rolehierarchy_test
 
 import (
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fixedClock returns a stable wall-clock for deterministic tests.
@@ -23,10 +23,10 @@ func validNew(t *testing.T) *rolehierarchy.Edge {
 	t.Helper()
 	e, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		"manager reorg requires this parent link",
 		fixedClock(),
 	)
@@ -38,14 +38,14 @@ func validNew(t *testing.T) *rolehierarchy.Edge {
 
 func TestNew_RejectsSelfReference(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	same := role.ID(ids.NewV7().String())
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
 		tid,
 		same,
 		same,
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -58,10 +58,10 @@ func TestNew_RejectsShortReason(t *testing.T) {
 	t.Parallel()
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		"short",
 		fixedClock(),
 	)
@@ -75,10 +75,10 @@ func TestNew_AcceptsZeroReason(t *testing.T) {
 	// Reason is nullable in the schema; empty must succeed.
 	e, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -94,10 +94,10 @@ func TestNew_RejectsLongReason(t *testing.T) {
 	t.Parallel()
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		strings.Repeat("x", rolehierarchy.MaxReasonLength+1),
 		fixedClock(),
 	)
@@ -132,7 +132,7 @@ func TestRemove_TransitionsToRemoved(t *testing.T) {
 	if !e.IsActive() {
 		t.Fatal("IsActive should be true before Remove")
 	}
-	remover := membership.ID(ids.NewV7().String())
+	remover := memberid.ID(ids.NewV7().String())
 	if err := e.Remove(remover, "manager rotation closed this link", fixedClock()); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
@@ -148,10 +148,10 @@ func TestRemove_RejectsAlreadyRemoved(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()
-	if err := e.Remove(membership.ID(ids.NewV7().String()), "first removal closes link", fixedClock()); err != nil {
+	if err := e.Remove(memberid.ID(ids.NewV7().String()), "first removal closes link", fixedClock()); err != nil {
 		t.Fatalf("first Remove: %v", err)
 	}
-	err := e.Remove(membership.ID(ids.NewV7().String()), "second removal attempt", fixedClock())
+	err := e.Remove(memberid.ID(ids.NewV7().String()), "second removal attempt", fixedClock())
 	if !errors.Is(err, rolehierarchy.ErrNotActive) {
 		t.Fatalf("err = %v, want ErrNotActive", err)
 	}
@@ -161,7 +161,7 @@ func TestRemove_RecordsRemovedEvent(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()
-	remover := membership.ID(ids.NewV7().String())
+	remover := memberid.ID(ids.NewV7().String())
 	if err := e.Remove(remover, "manager moved to another team", fixedClock()); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestIsActive_TrueBeforeRemoval_FalseAfter(t *testing.T) {
 		t.Error("IsActive before Remove = false, want true")
 	}
 	_ = e.PullEvents()
-	if err := e.Remove(membership.ID(""), "", fixedClock()); err != nil {
+	if err := e.Remove(memberid.ID(""), "", fixedClock()); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 	if e.IsActive() {
@@ -197,7 +197,7 @@ func TestNew_RejectsShortReasonOnRemove(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()
-	err := e.Remove(membership.ID(""), "short", fixedClock())
+	err := e.Remove(memberid.ID(""), "short", fixedClock())
 	if !errors.Is(err, rolehierarchy.ErrInvalidReason) {
 		t.Fatalf("err = %v, want ErrInvalidReason", err)
 	}
@@ -209,10 +209,10 @@ func TestNew_RejectsZeroID(t *testing.T) {
 	t.Parallel()
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(""),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -225,10 +225,10 @@ func TestNew_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(""),
+		tenancy.ID(""),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -241,10 +241,10 @@ func TestNew_RejectsZeroChildRoleID(t *testing.T) {
 	t.Parallel()
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(""),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -257,10 +257,10 @@ func TestNew_RejectsZeroParentRoleID(t *testing.T) {
 	t.Parallel()
 	_, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(""),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -274,10 +274,10 @@ func TestNew_SystemPath_EstablishedByMayBeZero(t *testing.T) {
 	// Zero establishedBy permitted — system / migration edges carry no actor.
 	e, err := rolehierarchy.New(
 		rolehierarchy.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
 		role.ID(ids.NewV7().String()),
-		membership.ID(""),
+		memberid.ID(""),
 		"",
 		fixedClock(),
 	)
@@ -296,7 +296,7 @@ func TestRemove_SystemPath_RemovedByMayBeZero(t *testing.T) {
 	e := validNew(t)
 	_ = e.PullEvents()
 	// Zero removedBy permitted — cascade subscribers carry no actor.
-	if err := e.Remove(membership.ID(""), "", fixedClock()); err != nil {
+	if err := e.Remove(memberid.ID(""), "", fixedClock()); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 	if !e.RemovedByMembershipID().IsZero() {
@@ -308,7 +308,7 @@ func TestRemove_EmptyReason_Accepted(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()
-	if err := e.Remove(membership.ID(ids.NewV7().String()), "   ", fixedClock()); err != nil {
+	if err := e.Remove(memberid.ID(ids.NewV7().String()), "   ", fixedClock()); err != nil {
 		t.Fatalf("Remove with whitespace-only reason: %v", err)
 	}
 	if e.RemovalReason() != "" {
@@ -320,7 +320,7 @@ func TestRemove_RecordsEveryEventField(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()
-	remover := membership.ID(ids.NewV7().String())
+	remover := memberid.ID(ids.NewV7().String())
 	reason := "manager moved to another team"
 	at := fixedClock().Add(2 * time.Minute)
 	if err := e.Remove(remover, reason, at); err != nil {
@@ -359,13 +359,13 @@ func TestRemove_RecordsEveryEventField(t *testing.T) {
 
 // ----- Post-Remove getters --------------------------------------------------
 
-func TestPostRemove_GettersPopulated(t *testing.T) {
+func TestRemove_RecordsRemovalAndLeavesEstablishmentUntouched(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()
 	established := e.EstablishedAt()
 	estBy := e.EstablishedByMembershipID()
-	remover := membership.ID(ids.NewV7().String())
+	remover := memberid.ID(ids.NewV7().String())
 	at := fixedClock().Add(5 * time.Minute)
 	reason := "this is a valid removal reason"
 	if err := e.Remove(remover, reason, at); err != nil {
@@ -390,12 +390,12 @@ func TestPostRemove_GettersPopulated(t *testing.T) {
 
 func TestUnmarshalFromDB_RoundTripsEveryField(t *testing.T) {
 	t.Parallel()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 	eID := rolehierarchy.ID(ids.NewV7().String())
 	cID := role.ID(ids.NewV7().String())
 	pID := role.ID(ids.NewV7().String())
-	estBy := membership.ID(ids.NewV7().String())
-	remBy := membership.ID(ids.NewV7().String())
+	estBy := memberid.ID(ids.NewV7().String())
+	remBy := memberid.ID(ids.NewV7().String())
 	estAt := fixedClock()
 	remAt := fixedClock().Add(time.Hour)
 
@@ -461,5 +461,54 @@ func TestPullEvents_DrainsAndClears(t *testing.T) {
 	second := e.PullEvents()
 	if second != nil {
 		t.Errorf("second PullEvents = %v, want nil", second)
+	}
+}
+
+func newEdgeWithReason(reason string) (*rolehierarchy.Edge, error) {
+	return rolehierarchy.New(rolehierarchy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
+		role.ID(ids.NewV7().String()), role.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()), reason, fixedClock())
+}
+
+// The columns check length(reason) between 10 and 1024 characters (reason and
+// removal_reason alike): the domain counts characters, not UTF-8 bytes.
+func TestReason_IsCountedInCharacters(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason string
+		ok     bool
+	}{
+		"9 characters (27 bytes)":      {strings.Repeat("अ", rolehierarchy.MinReasonLength-1), false},
+		"10 characters (30 bytes)":     {strings.Repeat("अ", rolehierarchy.MinReasonLength), true},
+		"max characters":               {strings.Repeat("अ", rolehierarchy.MaxReasonLength), true},
+		"max characters plus one":      {strings.Repeat("अ", rolehierarchy.MaxReasonLength+1), false},
+		"blank is no reason, and fine": {"   ", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := newEdgeWithReason(tc.reason)
+			if tc.ok != (err == nil) || (err != nil && !errors.Is(err, rolehierarchy.ErrInvalidReason)) {
+				t.Errorf("create: err = %v, want ok=%v", err, tc.ok)
+			}
+			e, err := newEdgeWithReason("manager reorg requires this parent link")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = e.Remove(memberid.ID(ids.NewV7().String()), tc.reason, fixedClock())
+			if tc.ok != (err == nil) || (err != nil && !errors.Is(err, rolehierarchy.ErrInvalidReason)) {
+				t.Errorf("remove: err = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestNew_RefusesAReasonWithDirectionOverride(t *testing.T) {
+	t.Parallel()
+	_, err := rolehierarchy.New(
+		rolehierarchy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
+		role.ID(ids.NewV7().String()), role.ID(ids.NewV7().String()), memberid.ID(""),
+		"manager reorg "+string(rune(0x202e))+"requires this link", fixedClock())
+	var he *humantext.Error
+	if !errors.Is(err, rolehierarchy.ErrInvalidReason) || !errors.As(err, &he) || he.Field != "reason" {
+		t.Fatalf("err = %v, want ErrInvalidReason + humantext.Error for reason", err)
 	}
 }

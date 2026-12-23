@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -93,7 +93,7 @@ func (s server) createSupplier(w http.ResponseWriter, r *http.Request) {
 // readSupplier reads the supplier as its GET answers it to the caller: what is owed to it and the
 // advances paid are money, shown only to a holder of purchase.bills.read or purchase.payments.read
 // (PUR-I5); the godown and the purchase executive read the master without them.
-func (s server) readSupplier(ctx context.Context, tid tenant.ID, id string) (SupplierDto, error) {
+func (s server) readSupplier(ctx context.Context, tid tenancy.ID, id string) (SupplierDto, error) {
 	pu := permission.IdentityPermissions.Purchase
 	withBalance := authn.Satisfies(ctx, pu.Bills.Read) || authn.Satisfies(ctx, pu.Payments.Read)
 	v, err := s.a.Queries.GetSupplier.Handle(ctx, query.GetSupplierQuery{TenantID: tid, SupplierID: supplier.ID(id), WithBalance: withBalance})

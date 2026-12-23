@@ -8,12 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount/bankaccounttest"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings/commercesettingstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestBankAccounts_CreateEditDeactivateAndRead(t *testing.T) {
@@ -71,7 +71,7 @@ type fakeAccountsReader struct {
 	get func(context.Context) query.BankAccountView
 }
 
-func (f fakeAccountsReader) ListPage(ctx context.Context, _ tenant.ID, _ pagination.Cursor, _ int) ([]query.BankAccountView, error) {
+func (f fakeAccountsReader) ListPage(ctx context.Context, _ tenancy.ID, _ pagination.Cursor, _ int) ([]query.BankAccountView, error) {
 	return []query.BankAccountView{f.get(ctx)}, nil
 }
 
@@ -154,4 +154,4 @@ func TestCompanySettingsConstructors_PanicOnNilNow(t *testing.T) {
 // noUsage is a ScheduleUsageReader with nothing to report: the nil-now row must reach the clock check.
 type noUsage struct{}
 
-func (noUsage) ProductsWithSchedule(context.Context, tenant.ID) (int64, error) { return 0, nil }
+func (noUsage) ProductsWithSchedule(context.Context, tenancy.ID) (int64, error) { return 0, nil }

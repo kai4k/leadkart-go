@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -59,7 +58,7 @@ func NewAssignmentHistoryPG(pool *pgxpool.Pool, tx *pg.Transactor) *AssignmentHi
 var _ workitem.AssignmentLister = (*AssignmentHistoryPG)(nil)
 
 // ListByWorkItem satisfies [workitem.AssignmentLister]: newest first, keyset on (assigned_at, id).
-func (h *AssignmentHistoryPG) ListByWorkItem(ctx context.Context, tenantID tenant.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
+func (h *AssignmentHistoryPG) ListByWorkItem(ctx context.Context, tenantID tenancy.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return pagination.Page[workitem.Assignment]{}, fmt.Errorf("tasks history: %w", err)
@@ -107,7 +106,7 @@ var _ workitem.LeadOwnerTracker = (*LeadOwnershipPG)(nil)
 
 // Advance satisfies [workitem.LeadOwnerTracker]: one upsert that only a newer assignment wins, then the
 // holder of record.
-func (o *LeadOwnershipPG) Advance(ctx context.Context, tenantID tenant.ID, leadID, assignee string, version int64) (string, error) {
+func (o *LeadOwnershipPG) Advance(ctx context.Context, tenantID tenancy.ID, leadID, assignee string, version int64) (string, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return "", fmt.Errorf("tasks lead owner: %w", err)
@@ -121,7 +120,7 @@ func (o *LeadOwnershipPG) Advance(ctx context.Context, tenantID tenant.ID, leadI
 		return "", fmt.Errorf("tasks lead owner: %w", err)
 	}
 	var current string
-	err = o.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = o.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := o.q.WithTx(tx)
 		got, qerr := q.AdvanceLeadOwner(ctx, db.AdvanceLeadOwnerParams{
 			TenantID: tid, LeadID: lid, AssigneeMembershipID: who, AssignmentVersion: version,

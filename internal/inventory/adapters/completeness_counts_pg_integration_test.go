@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -82,6 +82,7 @@ func countsByKind(t *testing.T, c *adapters.CompletenessCounts, tid tenancy.ID) 
 // SQL-contract: CompletenessProductCounts / CompletenessBatchCounts against Product.MissingFields,
 // Batch.MissingFields and ListProducts' missing filter.
 func TestCompletenessCounts_Inventory_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	counter := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool))
 	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
@@ -175,6 +176,7 @@ func TestCompletenessCounts_Inventory_MatchTheDomain(t *testing.T) {
 // SQL-contract: CompletenessProductCounts' incomplete against its per-field counts, and
 // CompletenessBatchCounts' per-field counts against ListProducts' batch.<field> filter.
 func TestCompletenessCounts_Inventory_CountRecordsNotGaps(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	counter := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool))
 	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
@@ -213,6 +215,7 @@ func TestCompletenessCounts_Inventory_CountRecordsNotGaps(t *testing.T) {
 // SQL-contract: CompletenessProductCounts' schedule_required argument and both statements' active
 // products filter.
 func TestCompletenessCounts_Inventory_Population(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	counter := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool))
 	rig := newStockRig(t)

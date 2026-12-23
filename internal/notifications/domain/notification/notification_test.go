@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
 )
@@ -20,8 +20,8 @@ func sampleNewInput(t *testing.T) notification.NewInput {
 	t.Helper()
 	return notification.NewInput{
 		ID:                    notification.ID(ids.NewV7().String()),
-		TenantID:              tenant.ID(ids.NewV7().String()),
-		RecipientMembershipID: membership.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
+		RecipientMembershipID: memberid.ID(ids.NewV7().String()),
 		Category:              notification.CategoryLeadAssigned,
 		Title:                 "Lead Acme Pharma assigned to you",
 		Body:                  "Pune-based pharma distributor; first contact within 24h.",
@@ -230,8 +230,8 @@ func TestFakeRepository_DedupWithinWindow(t *testing.T) {
 func TestFakeRepository_CountUnreadForRecipient(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tID := tenant.ID(ids.NewV7().String())
-	recipient := membership.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
+	recipient := memberid.ID(ids.NewV7().String())
 
 	for i := range 5 {
 		in := sampleNewInput(t)
@@ -258,8 +258,8 @@ func TestFakeRepository_CountUnreadForRecipient(t *testing.T) {
 func TestFakeRepository_UpdateAllUnreadBulk(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	tID := tenant.ID(ids.NewV7().String())
-	recipient := membership.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
+	recipient := memberid.ID(ids.NewV7().String())
 
 	for i := range 3 {
 		in := sampleNewInput(t)
@@ -323,7 +323,7 @@ func TestFakeRepository_OneNoticePerRecipientAndSourceWhateverTheDelay(t *testin
 	require.ErrorIs(t, repo.Add(t.Context(), again), notification.ErrDuplicateInDedupWindow, "a redelivery a month later is the same notice")
 
 	other := late
-	other.ID, other.RecipientMembershipID = notification.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	other.ID, other.RecipientMembershipID = notification.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	otherRecipient, _ := notification.New(other)
 	require.NoError(t, repo.Add(t.Context(), otherRecipient), "another recipient is another notice")
 

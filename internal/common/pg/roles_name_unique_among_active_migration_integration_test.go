@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds an inactive and an active role that share a name, which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds an inactive and an active role that share a name, which no typed helper can produce.
 package pg_test
 
 import (
@@ -23,6 +23,7 @@ const rolesNameUniqueAmongActive = 20261125000008
 // renames each inactive duplicate deterministically (its id appended) and keeps the row. ADR 0073
 // addendum 2026-11-25.
 func TestMigration_RolesNameUniqueAmongActive_DownRenamesInactiveDuplicates(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

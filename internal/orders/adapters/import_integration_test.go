@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every commit is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every commit is a short transaction.
 // arch-test:sql-contract — the opening_receivables import landing on real Postgres: the unique source key and natural key decide a race.
 
 package adapters_test
@@ -16,12 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
@@ -31,13 +30,13 @@ import (
 
 type importRules struct{}
 
-func (importRules) CreditRules(context.Context, tenant.ID) (command.CreditRules, error) {
+func (importRules) CreditRules(context.Context, tenancy.ID) (command.CreditRules, error) {
 	return command.CreditRules{DefaultTermsDays: 30}, nil
 }
 
 type noHeldRows struct{}
 
-func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
+func (noHeldRows) HeldRow(context.Context, tenancy.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
 	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
@@ -45,12 +44,12 @@ func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.Hel
 // judged against an empty answer, so only the unique index can refuse it.
 type blindToNaturalKeys struct{ openingreceivable.Repository }
 
-func (blindToNaturalKeys) ListIDsByKey(context.Context, tenant.ID, []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
+func (blindToNaturalKeys) ListIDsByKey(context.Context, tenancy.ID, []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
 	return map[openingreceivable.Key]openingreceivable.ID{}, nil
 }
 
 type importWorld struct {
-	tid      tenant.ID
+	tid      tenancy.ID
 	receipts *adapters.OpeningReceivableRepository
 	handler  command.ImportOpeningReceivablesHandler
 }
@@ -61,11 +60,11 @@ func newImportWorld(t *testing.T) (*importWorld, func(openingreceivable.Reposito
 	t.Helper()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	w := &importWorld{tid: tenant.ID(uuid.NewString()), receipts: adapters.NewOpeningReceivableRepository(pool, tx)}
+	w := &importWorld{tid: tenancy.ID(uuid.NewString()), receipts: adapters.NewOpeningReceivableRepository(pool, tx)}
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	origin, err := bulkimport.NewOrigin(uuid.New(), "C1")
 	require.NoError(t, err)
-	acc, err := customeraccount.NewImported(w.tid, uuid.NewString(), nil, nil, origin, membership.ID(uuid.NewString()), uuid.Nil, nowUTC())
+	acc, err := customeraccount.NewImported(w.tid, uuid.NewString(), nil, nil, origin, memberid.ID(uuid.NewString()), uuid.Nil, nowUTC())
 	require.NoError(t, err)
 	require.NoError(t, accounts.AddMany(tenancy.WithID(t.Context(), tenancy.ID(w.tid.String())), w.tid, []*customeraccount.Account{acc}))
 	build := func(r openingreceivable.Repository) command.ImportOpeningReceivablesHandler {
@@ -111,6 +110,7 @@ func (w *importWorld) postedAndImported(t *testing.T) (posted, imported int) {
 // Several commits of one workbook row race: one lands it, the others lose to the unique source key as
 // 409s or find it known, and the balance is posted once.
 func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
+	t.Parallel()
 	t.Run("opening_receivables", func(t *testing.T) {
 		t.Parallel()
 		w, _ := newImportWorld(t)
@@ -145,6 +145,7 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 // from another import it is already there, with the first record's id. (The replay of one command id is
 // the idempotency middleware's: cmd/api's opening_receivables bulk e2e.)
 func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
+	t.Parallel()
 	t.Run("opening_receivables", func(t *testing.T) {
 		t.Parallel()
 		w, _ := newImportWorld(t)
@@ -171,6 +172,7 @@ func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 // A natural key another import posted after this chunk was judged is the import's 409: the unique index
 // refuses it, the chunk rolls back whole and nothing of it is posted.
 func TestImports_NaturalKeyTakenMeanwhileIsConflict(t *testing.T) {
+	t.Parallel()
 	w, build := newImportWorld(t)
 	_, err := w.commit(t, w.handler, uuid.New(), bill("B1", "INV-1"))
 	require.NoError(t, err)

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds the one wait, and the holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds the one wait, and the holder is released.
 
 package adapters_test
 
@@ -14,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
@@ -49,7 +50,7 @@ func (u holdingTx) WithinTx(ctx context.Context, scope pg.TxScope, fn func(ctx c
 	return u.tx.WithinTx(ctx, scope, u.hold(fn))
 }
 
-func (u holdingTx) WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+func (u holdingTx) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error {
 	return u.tx.WithinTenantTx(ctx, tenantID, u.hold(fn))
 }
 
@@ -65,7 +66,8 @@ const stockRequestsWait = "%inventory.stock_requests%"
 //   - the void holds r1: the reserve queues, fails on the key once the void commits, reads r1 again and answers Voided,
 //     holding nothing.
 func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
-	// arch-test:serial — an integration test on the shared container (serial by default); each subtest holds a transaction open
+	t.Parallel()
+	// arch-test:serial — each subtest holds a transaction open
 	t.Run("the reserve holds the request: the void queues, then its retry releases the hold", func(t *testing.T) {
 		rig := newReservationRig(t)
 		p, b := rig.seedStockedBatch(t, 100)
@@ -92,7 +94,7 @@ func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
 			close(proceeded)
 			voidDone <- err
 		}()
-		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(), stockRequestsWait, pid, proceeded)
+		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(t), stockRequestsWait, pid, proceeded)
 		close(release)
 		require.NoError(t, <-reserveDone)
 		voidErr := <-voidDone
@@ -135,7 +137,7 @@ func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
 			reserveDone <- res
 			reserveErr <- err
 		}()
-		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(), stockRequestsWait, pid, proceeded)
+		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(t), stockRequestsWait, pid, proceeded)
 		close(release)
 		require.NoError(t, <-voidDone)
 		res, err := <-reserveDone, <-reserveErr

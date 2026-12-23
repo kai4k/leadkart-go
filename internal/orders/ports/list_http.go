@@ -8,10 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -51,7 +51,7 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 		filter.Statuses, filter.Sort, filter.CustomerLeadID, filter.Customer = p.statuses, p.sort, p.customerLeadID, p.customer
 		filter.AmountMin, filter.AmountMax, filter.NumberSeq = p.amount.Min, p.amount.Max, p.numberSeq
 		page, err := a.Queries.ListOrdersPage.Handle(r.Context(), query.ListOrdersPageQuery{
-			TenantID: tenant.ID(effTenant),
+			TenantID: tenancy.ID(effTenant),
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
@@ -122,7 +122,7 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		page, err := a.Queries.ListQuotationsPage.Handle(r.Context(), query.ListQuotationsPageQuery{
-			TenantID: tenant.ID(effTenant),
+			TenantID: tenancy.ID(effTenant),
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,

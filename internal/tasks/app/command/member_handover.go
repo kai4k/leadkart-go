@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
@@ -32,27 +31,27 @@ type HeldTask struct {
 // HandoverTaskReads are the reads a hand-over of open tasks needs (ADR 0077), each one statement.
 type HandoverTaskReads interface {
 	// TaskLoads is every member's open tasks and when a task was last given to them, in one read.
-	TaskLoads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]handover.Load, error)
+	TaskLoads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]handover.Load, error)
 	// TaskBatch is what the batch's history rows took from the leaver so far (see [handover.Batch]).
-	TaskBatch(ctx context.Context, tenantID tenant.ID, batchID, from string, receivers []string) (handover.Batch, error)
+	TaskBatch(ctx context.Context, tenantID tenancy.ID, batchID, from string, receivers []string) (handover.Batch, error)
 	// TasksLeftWith is what stayed with the member that a hand-over of tasks answers for: open tasks
 	// on no lead, or on a lead someone else holds (a task on a lead they hold follows that lead).
-	TasksLeftWith(ctx context.Context, tenantID tenant.ID, member string) (int, error)
+	TasksLeftWith(ctx context.Context, tenantID tenancy.ID, member string) (int, error)
 	// TasksOnOthersLeads is up to limit of the member's open tasks on a lead someone else owns, with that
 	// owner (no cursor: a moved task drops out of the next read).
-	TasksOnOthersLeads(ctx context.Context, tenantID tenant.ID, member string, limit int) ([]HeldTask, error)
+	TasksOnOthersLeads(ctx context.Context, tenantID tenancy.ID, member string, limit int) ([]HeldTask, error)
 }
 
 // TaskWorkAuthorizer answers whether a member holds the permission to work tasks
 // (tasks.work_items.manage) now: identity owns permissions, the composition root binds it (LVR-I6).
 type TaskWorkAuthorizer interface {
-	MayWorkTasks(ctx context.Context, tenantID tenant.ID, member string) (bool, error)
+	MayWorkTasks(ctx context.Context, tenantID tenancy.ID, member string) (bool, error)
 }
 
 // MemberHandoverCommand moves every open task a deactivated member holds, as the plan their
 // deactivation carried (ADR 0077). Reach is the deactivating caller's task scope.
 type MemberHandoverCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Plan     handover.Plan
 	Reach    leadscope.Input
 	At       time.Time
@@ -139,7 +138,7 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 // taskMover is the Tasks [handover.Mover] for one plan.
 type taskMover struct {
 	h     MemberHandoverHandler
-	tid   tenant.ID
+	tid   tenancy.ID
 	plan  handover.Plan
 	scope leadscope.Scope
 }

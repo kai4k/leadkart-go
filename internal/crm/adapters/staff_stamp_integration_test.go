@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — the table CHECK is a database rule: the test inserts rows that violate it as
-// the schema owner, which the aggregates never build.
 
 package adapters_test
 
@@ -19,18 +17,20 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ADR 0077: a move made by platform staff is stored with the operator's person and no member, in the
 // lead's assignment history and in the reminder history, and reads back as such; a member's rows are
 // unchanged.
 func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -39,7 +39,7 @@ func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
 	leadHistory := adapters.NewAssignmentHistoryRepository(pool, tx)
 	reminderHistory := adapters.NewReminderAssignmentHistoryPG(pool, tx)
 
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	leaver, heir, operator := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
@@ -79,17 +79,17 @@ func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
 // The three history tables hold exactly one actor per row: a member, or platform staff, never both and
 // never neither.
 func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx))
 	member, operator := uuid.New(), uuid.New()
 	lead := uuid.New()
 	tenantID := uuid.New()
 	// the two valid rows go back with the test (this test seeds no lead, so it does not use crmSeedOwner)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: "tenant_id = $1", Args: []any{tenantID}})
 	for name, tc := range map[string]struct {
 		by, op *uuid.UUID
 		ok     bool
@@ -99,8 +99,7 @@ func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
 		"both":           {&member, &operator, false},
 		"neither":        {nil, nil, false},
 	} {
-		_, err := owner.Exec(ctx, `INSERT INTO crm.assignment_history (id, tenant_id, lead_id, assignee_membership_id, assigned_by_membership_id, act_operator_id, assigned_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now())`, uuid.New(), tenantID, lead, member, tc.by, tc.op)
+		err := q.SeedActorHistory(ctx, seeddb.SeedActorHistoryParams{ID: uuid.NewString(), TenantID: tenantID.String(), LeadID: lead.String(), Assignee: member.String(), AssignedBy: crmtest.UUIDPtrString(tc.by), Operator: crmtest.UUIDPtrString(tc.op)})
 		if tc.ok {
 			require.NoError(t, err, name)
 			continue

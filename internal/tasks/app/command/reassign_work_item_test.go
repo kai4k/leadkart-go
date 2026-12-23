@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -16,7 +16,7 @@ import (
 func TestReassign_Success_TargetInSubordinateScope(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	manager := uuid.New().String()
 	subA := uuid.New().String()
 	subB := uuid.New().String()
@@ -47,7 +47,7 @@ func TestReassign_Success_TargetInSubordinateScope(t *testing.T) {
 func TestReassign_ForbiddenWhenTargetOutOfScope(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	managerA := uuid.New().String()
 	managerB := uuid.New().String()
 	subOfB := uuid.New().String()
@@ -77,7 +77,7 @@ func TestReassign_ForbiddenWhenTargetOutOfScope(t *testing.T) {
 func TestReassign_RejectsInactiveTarget(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	manager := uuid.New().String()
 	missing := uuid.New().String()
 	other := uuid.New().String()

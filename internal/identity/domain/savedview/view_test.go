@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 )
 
@@ -99,7 +99,7 @@ func TestSavedView_LimitsAndDefault(t *testing.T) {
 		t.Fatalf("an archived view takes no change: %v", err)
 	}
 
-	d := savedview.NewDefault("t1", membership.ID("m1"), "identity.permission_requests", now)
+	d := savedview.NewDefault("t1", memberid.ID("m1"), "identity.permission_requests", now)
 	if !d.Choose("v1", now) || d.Choose("v1", now) || d.ViewID() != "v1" {
 		t.Fatal("choose")
 	}

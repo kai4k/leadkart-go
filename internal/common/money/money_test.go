@@ -2,6 +2,7 @@ package money_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/money"
@@ -157,6 +158,46 @@ func TestParsePaise_Rejects(t *testing.T) {
 		if _, err := money.ParsePaise(raw); !errors.Is(err, money.ErrInvalid) {
 			t.Errorf("ParsePaise(%q): got %v want ErrInvalid", raw, err)
 		}
+	}
+}
+
+// TestFormat_Int64Bounds pins the two extremes of the int64 domain. The
+// magnitude of math.MinInt64 has no int64 representation, so a naive
+// `abs := -minor` leaves it negative and garbles the grouping; the fix
+// takes the magnitude in uint64.
+func TestFormat_Int64Bounds(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		paise int64
+		want  string
+	}{
+		{math.MaxInt64, "₹92,23,37,20,36,85,47,758.07"},
+		{math.MinInt64, "₹-92,23,37,20,36,85,47,758.08"},
+	}
+	for _, c := range cases {
+		if got := money.Format(c.paise, money.INR); got != c.want {
+			t.Errorf("Format(%d, INR) = %q want %q", c.paise, got, c.want)
+		}
+	}
+}
+
+// TestParsePaise_OverflowGuard pins the multiply guard: major*100 must
+// not wrap. One step below the ceiling parses; one step above is refused
+// rather than silently returning a wrong amount.
+func TestParsePaise_OverflowGuard(t *testing.T) {
+	t.Parallel()
+	const (
+		maxMajor = math.MaxInt64 / 100 // 92233720368547758
+	)
+	got, err := money.ParsePaise("₹92233720368547758")
+	if err != nil {
+		t.Fatalf("ParsePaise at the ceiling: %v", err)
+	}
+	if want := int64(maxMajor) * 100; got != want {
+		t.Errorf("ParsePaise at the ceiling = %d want %d", got, want)
+	}
+	if _, err := money.ParsePaise("₹92233720368547759"); !errors.Is(err, money.ErrInvalid) {
+		t.Errorf("ParsePaise one above the ceiling: got %v want ErrInvalid", err)
 	}
 }
 

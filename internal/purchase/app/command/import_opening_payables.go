@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -24,7 +23,7 @@ import (
 // [HeldRowReader] and land under the import that held them, so Request carries none; ChunkID names the
 // chunk (zero: a fresh one; the released-rows subscriber derives one, so a redelivery is the same chunk).
 type ImportOpeningPayableRowsCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportOpeningPayableRow]
 	CommandID uuid.UUID
@@ -78,7 +77,7 @@ func (h ImportOpeningPayablesHandler) Handle(ctx context.Context, cmd ImportOpen
 		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		bulkimport.ChunkIn[ImportOpeningPayableRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportOpeningPayableRow]{TenantID: tenancy.ID(cmd.TenantID), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released})
 }
 
@@ -207,7 +206,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 // link reads the rows Triage left undecided (the row rules) and links each to its supplier by the
 // suppliers' own source keys: a key no supplier carries makes the row wait for it (waiting_for), unless a
 // dry run assumes it landed. The drafts are by row index; a row with a reason is still a draft.
-func (h ImportOpeningPayablesHandler) link(ctx context.Context, tid tenant.ID, req bulkimport.LandingRequest[ImportOpeningPayableRow], out []bulkimport.Landed, today time.Time) (map[int]*payableDraft, error) {
+func (h ImportOpeningPayablesHandler) link(ctx context.Context, tid tenancy.ID, req bulkimport.LandingRequest[ImportOpeningPayableRow], out []bulkimport.Landed, today time.Time) (map[int]*payableDraft, error) {
 	drafts := make(map[int]*payableDraft, len(out))
 	var partyKeys []string
 	for i := range out {
@@ -250,7 +249,7 @@ func (h ImportOpeningPayablesHandler) link(ctx context.Context, tid tenant.ID, r
 // readPosted reads what the rows that can land depend on: the entries already holding their natural keys
 // (posted, by key) and the payment terms of their suppliers (the days a missing due date is worked out from;
 // bill.TermsDays: capped for a micro or small supplier, as a posted bill's due date is).
-func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenant.ID, drafts map[int]*payableDraft) (map[openingpayable.Key]openingpayable.ID, map[string]int, error) {
+func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenancy.ID, drafts map[int]*payableDraft) (map[openingpayable.Key]openingpayable.ID, map[string]int, error) {
 	var keys []openingpayable.Key
 	var suppliers []supplier.ID
 	seen := map[string]bool{}
@@ -283,7 +282,7 @@ func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenant
 
 // known is the entries that carry keys, and the import that landed each: rule 3's lookup, and a commit's
 // check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
-func (h ImportOpeningPayablesHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (h ImportOpeningPayablesHandler) known(ctx context.Context, tid tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	there, err := h.payables.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import opening payables: known keys: %w", err)

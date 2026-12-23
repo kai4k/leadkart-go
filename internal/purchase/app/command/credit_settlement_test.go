@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -23,7 +23,7 @@ type lockLog struct{ locks []string }
 // recordingMoneyLock is the supplier's money lock, in memory: it records each lock in log.
 type recordingMoneyLock struct{ log *lockLog }
 
-func (l recordingMoneyLock) LockMoney(_ context.Context, _ tenant.ID, supplierID string) error {
+func (l recordingMoneyLock) LockMoney(_ context.Context, _ tenancy.ID, supplierID string) error {
 	l.log.locks = append(l.log.locks, "money "+supplierID)
 	return nil
 }
@@ -35,7 +35,7 @@ type recordingPayments struct {
 	log *lockLog
 }
 
-func (r recordingPayments) UpdateByID(ctx context.Context, tid tenant.ID, id payment.ID, fn func(*payment.Payment) (bool, error)) error {
+func (r recordingPayments) UpdateByID(ctx context.Context, tid tenancy.ID, id payment.ID, fn func(*payment.Payment) (bool, error)) error {
 	r.log.locks = append(r.log.locks, "payment "+id.String())
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }
@@ -45,7 +45,7 @@ type recordingBills struct {
 	log *lockLog
 }
 
-func (r recordingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
+func (r recordingBills) UpdateByID(ctx context.Context, tid tenancy.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
 	r.log.locks = append(r.log.locks, "bill "+id.String())
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }
@@ -55,7 +55,7 @@ type recordingOpenings struct {
 	log *lockLog
 }
 
-func (r recordingOpenings) UpdateByID(ctx context.Context, tid tenant.ID, id openingpayable.ID, fn func(*openingpayable.OpeningPayable) (bool, error)) error {
+func (r recordingOpenings) UpdateByID(ctx context.Context, tid tenancy.ID, id openingpayable.ID, fn func(*openingpayable.OpeningPayable) (bool, error)) error {
 	r.log.locks = append(r.log.locks, "opening "+id.String())
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }
@@ -253,7 +253,7 @@ type countingParties struct {
 	reads *int
 }
 
-func (c countingParties) TargetParties(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
+func (c countingParties) TargetParties(ctx context.Context, tid tenancy.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
 	*c.reads++
 	return c.TargetPartyReader.TargetParties(ctx, tid, billIDs, openingIDs)
 }
@@ -264,7 +264,7 @@ type unreadBills struct {
 	t *testing.T
 }
 
-func (r unreadBills) GetByID(context.Context, tenant.ID, bill.ID) (*bill.Bill, error) {
+func (r unreadBills) GetByID(context.Context, tenancy.ID, bill.ID) (*bill.Bill, error) {
 	r.t.Error("a whole bill was read before its lock")
 	return nil, bill.ErrNotFound
 }
@@ -310,7 +310,7 @@ type countingTargets struct {
 	reads *int
 }
 
-func (c countingTargets) TargetBalances(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (map[string]bill.Balance, map[string]openingpayable.Balance, error) {
+func (c countingTargets) TargetBalances(ctx context.Context, tid tenancy.ID, billIDs, openingIDs []string) (map[string]bill.Balance, map[string]openingpayable.Balance, error) {
 	*c.reads++
 	return c.FakeTargetParties.TargetBalances(ctx, tid, billIDs, openingIDs)
 }
@@ -321,7 +321,7 @@ type unreadOpenings struct {
 	t *testing.T
 }
 
-func (r unreadOpenings) GetByID(context.Context, tenant.ID, openingpayable.ID) (*openingpayable.OpeningPayable, error) {
+func (r unreadOpenings) GetByID(context.Context, tenancy.ID, openingpayable.ID) (*openingpayable.OpeningPayable, error) {
 	r.t.Error("a whole opening payable was read outside its lock")
 	return nil, openingpayable.ErrNotFound
 }

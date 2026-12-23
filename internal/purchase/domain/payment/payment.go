@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
@@ -65,9 +65,9 @@ func (m Method) IsValid() bool {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	NumberSeq int64
-	Actor     membership.ID
+	Actor     memberid.ID
 	// OperatorPersonID is LeadKart's operator person when staff record the payment inside the company's operator scope, else
 	// "": then Actor is empty (exactly one author, the member or this person).
 	OperatorPersonID string
@@ -85,7 +85,7 @@ type NewInput struct {
 // Payment is the aggregate root.
 type Payment struct {
 	id           ID
-	tenantID     tenant.ID
+	tenantID     tenancy.ID
 	numberSeq    int64
 	supplierID   string
 	amount       int64
@@ -221,7 +221,7 @@ func (p *Payment) Cancel(reason string, by creditapplication.Author, now time.Ti
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID          ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
 	SupplierID  string
 	AmountPaise int64
@@ -260,7 +260,7 @@ func (p *Payment) Version() int64 { return p.version }
 func (p *Payment) ID() ID { return p.id }
 
 // TenantID returns the owning company.
-func (p *Payment) TenantID() tenant.ID { return p.tenantID }
+func (p *Payment) TenantID() tenancy.ID { return p.tenantID }
 
 // NumberSeq is the sequence value of the display number (PAY-0001).
 func (p *Payment) NumberSeq() int64 { return p.numberSeq }

@@ -107,11 +107,18 @@ func TestBrowseHandler_VerifiedWithinDaysBecomesASince(t *testing.T) {
 
 func TestQuoteFor(t *testing.T) {
 	t.Parallel()
-	if q := query.QuoteFor("complimentary", 500); q.AmountPaisa != 0 || q.ListPricePaisa != 500 {
-		t.Fatalf("complimentary %+v", q)
-	}
-	if q := query.QuoteFor("paid", 500); q.AmountPaisa != 500 || q.ListPricePaisa != 500 {
-		t.Fatalf("paid %+v", q)
+	for _, tc := range []struct {
+		mode string
+		want int64
+	}{
+		{"complimentary", 0},
+		{"paid", 500},
+		{"unknown-mode", 500}, // an unrecognised mode is never free: it is quoted the list price
+	} {
+		q := query.QuoteFor(tc.mode, 500)
+		if q.AmountPaisa != tc.want || q.ListPricePaisa != 500 || q.PricingMode != tc.mode {
+			t.Errorf("%s: %+v, want amount %d", tc.mode, q, tc.want)
+		}
 	}
 }
 

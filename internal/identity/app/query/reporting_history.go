@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReportingChangeView is one row of a member's reporting-line history (ADR 0076 L12).
@@ -28,8 +29,8 @@ type ReportingChangeView struct {
 
 // GetReportingHistoryQuery asks for one member's history, newest first, one keyset page.
 type GetReportingHistoryQuery struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	Cursor       pagination.Cursor
 	PageSize     int
 }

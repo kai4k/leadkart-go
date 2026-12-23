@@ -18,10 +18,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -104,13 +104,13 @@ func insertAdvanceRefundParams(f *advancerefund.Refund) (db.InsertAdvanceRefundP
 
 // GetByID satisfies [advancerefund.Repository]: the row with the id of its reversal; a malformed id names nothing
 // ([advancerefund.ErrNotFound]). Joins the caller's transaction when there is one.
-func (r *AdvanceRefundRepository) GetByID(ctx context.Context, tenantID tenant.ID, id advancerefund.ID) (*advancerefund.Refund, error) {
+func (r *AdvanceRefundRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id advancerefund.ID) (*advancerefund.Refund, error) {
 	tid, fid, err := tenantAndID(tenantID, id.String())
 	if err != nil {
 		return nil, advancerefund.ErrNotFound
 	}
 	var out *advancerefund.Refund
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetAdvanceRefund(ctx, db.GetAdvanceRefundParams{TenantID: tid, ID: fid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return advancerefund.ErrNotFound
@@ -126,13 +126,13 @@ func (r *AdvanceRefundRepository) GetByID(ctx context.Context, tenantID tenant.I
 
 // ListByReceipt satisfies [advancerefund.Repository]: the receipt's refunds and reversals, oldest first. Joins the
 // caller's transaction when there is one.
-func (r *AdvanceRefundRepository) ListByReceipt(ctx context.Context, tenantID tenant.ID, receiptID receipt.ID) ([]*advancerefund.Refund, error) {
+func (r *AdvanceRefundRepository) ListByReceipt(ctx context.Context, tenantID tenancy.ID, receiptID receipt.ID) ([]*advancerefund.Refund, error) {
 	tid, rid, err := tenantAndID(tenantID, receiptID.String())
 	if err != nil {
 		return nil, err
 	}
 	out := []*advancerefund.Refund{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListAdvanceRefundsByReceipt(ctx, db.ListAdvanceRefundsByReceiptParams{TenantID: tid, ReceiptID: rid})
 		if qerr != nil {
 			return fmt.Errorf("advance refund repo: list by receipt: %w", qerr)
@@ -151,13 +151,13 @@ func (r *AdvanceRefundRepository) ListByReceipt(ctx context.Context, tenantID te
 // ListByOrder satisfies [advancerefund.Repository]: the refunds and reversals of the cancelled order's choice, oldest
 // first (an order makes a handful: they are put in order here, not by a sort in the read). Joins the caller's
 // transaction when there is one.
-func (r *AdvanceRefundRepository) ListByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]*advancerefund.Refund, error) {
+func (r *AdvanceRefundRepository) ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]*advancerefund.Refund, error) {
 	tid, oid, err := tenantAndID(tenantID, orderID)
 	if err != nil {
 		return nil, err
 	}
 	out := []*advancerefund.Refund{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListAdvanceRefundsByOrder(ctx, db.ListAdvanceRefundsByOrderParams{TenantID: tid, OrderID: oid})
 		if qerr != nil {
 			return fmt.Errorf("advance refund repo: list by order: %w", qerr)
@@ -183,12 +183,12 @@ func advanceRefundFromRow(row db.OrdersAdvanceRefund, reversedBy pgtype.UUID) *a
 		seq = *row.NumberSeq
 	}
 	return advancerefund.UnmarshalFromDB(advancerefund.Snapshot{
-		ID: advancerefund.ID(optionalID(row.ID)), TenantID: tenant.ID(optionalID(row.TenantID)), NumberSeq: seq,
+		ID: advancerefund.ID(optionalID(row.ID)), TenantID: tenancy.ID(optionalID(row.TenantID)), NumberSeq: seq,
 		CustomerLeadID: optionalID(row.CustomerLeadID), ReceiptID: receipt.ID(optionalID(row.ReceiptID)), OrderID: optionalID(row.OrderID),
 		AmountPaise: row.AmountPaise, Method: payment.Method(row.Method), Reference: row.Reference, Notes: row.Notes,
 		PaidOn: pgconv.TimeFromPgDate(row.PaidOn), ReversesID: advancerefund.ID(optionalID(row.ReversesID)), Reason: row.Reason,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		Author: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)),
+		Author: creditapplication.Author{MembershipID: memberid.ID(optionalID(row.CreatedByMembershipID)),
 			OperatorPersonID: optionalID(row.OperatorPersonID)},
 		ReversedByID: advancerefund.ID(optionalID(reversedBy)),
 	})

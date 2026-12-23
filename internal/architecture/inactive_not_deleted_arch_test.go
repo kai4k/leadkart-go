@@ -19,18 +19,22 @@ import (
 // quarantined by a stock movement, never deleted), and that the company settings domain never
 // removes a class from the list.
 //
-// arch-test:no-negative-fixture — assertion target is the shipping route files and migrations.
+// arch-test:no-negative-fixture — assertion target is the named shipping files; every scanned dir
+// must hold Go files (goFiles fails otherwise), so the scan cannot pass vacuously.
 func TestArch_InactiveNotDeleted_NoDeleteRouteOnTheThreeResources(t *testing.T) {
 	t.Parallel()
 	root := repoRootDir(t)
 	goFiles := func(rel string) []string {
 		var out []string
-		_ = filepath.WalkDir(filepath.Join(root, rel), func(p string, d os.DirEntry, err error) error {
+		err := filepath.WalkDir(filepath.Join(root, rel), func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
 				out = append(out, p)
 			}
-			return nil
+			return err
 		})
+		if err != nil || len(out) == 0 { // a moved dir must fail the gate, not pass it vacuously
+			t.Fatalf("%s: no Go files to scan (err=%v)", rel, err)
+		}
 		return out
 	}
 	deleteRoute := regexp.MustCompile(`"DELETE /api/v1/(inventory/products|inventory/batches|roles|company/drug-schedule-classes)\b`)

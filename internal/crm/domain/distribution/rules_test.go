@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var now = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
@@ -19,7 +19,7 @@ func member() string { return ids.NewV7().String() }
 
 func rulesOf(t *testing.T, in distribution.Input) *distribution.Rules {
 	t.Helper()
-	r, err := distribution.NewRules(tenant.ID(ids.NewV7().String()), in, member(), now)
+	r, err := distribution.NewRules(tenancy.ID(ids.NewV7().String()), in, member(), now)
 	require.NoError(t, err)
 	return r
 }
@@ -134,7 +134,7 @@ func TestRules_RefuseWhatCannotRoute(t *testing.T) {
 		"a first call of 721 h":    {distribution.Input{FirstCallHours: &big}, "first_call_hours", "out_of_range"},
 		"a fallback that is no id": {distribution.Input{FallbackMembershipID: "x"}, "fallback_membership_id", "invalid_id"},
 	} {
-		_, err := distribution.NewRules(tenant.ID(ids.NewV7().String()), c.in, member(), now)
+		_, err := distribution.NewRules(tenancy.ID(ids.NewV7().String()), c.in, member(), now)
 		require.ErrorIs(t, err, distribution.ErrInvalid, name)
 		fe, ok := fieldcheck.Of(err)
 		require.True(t, ok, name)
@@ -148,7 +148,7 @@ func TestRules_RefuseWhatCannotRoute(t *testing.T) {
 func TestRules_MemberIdsAreCanonical(t *testing.T) {
 	t.Parallel()
 	m, f := member(), member()
-	r, err := distribution.NewRules(tenant.ID(ids.NewV7().String()), distribution.Input{
+	r, err := distribution.NewRules(tenancy.ID(ids.NewV7().String()), distribution.Input{
 		Rules:                []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{strings.ToUpper(m)}}},
 		FallbackMembershipID: strings.ToUpper(f),
 	}, member(), now)
@@ -156,7 +156,7 @@ func TestRules_MemberIdsAreCanonical(t *testing.T) {
 	require.Equal(t, []string{m}, r.Items()[0].Members)
 	require.Equal(t, f, r.FallbackMembershipID())
 
-	_, err = distribution.NewRules(tenant.ID(ids.NewV7().String()), distribution.Input{
+	_, err = distribution.NewRules(tenancy.ID(ids.NewV7().String()), distribution.Input{
 		Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{m, strings.ToUpper(m)}}},
 	}, member(), now)
 	fe, ok := fieldcheck.Of(err)

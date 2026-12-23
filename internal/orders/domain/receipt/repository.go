@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no receipt for the (tenant, id) pair (404).
@@ -21,20 +21,20 @@ type Repository interface {
 	Add(ctx context.Context, r *Receipt) error
 
 	// GetByID returns the receipt or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Receipt, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Receipt, error)
 
 	// GetByIDs returns the receipts named that are there, unlocked, in id order, in one read.
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Receipt, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*Receipt, error)
 
 	// UpdateByID row-locks the receipt (FOR NO KEY UPDATE, under the customer's money lock), runs mutator,
 	// persists its amounts, earmark, cancellation and version and drains events when it returns (true, nil);
 	// (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Receipt) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*Receipt) (bool, error)) error
 
 	// ListEarmarkedByOrder returns the ids of the order's receipts still earmarked (pending or held, not
 	// cancelled), in id order.
-	ListEarmarkedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]ID, error)
+	ListEarmarkedByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]ID, error)
 
 	// GetHeldPaiseOfOrder is the money the order holds as its token: the sum of the amounts of its held receipts.
-	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error)
+	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (int64, error)
 }

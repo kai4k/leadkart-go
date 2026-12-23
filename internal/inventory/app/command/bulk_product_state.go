@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -25,10 +25,10 @@ var ErrBulkTooManyProducts = fmt.Errorf("%w: at most %d medicines per call", pro
 
 // BulkProductStateCommand makes the named medicines active (Active) or inactive.
 type BulkProductStateCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ProductIDs        []product.ID
 	Active            bool
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 }
 
 // SkippedProduct is a medicine a bulk call did not change, with why. Err is the failure behind

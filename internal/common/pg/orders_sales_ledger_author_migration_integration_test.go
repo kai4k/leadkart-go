@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put sales-ledger rows under the
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put sales-ledger rows under the
 // author CHECK under test.
 package pg_test
 
@@ -21,6 +21,7 @@ const insertSalesLedgerLine = `INSERT INTO orders.sales_ledger (tenant_id, sourc
 // and the LeadKart operator's person (migration 20261217010005): both set and neither set are refused (23514
 // orders_sales_ledger_author_check); an operator's line stores the person with no membership.
 func TestOrdersSalesLedgerMigration_AuthorPair(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

@@ -11,14 +11,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // BankAccountRepository is the pgx/sqlc-backed [bankaccount.Repository]. Tenant-scoped: every call binds
@@ -40,14 +40,14 @@ var (
 )
 
 // runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one.
-func (r *BankAccountRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *BankAccountRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
-func parseIDs(tenantID tenant.ID, id bankaccount.ID) (uuid.UUID, uuid.UUID, error) {
+func parseIDs(tenantID tenancy.ID, id bankaccount.ID) (uuid.UUID, uuid.UUID, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return uuid.Nil, uuid.Nil, fmt.Errorf("bank account repo: parse tenant id: %w", err)
@@ -61,10 +61,10 @@ func parseIDs(tenantID tenant.ID, id bankaccount.ID) (uuid.UUID, uuid.UUID, erro
 
 func rowToAccount(row db.CompanysettingsBankAccount) *bankaccount.Account {
 	return bankaccount.UnmarshalFromDB(bankaccount.Snapshot{
-		ID: bankaccount.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: bankaccount.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Fields: bankaccount.Fields{Name: row.Name, Bank: row.Bank, Branch: row.Branch, IFSC: row.Ifsc, AccountNumber: row.AccountNumber},
 		Active: row.Active, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	})
 }
 
@@ -89,7 +89,7 @@ func (r *BankAccountRepository) Add(ctx context.Context, a *bankaccount.Account)
 }
 
 // GetByID returns the account or [bankaccount.ErrNotFound].
-func (r *BankAccountRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bankaccount.ID) (*bankaccount.Account, error) {
+func (r *BankAccountRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id bankaccount.ID) (*bankaccount.Account, error) {
 	tid, aid, err := parseIDs(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (r *BankAccountRepository) GetByID(ctx context.Context, tenantID tenant.ID,
 }
 
 // UpdateByID runs fn against a row-locked account.
-func (r *BankAccountRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bankaccount.ID, fn func(*bankaccount.Account) (bool, error)) error {
+func (r *BankAccountRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id bankaccount.ID, fn func(*bankaccount.Account) (bool, error)) error {
 	tid, aid, err := parseIDs(tenantID, id)
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ func (r *BankAccountRepository) UpdateByID(ctx context.Context, tenantID tenant.
 }
 
 // ListPage returns the company's accounts newest first after the cursor, at most limit.
-func (r *BankAccountRepository) ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]query.BankAccountView, error) {
+func (r *BankAccountRepository) ListPage(ctx context.Context, tenantID tenancy.ID, cursor pagination.Cursor, limit int) ([]query.BankAccountView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("bank account repo: parse tenant id: %w", err)

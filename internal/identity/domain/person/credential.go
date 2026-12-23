@@ -6,7 +6,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 )
 
 // ErrInvalid is the sentinel for person-domain validation failures.
@@ -69,9 +68,8 @@ func (h PasswordHash) IsZero() bool { return h.value == "" }
 // "when did this user last rotate" queries.
 type SecurityStamp [16]byte
 
-// NewSecurityStamp generates a fresh stamp.
-func NewSecurityStamp() SecurityStamp {
-	id := ids.NewV7()
+// NewSecurityStamp wraps a caller-minted UUIDv7 (ids.NewV7 in the handler) as a stamp.
+func NewSecurityStamp(id uuid.UUID) SecurityStamp {
 	return SecurityStamp(id)
 }
 

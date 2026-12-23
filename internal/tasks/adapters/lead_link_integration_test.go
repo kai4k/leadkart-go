@@ -16,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -26,7 +26,8 @@ import (
 // lead's open tasks and the bulk transfer of a leaver's tasks read and write through the real
 // repository (the lead and open-only list filters, the per-task transaction, the by-state count).
 func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
-	pool := sharedPG.Pool()
+	t.Parallel()
+	pool := sharedPG.Pool(t)
 	ctx := t.Context()
 	repo := adapters.NewWorkItemRepository(pool, pg.NewTransactor(pool))
 	owner := adapters.NewLeadOwnershipPG(pool, pg.NewTransactor(pool))
@@ -34,7 +35,7 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	leaver, to, by := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	lead, otherLead := uuid.NewString(), uuid.NewString()
 
@@ -139,6 +140,6 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 // part of this package's fixture): the all-scope bulk call asks only whether the target is active.
 type anyMember struct{}
 
-func (anyMember) ExistsCurrentInTenant(context.Context, tenant.ID, string) (bool, error) {
+func (anyMember) ExistsCurrentInTenant(context.Context, tenancy.ID, string) (bool, error) {
 	return true, nil
 }

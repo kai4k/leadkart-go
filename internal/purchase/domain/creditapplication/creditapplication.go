@@ -21,9 +21,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Sentinels: the refusals of applying and reversing credit (the apply-credit vocabulary, settlement.Code*).
@@ -97,7 +97,7 @@ type Line struct {
 // Author is who wrote the entry: a member of the company, or LeadKart's operator person when staff work inside
 // the company's operator scope without a membership there (ADR 0080). Exactly one is set.
 type Author struct {
-	MembershipID     membership.ID
+	MembershipID     memberid.ID
 	OperatorPersonID string
 }
 
@@ -118,7 +118,7 @@ func (a Author) Check(invalid error) error {
 // Application is one entry: an application of credit, or the reversal of one.
 type Application struct {
 	id           ID
-	tenantID     tenant.ID
+	tenantID     tenancy.ID
 	partyID      string
 	sourceKind   SourceKind
 	sourceID     string
@@ -136,7 +136,7 @@ type Application struct {
 // NewInput is the input of [NewBatch]. AppliedOn is a calendar date (its wall-clock date is kept); NewID mints
 // each application's id.
 type NewInput struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	PartyID    string
 	SourceKind SourceKind
 	SourceID   string
@@ -297,7 +297,7 @@ func (b *Batch) recordEvent(e Event) { b.events = append(b.events, e) }
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID          ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	PartyID     string
 	SourceKind  SourceKind
 	SourceID    string
@@ -324,7 +324,7 @@ func UnmarshalFromDB(s Snapshot) *Application {
 func (a *Application) ID() ID { return a.id }
 
 // TenantID returns the owning company.
-func (a *Application) TenantID() tenant.ID { return a.tenantID }
+func (a *Application) TenantID() tenancy.ID { return a.tenantID }
 
 // PartyID returns the supplier both sides belong to.
 func (a *Application) PartyID() string { return a.partyID }

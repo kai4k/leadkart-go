@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadParty is what a sale's tax and its documents need of a customer lead: the billing block. The state is
@@ -21,12 +21,12 @@ type LeadParty struct {
 // LeadPartyReader reads the party facts of one lead, joining the transaction in ctx when there is one;
 // [ErrLeadNotFound] for a lead the company does not have (an id that is no lead id is none).
 type LeadPartyReader interface {
-	LeadParty(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (LeadParty, error)
+	LeadParty(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (LeadParty, error)
 }
 
 // LeadPartyQuery names the lead.
 type LeadPartyQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 }
 

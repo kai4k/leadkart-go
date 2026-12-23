@@ -5,8 +5,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // SignedInElsewhere is who is told that a member's login signed in on another device and ended
@@ -14,7 +14,7 @@ import (
 // name and the members of that same company to tell. Empty Tell tells nobody.
 type SignedInElsewhere struct {
 	Name string
-	Tell []membership.ID
+	Tell []memberid.ID
 }
 
 // SignedInElsewhereResolver names who in company in is told that member (personID's membership
@@ -24,5 +24,5 @@ type SignedInElsewhereResolver interface {
 	// SignedInElsewhere answers, while member is still current in company in (Active or Inactive,
 	// never Left), its members who may switch off or mark a member as left
 	// (identity.users.deactivate) and the member's Active reporting manager, never the member.
-	SignedInElsewhere(ctx context.Context, personID uuid.UUID, in tenant.ID, member membership.ID) (SignedInElsewhere, error)
+	SignedInElsewhere(ctx context.Context, personID uuid.UUID, in tenancy.ID, member memberid.ID) (SignedInElsewhere, error)
 }

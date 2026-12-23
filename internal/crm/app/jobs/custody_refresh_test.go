@@ -7,7 +7,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // refreshDirectory answers the two point reads the refresh needs.
@@ -30,7 +29,7 @@ func (d refreshDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, memb
 // directory's current truth, so a redelivered or reordered event is harmless.
 func TestCustodyRefresher_WritesTheMembersCurrentStandIn(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	for name, tc := range map[string]struct {
 		dir  refreshDirectory
 		want string

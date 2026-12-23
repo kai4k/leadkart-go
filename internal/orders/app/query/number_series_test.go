@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
@@ -20,7 +20,7 @@ type fakeIssued struct {
 	asked  *invoicenumber.FinancialYear
 }
 
-func (f fakeIssued) IssuedInYear(_ context.Context, _ tenant.ID, fy invoicenumber.FinancialYear) (commercepolicy.IssuedSeries, error) {
+func (f fakeIssued) IssuedInYear(_ context.Context, _ tenancy.ID, fy invoicenumber.FinancialYear) (commercepolicy.IssuedSeries, error) {
 	*f.asked = fy
 	return f.issued, nil
 }

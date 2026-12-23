@@ -12,13 +12,13 @@ import (
 )
 
 // ADR 0089 (list sort and filter) §4: one list-key namespace. Every module's lists are declared by its
-// ports `ListSpecs()` and reach the one registry, cmd/internal/listregistry, which the OpenAPI check
+// ports `ListSpecs()` and reach the one registry, internal/host/listregistry, which the OpenAPI check
 // (TestListSpecs_MatchOpenAPISortEnums) and saved views read, and which cmd/api seals at startup: a
 // list parses only through its sealed instance (listquery.Seal; a copy, a change after the seal or a
 // spec never registered is refused at runtime, and the registry refuses a spec sealed anywhere but
 // through it). This gate is the syntactic part: what a parser can prove without types.
 
-const listRegistryFile = "cmd/internal/listregistry/registry.go"
+const listRegistryFile = "internal/host/listregistry/registry.go"
 
 // listQueryPath is the import path of the kernel leaf that declares ListSpec.
 const listQueryPath = goModule + "internal/common/listquery"
@@ -69,7 +69,7 @@ func checkEveryListSpecsIsRegistered(t *testing.T, root, ext string) []finding {
 	})
 	out = append(out, listSpecUses(t, root, ext)...)
 	called := map[string]bool{}
-	walkSources(t, root, "cmd", ext, false, func(rel string, src []byte) {
+	walkSources(t, root, "internal/host", ext, false, func(rel string, src []byte) {
 		if rel != listRegistryFile {
 			return
 		}
@@ -133,7 +133,7 @@ func listSpecUses(t *testing.T, root, ext string) []finding {
 	byDir := map[string][]string{} // package dir -> its sources' rel paths
 	srcs := map[string][]byte{}
 	importing := map[string]bool{} // package dirs with a source importing listquery
-	for _, sub := range []string{"internal", "cmd", "scripts", "api"} {
+	for _, sub := range []string{"internal", "internal/host", "cmd", "scripts", "api"} {
 		walkSources(t, root, sub, ext, false, func(rel string, src []byte) {
 			dir := path.Dir(rel)
 			if goModule+dir == listQueryPath {

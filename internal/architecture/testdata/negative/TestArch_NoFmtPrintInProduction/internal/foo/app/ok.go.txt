@@ -1,0 +1,5 @@
+package app
+
+import "fmt"
+
+func Ok() string { return fmt.Sprintf("x") }

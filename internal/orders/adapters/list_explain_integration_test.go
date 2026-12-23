@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the 58 companies are seeded by two bulk statements
+// arch-test:no-timeout-needed — per-test clone database; the 58 companies are seeded by two bulk statements
 // as the schema owner, on t.Context().
-// arch-test:raw-sql-justified — seeds 232,000 orders and quotations in two statements as the schema owner (FK
-// triggers off: the plan, not the quotation graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -24,7 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -33,9 +31,10 @@ import (
 // force_custom_plan for that transaction (seen here from the caller's transaction the read joins; the
 // read's own transaction is pinned in internal/common/pg).
 func TestListReaders_PlanCustom(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tr := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	reads := map[string]func(ctx context.Context) error{
 		"orders": func(ctx context.Context) error {
 			_, err := adapters.NewOrderReader(pool, tr).ListOrders(ctx, tid, query.OrderListFilter{}, pagination.Cursor{}, 51)
@@ -57,7 +56,7 @@ func TestListReaders_PlanCustom(t *testing.T) {
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) { // arch-test:serial — one shared pool, a read each
 			var mode string
-			if err := tr.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			if err := tr.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 				if err := read(ctx); err != nil {
 					return err
 				}
@@ -88,21 +87,18 @@ func TestListReaders_PlanCustom(t *testing.T) {
 // A filter that matches less than a page is read and sorted whole by the planner's own choice (a bitmap
 // read and a sort of a few dozen rows), which is cheap, so the gate does not pin it.
 func TestListPages_WalkTheirIndexes(t *testing.T) {
+	t.Parallel()
 	// Realistic statistics: 58 companies of 2,000 orders and 2,000 quotations each, in every state, a
 	// hundred customers each beside one large customer (a tenth of the company's orders), so one company,
 	// one state or one customer is a small part of each table, as in production, written as the schema
 	// owner with the foreign keys off (the plan, not the quotation graph, is under test). The statistics
 	// are gathered as the owner too: the application role does not own the tables, and PostgreSQL skips
 	// its ANALYZE with only a warning. The rows go back after: the Home's plan gates share the tables.
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	seeded := pgtest.Rows{Where: "tenant_id IN (SELECT md5('lp' || g)::uuid FROM generate_series(0, 57) g)"}
-	ordersRows, quotationRows := seeded, seeded
-	ordersRows.Table, quotationRows.Table = "orders.orders", "orders.quotations"
-	sharedPG.GiveBack(t, ordersRows, quotationRows)
 	// company g % 58, created g minutes after 2026-01-01 (a company's rows 58 minutes apart over 80 days);
 	// its large customer takes every tenth of its rows, the hundred others the rest
 	const lead = `CASE WHEN (g / 58) % 10 = 0 THEN md5('big' || (g % 58)) ELSE md5('lc' || (g % 5800)) END::uuid`
@@ -139,7 +135,7 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scope ids: %v", err)
 	}
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 
 	from, to := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 2, 10, 0, 0, 0, 0, time.UTC)
 	later := pagination.Cursor{SortValue: time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}
@@ -195,13 +191,13 @@ func quotationFilterOf(f query.OrderListFilter) query.QuotationListFilter {
 // parameters the reader builds, planned in a transaction bound the way the reader binds it
 // ([pg.SetTenantAndCustomPlansOnTx]: the tenant, and plan_cache_mode = force_custom_plan, so the
 // statement is planned with its values, a custom plan).
-func listPlan(t *testing.T, tenantID tenant.ID, file, name string, params any) string {
+func listPlan(t *testing.T, tenantID tenancy.ID, file, name string, params any) string {
 	t.Helper()
-	tx, err := sharedPG.Pool().Begin(t.Context())
+	tx, err := sharedPG.Pool(t).Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	if err := pg.SetTenantAndCustomPlansOnTx(t.Context(), tx, tenantID.String()); err != nil {
+	if err := pg.SetTenantAndCustomPlansOnTx(t.Context(), tx, tenancy.ID(tenantID.String())); err != nil {
 		t.Fatalf("bind the tenant and custom plans: %v", err)
 	}
 	st := pgtest.ShippedStatement(t, file, name)
@@ -265,12 +261,12 @@ func namedParams(params any) map[string]any {
 // TestListPages_WalkTheirIndexes). Only the custom plan is pinned: the reader never plans the catch-all statement
 // generic, and a generic plan cannot use a partial index behind a parameter.
 func TestOrdersList_StockShortReadsItsPartialIndex(t *testing.T) {
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	t.Parallel()
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('sk' || g)::uuid FROM generate_series(0, 57) g)"})
 	// 58 companies of 2,000 orders, one in four short (many pages of 51); a tenth of a company's orders are its large
 	// customer's, the rest a hundred others'
 	for _, stmt := range []string{
@@ -304,7 +300,7 @@ func TestOrdersList_StockShortReadsItsPartialIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scope ids: %v", err)
 	}
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 	later := pagination.Cursor{SortValue: time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}
 	for _, c := range []struct {
 		name   string

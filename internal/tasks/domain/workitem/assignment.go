@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Assignment is one row of a task's reassignment history (ADR 0076 A1): who moved the task from
@@ -28,5 +28,5 @@ type Assignment struct {
 // AssignmentLister reads a task's reassignment history. Writing is the repository's job (same
 // transaction as the move); this is the read side, newest first, keyset-paged per ADR 0038.
 type AssignmentLister interface {
-	ListByWorkItem(ctx context.Context, tenantID tenant.ID, id ID, cursor pagination.Cursor, pageSize int) (pagination.Page[Assignment], error)
+	ListByWorkItem(ctx context.Context, tenantID tenancy.ID, id ID, cursor pagination.Cursor, pageSize int) (pagination.Page[Assignment], error)
 }

@@ -21,6 +21,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"regexp"
@@ -34,28 +35,22 @@ import (
 //
 // Modules NEVER reference each other's domain/app/ports/adapters.
 // The integrationevents/ package is the explicit anti-corruption layer
-// per Vernon IDDD ch. 13 + the canonical shared-kernel allow-list.
+// per Vernon IDDD ch. 13. There is no identity allow-list: what every module shares lives in
+// internal/common, on the closed kernel lists.
 // An internal/common import must name a package on one of the closed
 // kernel lists (kernel_arch_test.go, design §4.9).
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoCrossModuleImports(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoCrossModuleImports", checkNoCrossModuleImports)
+}
 
-	mods := modulesUnderInternal(t)
+func checkNoCrossModuleImports(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	mods := fxaModules(root)
 	if len(mods) == 0 {
 		t.Fatal("no modules discovered under internal/ — repo layout drift?")
-	}
-
-	// sharedKernelAllowed lists the exact identity import paths every
-	// module may import. The list is deliberately closed — adding a
-	// new entry requires an ADR amendment.
-	// arch-relaxation: TestArch_NoCrossModuleImports | The identity packages every module may import, a closed list (Vernon IDDD ch. 13 Shared Kernel, ADR 0051).
-	sharedKernelAllowed := map[string]bool{
-		"github.com/leadkart/leadkart-go/internal/identity/domain/tenant":     true,
-		"github.com/leadkart/leadkart-go/internal/identity/domain/membership": true,
-		"github.com/leadkart/leadkart-go/internal/identity/domain/permission": true,
-		"github.com/leadkart/leadkart-go/internal/identity/ports/authn":       true,
-		"github.com/leadkart/leadkart-go/internal/common/actclaim":            true,
 	}
 
 	forbiddenLayers := []string{"domain", "app", "ports", "adapters", "adapters/db"}
@@ -69,8 +64,13 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 	var violations []violation
 
 	for _, mod := range mods {
-		modPath := filepath.Join(internalDir(t), mod)
-		walkGoFiles(t, modPath, false, func(path string, src []byte) {
+		// internal/host is the composition root (what cmd/ was before it moved under internal/): it wires
+		// every module's ports, app and adapters by design. Its bridges are policed by bridges_arch_test.go.
+		if mod == "host" {
+			continue
+		}
+		modPath := filepath.Join(filepath.Join(root, "internal"), mod)
+		fxaWalk(t, ext, modPath, false, func(path string, src []byte) {
 			imports := parseImports(t, path, src)
 			for _, imp := range imports {
 				const prefix = "github.com/leadkart/leadkart-go/internal/"
@@ -99,9 +99,6 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 				if targetMod == mod || targetMod == "architecture" {
 					continue
 				}
-				if sharedKernelAllowed[imp] {
-					continue
-				}
 				for _, layer := range forbiddenLayers {
 					if targetRest == layer || strings.HasPrefix(targetRest, layer+"/") {
 						violations = append(violations, violation{
@@ -117,15 +114,10 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("CROSS-MODULE IMPORT VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0001 + CLAUDE.md: modules talk to each other ONLY via")
-		t.Logf("integration events. The exception is internal/<X>/integrationevents/")
-		t.Logf("which is the anti-corruption layer (Vernon IDDD ch. 13).")
-		for _, v := range violations {
-			t.Errorf("%s\n  imports private layer of another module: %s\n  (%s → %s)", v.file, v.imp, v.from, v.to)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s\n  imports private layer of another module: %s\n  (%s → %s)", v.file, v.imp, v.from, v.to)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -139,47 +131,42 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SubscribersInPortsSubscribers(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SubscribersInPortsSubscribers", checkSubscribersInPortsSubscribers)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
+// walkModuleSub walks internal/<module>/<dir> for every real module (not common/architecture).
+func walkModuleSub(t *testing.T, root, ext, dir string, fn func(rel string, src []byte)) {
+	t.Helper()
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" || !under(rest, dir) {
+			return
+		}
+		fn(rel, src)
+	})
+}
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+func checkSubscribersInPortsSubscribers(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.Contains("/"+rel, "/ports/subscribers/") {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "AddSubscriber" {
+					out = append(out, finding{key: rel, msg: "AddSubscriber outside ports/subscribers/ (ADR 0008)"})
+				}
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if sel.Sel.Name != "AddSubscriber" {
-				return true
-			}
-			p := pathToSlash(path)
-			if strings.Contains(p, "/ports/subscribers/") {
-				return true
-			}
-			violations = append(violations, violation{
-				file: path,
-				line: fset.Position(call.Pos()).Line,
-			})
 			return true
 		})
 	})
-
-	if len(violations) > 0 {
-		t.Logf("SUBSCRIBER WIRING VIOLATIONS — %d call sites outside ports/subscribers/", len(violations))
-		t.Logf("Per ADR 0008: every router.AddSubscriber call MUST live in")
-		t.Logf("internal/<module>/ports/subscribers/.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — AddSubscriber outside ports/subscribers/", v.file, v.line)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -218,56 +205,27 @@ func TestArch_SubscribersInPortsSubscribers(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SubscribersAreIdempotent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SubscribersAreIdempotent", checkSubscribersAreIdempotent)
+}
 
+func checkSubscribersAreIdempotent(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	getRE := regexp.MustCompile(`\b(Get|Find|Lookup|Exists)[A-Z]\w*\(`)
 	idempMiddlewareRE := regexp.MustCompile(`\bIdempotency(Middleware|Decorator|Wrapper)\b`)
-	// Marker must include a trailing reason after an em-dash so the
-	// rationale lives with the code. Matches:
-	//   // arch-test:idempotency-via-natural-key-precheck — reason
-	//   // arch-test:idempotency-via-router-middleware — reason
-	//   // arch-test:idempotency-via-wire-shape-only — reason
-	//   // arch-test:idempotency-via-append-only-log — reason
-	//   // arch-test:idempotency-via-gateway-dedup — reason
-	//   // arch-test:idempotency-via-noop-on-replay — reason
+	// Marker must carry a trailing em-dash reason so the rationale lives with the code.
 	inlineMarkerRE := regexp.MustCompile(`//\s*arch-test:idempotency-via-[a-z][a-z0-9-]*\s+—\s+\S`)
-
-	type violation struct {
-		file string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		subDir := filepath.Join(internalDir(t), mod, "ports", "subscribers")
-		walkGoFiles(t, subDir, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			if strings.HasSuffix(slashPath, "/doc.go") {
-				return
-			}
-			text := string(src)
-			if idempMiddlewareRE.MatchString(text) {
-				return
-			}
-			if getRE.MatchString(text) {
-				return
-			}
-			if inlineMarkerRE.MatchString(text) {
-				return
-			}
-			violations = append(violations, violation{file: path})
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("SUBSCRIBER IDEMPOTENCY VIOLATIONS — %d", len(violations))
-		t.Logf("Watermill at-least-once delivery means every subscriber may")
-		t.Logf("see the same event twice. Pick one of:")
-		t.Logf("  (1) wrap with messaging.IdempotencyMiddleware / Decorator,")
-		t.Logf("  (2) natural-key precheck (Get*/Find*/Lookup*/Exists* returning ErrNotFound before create),")
-		t.Logf("  (3) inline marker `// arch-test:idempotency-via-<mechanism> — <reason>` when the dedup is one call-frame down.")
-		for _, v := range violations {
-			t.Errorf("%s — no IdempotencyMiddleware wrap + no Get/Find precheck + no inline arch-test marker", v.file)
+	var out []finding
+	walkModuleSub(t, root, ext, "ports/subscribers", func(rel string, src []byte) {
+		if strings.HasSuffix(rel, "/doc.go") {
+			return
 		}
-	}
+		text := string(src)
+		if idempMiddlewareRE.MatchString(text) || getRE.MatchString(text) || inlineMarkerRE.MatchString(text) {
+			return
+		}
+		out = append(out, finding{key: rel, msg: "no IdempotencyMiddleware wrap + no Get/Find precheck + no inline arch-test marker"})
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -287,7 +245,12 @@ func TestArch_SubscribersAreIdempotent(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_IntegrationEventsHaveTopicMethod(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IntegrationEventsHaveTopicMethod", checkIntegrationEventsHaveTopicMethod)
+}
 
+func checkIntegrationEventsHaveTopicMethod(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	eventNameRE := regexp.MustCompile(`^[A-Z]\w*V\d+$`)
 	// Topic() may live on the type directly OR on an embedded marker
 	// struct (e.g. platformMarker / tenantMarker). We accept either by
@@ -305,14 +268,14 @@ func TestArch_IntegrationEventsHaveTopicMethod(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		ieDir := filepath.Join(internalDir(t), mod, "integrationevents")
+	for _, mod := range fxaModules(root) {
+		ieDir := filepath.Join(filepath.Join(root, "internal"), mod, "integrationevents")
 		types := map[string]ast.Node{} // typeName -> the *ast.StructType for embed inspection
 		typesFiles := map[string]string{}
 		hasTopic := map[string]bool{}
 		typeEmbeds := map[string][]string{}
 
-		walkGoFiles(t, ieDir, false, func(path string, src []byte) {
+		fxaWalk(t, ext, ieDir, false, func(path string, src []byte) {
 			_, f := parseFile(t, path, src)
 			for _, decl := range f.Decls {
 				switch d := decl.(type) {
@@ -373,15 +336,10 @@ func TestArch_IntegrationEventsHaveTopicMethod(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("INTEGRATION-EVENT Topic() VIOLATIONS — %d", len(violations))
-		t.Logf("Every <Name>V<N> struct must declare (or inherit via an")
-		t.Logf("embedded marker) `Topic() string`. Without Topic() the registry")
-		t.Logf("cannot route the event.")
-		for _, v := range violations {
-			t.Errorf("%s — type %s missing Topic() method (direct or via embed)", v.file, v.typ)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ, msg: fmt.Sprintf("%s — type %s missing Topic() method (direct or via embed)", v.file, v.typ)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -404,7 +362,12 @@ func TestArch_IntegrationEventsHaveTopicMethod(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_IntegrationEventsAreTenantScopedOrPlatform(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IntegrationEventsAreTenantScopedOrPlatform", checkIntegrationEventsAreTenantScopedOrPlatform)
+}
 
+func checkIntegrationEventsAreTenantScopedOrPlatform(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	eventNameRE := regexp.MustCompile(`^[A-Z]\w*V\d+$`)
 	// Compile-time assertion regex matches both shapes:
 	//   var _ Platform     = TenantRegisteredV1{}
@@ -417,13 +380,13 @@ func TestArch_IntegrationEventsAreTenantScopedOrPlatform(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		ieDir := filepath.Join(internalDir(t), mod, "integrationevents")
+	for _, mod := range fxaModules(root) {
+		ieDir := filepath.Join(filepath.Join(root, "internal"), mod, "integrationevents")
 		types := map[string]bool{}
 		typesFiles := map[string]string{}
 		hasMarker := map[string]bool{}
 
-		walkGoFiles(t, ieDir, false, func(path string, src []byte) {
+		fxaWalk(t, ext, ieDir, false, func(path string, src []byte) {
 			_, f := parseFile(t, path, src)
 			for _, decl := range f.Decls {
 				gd, ok := decl.(*ast.GenDecl)
@@ -457,16 +420,10 @@ func TestArch_IntegrationEventsAreTenantScopedOrPlatform(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("INTEGRATION-EVENT SCOPE-MARKER VIOLATIONS — %d", len(violations))
-		t.Logf("Every event must declare a compile-time interface assertion:")
-		t.Logf("  var _ TenantScoped = <Event>V<N>{}  // or")
-		t.Logf("  var _ Platform     = <Event>V<N>{}")
-		t.Logf("The marker drives routing + audit-log enrichment.")
-		for _, v := range violations {
-			t.Errorf("%s — type %s missing var-assert against TenantScoped or Platform", v.file, v.typ)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ, msg: fmt.Sprintf("%s — type %s missing var-assert against TenantScoped or Platform", v.file, v.typ)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -490,11 +447,19 @@ func TestArch_IntegrationEventsAreTenantScopedOrPlatform(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AppPublishesViaOutboxNotBus(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AppPublishesViaOutboxNotBus", checkAppPublishesViaOutboxNotBus)
+}
 
+func checkAppPublishesViaOutboxNotBus(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// Allow-list: app/-layer Publish callers that go through the outbox
 	// indirection (the Outbox itself uses .Publish on a wrapped pub).
 	allowList := []string{
 		// Currently empty — the outbox forwarder lives in adapters/.
+	}
+	if ext == ".go" {
+		requirePathsExist(t, root, "TestArch_AppPublishesViaOutboxNotBus", allowList...)
 	}
 
 	type violation struct {
@@ -503,9 +468,9 @@ func TestArch_AppPublishesViaOutboxNotBus(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(internalDir(t), mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		appDir := filepath.Join(filepath.Join(root, "internal"), mod, "app")
+		fxaWalk(t, ext, appDir, false, func(path string, src []byte) {
 			slashPath := pathToSlash(path)
 			for _, allowed := range allowList {
 				if strings.HasSuffix(slashPath, allowed) {
@@ -541,16 +506,10 @@ func TestArch_AppPublishesViaOutboxNotBus(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("APP-LAYER DIRECT-PUBLISH VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0008: integration events go through the outbox, not")
-		t.Logf("a direct Publisher.Publish call in app/. The outbox guarantees")
-		t.Logf("at-least-once delivery + ordered drainage; direct publish loses")
-		t.Logf("both.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — .Publish() inside app/ (use the outbox via the repo Add path)", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d — .Publish() inside app/ (use the outbox via the repo Add path)", v.file, v.line)})
 	}
+	return out
 }
 
 // ============================================================================
@@ -570,32 +529,26 @@ func TestArch_AppPublishesViaOutboxNotBus(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TopicNamingConvention(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TopicNamingConvention", checkTopicNamingConvention)
+}
 
+func checkTopicNamingConvention(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	returnStrRE := regexp.MustCompile(`return\s+"([^"]+)"`)
 	topicFuncRE := regexp.MustCompile(`(?s)func\s*\([^)]+\)\s+Topic\(\)\s+string\s*\{([^}]+)\}`)
 	canon := regexp.MustCompile(`^[a-z]+\.[a-z][a-z0-9_]*\.v\d+$`)
-
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "integrationevents")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			for _, m := range topicFuncRE.FindAllStringSubmatch(body, -1) {
-				for _, sm := range returnStrRE.FindAllStringSubmatch(m[1], -1) {
-					if !canon.MatchString(sm[1]) {
-						bad = append(bad, pathToSlash(path)+": "+sm[1])
-					}
+	var out []finding
+	walkModuleSub(t, root, ext, "integrationevents", func(rel string, src []byte) {
+		body := stripGoComments(string(src))
+		for _, m := range topicFuncRE.FindAllStringSubmatch(body, -1) {
+			for _, sm := range returnStrRE.FindAllStringSubmatch(m[1], -1) {
+				if !canon.MatchString(sm[1]) {
+					out = append(out, finding{key: rel, msg: "topic " + sm[1] + " violates `<module>.<entity>_<action>.v<N>` (ADR 0008)"})
 				}
 			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("topic string violates `<module>.<entity>_<action>.v<N>` convention (ADR 0008):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -612,27 +565,27 @@ func TestArch_TopicNamingConvention(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_HandlerNamesConstDefined(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_HandlerNamesConstDefined", checkHandlerNamesConstDefined)
+}
 
-	root := internalDir(t)
+func checkHandlerNamesConstDefined(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	addCallRE := regexp.MustCompile(`router\.(?:AddNoPublisherHandler|AddSubscriber|AddHandler)\(\s*("[^"]*"|\w+)`)
-	var bad []string
 
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "ports", "subscribers")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		dir := filepath.Join(internalRoot, mod, "ports", "subscribers")
+		fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 			body := stripGoComments(string(src))
 			for _, m := range addCallRE.FindAllStringSubmatch(body, -1) {
 				if strings.HasPrefix(m[1], `"`) {
-					bad = append(bad, pathToSlash(path)+": "+m[1])
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + m[1]})
 				}
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("router.AddSubscriber uses inline string for handler name — use Handler* const (rename = silent reprocess):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -647,25 +600,19 @@ func TestArch_HandlerNamesConstDefined(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SubscribersDontPublish(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SubscribersDontPublish", checkSubscribersDontPublish)
+}
 
-	root := internalDir(t)
+func checkSubscribersDontPublish(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	pubCallRE := regexp.MustCompile(`\b(?:publisher|bus|pub|forwarder)\.Publish\(`)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "ports", "subscribers")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			if pubCallRE.MatchString(body) {
-				bad = append(bad, pathToSlash(path))
-			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("subscriber inline-publishes — saga fanout MUST go via outbox + sibling subscriber (TDL Go Event-Driven):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	var out []finding
+	walkModuleSub(t, root, ext, "ports/subscribers", func(rel string, src []byte) {
+		if pubCallRE.MatchString(stripGoComments(string(src))) {
+			out = append(out, finding{key: rel, msg: "subscriber inline-publishes; saga fanout must go via outbox + sibling subscriber"})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -678,35 +625,24 @@ func TestArch_SubscribersDontPublish(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_OutboxForwarderUsesTxScopePlatform(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OutboxForwarderUsesTxScopePlatform", checkOutboxForwarderUsesTxScopePlatform)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "adapters")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			base := strings.ToLower(filepath.Base(path))
-			body := string(src)
-			isOutbox := strings.Contains(base, "outbox_forwarder") ||
-				strings.Contains(base, "outbox.go") ||
-				(strings.Contains(base, "forwarder") && strings.Contains(body, "outbox"))
-			if !isOutbox {
-				return
-			}
-			if strings.Contains(body, "TxScopePlatform") {
-				return
-			}
-			if strings.Contains(body, "arch-test:no-platform-scope") {
-				return
-			}
-			bad = append(bad, pathToSlash(path))
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("outbox forwarder missing TxScopePlatform — RLS will hide cross-tenant rows:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+func checkOutboxForwarderUsesTxScopePlatform(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "adapters", func(rel string, src []byte) {
+		base := strings.ToLower(filepath.Base(rel))
+		body := string(src)
+		isOutbox := strings.Contains(base, "outbox_forwarder") ||
+			strings.Contains(base, "outbox.go") ||
+			(strings.Contains(base, "forwarder") && strings.Contains(body, "outbox"))
+		if !isOutbox || strings.Contains(body, "TxScopePlatform") || strings.Contains(body, "arch-test:no-platform-scope") {
+			return
+		}
+		out = append(out, finding{key: rel, msg: "outbox forwarder missing TxScopePlatform; RLS will hide cross-tenant rows"})
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -721,60 +657,43 @@ func TestArch_OutboxForwarderUsesTxScopePlatform(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_WatermillErrorReturnIsRetry(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_WatermillErrorReturnIsRetry", checkWatermillErrorReturnIsRetry)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "ports", "subscribers")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			lines := strings.Split(string(src), "\n")
-			inHandler := false
-			braceDepth := 0
-			for i, ln := range lines {
-				if !inHandler {
-					if strings.Contains(ln, "*message.Message") &&
-						strings.Contains(ln, "error") {
-						inHandler = true
-						braceDepth = strings.Count(ln, "{") - strings.Count(ln, "}")
-					}
-					continue
+func checkWatermillErrorReturnIsRetry(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "ports/subscribers", func(rel string, src []byte) {
+		lines := strings.Split(string(src), "\n")
+		inHandler := false
+		braceDepth := 0
+		for i, ln := range lines {
+			if !inHandler {
+				if strings.Contains(ln, "*message.Message") && strings.Contains(ln, "error") {
+					inHandler = true
+					braceDepth = strings.Count(ln, "{") - strings.Count(ln, "}")
 				}
-				braceDepth += strings.Count(ln, "{") - strings.Count(ln, "}")
-				trimmed := strings.TrimSpace(ln)
-				if strings.HasPrefix(trimmed, "return ") &&
-					(strings.Contains(trimmed, "err") || strings.Contains(trimmed, "fmt.Errorf")) {
-					if trimmed == "return nil" {
-						continue
-					}
-					// Marker may sit on the same line OR in the
-					// containing case/block godoc up to 5 lines above.
-					hasMarker := strings.Contains(ln, "// retry") ||
-						strings.Contains(ln, "// fatal")
-					if !hasMarker {
-						for j := i - 1; j >= 0 && j > i-6; j-- {
-							if strings.Contains(lines[j], "// retry") ||
-								strings.Contains(lines[j], "// fatal") {
-								hasMarker = true
-								break
-							}
-						}
-					}
-					if !hasMarker {
-						bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
-					}
+				continue
+			}
+			braceDepth += strings.Count(ln, "{") - strings.Count(ln, "}")
+			trimmed := strings.TrimSpace(ln)
+			if strings.HasPrefix(trimmed, "return ") &&
+				(strings.Contains(trimmed, "err") || strings.Contains(trimmed, "fmt.Errorf")) && trimmed != "return nil" {
+				// Marker may sit on the same line OR in the block godoc up to 5 lines above.
+				hasMarker := strings.Contains(ln, "// retry") || strings.Contains(ln, "// fatal")
+				for j := i - 1; !hasMarker && j >= 0 && j > i-6; j-- {
+					hasMarker = strings.Contains(lines[j], "// retry") || strings.Contains(lines[j], "// fatal")
 				}
-				if braceDepth <= 0 {
-					inHandler = false
+				if !hasMarker {
+					out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": returns err without // retry or // fatal marker"})
 				}
 			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("subscriber returns err without // retry or // fatal marker (Watermill retries on any non-nil err):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+			if braceDepth <= 0 {
+				inHandler = false
+			}
+		}
+	})
+	return out
 }
 
 // helper: small int formatter (avoids strconv import where one symbol is needed).

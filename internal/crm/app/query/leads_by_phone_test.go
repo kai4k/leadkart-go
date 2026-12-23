@@ -8,15 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestLeadsByPhone_NamesTheLeadHoldingEachPhone(t *testing.T) {
 	t.Parallel()
-	const tid = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	const tid = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	leads := crmleadtest.NewFakeRepository()
 	l, err := crmlead.NewImported("01923400-0000-7000-8000-eeeeeeee0001", tid,
 		crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919829012345"},

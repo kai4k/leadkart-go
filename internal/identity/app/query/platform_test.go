@@ -5,25 +5,17 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ----- GetPersonHandler ----------------------------------------------------
-
-func TestNewGetPersonHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetPersonHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestGetPerson_RejectsZeroID(t *testing.T) {
 	t.Parallel()
@@ -77,16 +69,6 @@ func TestGetPerson_HappyPath_ProjectsAllFields(t *testing.T) {
 
 // ----- GetPersonByEmailHandler --------------------------------------------
 
-func TestNewGetPersonByEmailHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetPersonByEmailHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestGetPersonByEmail_RejectsZeroEmail(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetPersonByEmailHandler(persontest.NewFakeRepository())
@@ -99,7 +81,7 @@ func TestGetPersonByEmail_RejectsZeroEmail(t *testing.T) {
 func TestGetPersonByEmail_NotFound(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetPersonByEmailHandler(persontest.NewFakeRepository())
-	_, err := h.Handle(t.Context(), query.GetPersonByEmailQuery{Email: mustEmail(t, "nobody@example.test")})
+	_, err := h.Handle(t.Context(), query.GetPersonByEmailQuery{Email: mustEmail(t, faketest.New(t).Email("nobody"))})
 	if !errors.Is(err, person.ErrNotFound) {
 		t.Fatalf("err = %v, want person.ErrNotFound", err)
 	}
@@ -220,8 +202,8 @@ func TestListPersonMemberships_PropagatesListError(t *testing.T) {
 func TestListPersonMemberships_HappyPath(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
-	m1 := newMembership(t, membership.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), testTenantID)
-	m2 := newMembership(t, membership.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tenant.ID("99999999-9999-9999-9999-999999999999"))
+	m1 := newMembership(t, memberid.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), testTenantID)
+	m2 := newMembership(t, memberid.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tenancy.ID("99999999-9999-9999-9999-999999999999"))
 	persons := persontest.NewFakeRepository()
 	if err := persons.Add(t.Context(), p); err != nil {
 		t.Fatal(err)
@@ -252,4 +234,12 @@ func TestListPersonMemberships_HappyPath(t *testing.T) {
 			t.Errorf("PersonID mismatch on row: %+v", v)
 		}
 	}
+}
+
+func TestNewPersonHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetPerson":        func() { query.NewGetPersonHandler(nil) },
+		"GetPersonByEmail": func() { query.NewGetPersonByEmailHandler(nil) },
+	})
 }

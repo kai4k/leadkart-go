@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -18,14 +18,14 @@ func TestRefusalOf_LockedBeatsAttemptsLeft(t *testing.T) {
 	}
 	cases := []struct {
 		name       string
-		outs       map[membership.ID]person.LockoutOutcome
+		outs       map[memberid.ID]person.LockoutOutcome
 		wantLocked bool
 		wantUntil  time.Time
 		wantFailed int
 	}{
-		{"every login locked: the earliest reopening", map[membership.ID]person.LockoutOutcome{"a": locked(later), "b": locked(soon)}, true, soon, 0},
-		{"one login still open: the fewest tries left, not locked", map[membership.ID]person.LockoutOutcome{"a": locked(soon), "b": {FailedCount: 3}, "c": {FailedCount: 7}}, false, time.Time{}, 7},
-		{"an expired lock is open", map[membership.ID]person.LockoutOutcome{"a": locked(now.Add(-time.Second))}, false, time.Time{}, person.MaxFailedLogins},
+		{"every login locked: the earliest reopening", map[memberid.ID]person.LockoutOutcome{"a": locked(later), "b": locked(soon)}, true, soon, 0},
+		{"one login still open: the fewest tries left, not locked", map[memberid.ID]person.LockoutOutcome{"a": locked(soon), "b": {FailedCount: 3}, "c": {FailedCount: 7}}, false, time.Time{}, 7},
+		{"an expired lock is open", map[memberid.ID]person.LockoutOutcome{"a": locked(now.Add(-time.Second))}, false, time.Time{}, person.MaxFailedLogins},
 		{"no outcome at all: a first attempt", nil, false, time.Time{}, 1},
 	}
 	for _, tc := range cases {

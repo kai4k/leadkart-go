@@ -1,8 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-justified — seeds 5,000 leads, their contacts and 3,000 purchases in a few statements as the schema
-//   owner, copied from one real row each, for realistic statistics; the repositories write one lead at a time.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 
 package adapters_test
 
@@ -30,6 +28,7 @@ import (
 // it bought), with no Seq Scan and no Sort. It is the gate that lets migration 20261226010005 drop the six indexes no
 // browse statement reads.
 func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	tenantSeed := seedBrowseGate(t)
 
@@ -72,6 +71,10 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 				// only the row-level policy reads the company's purchases. The walk is the sort's own partial index over the stored
 				// exclusive_open column, in order, with no Sort.
 				row.WantIndexes = []string{exclusiveOpenIndex[s.stmt], "idx_lp_tenant_purchased"}
+			} else {
+				// The anti join that leaves out the company's own purchases probes by the lead: its lead index, or the
+				// live unique key (tenant and lead), whichever the planner prices lower.
+				row.AltIndexes = map[string][]string{"idx_lp_lead": {"uq_lp_lead_tenant_live"}}
 			}
 			rows = append(rows, row)
 		}
@@ -134,12 +137,8 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 	f.seed(seedSpec{})
 	tenantSeed := newTenant()
 	f.buy(f.firstLead(t), tenantSeed) // a real purchase row to copy
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "platform.lead_purchases", Where: "true"},
-		pgtest.Rows{Table: "platform.platform_leads", Where: "true"},
-		pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
 	owner := ownerConn(t)
-	execAll(t, owner, tenantSeed.String(), bulkLeadStatements(5000)...)
+	seedBulkLeads(t, owner, 5000)
 	// purchases: a fifth of the leads by the browsing company, the rest by others
 	execAll(t, owner, tenantSeed.String(), `INSERT INTO platform.lead_purchases
 		   SELECT (jsonb_populate_record(NULL::platform.lead_purchases, to_jsonb(t) || jsonb_build_object(
@@ -174,6 +173,7 @@ var browseTiers = []struct {
 // leakproof, so a keyset over an expression ran as a Filter and each page re-read the pages before it; and a plan that is an ordered
 // walk at the first page can be a Sort of every remaining row at the next, or at another table size, which no first-page gate sees.
 func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	tenantSeed := seedBrowseGate(t)
 	owner := ownerConn(t)
@@ -222,9 +222,16 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 					base := map[string]any{"tenant": tenantSeed.String(), "page_size": int32(51)}
 					index, keyset := s.index, s.keyset
 					keys, names, order := s.keys, s.names, s.order
-					// the purchases are read by the lead (the anti join that leaves out what the company holds) and by company (the row-level
-					// policy lets a company see what it bought); the anti join probes by either unique key
-					wants := [][]string{{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"}, {s.index, "idx_lp_lead", "uq_lp_lead_tenant_live"}}
+					// the purchases are read twice: the row-level policy's own subquery and the anti join that leaves out what the
+					// company already holds. Either read takes whichever of the lead index, the live unique key and the company's
+					// index the planner prices lower, so the plan reads any two of the three (the same one twice names it once)
+					lp := []string{"idx_lp_lead", "idx_lp_tenant_purchased", "uq_lp_lead_tenant_live"}
+					var wants [][]string
+					for i, a := range lp {
+						for _, b := range lp[i:] {
+							wants = append(wants, slices.Compact(slices.Sorted(slices.Values([]string{s.index, a, b}))))
+						}
+					}
 					switch ex {
 					case "exclusive":
 						where += " AND sale_limit = 1"
@@ -337,7 +344,6 @@ var exclusiveOpenIndex = map[string]string{
 // The mid-cursor rule refuses what it exists to refuse: a Sort that read more than a page, one over a Seq Scan or over an unlisted index, an
 // analysed plan that is not the planned one, an ordered walk whose scan does not seek or reads another index; and accepts a Sort whose scans
 // measured at most a page through a listed index set, seeking or reading a small set whole.
-// arch-test:parallel-safe — a pure function over literal plan strings: no database, no process-global state, no side effects.
 func TestMidCursorFindings_RefuseWhatReadsMoreThanAPageUnderASort(t *testing.T) {
 	t.Parallel()
 	scan := func(index, cond string) string {

@@ -1,16 +1,11 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every test in this file uses the shared
-//   pgtest container (per-package); pgxpool internal conn timeouts +
-//   package-level `task ci:test:int -timeout=15m` already bound execution.
-//   Per-test context.WithTimeout would be belt-and-suspenders against the
-//   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each others state.
-//   Brandur "Postgres at scale" + TDL Wild Workouts canon: shared
-//   infrastructure + per-test logical isolation = safe parallelism.
+//	pgtest container (per-package); pgxpool internal conn timeouts +
+//	package-level `task ci:test:int -timeout=15m` already bound execution.
+//	Per-test context.WithTimeout would be belt-and-suspenders against the
+//	shared-pool + parallel-with-RLS canon shape.
 //
 // SQL-CONTRACT COVERAGE for this file (ADR 0062 — adapter integration
 // tests are SQL-contract-only; business-rule + state-machine coverage
@@ -26,36 +21,32 @@
 //     tenant GUC bound) so it reads across tenants before any tenant ctx
 //     exists.
 //   - Multi-table write in same tx: role_assignments + permission_overrides
-//     + profile child-table rows survive Add → GetByID hydration.
+//   - profile child-table rows survive Add → GetByID hydration.
 //   - Composite FK fk_role_assignments_same_tenant rejects cross-tenant
 //     role IDs (declarative cross-tenant safety per ADR 0058).
-//
-// arch-test:raw-sql-justified — TestMembershipRepository_UpdateByID_
-//   MarkLeftRewritesStatus intentionally bypasses the adapter
-//   with a direct SELECT to assert the PHYSICAL row state
-//   (status='left') after MarkLeft, proving the UPDATE rewrote
-//   the column that the partial-index predicate filters on. Per ADR
-//   0062 §6 canonical SQL-contract shape (matches rolehierarchy +
-//   role soft-delete sharpenings).
-
 package adapters_test
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql owner-DSN RLS-bypass
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -68,7 +59,7 @@ var testNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 // the production composition root wires them.
 func seedTenant(t *testing.T, repo *adapters.TenantRepository) *tenant.Tenant {
 	t.Helper()
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	// UUIDv7 leading chars are timestamp-derived; use the trailing random
 	// portion to avoid slug collisions on rapid test starts.
 	full := ids.NewV7().String()
@@ -112,11 +103,11 @@ func TestMembershipRepository_Add_ActiveInTwoTenants(t *testing.T) {
 	tnC := seedTenant(t, tenants)
 	p := seedPerson(t, persons, "two-"+ids.NewV7().String()+"@example.test")
 
-	mA, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnA.ID(), membership.ID(""), testNow)
+	mA, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tnA.ID(), memberid.ID(""), testNow)
 	if err := memberships.Add(tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String())), mA); err != nil {
 		t.Fatalf("Add A: %v", err)
 	}
-	mB, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnB.ID(), membership.ID(""), testNow)
+	mB, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tnB.ID(), memberid.ID(""), testNow)
 	if err := memberships.Add(tenancy.WithID(t.Context(), tenancy.ID(tnB.ID().String())), mB); err != nil {
 		t.Fatalf("Add B while Active in A: %v", err)
 	}
@@ -125,16 +116,16 @@ func TestMembershipRepository_Add_ActiveInTwoTenants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListActiveForPerson: %v", err)
 	}
-	want := []membership.ID{mA.ID(), mB.ID()}
+	want := []memberid.ID{mA.ID(), mB.ID()}
 	if tnB.ID() < tnA.ID() {
-		want = []membership.ID{mB.ID(), mA.ID()}
+		want = []memberid.ID{mB.ID(), mA.ID()}
 	}
 	if len(got) != 2 || got[0].ID() != want[0] || got[1].ID() != want[1] {
 		t.Fatalf("ListActiveForPerson: %d rows, want %v in tenant order", len(got), want)
 	}
 	for _, c := range []struct {
-		tn   tenant.ID
-		want membership.ID
+		tn   tenancy.ID
+		want memberid.ID
 	}{{tnA.ID(), mA.ID()}, {tnB.ID(), mB.ID()}} {
 		m, err := memberships.GetActiveForPersonInTenant(t.Context(), c.tn, p.ID())
 		if err != nil || m.ID() != c.want {
@@ -160,7 +151,7 @@ func TestMembershipRepository_Add_SecondInTheSameTenant_ReturnsErrAlreadyMember(
 	tn := seedTenant(t, tenants)
 	p := seedPerson(t, persons, "again-"+ids.NewV7().String()+"@example.test")
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	first, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	first, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 	if err := memberships.Add(ctx, first); err != nil {
 		t.Fatalf("first Add: %v", err)
 	}
@@ -170,7 +161,7 @@ func TestMembershipRepository_Add_SecondInTheSameTenant_ReturnsErrAlreadyMember(
 		t.Fatalf("Deactivate: %v", err)
 	}
 
-	second, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	second, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 	if err := memberships.Add(ctx, second); !errors.Is(err, membership.ErrAlreadyMember) {
 		t.Fatalf("a second membership in the same tenant: got %v, want ErrAlreadyMember", err)
 	}
@@ -187,9 +178,9 @@ func TestMembershipRepository_GetByID_OutsideTenantScope_NotFound(t *testing.T) 
 
 	tnA := seedTenant(t, tenants)
 	tnB := seedTenant(t, tenants)
-	p := seedPerson(t, persons, "isolation@example.test")
+	p := seedPerson(t, persons, faketest.New(t).Email("isolation"))
 
-	mA, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnA.ID(), membership.ID(""), testNow)
+	mA, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tnA.ID(), memberid.ID(""), testNow)
 	ctxA := tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String()))
 	if err := memberships.Add(ctxA, mA); err != nil {
 		t.Fatalf("Add: %v", err)
@@ -215,10 +206,10 @@ func TestMembershipRepository_UpdateByID_MarkLeftRewritesStatus(t *testing.T) {
 	memberships := adapters.NewMembershipRepository(pool, tx)
 
 	tnA := seedTenant(t, tenants)
-	p := seedPerson(t, persons, "rotate@example.test")
+	p := seedPerson(t, persons, faketest.New(t).Email("rotate"))
 
 	// Active in tenant A.
-	mA, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnA.ID(), membership.ID(""), testNow)
+	mA, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tnA.ID(), memberid.ID(""), testNow)
 	ctxA := tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String()))
 	if err := memberships.Add(ctxA, mA); err != nil {
 		t.Fatalf("Add A: %v", err)
@@ -237,20 +228,17 @@ func TestMembershipRepository_UpdateByID_MarkLeftRewritesStatus(t *testing.T) {
 
 	// SQL-contract part 1: direct SELECT via OWNER DSN proves the UPDATE
 	// wrote status='left' (freeing the partial-index slot).
-	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
+	ownerConn, openErr := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if openErr != nil {
-		t.Fatalf("open owner DB: %v", openErr)
+		t.Fatalf("open owner conn: %v", openErr)
 	}
-	defer func() { _ = ownerDB.Close() }()
-	var status string
-	if err := ownerDB.QueryRowContext(t.Context(),
-		`SELECT status FROM identity.tenant_memberships WHERE id = $1`,
-		mA.ID().String(),
-	).Scan(&status); err != nil {
-		t.Fatalf("direct SELECT for physical row: %v", err)
+	defer func() { _ = ownerConn.Close(context.WithoutCancel(t.Context())) }()
+	physical, err := db.New(ownerConn).GetMembershipByID(t.Context(), pgconv.PgUUID(uuid.MustParse(mA.ID().String())))
+	if err != nil {
+		t.Fatalf("direct read of the physical row: %v", err)
 	}
-	if status != "left" {
-		t.Fatalf("physical row status: got %q want %q — MarkLeft didn't update the status column", status, "left")
+	if physical.Status != "left" {
+		t.Fatalf("physical row status: got %q want %q — MarkLeft didn't update the status column", physical.Status, "left")
 	}
 
 	// SQL-contract part 2: no Active membership of the person is left.
@@ -273,9 +261,9 @@ func TestMembershipRepository_ListActiveForPerson_BypassesRLS(t *testing.T) {
 	memberships := adapters.NewMembershipRepository(pool, tx)
 
 	tn := seedTenant(t, tenants)
-	p := seedPerson(t, persons, "login@example.test")
+	p := seedPerson(t, persons, faketest.New(t).Email("login"))
 
-	mA, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	mA, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
 	if err := memberships.Add(ctx, mA); err != nil {
 		t.Fatalf("Add: %v", err)
@@ -304,7 +292,7 @@ func TestMembershipRepository_Add_PersistsChildTablesInSameTx(t *testing.T) {
 	tenants := adapters.NewTenantRepository(pool, tx)
 
 	tn := seedTenant(t, tenants)
-	p := seedPerson(t, persons, "task18-add@example.test")
+	p := seedPerson(t, persons, faketest.New(t).Email("task18-add"))
 
 	// Composite FK requires real role IDs in the same tenant.
 	r1 := newRole(t, tn.ID(), "Sales")
@@ -319,7 +307,7 @@ func TestMembershipRepository_Add_PersistsChildTablesInSameTx(t *testing.T) {
 
 	// Membership with role assignments, a granted override, a revoked override,
 	// and non-empty profile fields.
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
@@ -379,7 +367,7 @@ func TestMembershipRepository_Add_RejectsCrossTenantRoleAssignment(t *testing.T)
 
 	tnA := seedTenant(t, tenants)
 	tnB := seedTenant(t, tenants)
-	p := seedPerson(t, persons, "cross-tenant@example.test")
+	p := seedPerson(t, persons, faketest.New(t).Email("cross-tenant"))
 
 	// Role from Tenant B assigned to Membership in Tenant A — must fail.
 	rB := newRole(t, tnB.ID(), "ForeignRole")
@@ -388,7 +376,7 @@ func TestMembershipRepository_Add_RejectsCrossTenantRoleAssignment(t *testing.T)
 		t.Fatalf("Add rB: %v", err)
 	}
 
-	m, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnA.ID(), membership.ID(""), testNow)
+	m, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tnA.ID(), memberid.ID(""), testNow)
 	_ = m.AssignRole(rB.ID(), testNow) // arch-test:ignore-err - test fixture setup
 
 	ctxA := tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String()))
@@ -420,7 +408,7 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 	}
 	add := func(email string, roles ...*role.Role) *membership.Membership {
 		p := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -434,9 +422,9 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 		}
 		return m
 	}
-	active := add("holder-active@example.test", held)
-	inactive := add("holder-inactive@example.test", held, unheld)
-	add("not-a-holder@example.test", unheld)
+	active := add(faketest.New(t).Email("holder-active"), held)
+	inactive := add(faketest.New(t).Email("holder-inactive"), held, unheld)
+	add(faketest.New(t).Email("not-a-holder"), unheld)
 	if err := memberships.UpdateByID(ctx, tn.ID(), inactive.ID(), func(m *membership.Membership) (bool, error) {
 		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
@@ -450,7 +438,7 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 	if len(got) != 2 {
 		t.Fatalf("holders = %d, want 2 (active and inactive)", len(got))
 	}
-	status := map[membership.ID]membership.Status{}
+	status := map[memberid.ID]membership.Status{}
 	for _, m := range got {
 		status[m.ID()] = m.Status()
 		if len(m.RoleAssignments()) == 0 {
@@ -478,9 +466,9 @@ func TestMembershipRepository_GetByIDs_PresentIdsOnly(t *testing.T) {
 	memberships := adapters.NewMembershipRepository(pool, tx)
 	tenants := adapters.NewTenantRepository(pool, tx)
 	tn, other := seedTenant(t, tenants), seedTenant(t, tenants)
-	add := func(tid tenant.ID, email string) membership.ID {
+	add := func(tid tenancy.ID, email string) memberid.ID {
 		pe := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), pe.ID(), tid, "", testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), pe.ID(), tid, "", testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -489,10 +477,10 @@ func TestMembershipRepository_GetByIDs_PresentIdsOnly(t *testing.T) {
 		}
 		return m.ID()
 	}
-	a, b := add(tn.ID(), "gbi-a@example.test"), add(tn.ID(), "gbi-b@example.test")
-	foreign := add(other.ID(), "gbi-c@example.test")
+	a, b := add(tn.ID(), faketest.New(t).Email("gbi-a")), add(tn.ID(), faketest.New(t).Email("gbi-b"))
+	foreign := add(other.ID(), faketest.New(t).Email("gbi-c"))
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	got, err := memberships.GetByIDs(ctx, tn.ID(), []membership.ID{a, b, foreign, membership.ID(ids.NewV7().String())})
+	got, err := memberships.GetByIDs(ctx, tn.ID(), []memberid.ID{a, b, foreign, memberid.ID(ids.NewV7().String())})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("GetByIDs = %d rows, %v; want the 2 present ids of the tenant", len(got), err)
 	}
@@ -514,9 +502,9 @@ func TestMembershipRepository_ListReportingLinks_ManagersAndReportsOnly(t *testi
 	tenants := adapters.NewTenantRepository(pool, tx)
 	tn, other := seedTenant(t, tenants), seedTenant(t, tenants)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	add := func(email string, manager membership.ID) membership.ID {
+	add := func(email string, manager memberid.ID) memberid.ID {
 		p := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -532,20 +520,20 @@ func TestMembershipRepository_ListReportingLinks_ManagersAndReportsOnly(t *testi
 		}
 		return m.ID()
 	}
-	boss := add("links-boss@example.test", "")
-	holderA := add("links-a@example.test", boss)
-	holderB := add("links-b@example.test", boss)
-	reportOfA := add("links-ra@example.test", holderA)
-	grandReport := add("links-gr@example.test", reportOfA)
-	add("links-bystander@example.test", "")
-	bystanderUnderBoss := add("links-sibling@example.test", boss)
+	boss := add(faketest.New(t).Email("links-boss"), "")
+	holderA := add(faketest.New(t).Email("links-a"), boss)
+	holderB := add(faketest.New(t).Email("links-b"), boss)
+	reportOfA := add(faketest.New(t).Email("links-ra"), holderA)
+	grandReport := add(faketest.New(t).Email("links-gr"), reportOfA)
+	add(faketest.New(t).Email("links-bystander"), "")
+	bystanderUnderBoss := add(faketest.New(t).Email("links-sibling"), boss)
 	_ = bystanderUnderBoss
 
-	got, err := memberships.ListReportingLinks(ctx, tn.ID(), []membership.ID{holderA, holderB})
+	got, err := memberships.ListReportingLinks(ctx, tn.ID(), []memberid.ID{holderA, holderB})
 	if err != nil {
 		t.Fatalf("ListReportingLinks: %v", err)
 	}
-	have := map[membership.ID]bool{}
+	have := map[memberid.ID]bool{}
 	for _, m := range got {
 		have[m.ID()] = true
 	}
@@ -559,7 +547,7 @@ func TestMembershipRepository_ListReportingLinks_ManagersAndReportsOnly(t *testi
 		t.Errorf("no ids: %d rows, %v; want none", len(none), err)
 	}
 	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.ID().String()))
-	if cross, err := memberships.ListReportingLinks(otherCtx, other.ID(), []membership.ID{holderA}); err != nil || len(cross) != 0 {
+	if cross, err := memberships.ListReportingLinks(otherCtx, other.ID(), []memberid.ID{holderA}); err != nil || len(cross) != 0 {
 		t.Errorf("cross-tenant links = %d, %v; want none (RLS)", len(cross), err)
 	}
 }

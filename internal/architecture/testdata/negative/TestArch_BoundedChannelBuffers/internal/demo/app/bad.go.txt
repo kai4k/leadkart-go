@@ -1,0 +1,3 @@
+package app
+
+var Bad = make(chan int, 4096)

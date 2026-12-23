@@ -5,8 +5,8 @@ package commercesettingstest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is an in-memory [commercesettings.Repository]. Like the pg
@@ -14,23 +14,23 @@ import (
 // and records the events of every
 // persisted update.
 type FakeRepository struct {
-	Store         map[tenant.ID]commercesettings.Snapshot
+	Store         map[tenancy.ID]commercesettings.Snapshot
 	DrainedEvents []commercesettings.Event
 }
 
 // NewFakeRepository constructs an empty fake.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{Store: make(map[tenant.ID]commercesettings.Snapshot)}
+	return &FakeRepository{Store: make(map[tenancy.ID]commercesettings.Snapshot)}
 }
 
 var _ commercesettings.Repository = (*FakeRepository)(nil)
 
 // GetByID returns the stored settings, or the defaults at version 0.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID) (*commercesettings.Settings, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID) (*commercesettings.Settings, error) {
 	return r.load(tenantID)
 }
 
-func (r *FakeRepository) load(tenantID tenant.ID) (*commercesettings.Settings, error) {
+func (r *FakeRepository) load(tenantID tenancy.ID) (*commercesettings.Settings, error) {
 	snap, ok := r.Store[tenantID]
 	if !ok {
 		return commercesettings.New(tenantID)
@@ -41,7 +41,7 @@ func (r *FakeRepository) load(tenantID tenant.ID) (*commercesettings.Settings, e
 
 // UpdateByID runs mutator on the stored settings; (true, nil) persists and
 // drains the events.
-func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, mutator func(*commercesettings.Settings) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, mutator func(*commercesettings.Settings) (bool, error)) error {
 	s, err := r.load(tenantID)
 	if err != nil {
 		return err

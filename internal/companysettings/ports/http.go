@@ -8,18 +8,18 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // AddRoutes registers the company commerce settings HTTP handlers on mux. When
@@ -79,7 +79,7 @@ func handleGetSettings(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
-		v, err := a.Queries.GetSettings.Handle(r.Context(), query.GetSettingsQuery{TenantID: tenant.ID(effTenant)})
+		v, err := a.Queries.GetSettings.Handle(r.Context(), query.GetSettingsQuery{TenantID: tenancy.ID(effTenant)})
 		if err != nil {
 			log.ErrorContext(r.Context(), "get company settings failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
@@ -124,8 +124,8 @@ func handlePatchSettings(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		res, err := a.Commands.ChangeSettings.Handle(r.Context(), command.ChangeSettingsCommand{
-			TenantID: tenant.ID(effTenant), ExpectedVersion: *req.ExpectedVersion, Changes: changes, Reason: req.Reason,
-			ActorMembershipID: membership.ID(authn.ActorMembershipID(r.Context())), ImpersonatorOperatorID: op,
+			TenantID: tenancy.ID(effTenant), ExpectedVersion: *req.ExpectedVersion, Changes: changes, Reason: req.Reason,
+			ActorMembershipID: memberid.ID(authn.ActorMembershipID(r.Context())), ImpersonatorOperatorID: op,
 			MayManage:    authn.Satisfies(r.Context(), permission.IdentityPermissions.CompanySettings.Manage),
 			MayManageTax: authn.Satisfies(r.Context(), permission.IdentityPermissions.CompanySettings.TaxManage),
 		})
@@ -163,7 +163,7 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		page, err := a.Queries.ListHistory.Handle(r.Context(), query.ListHistoryQuery{
-			TenantID: tenant.ID(effTenant), Cursor: cursor, PageSize: size,
+			TenantID: tenancy.ID(effTenant), Cursor: cursor, PageSize: size,
 		})
 		switch {
 		case errors.Is(err, pagination.ErrInvalidCursor):
@@ -192,19 +192,24 @@ func handleListGSTRates(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
 		view, err := a.Queries.ListGSTRates.Handle(r.Context(), query.ListGSTRatesQuery{
-			TenantID: tenant.ID(effTenant), ActiveOnly: r.URL.Query().Get("active") == "true",
+			TenantID: tenancy.ID(effTenant), ActiveOnly: r.URL.Query().Get("active") == "true",
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list gst rates failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		items := make([]GSTRateDto, 0, len(view.Items))
-		for _, rt := range view.Items {
+		page := pagination.FirstPage(view.Items, size)
+		items := make([]GSTRateDto, 0, len(page.Items))
+		for _, rt := range page.Items {
 			items = append(items, rateToDto(rt))
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, ListGSTRatesResponse{PolicyVersion: view.PolicyVersion, Items: items})
+		httpanswer.WriteJSON(w, http.StatusOK, ListGSTRatesResponse{PolicyVersion: view.PolicyVersion, Items: items, HasMore: page.HasMore})
 	})
 }
 
@@ -234,9 +239,9 @@ func handleCreateGSTRate(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.AddGSTRate.Handle(r.Context(), command.AddGSTRateCommand{
-			TenantID: tenant.ID(effTenant), RateBps: *req.RateBps, Label: req.Label, ConfirmedBy: req.ConfirmedBy,
+			TenantID: tenancy.ID(effTenant), RateBps: *req.RateBps, Label: req.Label, ConfirmedBy: req.ConfirmedBy,
 			ConfirmedOn: req.ConfirmedOn, Reason: req.Reason,
-			ActorMembershipID: membership.ID(authn.ActorMembershipID(r.Context())), ImpersonatorOperatorID: op,
+			ActorMembershipID: memberid.ID(authn.ActorMembershipID(r.Context())), ImpersonatorOperatorID: op,
 		})
 		if err != nil {
 			writeCommandError(w, r, log, "create gst rate", err)
@@ -271,9 +276,9 @@ func handlePatchGSTRate(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.UpdateGSTRate.Handle(r.Context(), command.UpdateGSTRateCommand{
-			TenantID: tenant.ID(effTenant), RateID: rateID.String(), Label: req.Label, ConfirmedBy: req.ConfirmedBy,
+			TenantID: tenancy.ID(effTenant), RateID: rateID.String(), Label: req.Label, ConfirmedBy: req.ConfirmedBy,
 			ConfirmedOn: req.ConfirmedOn, Active: req.Active, Reason: req.Reason,
-			ActorMembershipID: membership.ID(authn.ActorMembershipID(r.Context())), ImpersonatorOperatorID: op,
+			ActorMembershipID: memberid.ID(authn.ActorMembershipID(r.Context())), ImpersonatorOperatorID: op,
 		})
 		if err != nil {
 			writeCommandError(w, r, log, "patch gst rate", err)
@@ -295,20 +300,25 @@ func handleListScheduleClasses(log *slog.Logger, a app.Application) http.Handler
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
 			return
 		}
-		view, err := a.Queries.ListScheduleClasses.Handle(r.Context(), query.ListScheduleClassesQuery{TenantID: tenant.ID(effTenant), Status: status})
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
+		view, err := a.Queries.ListScheduleClasses.Handle(r.Context(), query.ListScheduleClassesQuery{TenantID: tenancy.ID(effTenant), Status: status})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list drug schedule classes failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
 		counts := view.Counts
-		httpanswer.WriteJSON(w, http.StatusOK, ScheduleClassesDto{PolicyVersion: view.PolicyVersion, Mode: view.Mode, Items: classesToDto(view.Items), StatusCounts: &counts})
+		page := pagination.FirstPage(view.Items, size)
+		httpanswer.WriteJSON(w, http.StatusOK, ScheduleClassesDto{PolicyVersion: view.PolicyVersion, Mode: view.Mode, Items: classesToDto(page.Items), HasMore: page.HasMore, StatusCounts: &counts})
 	})
 }
 
 // scheduleActor reads the acting membership and any impersonating operator off
 // the request; it writes 401 and returns false when the claims are missing.
-func scheduleActor(w http.ResponseWriter, r *http.Request) (tenant.ID, membership.ID, string, bool) {
+func scheduleActor(w http.ResponseWriter, r *http.Request) (tenancy.ID, memberid.ID, string, bool) {
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
@@ -323,7 +333,7 @@ func scheduleActor(w http.ResponseWriter, r *http.Request) (tenant.ID, membershi
 	if c.Act != nil {
 		op = c.Act.Sub
 	}
-	return tenant.ID(effTenant), membership.ID(authn.ActorMembershipID(r.Context())), op, true
+	return tenancy.ID(effTenant), memberid.ID(authn.ActorMembershipID(r.Context())), op, true
 }
 
 func handleCreateScheduleClass(log *slog.Logger, a app.Application) http.Handler {

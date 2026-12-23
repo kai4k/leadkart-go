@@ -7,9 +7,9 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -41,8 +41,8 @@ func (s *ReceiptCancelledSubscriber) Handle(ctx context.Context, evt *integratio
 		return nil
 	}
 	err := s.apply.Handle(ctx, command.ApplyReceiptCancelCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID), Reason: evt.Reason,
-		By: membership.ID(evt.ByMembershipID), OperatorPersonID: evt.CancelledByOperatorPersonID,
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID), Reason: evt.Reason,
+		By: memberid.ID(evt.ByMembershipID), OperatorPersonID: evt.CancelledByOperatorPersonID,
 		ForOrder: receipt.ForOrder{Choice: receipt.OrderChoice(evt.OrderChoice), Money: order.MoneyChoice(evt.Money),
 			Refund: refundInstruction(evt.Refund), MoneySeenPaise: evt.MoneySeenPaise, OrderStateSeen: order.State(evt.OrderStateSeen)},
 	})

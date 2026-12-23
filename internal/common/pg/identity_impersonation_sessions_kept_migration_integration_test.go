@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: reads the role's table privileges from the catalog
+// arch-test:raw-sql-reason — goose migration test: reads the role's table privileges from the catalog
 // across Up, Down and Up of the migration that revokes DELETE, which no typed helper does.
 package pg_test
 
@@ -21,6 +21,7 @@ const identityImpersonationSessionsKeptMigration = 20261220020004
 // never deleted. After the migration the application role reads, inserts and updates the table but
 // holds no DELETE; Down gives DELETE back and Up takes it again.
 func TestMigration_ImpersonationSessionsKept(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

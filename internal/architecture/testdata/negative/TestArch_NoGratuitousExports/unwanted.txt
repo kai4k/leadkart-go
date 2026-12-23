@@ -1,0 +1,2 @@
+internal/demo/app/command/helpers.go:UsedElsewhere
+internal/demo/app/command/helpers.go:Wired

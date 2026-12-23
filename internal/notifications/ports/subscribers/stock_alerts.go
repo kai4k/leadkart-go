@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -43,7 +43,7 @@ func NewStockAlertSubscriber(create command.CreateNotificationHandler, recipient
 
 // notify creates one notification per recipient. A company with no one to tell is
 // logged and acknowledged: retrying cannot make a recipient appear.
-func (h *StockAlertSubscriber) notify(ctx context.Context, tid tenant.ID, tpl command.CreateNotificationCommand) error {
+func (h *StockAlertSubscriber) notify(ctx context.Context, tid tenancy.ID, tpl command.CreateNotificationCommand) error {
 	people, err := h.recipients.StockAlertRecipients(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("notifications stock alert: recipients: %w", err)
@@ -72,7 +72,7 @@ func (h *StockAlertSubscriber) HandleExpiring(ctx context.Context, evt *inventor
 	}
 	body := fmt.Sprintf("%s: last day to sell %s (printed expiry %s). %d units are free.",
 		evt.ProductName, evt.LastSellableDay.UTC().Format(alertDateLayout), evt.ExpiryDate.UTC().Format(alertDateLayout), evt.FreeQuantity)
-	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
+	return h.notify(ctx, tenancy.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
 		Category: notification.CategoryStockExpiring, Title: title, Body: body,
 		SourceModule: "inventory", SourceEntityType: SourceBatchExpiryTier,
 		SourceEntityID: fmt.Sprintf("%s:%d:%s", evt.BatchID, evt.TierDays, evt.LastSellableDay.UTC().Format(time.DateOnly)), // the day is the scanner's ledger key too: a policy change moves it
@@ -82,7 +82,7 @@ func (h *StockAlertSubscriber) HandleExpiring(ctx context.Context, evt *inventor
 
 // HandleExpiredOnHand is the typed cqrs handler for inventory.batch_expired_on_hand.v1.
 func (h *StockAlertSubscriber) HandleExpiredOnHand(ctx context.Context, evt *inventoryevents.BatchExpiredOnHandV1) error {
-	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
+	return h.notify(ctx, tenancy.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
 		Category: notification.CategoryStockExpiring,
 		Title:    fmt.Sprintf("Expired stock to set apart: %s batch %s, %d units", evt.ProductSKU, evt.BatchNumber, evt.Quantity),
 		Body: fmt.Sprintf("%s expired on %s. Expired stock must be stored apart and marked \"Not for sale\": quarantine it, then return or write it off.",
@@ -94,7 +94,7 @@ func (h *StockAlertSubscriber) HandleExpiredOnHand(ctx context.Context, evt *inv
 
 // HandleBelowReorder is the typed cqrs handler for inventory.product_below_reorder_level.v1.
 func (h *StockAlertSubscriber) HandleBelowReorder(ctx context.Context, evt *inventoryevents.ProductBelowReorderLevelV1) error {
-	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
+	return h.notify(ctx, tenancy.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
 		Category:     notification.CategoryStockBelowReorder,
 		Title:        fmt.Sprintf("Below reorder level: %s (%d in stock, level %d)", evt.SKU, evt.CurrentStockOnHand, evt.ReorderLevel),
 		Body:         "Sellable stock is below the reorder level set for this product.",

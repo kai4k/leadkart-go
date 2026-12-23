@@ -1,0 +1,5 @@
+//go:build integration
+
+package app
+
+func TestThing(t *testing.T) { context.WithTimeout(t.Context(), 1) }

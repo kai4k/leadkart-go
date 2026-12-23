@@ -13,7 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
@@ -285,7 +285,7 @@ func TestBrowse_OrderValueCursorCarriesRankAndTime(t *testing.T) {
 
 var sealOnce sync.Once
 
-// sealPlatformSpecs seals the platform's list specs as the server does at startup (cmd/internal/listregistry), so the handlers
+// sealPlatformSpecs seals the platform's list specs as the server does at startup (internal/host/listregistry), so the handlers
 // parse through their registered instances.
 func sealPlatformSpecs(t *testing.T) {
 	t.Helper()

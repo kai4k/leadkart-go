@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -16,7 +16,7 @@ import (
 func TestAutoCompleteBySource_NoMatch(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	actor := uuid.New().String()
 
 	repo := workitemtest.NewFakeRepository()
@@ -34,7 +34,7 @@ func TestAutoCompleteBySource_NoMatch(t *testing.T) {
 func TestAutoCompleteBySource_CompletesExisting(t *testing.T) {
 	t.Parallel()
 	now := fixedNow
-	tenantID := tenant.ID(uuid.New().String())
+	tenantID := tenancy.ID(uuid.New().String())
 	logger := uuid.New().String()
 	callID := uuid.New().String()
 	wid := workitem.ID(uuid.New().String())

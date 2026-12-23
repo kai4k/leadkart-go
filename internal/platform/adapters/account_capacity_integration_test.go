@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` already bound execution.
 
 package adapters_test
@@ -20,6 +20,7 @@ import (
 // A purchase the account has answered, charged or declined, takes nothing more from the allowance or the day, though the lead has not
 // recorded the answer yet; only an unanswered one is pending.
 func TestAccountCapacity_PendingIsOnlyThePurchasesTheAccountHasNotAnswered(t *testing.T) {
+	t.Parallel()
 	f := newBrowseFixture(t)
 	pool := platformPool(t)
 	accounts := adapters.NewLeadAccountRepository(pool, f.tx)

@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -14,14 +14,14 @@ import (
 type ReceivableRefresher interface {
 	// RefreshReceivable recomputes the order's invoice receivable from the source rows (an upsert) in the transaction
 	// on ctx, under the customer's money lock the caller holds; a no-op while the order has no invoice.
-	RefreshReceivable(ctx context.Context, tid tenant.ID, orderID order.ID) error
+	RefreshReceivable(ctx context.Context, tid tenancy.ID, orderID order.ID) error
 }
 
 // OpenInvoiceReceivableCommand opens the receivable of an invoice just issued (orders.invoice_issued.v1). Who issued it
 // and when are read from the invoice itself, the one record of them (the token's application is authored by the
 // issuer, F9).
 type OpenInvoiceReceivableCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	InvoiceID      invoice.ID
 	OrderID        order.ID
 	CustomerLeadID string
@@ -80,7 +80,7 @@ func (h OpenInvoiceReceivableHandler) Handle(ctx context.Context, cmd OpenInvoic
 
 // refreshAndApply is the step itself, under the customer's money lock the caller holds: the invoice's receivable recomputed
 // from its source rows (an upsert), then the order's held token applied to it. A "Try again" of a held token runs it too.
-func (h OpenInvoiceReceivableHandler) refreshAndApply(ctx context.Context, tid tenant.ID, inv *invoice.Invoice) error {
+func (h OpenInvoiceReceivableHandler) refreshAndApply(ctx context.Context, tid tenancy.ID, inv *invoice.Invoice) error {
 	if err := h.receivables.RefreshReceivable(ctx, tid, inv.OrderID()); err != nil {
 		return err
 	}

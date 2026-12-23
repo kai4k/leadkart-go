@@ -53,7 +53,7 @@ func (h *HomeFacts) State(ctx context.Context, tenantID tenancy.ID, r homefacts.
 	}
 	read := homeReads{tenant: pgconv.PgUUID(tid), restricted: r.Restricted, leadIDs: leadIDs}
 	var out homefacts.DispatchState
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := h.q.WithTx(tx)
 		c, cerr := read.counts(ctx, q, now, sendCutoff)
 		if cerr != nil {

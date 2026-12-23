@@ -5,12 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // revokeNow is the deterministic instant this suite passes to handlers +
@@ -29,9 +30,9 @@ func newFamily(t *testing.T, personID person.ID, deviceLabel string) *refreshtok
 		t.Fatalf("NewTokenHashFromHex: %v", err)
 	}
 	f, err := refreshtoken.NewFamily(
-		refreshtoken.FamilyID("11111111-1111-1111-1111-111111111111"),
+		refreshtoken.FamilyID("11111111-1111-1111-1111-111111111111"), refreshtoken.TokenID(ids.NewV7().String()),
 		personID,
-		tenant.ID("22222222-2222-2222-2222-222222222222"),
+		tenancy.ID("22222222-2222-2222-2222-222222222222"),
 		deviceLabel,
 		hash,
 		14*24*time.Hour,
@@ -205,26 +206,6 @@ func TestRevokeAllSessions_ZeroSessions_ReturnsZero(t *testing.T) {
 	}
 }
 
-func TestNewRevokeSessionHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil families repo")
-		}
-	}()
-	_ = command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) // arch-test:ignore-err - test fixture setup
-}
-
-func TestNewRevokeAllSessionsHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil families repo")
-		}
-	}()
-	_ = command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) // arch-test:ignore-err - test fixture setup
-}
-
 func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, deviceLabel string) *refreshtoken.Family {
 	t.Helper()
 	hash, err := refreshtoken.NewTokenHash("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
@@ -232,9 +213,9 @@ func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, devi
 		t.Fatalf("NewTokenHash: %v", err)
 	}
 	f, err := refreshtoken.NewFamily(
-		id,
+		id, refreshtoken.TokenID(ids.NewV7().String()),
 		personID,
-		tenant.ID("22222222-2222-2222-2222-222222222222"),
+		tenancy.ID("22222222-2222-2222-2222-222222222222"),
 		deviceLabel,
 		hash,
 		14*24*time.Hour,
@@ -244,4 +225,12 @@ func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, devi
 		t.Fatalf("NewFamily: %v", err)
 	}
 	return f
+}
+
+func TestNewRevokeSessionHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"RevokeSessionHandler":     func() { command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) },     // arch-test:ignore-err - test fixture setup
+		"RevokeAllSessionsHandler": func() { command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) }, // arch-test:ignore-err - test fixture setup
+	})
 }

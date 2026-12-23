@@ -13,11 +13,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // DistributionRepository is the pgx/sqlc-backed [distribution.Repository], and the reads and the pick log the routing of a new lead
@@ -59,7 +59,7 @@ func encodeRules(r *distribution.Rules) ([]byte, error) {
 	return b, nil
 }
 
-func rowToRules(tenantID tenant.ID, row db.CrmDistributionRule) (*distribution.Rules, error) {
+func rowToRules(tenantID tenancy.ID, row db.CrmDistributionRule) (*distribution.Rules, error) {
 	var in []ruleJSON
 	if err := json.Unmarshal(row.Rules, &in); err != nil {
 		return nil, fmt.Errorf("crm distribution repo: decode rules: %w", err)
@@ -109,7 +109,7 @@ func (r *DistributionRepository) Add(ctx context.Context, rules *distribution.Ru
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, rules)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, rules.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(rules.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, rules)
 	})
 }
@@ -147,16 +147,16 @@ func (r *DistributionRepository) addOnTx(ctx context.Context, tx pgx.Tx, rules *
 
 // UpdateByID loads the company's rules (the company is their id) under a row lock, runs fn and stores them when fn answers true;
 // it joins the unit of work in ctx.
-func (r *DistributionRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, fn func(*distribution.Rules) (bool, error)) error {
+func (r *DistributionRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, fn func(*distribution.Rules) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, tenantID, fn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, tenantID, fn)
 	})
 }
 
-func (r *DistributionRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, fn func(*distribution.Rules) (bool, error)) error {
+func (r *DistributionRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, fn func(*distribution.Rules) (bool, error)) error {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return fmt.Errorf("crm distribution repo: %w", err)
@@ -200,13 +200,13 @@ func (r *DistributionRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tena
 }
 
 // GetByTenant reads the company's rules.
-func (r *DistributionRepository) GetByTenant(ctx context.Context, tenantID tenant.ID) (*distribution.Rules, error) {
+func (r *DistributionRepository) GetByTenant(ctx context.Context, tenantID tenancy.ID) (*distribution.Rules, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm distribution repo: %w", err)
 	}
 	var out *distribution.Rules
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).GetDistributionRules(ctx, tid)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return distribution.ErrNotFound
@@ -221,7 +221,7 @@ func (r *DistributionRepository) GetByTenant(ctx context.Context, tenantID tenan
 }
 
 // RecordPick records what the rules decided for a lead; false when the lead was decided before.
-func (r *DistributionRepository) RecordPick(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, pick *distribution.Pick, at time.Time) (bool, error) {
+func (r *DistributionRepository) RecordPick(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, pick *distribution.Pick, at time.Time) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, fmt.Errorf("crm distribution repo: %w", err)
@@ -239,7 +239,7 @@ func (r *DistributionRepository) RecordPick(ctx context.Context, tenantID tenant
 		arg.RuleIndex = &idx
 	}
 	var n int64
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		n, err = r.q.WithTx(tx).InsertDistributionPick(ctx, arg)
 		return err
@@ -251,7 +251,7 @@ func (r *DistributionRepository) RecordPick(ctx context.Context, tenantID tenant
 }
 
 // OpenLeads counts the open leads each member holds.
-func (r *DistributionRepository) OpenLeads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]int, error) {
+func (r *DistributionRepository) OpenLeads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]int, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm distribution repo: %w", err)
@@ -261,7 +261,7 @@ func (r *DistributionRepository) OpenLeads(ctx context.Context, tenantID tenant.
 		return nil, fmt.Errorf("crm distribution repo: %w", err)
 	}
 	out := make(map[string]int, len(members))
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).CountOpenLeadsByMember(ctx, db.CountOpenLeadsByMemberParams{TenantID: tid, Members: ms})
 		if err != nil {
 			return err
@@ -278,7 +278,7 @@ func (r *DistributionRepository) OpenLeads(ctx context.Context, tenantID tenant.
 }
 
 // RoutingFacts reads what the rules and the guards decide on.
-func (r *DistributionRepository) RoutingFacts(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (command.RoutingFacts, error) {
+func (r *DistributionRepository) RoutingFacts(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (command.RoutingFacts, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return command.RoutingFacts{}, fmt.Errorf("crm distribution repo: %w", err)
@@ -288,7 +288,7 @@ func (r *DistributionRepository) RoutingFacts(ctx context.Context, tenantID tena
 		return command.RoutingFacts{}, fmt.Errorf("crm distribution repo: %w", err)
 	}
 	var out command.RoutingFacts
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).GetLeadRoutingFacts(ctx, db.GetLeadRoutingFactsParams{TenantID: tid, LeadID: lid})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return command.ErrLeadNotFound
@@ -315,7 +315,7 @@ func (r *DistributionRepository) RoutingFacts(ctx context.Context, tenantID tena
 }
 
 // HasPendingForLead says whether the lead holds a pending reminder of any type.
-func (r *DistributionRepository) HasPendingForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (bool, error) {
+func (r *DistributionRepository) HasPendingForLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, fmt.Errorf("crm distribution repo: %w", err)
@@ -325,7 +325,7 @@ func (r *DistributionRepository) HasPendingForLead(ctx context.Context, tenantID
 		return false, fmt.Errorf("crm distribution repo: %w", err)
 	}
 	var has bool
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		has, err = r.q.WithTx(tx).LeadHasPendingReminder(ctx, db.LeadHasPendingReminderParams{TenantID: tid, LeadID: lid})
 		return err

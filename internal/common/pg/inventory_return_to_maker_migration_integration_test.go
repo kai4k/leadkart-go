@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds a ledger row of the type the migration under test adds, which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds a ledger row of the type the migration under test adds, which no typed helper can produce.
 package pg_test
 
 import (
@@ -20,6 +20,7 @@ const returnToMakerMigration = 20261124000004
 // TestMigration_ReturnToMakerDownWorksOnData: once a return_to_maker row exists the Down must
 // still run (review L3) and it must not delete a ledger row (ADR 0071). Up again is clean.
 func TestMigration_ReturnToMakerDownWorksOnData(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for constructor invariant violations.
@@ -51,24 +51,24 @@ func (r Reason) IsValid() bool {
 // Answer is the order's answer to one token receipt.
 type Answer struct {
 	receiptID  ID
-	tenantID   tenant.ID
+	tenantID   tenancy.ID
 	orderID    string
 	outcome    Outcome
 	reason     Reason
 	answeredAt time.Time
-	by         membership.ID
+	by         memberid.ID
 }
 
 // NewInput is the input of [New].
 type NewInput struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   string
 	ReceiptID ID
 	Outcome   Outcome
 	// Reason is the refusal's, one of the closed set; "" for an acceptance.
 	Reason Reason
 	// By is the member who recorded the receipt: the actor the order answered for.
-	By membership.ID
+	By memberid.ID
 	At time.Time
 }
 
@@ -101,12 +101,12 @@ func New(in NewInput) (*Answer, error) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ReceiptID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	OrderID    string
 	Outcome    Outcome
 	Reason     Reason
 	AnsweredAt time.Time
-	By         membership.ID
+	By         memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating.
@@ -119,7 +119,7 @@ func UnmarshalFromDB(s Snapshot) *Answer {
 func (a *Answer) ReceiptID() ID { return a.receiptID }
 
 // TenantID returns the company.
-func (a *Answer) TenantID() tenant.ID { return a.tenantID }
+func (a *Answer) TenantID() tenancy.ID { return a.tenantID }
 
 // OrderID returns the order that answered.
 func (a *Answer) OrderID() string { return a.orderID }
@@ -134,4 +134,4 @@ func (a *Answer) Reason() Reason { return a.reason }
 func (a *Answer) AnsweredAt() time.Time { return a.answeredAt }
 
 // By returns the member who recorded the receipt (the actor the order answered for).
-func (a *Answer) By() membership.ID { return a.by }
+func (a *Answer) By() memberid.ID { return a.by }

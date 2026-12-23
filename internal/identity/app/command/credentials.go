@@ -14,13 +14,14 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Admin-managed sign-in (ADR 0078): LeadKart sends no email, so an admin changes a
@@ -58,18 +59,22 @@ type credentialStore struct {
 	families    refreshtoken.Repository
 	requests    emailchange.Repository
 	newPersonID func() person.ID
+	newStamp    func() person.SecurityStamp
 	taken       metric.Int64Counter // nil when the meter refused it
 }
 
 // newCredentialStore builds the store and its email_taken counter (review ACR-I1: a
 // rising count is someone probing which addresses sign in).
-func newCredentialStore(persons person.Repository, logins login.Repository, families refreshtoken.Repository, requests emailchange.Repository) credentialStore {
+func newCredentialStore(persons person.Repository, logins login.Repository, families refreshtoken.Repository, requests emailchange.Repository, newStamp func() person.SecurityStamp) credentialStore {
+	if newStamp == nil {
+		panic("command: newCredentialStore newStamp required")
+	}
 	taken, err := otel.Meter("leadkart/identity").Int64Counter("leadkart.identity.email_taken_refusals",
 		metric.WithDescription("Email changes and email-change requests refused because another person signs in with the address."))
 	if err != nil {
 		taken = nil
 	}
-	return credentialStore{persons: persons, logins: logins, families: families, requests: requests, taken: taken}
+	return credentialStore{persons: persons, logins: logins, families: families, requests: requests, newStamp: newStamp, taken: taken}
 }
 
 // moving is the store able to move a membership to another person (an email change inside a
@@ -97,7 +102,7 @@ func (s credentialStore) moving(w authorityWriter, newPersonID func() person.ID)
 // moves do not wait on each other's persons in opposite order. A deadlock the database still finds
 // (a person made current between the precheck and the lock) answers 409 write_conflict (the ports
 // map pg 40P01), which the client retries.
-func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership, addr email.Address, how membership.EmailMove, staff tenant.ID, now time.Time) error {
+func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership, addr email.Address, how membership.EmailMove, staff tenancy.ID, now time.Time) error {
 	if s.memberships == nil || s.newPersonID == nil {
 		return errors.New("credentials: the store cannot move memberships")
 	}
@@ -129,7 +134,7 @@ func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership
 	}
 	owner := login.Owner{MembershipID: m.ID(), PersonID: to, TenantID: m.TenantID()}
 	if err := s.logins.UpdateByID(ctx, owner, func(l *login.Login) (bool, error) {
-		return true, l.RotateSecurityStamp(revokeReasonEmailChanged, now)
+		return true, l.RotateSecurityStamp(revokeReasonEmailChanged, s.newStamp(), now)
 	}); err != nil {
 		return fmt.Errorf("credentials: rotate the login: %w", err)
 	}
@@ -146,7 +151,7 @@ func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership
 // moveTarget is the person m moves to: the one who has addr when they are current nowhere (not
 // LeadKart staff), else a new person with from's name. A holder current in any company is
 // [ErrEmailTaken], decided under the holder's lock.
-func (s credentialStore) moveTarget(ctx context.Context, m *membership.Membership, from *person.Person, addr email.Address, staff tenant.ID, now time.Time) (person.ID, error) {
+func (s credentialStore) moveTarget(ctx context.Context, m *membership.Membership, from *person.Person, addr email.Address, staff tenancy.ID, now time.Time) (person.ID, error) {
 	holder, err := s.persons.GetByEmail(ctx, addr)
 	switch {
 	case errors.Is(err, person.ErrNotFound):
@@ -185,7 +190,7 @@ func (s credentialStore) moveTarget(ctx context.Context, m *membership.Membershi
 // lock is held yet): a move in tenantID of self's membership onto addr whose person is current in
 // any company is refused here, as under the lock, so the move's transaction never locks a current
 // person it would refuse (the lock order of [credentialStore.moveEmail]).
-func (s credentialStore) precheckMove(ctx context.Context, tenantID tenant.ID, self person.ID, addr email.Address, staff tenant.ID) error {
+func (s credentialStore) precheckMove(ctx context.Context, tenantID tenancy.ID, self person.ID, addr email.Address, staff tenancy.ID) error {
 	holder, err := s.persons.GetByEmail(ctx, addr)
 	switch {
 	case errors.Is(err, person.ErrNotFound):
@@ -211,7 +216,7 @@ func (s credentialStore) precheckMove(ctx context.Context, tenantID tenant.ID, s
 // refuseCurrent refuses a move in tenantID onto a person current in refs: LeadKart staff's
 // address ([ErrStaffEmail], unless tenantID is LeadKart's own), else any current company
 // ([ErrEmailTaken]).
-func (s credentialStore) refuseCurrent(ctx context.Context, tenantID, staff tenant.ID, refs []membership.Ref) error {
+func (s credentialStore) refuseCurrent(ctx context.Context, tenantID, staff tenancy.ID, refs []membership.Ref) error {
 	if err := refuseStaff(tenantID, staff, refs); err != nil {
 		return err
 	}
@@ -249,7 +254,7 @@ func (s credentialStore) renameEmail(ctx context.Context, id person.ID, addr ema
 	}
 	for _, m := range current {
 		if err := s.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-			return true, l.RotateSecurityStamp(revokeReasonEmailChanged, now)
+			return true, l.RotateSecurityStamp(revokeReasonEmailChanged, s.newStamp(), now)
 		}); err != nil {
 			return fmt.Errorf("credentials: rotate a login: %w", err)
 		}
@@ -275,7 +280,7 @@ func (s credentialStore) refuseTaken(ctx context.Context, id person.ID, addr ema
 // refuseMemberOf answers [ErrEmailTaken] when a person other than id who has addr is a member of
 // tenantID (any status: the move to them would clash there). A person with addr in other companies
 // only is no clash (ADR 0079 amendment).
-func (s credentialStore) refuseMemberOf(ctx context.Context, tenantID tenant.ID, id person.ID, addr email.Address) error {
+func (s credentialStore) refuseMemberOf(ctx context.Context, tenantID tenancy.ID, id person.ID, addr email.Address) error {
 	holder, err := s.persons.GetByEmail(ctx, addr)
 	switch {
 	case errors.Is(err, person.ErrNotFound):
@@ -298,7 +303,7 @@ func (s credentialStore) refuseMemberOf(ctx context.Context, tenantID tenant.ID,
 
 // cancelPending cancels the person's pending email-change request in the scope (an admin
 // changed the email directly), if there is one.
-func (s credentialStore) cancelPending(ctx context.Context, tenantID tenant.ID, id person.ID, by membership.ID, now time.Time) error {
+func (s credentialStore) cancelPending(ctx context.Context, tenantID tenancy.ID, id person.ID, by memberid.ID, now time.Time) error {
 	pending, err := s.requests.GetPendingForPerson(ctx, tenantID, id)
 	if errors.Is(err, emailchange.ErrNotFound) {
 		return nil
@@ -318,7 +323,7 @@ func (s credentialStore) cancelPending(ctx context.Context, tenantID tenant.ID, 
 // other companies are untouched (ADR 0079 amendment, goal 4; fix round 1, I4).
 func (s credentialStore) applyPassword(ctx context.Context, m *membership.Membership, hash person.PasswordHash, by person.ID, expiresAt, now time.Time) error {
 	err := s.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.ResetPasswordByAdmin(hash, by, expiresAt, now)
+		return true, l.ResetPasswordByAdmin(hash, s.newStamp(), by, expiresAt, now)
 	})
 	if errors.Is(err, login.ErrNotFound) {
 		return ErrPersonNotFound
@@ -387,7 +392,7 @@ func staffRule(actor authority.Actor, id person.ID) func(current []*membership.M
 }
 
 // staffTenantOf is LeadKart's own tenant as the actor knows it.
-func staffTenantOf(actor authority.Actor) tenant.ID {
+func staffTenantOf(actor authority.Actor) tenancy.ID {
 	if platform := actor.PlatformTenantID(); !platform.IsZero() {
 		return platform
 	}

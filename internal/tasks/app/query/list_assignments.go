@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
 // ListAssignmentsQuery selects one task's reassignment history, newest first (ADR 0076 A1). Who may
 // read it is the task's scope, checked by the caller before this runs.
 type ListAssignmentsQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	WorkItemID workitem.ID
 	Cursor     pagination.Cursor
 	PageSize   int

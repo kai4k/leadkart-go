@@ -39,9 +39,6 @@ func TestArch_CIArchJobInvokesTaskRunner(t *testing.T) {
 func TestArch_CIIntegrationJobInvokesTaskRunner(t *testing.T) {
 	t.Parallel()
 	jobBlock := assertJobInvokesTask(t, "integration", "ci:test:int:shard", "ci:test:int:shard\\b")
-	if jobBlock == "" {
-		return
-	}
 	if !regexp.MustCompile(`(?m)^\s+strategy:\s*$`).MatchString(jobBlock) ||
 		!regexp.MustCompile(`(?m)^\s+matrix:\s*$`).MatchString(jobBlock) {
 		t.Errorf("ci.yml integration job MUST declare strategy.matrix for parallel module sharding (collapsing to a single runner regresses to 5+min wall-time per ADR-implicit fail-fast canon).")
@@ -58,7 +55,7 @@ func TestArch_CIOpenAPIJobInvokesReusable(t *testing.T) {
 	body := mustReadFile(t, filepath.Join(repoRootDir(t), ".github", "workflows", "ci.yml"))
 	apiJob := extractCIJobBlock(t, body, "openapi-lint")
 	if apiJob == "" {
-		t.Skip("ci.yml: no `openapi-lint:` job present")
+		t.Fatalf("ci.yml: no `openapi-lint:` job present — the Spectral + OpenAPI lint job MUST exist; a deleted job is the violation, not a reason to pass")
 	}
 
 	if !regexp.MustCompile(`uses:\s*\./.github/workflows/_openapi\.yml`).MatchString(apiJob) {

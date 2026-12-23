@@ -37,7 +37,7 @@ func (h *HomeFacts) Agenda(ctx context.Context, tenantID tenancy.ID, membershipI
 	pgTenant, pgWho := pgconv.PgUUID(tid), pgconv.PgUUID(who)
 	end := pgconv.PgRequiredTimestamp(dayEnd)
 	var out homefacts.Agenda
-	err = h.tx.JoinTxPgxTenantCustomPlans(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := h.q.WithTx(tx)
 		c, qerr := q.HomeReminderCounts(ctx, db.HomeReminderCountsParams{
 			TenantID: pgTenant, Assignee: pgWho, DayEnd: end, Cutoff: pgconv.PgRequiredTimestamp(cutoff),

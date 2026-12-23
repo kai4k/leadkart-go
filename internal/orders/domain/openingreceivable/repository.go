@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no opening receivable for the (tenant, id) pair (404).
@@ -60,22 +60,22 @@ type Repository interface {
 	// one's receivable in the same transaction. Every entry belongs to tenantID. It joins the
 	// transaction on ctx when there is one. An entry whose [Key] is already posted is [ErrDuplicate], one
 	// whose source key is, [ErrSourceKeyTaken]; either posts none.
-	AddMany(ctx context.Context, tenantID tenant.ID, rs []*OpeningReceivable) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, rs []*OpeningReceivable) error
 
 	// GetByID returns the entry or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*OpeningReceivable, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*OpeningReceivable, error)
 
 	// UpdateByID runs mutator on the entry, locked, and stores it (its number, the one thing that changes)
 	// when the mutator asks to, with its receivable, in one transaction (TDL UpdateFn). No entry is
 	// [ErrNotFound]; a filled number another entry of the key holds is [ErrDuplicate], and nothing changes.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*OpeningReceivable) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*OpeningReceivable) (bool, error)) error
 
 	// ListIDsByKey answers the tenant's entries holding one of keys, by key (a key no entry holds is
 	// absent). It joins the transaction on ctx when there is one.
-	ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []Key) (map[Key]ID, error)
+	ListIDsByKey(ctx context.Context, tenantID tenancy.ID, keys []Key) (map[Key]ID, error)
 
 	// ListIDsBySourceKeys answers the entries an import landed under one of keys: each key's entry
 	// and the import that landed it (a key no entry holds is absent). It joins the transaction on
 	// ctx when there is one.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error)
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]bulkimport.Known, error)
 }

@@ -1,10 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` already bound execution.
-//
-// arch-test:raw-sql-justified — the RLS test reads the account table as a company would, bypassing the repository,
-//   to count the rows its scope shows.
 //
 // SQL-contract coverage (ADR 0062): the ledger's one answer per purchase, the account row's RLS (a company
 // reads its own row only) and the write path through the unit of work. Domain rules live in the leadaccount tests.
@@ -17,11 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
+	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 )
 
@@ -48,6 +49,7 @@ func seedComplimentaryAccount(t *testing.T, repo *adapters.LeadAccountRepository
 }
 
 func TestLeadAccountRepository_AddTwiceIsErrExists(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
 	tenant := leadaccount.TenantID(ids.NewV7().String())
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
@@ -67,6 +69,7 @@ func TestLeadAccountRepository_AddTwiceIsErrExists(t *testing.T) {
 // TestLeadAccountRepository_EntryPerPurchaseOnce: a charge replayed for the same purchase is refused with
 // ErrEntryExists and changes nothing, the allowance included.
 func TestLeadAccountRepository_EntryPerPurchaseOnce(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
 	tenant := leadaccount.TenantID(ids.NewV7().String())
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
@@ -95,6 +98,7 @@ func TestLeadAccountRepository_EntryPerPurchaseOnce(t *testing.T) {
 // TestLeadAccountRepository_TenantReadsOwnRowOnly: under a company's scope the account table shows its own row and
 // no other company's.
 func TestLeadAccountRepository_TenantReadsOwnRowOnly(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewLeadAccountRepository(pool, tx)
@@ -105,20 +109,18 @@ func TestLeadAccountRepository_TenantReadsOwnRowOnly(t *testing.T) {
 	seedComplimentaryAccount(t, repo, b, 1, now)
 
 	var seen []string
-	err := tx.WithinTxPgxTenant(t.Context(), a.String(), func(ctx context.Context, p pgx.Tx) error {
-		rows, err := p.Query(ctx, `SELECT tenant_id::text FROM platform.lead_accounts`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+	err := tx.WithinTxPgxTenant(t.Context(), tenancy.ID(a), func(ctx context.Context, p pgx.Tx) error {
+		for _, id := range []leadaccount.TenantID{a, b} {
+			_, err := db.New(p).GetLeadAccount(ctx, pgconv.PgUUID(uuid.MustParse(id.String())))
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
-			seen = append(seen, id)
+			seen = append(seen, id.String())
 		}
-		return rows.Err()
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("tenant read: %v", err)
@@ -132,6 +134,7 @@ func TestLeadAccountRepository_TenantReadsOwnRowOnly(t *testing.T) {
 // amount 0, the code), and a redelivered request after staff raised the allowance finds it: ErrEntryExists, nothing
 // charged, the allowance as it was.
 func TestLeadAccountRepository_DeclineIsTheFinalAnswer(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
 	tenant := leadaccount.TenantID(ids.NewV7().String())
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it

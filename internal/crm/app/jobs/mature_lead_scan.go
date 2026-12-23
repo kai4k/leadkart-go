@@ -16,10 +16,10 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MatureLeadThreshold is the BRD §4.7 cutoff: converted leads with no
@@ -47,7 +47,7 @@ const MatureLeadScanLimit = 1000
 // returns. Strictly typed at this boundary — the concrete pg-backed
 // reader in internal/crm/adapters/ converts sqlc rows into this VO.
 type MatureLeadCandidate struct {
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
 	ConvertedAt            time.Time

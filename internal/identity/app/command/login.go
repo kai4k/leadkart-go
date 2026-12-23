@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
@@ -53,8 +55,8 @@ type LoginResult struct {
 	RefreshTokenPlain    string // base64url; client stores opaquely
 	AccessTokenExpiresAt time.Time
 	PersonID             person.ID
-	TenantID             tenant.ID
-	MembershipID         membership.ID
+	TenantID             tenancy.ID
+	MembershipID         memberid.ID
 	MustChangePassword   bool
 	// DeviceToken is the known-browser token a full sign-in answers (new or renewed); empty for a session
 	// that is no sign-in (a company switch).
@@ -84,20 +86,20 @@ type AuthRouter interface {
 	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []signin.Candidate, error)
 	// LoadMembership returns the membership fully hydrated (role assignments and
 	// permission overrides loaded) so the resolver can compute auth claims.
-	LoadMembership(ctx context.Context, id membership.ID) (*membership.Membership, error)
+	LoadMembership(ctx context.Context, id memberid.ID) (*membership.Membership, error)
 	// CheckSessionTarget re-reads, in the ambient session transaction when there is
 	// one, the facts a new session depends on (the membership's status, owner and
 	// tenant, and the tenant's status) as they are NOW. A plain read: it takes no
 	// row lock, so it adds no edge to the lock order. [membership.ErrNotFound] when
 	// the membership is gone.
-	CheckSessionTarget(ctx context.Context, id membership.ID) (SessionTarget, error)
+	CheckSessionTarget(ctx context.Context, id memberid.ID) (SessionTarget, error)
 }
 
 // SessionTarget is what [AuthRouter.CheckSessionTarget] re-reads inside the session
 // transaction: the facts a new session depends on, as they are NOW.
 type SessionTarget struct {
 	PersonID         person.ID
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	MembershipActive bool
 	TenantStatus     tenant.Status
 }
@@ -147,6 +149,7 @@ type LoginHandler struct {
 	// `func() refreshtoken.FamilyID { return refreshtoken.FamilyID(ids.NewV7().String()) }`;
 	// tests inject a deterministic counter so the family-id is pinnable.
 	newFamilyID func() refreshtoken.FamilyID
+	newTokenID  func() refreshtoken.TokenID // the first refresh token's id of a session
 
 	// dummyHash flattens timing: every branch pads its verifies to [signInVerifyFloor] with it
 	// (ADR 0079, owner ruling 2026-12-14). Computed once at handler construction — Argon2id
@@ -244,11 +247,12 @@ func NewLoginHandler(
 	idleTTL time.Duration,
 	dummyHash string,
 	newFamilyID func() refreshtoken.FamilyID,
+	newTokenID func() refreshtoken.TokenID,
 	phantom PhantomFailureCounter,
 	uow pg.UnitOfWork,
 ) LoginHandler {
-	if newFamilyID == nil {
-		panic("command: NewLoginHandler newFamilyID required")
+	if newFamilyID == nil || newTokenID == nil {
+		panic("command: NewLoginHandler newFamilyID and newTokenID required")
 	}
 	if phantom == nil {
 		panic("command: NewLoginHandler phantom lockout required")
@@ -276,8 +280,8 @@ func NewLoginHandler(
 		refreshTTL:  refreshTTL,
 		idleTTL:     idleTTL,
 		dummyHash:   dummyHash,
-		newFamilyID: newFamilyID,
-		phantom:     phantom,
+		newFamilyID: newFamilyID, newTokenID: newTokenID,
+		phantom: phantom,
 	}
 }
 
@@ -286,7 +290,7 @@ func (h LoginHandler) opener() sessionOpener {
 	return sessionOpener{
 		op: "login", authRouter: h.authRouter, logins: h.logins, families: h.families, tenants: h.tenants,
 		persons: h.persons, uow: h.uow, resolver: h.resolver, jwt: h.jwt, now: h.now,
-		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID, devices: h.devices,
+		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID, newTokenID: h.newTokenID, devices: h.devices,
 	}
 }
 
@@ -386,7 +390,7 @@ const announceTimeout = 2 * time.Second
 // saturated hashing pool, never suppresses it), bounded by [announceTimeout]. Only a crash between
 // the registration's commit and this call loses the event; the lock holds regardless (ADR 0079
 // amendment, fix round 4). The events reach the outbox in the repository's own transaction.
-func (h LoginHandler) announceLocks(ctx context.Context, counter login.AttemptCounter, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+func (h LoginHandler) announceLocks(ctx context.Context, counter login.AttemptCounter, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), announceTimeout)
 	defer cancel()
 	if err := counter.AddLockEvents(ctx, outs, at); err != nil {

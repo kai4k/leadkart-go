@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -32,15 +32,15 @@ func NewMembershipCustodySubscriber(refresh jobs.CustodyRefresher) *MembershipCu
 
 // HandleLeft is the typed cqrs handler for `identity.membership_left.v1`.
 func (s *MembershipCustodySubscriber) HandleLeft(ctx context.Context, evt *identityevents.MembershipLeftV1) error {
-	return s.run(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
+	return s.run(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
 }
 
 // HandleReactivated is the typed cqrs handler for `identity.membership_reactivated.v1`.
 func (s *MembershipCustodySubscriber) HandleReactivated(ctx context.Context, evt *identityevents.MembershipReactivatedV1) error {
-	return s.run(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
+	return s.run(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
 }
 
-func (s *MembershipCustodySubscriber) run(ctx context.Context, tenantID tenant.ID, memberID string) error {
+func (s *MembershipCustodySubscriber) run(ctx context.Context, tenantID tenancy.ID, memberID string) error {
 	_, err := s.refresh.Refresh(ctx, tenantID, memberID)
 	if err != nil {
 		return fmt.Errorf("crm subscribers: refresh reminder custody: %w", err) // retry

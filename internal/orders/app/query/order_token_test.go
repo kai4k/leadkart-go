@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque/chequetest"
@@ -28,9 +28,9 @@ import (
 
 // tokenReads is one order and the rows its token is read from, over fakes.
 type tokenReads struct {
-	tid       tenant.ID
+	tid       tenancy.ID
 	lead      string
-	by        membership.ID
+	by        memberid.ID
 	at        time.Time
 	receipts  *receipttest.FakeRepository
 	payments  *paymenttest.FakeRepository
@@ -45,7 +45,7 @@ type tokenReads struct {
 func newTokenReads(t *testing.T) *tokenReads {
 	t.Helper()
 	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	r := &tokenReads{tid: tenant.ID(uuid.NewString()), lead: uuid.NewString(), by: membership.ID(uuid.NewString()), at: at, clock: at,
+	r := &tokenReads{tid: tenancy.ID(uuid.NewString()), lead: uuid.NewString(), by: memberid.ID(uuid.NewString()), at: at, clock: at,
 		receipts: receipttest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(), cheques: chequetest.NewFakeRepository(),
 		apps: creditapplicationtest.NewFakeRepository(), seq: 6}
 	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: r.tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),

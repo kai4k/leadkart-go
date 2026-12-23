@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
@@ -46,15 +46,15 @@ var (
 // runInTx joins the surrounding UoW tx when ctx carries one (a second pooled
 // connection taken while the caller holds one deadlocks the pool), else runs fn
 // in a fresh tenant-scoped tx.
-func (r *PolicyReplicaRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *PolicyReplicaRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // StoreIfNewer satisfies [command.PolicyReplicaStore].
-func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID tenant.ID, policy commercepolicy.Versioned) (bool, error) {
+func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID tenancy.ID, policy commercepolicy.Versioned) (bool, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return false, fmt.Errorf("inventory policy replica: parse tenant id: %w", err)
@@ -79,7 +79,7 @@ func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID ten
 
 // ReadPolicy satisfies [query.PolicyReader]: the stored policy, or the defaults
 // at version 0 (commercepolicy.Initial) when none is stored.
-func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error) {
+func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return commercepolicy.Versioned{}, fmt.Errorf("inventory policy replica: parse tenant id: %w", err)

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -102,13 +102,13 @@ type Item struct {
 // Request is the aggregate root: one row of orders.dispatch_requests.
 type Request struct {
 	id                ID
-	tenantID          tenant.ID
+	tenantID          tenancy.ID
 	orderID           order.ID
 	consignmentNoteID string
 	status            Status
 	reason            Reason
 	items             []Item
-	requestedBy       membership.ID
+	requestedBy       memberid.ID
 	decidedAt         *time.Time
 	updatedAt         time.Time
 }
@@ -116,11 +116,11 @@ type Request struct {
 // Input is what [NewStarted] and [NewRefused] take.
 type Input struct {
 	ID                ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           order.ID
 	ConsignmentNoteID string
 	Items             []Item
-	RequestedBy       membership.ID
+	RequestedBy       memberid.ID
 	Now               time.Time
 }
 
@@ -176,13 +176,13 @@ func NewRefused(in Input, reason Reason) (*Request, error) {
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
 	ID                ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           order.ID
 	ConsignmentNoteID string
 	Status            Status
 	Reason            Reason
 	Items             []Item
-	RequestedBy       membership.ID
+	RequestedBy       memberid.ID
 	DecidedAt         *time.Time
 	UpdatedAt         time.Time
 }
@@ -235,7 +235,7 @@ func (r *Request) settle(to Status, reason Reason, now time.Time) {
 func (r *Request) ID() ID { return r.id }
 
 // TenantID is the owning tenant.
-func (r *Request) TenantID() tenant.ID { return r.tenantID }
+func (r *Request) TenantID() tenancy.ID { return r.tenantID }
 
 // OrderID is the order the attempt targets.
 func (r *Request) OrderID() order.ID { return r.orderID }
@@ -253,7 +253,7 @@ func (r *Request) Reason() Reason { return r.reason }
 func (r *Request) Items() []Item { return append([]Item(nil), r.items...) }
 
 // RequestedBy is the member who pressed Dispatch.
-func (r *Request) RequestedBy() membership.ID { return r.requestedBy }
+func (r *Request) RequestedBy() memberid.ID { return r.requestedBy }
 
 // DecidedAt is when the attempt was settled; nil while started.
 func (r *Request) DecidedAt() *time.Time { return r.decidedAt }

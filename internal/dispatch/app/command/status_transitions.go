@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Status-transition handlers are single-aggregate UpdateFn commands (TDL
@@ -24,9 +24,9 @@ import (
 
 // MarkInTransitCommand drives the dispatched → in_transit transition.
 type MarkInTransitCommand struct {
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	ConsignmentNoteID        consignmentnote.ID
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 // MarkInTransitHandler runs the dispatched → in_transit transition.
@@ -60,9 +60,9 @@ func (h MarkInTransitHandler) Handle(ctx context.Context, cmd MarkInTransitComma
 // emitted ConsignmentDeliveredV1 is the saga input the Orders module's
 // subscriber consumes per ADR 0063 §4.
 type MarkDeliveredCommand struct {
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	ConsignmentNoteID        consignmentnote.ID
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 // MarkDeliveredHandler runs the terminal-success transition.
@@ -94,10 +94,10 @@ func (h MarkDeliveredHandler) Handle(ctx context.Context, cmd MarkDeliveredComma
 
 // MarkFailedCommand drives the terminal-failure transition.
 type MarkFailedCommand struct {
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	ConsignmentNoteID        consignmentnote.ID
 	Reason                   string
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 // MarkFailedHandler runs the terminal-failure transition.
@@ -134,11 +134,11 @@ func (h MarkFailedHandler) Handle(ctx context.Context, cmd MarkFailedCommand) er
 // WithdrawForReopenCommand is an order sent back to quotation at ReopenedAt while it was packed
 // (orders.order_reopened.v1, prior_state packed).
 type WithdrawForReopenCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	OrderID    consignmentnote.OrderID
 	ReopenedAt time.Time
 	// By reopened the order (the reopen record's author).
-	By membership.ID
+	By memberid.ID
 }
 
 // WithdrawForReopenHandler records the order's reopen and withdraws its note when the note serves a pack before the

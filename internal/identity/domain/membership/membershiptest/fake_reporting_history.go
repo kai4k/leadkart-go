@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeReportingHistory is the in-memory [membership.ReportingHistory]. Single-test-owner, like
@@ -32,7 +33,7 @@ func (f *FakeReportingHistory) Append(_ context.Context, changes ...membership.R
 }
 
 // ListForMember returns the member's rows newest first, past the keyset boundary.
-func (f *FakeReportingHistory) ListForMember(_ context.Context, tenantID tenant.ID, id membership.ID, beforeAt time.Time, beforeID string, limit int) ([]membership.ReportingChange, error) {
+func (f *FakeReportingHistory) ListForMember(_ context.Context, tenantID tenancy.ID, id memberid.ID, beforeAt time.Time, beforeID string, limit int) ([]membership.ReportingChange, error) {
 	var out []membership.ReportingChange
 	for _, r := range f.rows {
 		if r.TenantID != tenantID || r.MembershipID != id {

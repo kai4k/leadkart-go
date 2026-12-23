@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // PolicyReader reads Orders' replica of the company commerce policy (ADR 0070).
@@ -18,12 +18,12 @@ import (
 // tenant-scoped one. A tenant with no stored policy reads
 // commercepolicy.Initial().
 type PolicyReader interface {
-	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
+	ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error)
 }
 
 // GetPolicyQuery selects the tenant's policy as Orders last learned it.
 type GetPolicyQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // GetPolicyHandler reads the replica. A later round snapshots the result onto an

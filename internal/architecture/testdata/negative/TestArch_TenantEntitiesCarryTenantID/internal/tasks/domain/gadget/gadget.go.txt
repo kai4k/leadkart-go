@@ -1,0 +1,5 @@
+package gadget
+
+type Repository interface{}
+
+type Gadget struct{ tenantID string }

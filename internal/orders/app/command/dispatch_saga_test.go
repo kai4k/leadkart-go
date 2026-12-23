@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
@@ -20,8 +20,8 @@ import (
 
 type sagaWorld struct {
 	t        *testing.T
-	tid      tenant.ID
-	actor    membership.ID
+	tid      tenancy.ID
+	actor    memberid.ID
 	orders   *ordertest.FakeRepository
 	requests *dispatchrequesttest.FakeRepository
 	enq      *fakeEnqueuer
@@ -30,7 +30,7 @@ type sagaWorld struct {
 
 func newSagaWorld(t *testing.T) *sagaWorld {
 	t.Helper()
-	return &sagaWorld{t: t, tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()),
+	return &sagaWorld{t: t, tid: tenancy.ID(uuid.NewString()), actor: memberid.ID(uuid.NewString()),
 		orders: ordertest.NewFakeRepository(), requests: dispatchrequesttest.NewFakeRepository(), enq: &fakeEnqueuer{}, gate: &fakeGateFacts{}}
 }
 
@@ -289,12 +289,12 @@ type countingLedger struct {
 	gets, updates int
 }
 
-func (c *countingLedger) GetByID(ctx context.Context, tid tenant.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
+func (c *countingLedger) GetByID(ctx context.Context, tid tenancy.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
 	c.gets++
 	return c.Repository.GetByID(ctx, tid, id)
 }
 
-func (c *countingLedger) UpdateByID(ctx context.Context, tid tenant.ID, id dispatchrequest.ID, m func(*dispatchrequest.Request) (bool, error)) error {
+func (c *countingLedger) UpdateByID(ctx context.Context, tid tenancy.ID, id dispatchrequest.ID, m func(*dispatchrequest.Request) (bool, error)) error {
 	c.updates++
 	return c.Repository.UpdateByID(ctx, tid, id, m)
 }

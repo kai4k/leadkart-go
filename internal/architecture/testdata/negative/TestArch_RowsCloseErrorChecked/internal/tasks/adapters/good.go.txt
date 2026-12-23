@@ -1,0 +1,7 @@
+package adapters
+
+func f() {
+	rows, err := db.Query(q)
+	defer rows.Close()
+	_ = err
+}

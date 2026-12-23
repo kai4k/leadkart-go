@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds tens of thousands of rows in a few statements as the schema owner and
-// reads the plans of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
-// aggregate at a time.
 
 package adapters_test
 
@@ -22,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The indexes the C-7 plans read, exactly (measured on the seeds below; a change is a plan change to judge):
@@ -52,9 +50,9 @@ func requirePlans(t *testing.T, tenantID uuid.UUID, st pgtest.Statement, args []
 		{"custom", custom, func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) }},
 		{"generic", generic, func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) }},
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := p.plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
@@ -81,18 +79,13 @@ func ledgerIndexes(t *testing.T, mode string, got []string) {
 // seedOwner opens the owner connection a plan gate seeds through, and gives what it seeded (matched by
 // tenant) back when the test ends, with its pages and statistics: the rows land in the package's shared
 // tables, whose statistics every later gate reads (RG2-M9). The gate's companies are md5(tenantSeed || g)
-// for g in [0, companies), so one give-back (one DELETE and one VACUUM FULL per table) covers them all.
+// for g in [0, companies), so the clone is dropped with the test.
 func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := make([]pgtest.Rows, 0, len(tables))
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, $2::int - 1) g)`, Args: []any{tenantSeed, companies}})
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner
@@ -102,6 +95,7 @@ func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string)
 // a custom and a generic plan, beside a long tail of small companies (a tail of 5,000 one-product
 // companies was also measured green, 2026-12-14).
 func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "lt", 206, "inventory.stock_movements", "inventory.batches")
 	// 6 companies x 10 products x 1,000 movements, 3 batches per product
@@ -151,6 +145,7 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 // never a scan of the company's batches from the start. Beside a long tail of small companies, as the
 // Home and price gates (a tail of 5,000 one-product companies was also measured green, 2026-12-14).
 func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "qt", 206, "inventory.batches", "inventory.products")
 	// 6 companies x 2,000 products with one batch each; one product in 100 holds quarantined units

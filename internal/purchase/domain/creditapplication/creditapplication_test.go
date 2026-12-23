@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication/creditapplicationtest"
 )
@@ -25,7 +25,7 @@ func newID() string { return ids.NewV7().String() }
 func newAppID() creditapplication.ID { return creditapplication.ID(newID()) }
 
 func member() creditapplication.Author {
-	return creditapplication.Author{MembershipID: membership.ID(newID())}
+	return creditapplication.Author{MembershipID: memberid.ID(newID())}
 }
 
 func bill(amount int64) creditapplication.Line {
@@ -33,7 +33,7 @@ func bill(amount int64) creditapplication.Line {
 }
 
 func input(lines ...creditapplication.Line) creditapplication.NewInput {
-	return creditapplication.NewInput{TenantID: tenant.ID(newID()), PartyID: newID(), SourceKind: creditapplication.SourcePayment,
+	return creditapplication.NewInput{TenantID: tenancy.ID(newID()), PartyID: newID(), SourceKind: creditapplication.SourcePayment,
 		SourceID: newID(), AppliedOn: appliedOn, Lines: lines, Author: member(), Now: now, NewID: newAppID}
 }
 
@@ -137,7 +137,7 @@ func applied(reversesID, reversedByID creditapplication.ID) *creditapplication.A
 	if reversesID != "" {
 		reason = "wrong bill"
 	}
-	return creditapplication.UnmarshalFromDB(creditapplication.Snapshot{ID: newAppID(), TenantID: tenant.ID(newID()), PartyID: newID(),
+	return creditapplication.UnmarshalFromDB(creditapplication.Snapshot{ID: newAppID(), TenantID: tenancy.ID(newID()), PartyID: newID(),
 		SourceKind: creditapplication.SourceDebitNote, SourceID: newID(), TargetKind: creditapplication.TargetBill, TargetID: newID(),
 		AmountPaise: 4000, ReversesID: reversesID, Reason: reason, AppliedOn: appliedOn, CreatedAt: appliedOn, Author: member(),
 		ReversedByID: reversedByID})
@@ -231,6 +231,6 @@ func TestFakeRepository_OneReversalPerApplication(t *testing.T) {
 	require.Len(t, live, 1)
 	require.Equal(t, second.ID(), live[0].ID())
 
-	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), first.ID())
+	_, err = repo.GetByID(t.Context(), tenancy.ID(newID()), first.ID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound, "another company's entry")
 }

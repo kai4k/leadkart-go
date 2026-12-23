@@ -3,6 +3,7 @@ package query_test
 import (
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
@@ -12,7 +13,7 @@ func TestGetOwnPasswordPolicy_AGoneOrZeroTenantFallsBackToTheDefault(t *testing.
 	t.Parallel()
 	h := query.NewGetOwnPasswordPolicyHandler(tenanttest.NewFakeRepository())
 	want := tenant.DefaultPasswordPolicy().MinLength()
-	for _, id := range []tenant.ID{"", testTenantID} {
+	for _, id := range []tenancy.ID{"", testTenantID} {
 		got, err := h.Handle(t.Context(), id)
 		if err != nil || got.MinLength != want {
 			t.Fatalf("%q: got %+v, %v", id, got, err)

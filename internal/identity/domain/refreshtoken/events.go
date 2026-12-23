@@ -3,8 +3,8 @@ package refreshtoken
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Event is the SEALED marker interface for refresh-token-family
@@ -26,7 +26,7 @@ type Event interface {
 type FamilyCreatedEvent struct {
 	FamilyID    FamilyID
 	PersonID    person.ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	DeviceLabel string
 	At          time.Time
 }
@@ -39,7 +39,7 @@ func (FamilyCreatedEvent) isFamilyEvent() {}
 type RotatedEvent struct {
 	FamilyID           FamilyID
 	PersonID           person.ID
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	ConsumedTokenID    TokenID
 	NewTokenID         TokenID
 	NewTokenGeneration int32
@@ -57,7 +57,7 @@ func (RotatedEvent) isFamilyEvent() {}
 type RevokedEvent struct {
 	FamilyID FamilyID
 	PersonID person.ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Reason   string
 	At       time.Time
 }

@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -110,7 +110,7 @@ const (
 )
 
 // parseReceiptsQuery reads the receipts list's query through its registered spec; a refusal is answered (400) and false.
-func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenant.ID) (query.ListReceiptsPageQuery, bool) {
+func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenancy.ID) (query.ListReceiptsPageQuery, bool) {
 	q := r.URL.Query()
 	fail := func(err error) (query.ListReceiptsPageQuery, bool) {
 		if !httpanswer.ListQueryProblem(w, err) {
@@ -220,7 +220,7 @@ func handleGetReceipt(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // readReceiptDto is the receipt read shared by its GET and every write that answers the receipt (ADR 0074).
-func readReceiptDto(ctx context.Context, a app.Application, tid tenant.ID, id receipt.ID) (ReceiptDto, error) {
+func readReceiptDto(ctx context.Context, a app.Application, tid tenancy.ID, id receipt.ID) (ReceiptDto, error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return ReceiptDto{}, err
@@ -234,7 +234,7 @@ func readReceiptDto(ctx context.Context, a app.Application, tid tenant.ID, id re
 
 // answerReceipt answers a write on a receipt (ADR 0074): the receipt as its GET to a holder of orders.payments.read who
 // sees it in their lead scope, else 204 once the write committed.
-func answerReceipt(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id receipt.ID, c creditWrite, err error) {
+func answerReceipt(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id receipt.ID, c creditWrite, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[ReceiptDto]{
 		Log: log, What: "orders: read receipt after " + c.op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapCreditWrite(w, log, r, c, err) },

@@ -1,0 +1,3 @@
+package subscribers
+
+func wire() { router.AddNoPublisherHandler(HandlerWidget, "t", nil, nil) }

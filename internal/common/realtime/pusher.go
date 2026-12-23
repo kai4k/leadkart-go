@@ -23,8 +23,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // EventName is the wire-stable identifier the client routes on.
@@ -72,11 +72,11 @@ type Pusher interface {
 	// PushToMembership delivers env to every active connection bound
 	// to the supplied (tenantID, membershipID). Zero connections is a
 	// no-op (the client will fetch on next page load).
-	PushToMembership(ctx context.Context, tenantID tenant.ID, membershipID membership.ID, env Envelope)
+	PushToMembership(ctx context.Context, tenantID tenancy.ID, membershipID memberid.ID, env Envelope)
 
 	// PushToTenant delivers env to every active connection in the
 	// tenant — used for tenant-wide broadcasts (UserHierarchyCascaded,
 	// TenantSettingsUpdated, etc per BRD §6.9). Notifications module
 	// uses the per-membership variant; cross-cutting modules use this.
-	PushToTenant(ctx context.Context, tenantID tenant.ID, env Envelope)
+	PushToTenant(ctx context.Context, tenantID tenancy.ID, env Envelope)
 }

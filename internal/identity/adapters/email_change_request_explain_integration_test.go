@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool
 //   internal conn timeouts + package-level `task ci:test:int -timeout=15m` already bound execution.
 //
 // arch-test:no-synctest — real Postgres planner; no time-dependent logic.
@@ -24,18 +24,20 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The three lists plan on their own indexes under a custom and a generic plan, with real statistics
 // over 6,000 decided requests of 40 companies beside a few hundred pending ones.
 func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	pool := repoFixture(t)
 	ctx := t.Context()
 	tn := seedTenant(t, w.tenants)
 	tid := uuid.MustParse(tn.ID().String())
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`) // no FK triggers for the synthetic rows
@@ -59,9 +61,6 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one request
 	tail := pgtest.Tail{Seed: "ecx", From: 1, To: 5000, Each: 1, Like: tid.String()}
 	// the rows go back with the test: the shared table's pages and statistics are every later gate's
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.email_change_requests", Where: `id IN
-		(SELECT md5('ecd' || g)::uuid FROM generate_series(1, 6000) g UNION ALL SELECT md5('ecq' || g)::uuid FROM generate_series(1, 300) g)`},
-		tail.Rows("identity.email_change_requests"))
 	pgtest.SeedTail(t, owner, tail, "identity.email_change_requests") // and analysed
 
 	far := time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
@@ -97,7 +96,7 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 			if tc.platform {
 				rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
 			} else {
-				rlstest.SetSessionTenant(t, ctx, dbtx, tn.ID().String())
+				rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tn.ID().String()))
 			}
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))

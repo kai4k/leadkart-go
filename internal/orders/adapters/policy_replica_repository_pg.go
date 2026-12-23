@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -49,15 +49,15 @@ var (
 // runInTx joins the surrounding UoW tx when ctx carries one (a second pooled
 // connection taken while the caller holds one deadlocks the pool), else runs fn
 // in a fresh tenant-scoped tx.
-func (r *PolicyReplicaRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *PolicyReplicaRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // StoreIfNewer satisfies [command.PolicyReplicaStore].
-func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID tenant.ID, policy commercepolicy.Versioned) (bool, error) {
+func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID tenancy.ID, policy commercepolicy.Versioned) (bool, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return false, fmt.Errorf("orders policy replica: parse tenant id: %w", err)
@@ -82,7 +82,7 @@ func (r *PolicyReplicaRepository) StoreIfNewer(ctx context.Context, tenantID ten
 
 // ReadPolicy satisfies [query.PolicyReader]: the stored policy, or the defaults
 // at version 0 (commercepolicy.Initial) when none is stored.
-func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error) {
+func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return commercepolicy.Versioned{}, fmt.Errorf("orders policy replica: parse tenant id: %w", err)
@@ -101,7 +101,7 @@ func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenan
 
 // InvoiceTerms satisfies [command.InvoiceTermsReader]: the company's default credit terms and the
 // UTC offset of its business day, read through the transaction on ctx.
-func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID tenant.ID) (termsDays, offsetMinutes int, err error) {
+func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID tenancy.ID) (termsDays, offsetMinutes int, err error) {
 	v, err := r.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return 0, 0, err
@@ -111,7 +111,7 @@ func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID ten
 }
 
 // ChequeBounceCharge satisfies [command.ChequePolicyReader]: payment.cheque_bounce_charge_paise.
-func (r *PolicyReplicaRepository) ChequeBounceCharge(ctx context.Context, tenantID tenant.ID) (int64, error) {
+func (r *PolicyReplicaRepository) ChequeBounceCharge(ctx context.Context, tenantID tenancy.ID) (int64, error) {
 	v, err := r.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return 0, err
@@ -122,7 +122,7 @@ func (r *PolicyReplicaRepository) ChequeBounceCharge(ctx context.Context, tenant
 
 // CreditRules satisfies [command.CreditRulesReader]: the company's credit rules and the UTC offset
 // of its business day, read through the transaction on ctx.
-func (r *PolicyReplicaRepository) CreditRules(ctx context.Context, tenantID tenant.ID) (command.CreditRules, error) {
+func (r *PolicyReplicaRepository) CreditRules(ctx context.Context, tenantID tenancy.ID) (command.CreditRules, error) {
 	v, err := r.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return command.CreditRules{}, err
@@ -137,7 +137,7 @@ func (r *PolicyReplicaRepository) CreditRules(ctx context.Context, tenantID tena
 
 // AdvanceRules satisfies [command.AdvanceRulesReader]: the company's advance mode and value, read through the
 // transaction on ctx.
-func (r *PolicyReplicaRepository) AdvanceRules(ctx context.Context, tenantID tenant.ID) (commercepolicy.Payment, error) {
+func (r *PolicyReplicaRepository) AdvanceRules(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Payment, error) {
 	v, err := r.ReadPolicy(ctx, tenantID)
 	if err != nil {
 		return commercepolicy.Payment{}, err

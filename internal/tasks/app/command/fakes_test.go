@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // fixedNow is the deterministic instant test fixtures pass to
@@ -24,7 +24,7 @@ type fakeMemberships struct {
 	Active map[string]struct{}
 }
 
-func (f *fakeMemberships) ExistsCurrentInTenant(_ context.Context, _ tenant.ID, membershipID string) (bool, error) {
+func (f *fakeMemberships) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, membershipID string) (bool, error) {
 	_, ok := f.Active[membershipID]
 	return ok, nil
 }

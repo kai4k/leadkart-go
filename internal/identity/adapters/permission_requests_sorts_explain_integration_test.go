@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 9,000 permission requests, 2,000 memberships and a tail of 5,000 small companies in
-// bulk statements as the schema owner (foreign keys off: the plan, not the graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -26,16 +24,13 @@ import (
 // Sort. The gated company holds 5,000 pending requests of 500 members beside four companies of 1,000 and a tail of
 // 5,000 companies of one request each.
 func TestPermissionRequestQueue_UsesItsIndexPerDirection(t *testing.T) {
+	t.Parallel()
 	const seed = "prq"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	requestRows, memberRows := companies, companies
-	requestRows.Table, memberRows.Table = "identity.permission_requests", "identity.tenant_memberships"
-	sharedPG.GiveBack(t, requestRows, memberRows, tail.Rows("identity.permission_requests"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// member g of the gated company reports to member g/10: a tree four deep under member 0
@@ -126,7 +121,7 @@ func TestPermissionRequestQueue_UsesItsIndexPerDirection(t *testing.T) {
 			map[string]any{"requester_ids": []string{uuid.NewString()}, "has_residual": true})
 		add("a manager without reports", pagination.ScanBudget, map[string]any{"narrowed": true, "has_residual": true})
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 
@@ -135,7 +130,7 @@ func TestPermissionRequestQueue_UsesItsIndexPerDirection(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	t.Run("the page's rows by id and the members under a manager", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 			{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/permission_requests.sql", "ListPendingPermissionRequestsByIDs"),
 				Named: map[string]any{"tenant_id": tid, "ids": ids}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
 				WantIndexes: []string{"permission_requests_pkey"}},

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -24,7 +24,7 @@ type fakePriceReader struct {
 	minSellable time.Time
 }
 
-func (f *fakePriceReader) ProductPrices(_ context.Context, _ tenant.ID, ids []string, minSellable time.Time) ([]query.ProductPrice, error) {
+func (f *fakePriceReader) ProductPrices(_ context.Context, _ tenancy.ID, ids []string, minSellable time.Time) ([]query.ProductPrice, error) {
 	f.calls++
 	f.ids, f.minSellable = ids, minSellable
 	return f.rows, f.err
@@ -37,7 +37,7 @@ var pricesNow = time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC)
 // and a quote of too many products is refused before any read.
 func TestProductPricesHandler(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID("0197a2c0-0000-7000-8000-000000000001")
+	tid := tenancy.ID("0197a2c0-0000-7000-8000-000000000001")
 	t.Run("one read, keyed by product, bounded by the sellable window", func(t *testing.T) {
 		t.Parallel()
 		r := &fakePriceReader{rows: []query.ProductPrice{{ProductID: "p1", MrpPaise: 9000, DefaultSaleRatePaise: 9500, Active: true}}}

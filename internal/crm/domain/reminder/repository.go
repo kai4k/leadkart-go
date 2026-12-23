@@ -7,8 +7,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ----- Sentinel errors ------------------------------------------------------
@@ -62,11 +62,11 @@ type Repository interface {
 	//
 	// Returns [ErrNotFound] when the reminder doesn't exist in the
 	// tenant (or RLS hides it).
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Reminder) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*Reminder) (bool, error)) error
 
 	// GetByID returns the reminder from the supplied tenant or
 	// [ErrNotFound]. Read-only path.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Reminder, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Reminder, error)
 
 	// ListPagePending returns the cursor-paginated set of PENDING
 	// reminders in the tenant per ADR 0038. filter narrows the result
@@ -75,7 +75,7 @@ type Repository interface {
 	// The sort tuple is (due_at ASC, id ASC) — overdue + soon-due
 	// reminders surface first ("today / upcoming / overdue" dashboard
 	// per BRD §4.6).
-	ListPagePending(ctx context.Context, tenantID tenant.ID, filter PendingFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*Reminder], error)
+	ListPagePending(ctx context.Context, tenantID tenancy.ID, filter PendingFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*Reminder], error)
 
 	// GetPendingMatureForLead returns the open (pending) mature-lead
 	// reminder for the supplied lead, or [ErrNotFound] when none
@@ -83,7 +83,7 @@ type Repository interface {
 	// one-pending-per-lead idempotency check (a partial unique index
 	// also enforces this at the DB layer; this helper avoids the round-
 	// trip of catching the SQLSTATE 23505 on the hot scan path).
-	GetPendingMatureForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (*Reminder, error)
+	GetPendingMatureForLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (*Reminder, error)
 }
 
 // PendingFilter narrows the [Repository.ListPagePending] result set.

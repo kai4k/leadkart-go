@@ -4,8 +4,8 @@ package renditiontest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository holds renditions in memory; it is not safe for concurrent use.
@@ -30,7 +30,7 @@ func (f *FakeRepository) Add(_ context.Context, r *rendition.Rendition) error {
 }
 
 // GetByKey answers the company's rendition of key.
-func (f *FakeRepository) GetByKey(_ context.Context, tenantID tenant.ID, key rendition.Key) (*rendition.Rendition, error) {
+func (f *FakeRepository) GetByKey(_ context.Context, tenantID tenancy.ID, key rendition.Key) (*rendition.Rendition, error) {
 	if r, ok := f.ByKey[key]; ok && r.TenantID() == tenantID {
 		return r, nil
 	}
@@ -38,7 +38,7 @@ func (f *FakeRepository) GetByKey(_ context.Context, tenantID tenant.ID, key ren
 }
 
 // GetByID answers the company's rendition of id.
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id rendition.ID) (*rendition.Rendition, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id rendition.ID) (*rendition.Rendition, error) {
 	for _, r := range f.ByKey {
 		if r.ID() == id && r.TenantID() == tenantID {
 			return r, nil

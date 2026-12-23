@@ -1,4 +1,4 @@
-// arch-test:raw-sql-justified — asserts on the text of the SQL the generator renders (the statements of a spec, never run against a database); there is no typed helper for a generator's output.
+// arch-test:raw-sql-reason — asserts on the text of the SQL the generator renders (the statements of a spec, never run against a database); there is no typed helper for a generator's output.
 
 package listsqlgen_test
 

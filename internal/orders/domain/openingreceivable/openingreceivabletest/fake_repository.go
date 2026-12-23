@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
@@ -27,7 +27,7 @@ func NewFakeRepository() *FakeRepository {
 }
 
 // AddMany satisfies [openingreceivable.Repository]: all or nothing, like the one insert it stands for.
-func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) error {
+func (f *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, rs []*openingreceivable.OpeningReceivable) error {
 	seen := map[openingreceivable.ID]bool{}
 	keys := f.keys(tenantID)
 	sources := f.sourceKeys(tenantID)
@@ -57,7 +57,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*op
 }
 
 // keys is the set of natural keys tenantID's entries hold.
-func (f *FakeRepository) keys(tenantID tenant.ID) map[openingreceivable.Key]bool {
+func (f *FakeRepository) keys(tenantID tenancy.ID) map[openingreceivable.Key]bool {
 	out := map[openingreceivable.Key]bool{}
 	for _, r := range f.Store {
 		if r.TenantID() == tenantID && r.Key().Unique() {
@@ -68,7 +68,7 @@ func (f *FakeRepository) keys(tenantID tenant.ID) map[openingreceivable.Key]bool
 }
 
 // GetByID satisfies [openingreceivable.Repository].
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id openingreceivable.ID) (*openingreceivable.OpeningReceivable, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id openingreceivable.ID) (*openingreceivable.OpeningReceivable, error) {
 	r, ok := f.Store[id]
 	if !ok || r.TenantID() != tenantID {
 		return nil, openingreceivable.ErrNotFound
@@ -77,7 +77,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id openi
 }
 
 // ListIDsByKey satisfies [openingreceivable.Repository].
-func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, keys []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
+func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenancy.ID, keys []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
 	asked := make(map[openingreceivable.Key]bool, len(keys))
 	for _, k := range keys {
 		asked[k] = true
@@ -92,7 +92,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, key
 }
 
 // sourceKeys is the set of source keys tenantID's entries hold.
-func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]bool {
+func (f *FakeRepository) sourceKeys(tenantID tenancy.ID) map[string]bool {
 	out := map[string]bool{}
 	for _, r := range f.Store {
 		if r.TenantID() == tenantID && r.Origin().SourceKey != "" {
@@ -103,7 +103,7 @@ func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]bool {
 }
 
 // ListIDsBySourceKeys satisfies [openingreceivable.Repository].
-func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	asked := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		asked[k] = true
@@ -125,7 +125,7 @@ func (f *FakeRepository) Registered() []openingreceivable.Registered {
 // UpdateByID satisfies [openingreceivable.Repository]. The mutator runs on a copy, stored only when it asks
 // to persist, so a refusal leaves the stored entry as it was (a rollback); like the unique indexes, a key
 // another entry holds is [openingreceivable.ErrDuplicate].
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
 	r, ok := f.Store[id]
 	if !ok || r.TenantID() != tenantID {
 		return openingreceivable.ErrNotFound

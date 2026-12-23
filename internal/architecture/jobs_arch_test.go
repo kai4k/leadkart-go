@@ -6,7 +6,6 @@
 package architecture_test
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -17,58 +16,39 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RiverJobsImplementInterface(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RiverJobsImplementInterface", checkRiverJobsImplementInterface)
+}
 
-	root := internalDir(t)
-	var bad []string
-	any := false
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "jobs")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			any = true
-			body := stripGoComments(string(src))
-			hasKind := strings.Contains(body, "Kind() string") ||
-				strings.Contains(body, "Kind()    string")
-			hasRiver := strings.Contains(body, "river.")
-			if !hasKind && hasRiver {
-				bad = append(bad, pathToSlash(path))
-			}
-		})
-	}
-	_ = any
-
-	if len(bad) > 0 {
-		t.Fatalf("river-jobs file doesn't expose Kind() string — required by river.Worker:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+func checkRiverJobsImplementInterface(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "jobs", func(rel string, src []byte) {
+		body := stripGoComments(string(src))
+		hasKind := strings.Contains(body, "Kind() string") || strings.Contains(body, "Kind()    string")
+		if !hasKind && strings.Contains(body, "river.") {
+			out = append(out, finding{key: rel, msg: "river-jobs file doesn't expose Kind() string (required by river.Worker)"})
+		}
+	})
+	return out
 }
 
 // TestArch_RiverJobsHaveTimeout asserts river workers declare an explicit Timeout.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RiverJobsHaveTimeout(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RiverJobsHaveTimeout", checkRiverJobsHaveTimeout)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "jobs")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			if !strings.Contains(body, "river.") {
-				return
-			}
-			if !strings.Contains(body, "Timeout(") &&
-				!strings.Contains(body, "Timeout:") {
-				bad = append(bad, pathToSlash(path))
-			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("river worker missing explicit Timeout — workers can hang forever:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+func checkRiverJobsHaveTimeout(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "jobs", func(rel string, src []byte) {
+		body := stripGoComments(string(src))
+		if strings.Contains(body, "river.") && !strings.Contains(body, "Timeout(") && !strings.Contains(body, "Timeout:") {
+			out = append(out, finding{key: rel, msg: "river worker missing explicit Timeout; workers can hang forever"})
+		}
+	})
+	return out
 }
 
 // `// river:idempotent <reason>` documentation comment on the
@@ -76,28 +56,19 @@ func TestArch_RiverJobsHaveTimeout(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RiverJobsIdempotent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RiverJobsIdempotent", checkRiverJobsIdempotent)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "jobs")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := string(src)
-			if !strings.Contains(body, "river.") {
-				return
-			}
-			if !strings.Contains(body, "// river:idempotent") &&
-				!strings.Contains(body, "// idempotent:") {
-				bad = append(bad, pathToSlash(path))
-			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("river worker missing // river:idempotent doc comment (retry assumption):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+func checkRiverJobsIdempotent(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "jobs", func(rel string, src []byte) {
+		body := string(src)
+		if strings.Contains(body, "river.") && !strings.Contains(body, "// river:idempotent") && !strings.Contains(body, "// idempotent:") {
+			out = append(out, finding{key: rel, msg: "river worker missing // river:idempotent doc comment (retry assumption)"})
+		}
+	})
+	return out
 }
 
 // TestArch_RiverQueuesScopedPerModule asserts queue names match ^[a-z]+_[a-z_]+$
@@ -105,27 +76,20 @@ func TestArch_RiverJobsIdempotent(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RiverQueuesScopedPerModule(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RiverQueuesScopedPerModule", checkRiverQueuesScopedPerModule)
+}
 
-	root := internalDir(t)
+func checkRiverQueuesScopedPerModule(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	queueRE := regexp.MustCompile(`(?:Queue|QueueName)\s*:\s*"([^"]+)"`)
 	moduleRE := regexp.MustCompile(`^[a-z]+_[a-z_]+$`)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "jobs")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := string(src)
-			for _, m := range queueRE.FindAllStringSubmatch(body, -1) {
-				q := m[1]
-				if !moduleRE.MatchString(q) {
-					bad = append(bad, pathToSlash(path)+": "+q)
-				}
+	var out []finding
+	walkModuleSub(t, root, ext, "jobs", func(rel string, src []byte) {
+		for _, m := range queueRE.FindAllStringSubmatch(string(src), -1) {
+			if !moduleRE.MatchString(m[1]) {
+				out = append(out, finding{key: rel, msg: "queue " + m[1] + " doesn't match ^[a-z]+_[a-z_]+$ (module_purpose)"})
 			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("river queue name doesn't match ^[a-z]+_[a-z_]+\\$ (module_purpose):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+		}
+	})
+	return out
 }

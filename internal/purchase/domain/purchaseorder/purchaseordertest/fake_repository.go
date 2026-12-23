@@ -6,7 +6,7 @@ package purchaseordertest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 )
 
@@ -31,7 +31,7 @@ func (r *FakeRepository) Add(_ context.Context, po *purchaseorder.PurchaseOrder)
 }
 
 // GetByID returns the order of the tenant or purchaseorder.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id purchaseorder.ID) (*purchaseorder.PurchaseOrder, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id purchaseorder.ID) (*purchaseorder.PurchaseOrder, error) {
 	po, ok := r.Orders[id]
 	if !ok || po.TenantID() != tenantID {
 		return nil, purchaseorder.ErrNotFound
@@ -40,7 +40,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id purch
 }
 
 // UpdateByID runs the mutator on the stored order and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id purchaseorder.ID, mutator func(*purchaseorder.PurchaseOrder) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id purchaseorder.ID, mutator func(*purchaseorder.PurchaseOrder) (bool, error)) error {
 	po, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

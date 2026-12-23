@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful
 // of short tenant-scoped txs on one or two notification rows.
 
 package adapters_test
@@ -12,10 +12,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
@@ -27,7 +27,7 @@ func newNotificationRepo(t *testing.T) *adapters.NotificationRepository {
 	return adapters.NewNotificationRepository(pool, pg.NewTransactor(pool))
 }
 
-func sourcedNotification(t *testing.T, tid tenant.ID, recipient membership.ID, createdBy membership.ID, at time.Time) *notification.Notification {
+func sourcedNotification(t *testing.T, tid tenancy.ID, recipient memberid.ID, createdBy memberid.ID, at time.Time) *notification.Notification {
 	t.Helper()
 	n, err := notification.New(notification.NewInput{
 		ID:                    notification.ID(uuid.NewString()),
@@ -52,6 +52,7 @@ func sourcedNotification(t *testing.T, tid tenant.ID, recipient membership.ID, c
 // migration. Several branches each re-create that CHECK with their own additions; the migrations that
 // run last must hold the union (integration 2026-11-30).
 func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -68,7 +69,7 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 	} {
 		require.True(t, c.IsValid(), "%s is in the domain's catalogue", c)
 		n, err := notification.New(notification.NewInput{
-			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: membership.ID(uuid.NewString()),
+			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: memberid.ID(uuid.NewString()),
 			Category: c, Title: string(c), SourceModule: "test", SourceEntityType: string(c), SourceEntityID: uuid.NewString(),
 			Now: fixedNow,
 		})
@@ -80,12 +81,13 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 // TestNotificationRepository_RoundTripAndInbox pins Add → GetByID field survival
 // (incl. nullable created_by mapping), the recipient inbox list, and unread count.
 func TestNotificationRepository_RoundTripAndInbox(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient := membership.ID(uuid.NewString())
-	createdBy := membership.ID(uuid.NewString())
+	recipient := memberid.ID(uuid.NewString())
+	createdBy := memberid.ID(uuid.NewString())
 
 	n := sourcedNotification(t, tid, recipient, createdBy, fixedNow)
 	require.NoError(t, repo.Add(ctx, n))
@@ -108,13 +110,14 @@ func TestNotificationRepository_RoundTripAndInbox(t *testing.T) {
 
 // INB-C1: the inbox statement leaves the dismissed notifications out unless the filter shows them.
 func TestNotificationRepository_InboxLeavesDismissedOutByDefault(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient := membership.ID(uuid.NewString())
-	live := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow)
-	gone := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow.Add(time.Minute))
+	recipient := memberid.ID(uuid.NewString())
+	live := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow)
+	gone := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow.Add(time.Minute))
 	require.NoError(t, repo.Add(ctx, live))
 	require.NoError(t, repo.Add(ctx, gone))
 	require.NoError(t, repo.UpdateByID(ctx, tid, gone.ID(), func(n *notification.Notification) (bool, error) {
@@ -141,29 +144,31 @@ func TestNotificationRepository_InboxLeavesDismissedOutByDefault(t *testing.T) {
 // TestNotificationRepository_NullCreatedByRoundTrips pins the system/cron path:
 // a notification with no human creator stores + reloads created_by as zero.
 func TestNotificationRepository_NullCreatedByRoundTrips(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient := membership.ID(uuid.NewString())
+	recipient := memberid.ID(uuid.NewString())
 
-	n := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow)
+	n := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow)
 	require.NoError(t, repo.Add(ctx, n))
 
 	got, err := repo.GetByID(ctx, tid, n.ID())
 	require.NoError(t, err)
-	require.Equal(t, membership.ID(""), got.CreatedByMembershipID(), "nil created_by must round-trip as zero")
+	require.Equal(t, memberid.ID(""), got.CreatedByMembershipID(), "nil created_by must round-trip as zero")
 }
 
 // TestNotificationRepository_DedupWindowSuppressesReplay pins the at-least-once
 // safety: a second sourced Add for the same (recipient, source, category) inside
 // the window is rejected with ErrDuplicateInDedupWindow.
 func TestNotificationRepository_DedupWindowSuppressesReplay(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient := membership.ID(uuid.NewString())
+	recipient := memberid.ID(uuid.NewString())
 
 	first, err := notification.New(notification.NewInput{
 		ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: recipient,
@@ -192,14 +197,15 @@ func TestNotificationRepository_DedupWindowSuppressesReplay(t *testing.T) {
 // TestNotificationRepository_MarkReadAndMarkAll pins the state transitions:
 // UpdateByID flips one to read; UpdateAllUnreadForRecipient bulk-clears.
 func TestNotificationRepository_MarkReadAndMarkAll(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient := membership.ID(uuid.NewString())
+	recipient := memberid.ID(uuid.NewString())
 
-	one := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow)
-	two := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow.Add(time.Minute))
+	one := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow)
+	two := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow.Add(time.Minute))
 	require.NoError(t, repo.Add(ctx, one))
 	require.NoError(t, repo.Add(ctx, two))
 
@@ -226,19 +232,20 @@ func TestNotificationRepository_MarkReadAndMarkAll(t *testing.T) {
 // (unread → read at the given time; read keeps its read_at; dismissed refuses and is unchanged), it
 // counts only the rows MarkRead changes, and it leaves another recipient's notifications alone.
 func TestNotificationRepository_ReadAllIsMarkReadOnEveryRow(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient, other := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	recipient, other := memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 
 	var mine []notification.ID
 	for i := range 4 {
-		n := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow.Add(time.Duration(i)*time.Minute))
+		n := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow.Add(time.Duration(i)*time.Minute))
 		require.NoError(t, repo.Add(ctx, n))
 		mine = append(mine, n.ID())
 	}
-	theirs := sourcedNotification(t, tid, other, membership.ID(""), fixedNow)
+	theirs := sourcedNotification(t, tid, other, memberid.ID(""), fixedNow)
 	require.NoError(t, repo.Add(ctx, theirs))
 	// mine[0], mine[1] stay unread; mine[2] is read earlier; mine[3] is dismissed.
 	require.NoError(t, repo.UpdateByID(ctx, tid, mine[2], func(n *notification.Notification) (bool, error) {
@@ -287,11 +294,12 @@ func TestNotificationRepository_ReadAllIsMarkReadOnEveryRow(t *testing.T) {
 // before the router recorded the message, redelivered a day later): the unique index holds it, not the window. A lead
 // assigned to the same member again a day later is a new notice: that source keeps the window.
 func TestNotificationRepository_OneNoticePerSourceHoldsPastTheWindow(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	recipient := membership.ID(uuid.NewString())
+	recipient := memberid.ID(uuid.NewString())
 	mk := func(category notification.Category, typ, id string, at time.Time) *notification.Notification {
 		n, err := notification.New(notification.NewInput{
 			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: recipient, Category: category,
@@ -315,6 +323,7 @@ func TestNotificationRepository_OneNoticePerSourceHoldsPastTheWindow(t *testing.
 // every source type and category: a second notice with the same key a day later is refused exactly where the Go
 // function says the source does not repeat, and stored exactly where it does.
 func TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -329,7 +338,7 @@ func TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow
 		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue, notification.CategoryPurchaseJobWorkReturnDue,
 		notification.CategoryEmailChange, notification.CategoryMembersAdded, notification.CategoryMemberSignedInElsewhere,
 	}
-	recipient := membership.ID(uuid.NewString())
+	recipient := memberid.ID(uuid.NewString())
 	mk := func(c notification.Category, typ, id string, at time.Time) *notification.Notification {
 		n, err := notification.New(notification.NewInput{
 			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: recipient, Category: c,

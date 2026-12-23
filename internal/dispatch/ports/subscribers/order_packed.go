@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -64,14 +64,14 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		eta = &t
 	}
 	_, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
-		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:              tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:               consignmentnote.OrderID(evt.OrderID),
 		CustomerLeadID:        consignmentnote.LeadID(evt.CustomerLeadID),
 		CarrierName:           defaultCarrierName(evt.CarrierName),
 		BoxCount:              evt.BoxCount,
 		WeightGrams:           evt.WeightGrams,
 		ExpectedDeliveryAt:    eta,
-		CreatedByMembershipID: membership.ID(evt.PackedByMembershipID),
+		CreatedByMembershipID: memberid.ID(evt.PackedByMembershipID),
 		// Orders accepted this pack at PackedAtUTC; judge the delivery date at
 		// that moment, not at the worker's clock (a late consumption or a
 		// dead-letter replay must still succeed). A zero value falls back to now.

@@ -20,17 +20,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type reminderLockFixture struct {
 	leads     *adapters.CrmLeadRepository
 	reminders *adapters.ReminderRepository
 	tx        *pg.Transactor
-	tid       tenant.ID
+	tid       tenancy.ID
 	now       time.Time
 }
 
@@ -40,7 +40,7 @@ func newReminderLockFixture(t *testing.T) reminderLockFixture {
 	tx := pg.NewTransactor(pool)
 	return reminderLockFixture{
 		leads: adapters.NewCrmLeadRepository(pool, tx), reminders: adapters.NewReminderRepository(pool, tx), tx: tx,
-		tid: tenant.ID(ids.NewV7().String()), now: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
+		tid: tenancy.ID(ids.NewV7().String()), now: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -65,12 +65,13 @@ func (f reminderLockFixture) reminder(t *testing.T, ctx context.Context, lead cr
 // connection saw only committed state, so the move looped on the same page and held two pool
 // connections), and paging with the returned cursor covers every row of more than one page.
 func TestReminderRepository_ListPagePendingJoinsTheAmbientTransaction(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	assignee := uuid.NewString()
 	const total = pagination.MaxPageSize + 25
 
-	err := f.tx.WithinTenantTx(ctx, f.tid.String(), func(ctx context.Context) error {
+	err := f.tx.WithinTenantTx(ctx, tenancy.ID(f.tid), func(ctx context.Context) error {
 		lead := f.lead(t, ctx)
 		for range total {
 			f.reminder(t, ctx, lead, assignee)
@@ -100,6 +101,7 @@ func TestReminderRepository_ListPagePendingJoinsTheAmbientTransaction(t *testing
 // a reminder while its assignee marks it sent cannot resurrect it: the second writer waits for the
 // first, then sees the sent reminder and is refused.
 func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	assignee, heir := uuid.NewString(), uuid.NewString()
@@ -111,7 +113,7 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	holder := make(chan uint32, 1)
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- f.tx.WithinTenantTx(ctx, f.tid.String(), func(ctx context.Context) error {
+		firstDone <- f.tx.WithinTenantTx(ctx, tenancy.ID(f.tid), func(ctx context.Context) error {
 			tx, _ := pg.TxFromContext(ctx)
 			holder <- tx.Conn().PgConn().PID()
 			return f.reminders.UpdateByID(ctx, f.tid, rem.ID(), func(r *reminder.Reminder) (bool, error) {
@@ -136,7 +138,7 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	}()
 	// Deterministic, no timing window: either the second writer reads the row (no lock: fail at once) or
 	// Postgres shows its load statement queued on the first writer's lock.
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%crm.reminders%FOR UPDATE%", <-holder, secondRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%crm.reminders%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
 		t.Fatalf("the second writer must queue behind the first's row lock (UpdateByID locks the row): %v", err)
 	}

@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -43,7 +43,7 @@ func (r *InvoiceRepository) Add(ctx context.Context, inv *invoice.Invoice) error
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, inv)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, inv.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(inv.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, inv)
 	})
 }
@@ -68,7 +68,7 @@ func (r *InvoiceRepository) addOnTx(ctx context.Context, tx pgx.Tx, inv *invoice
 }
 
 // GetByID returns the invoice or [invoice.ErrNotFound], tenant-scoped.
-func (r *InvoiceRepository) GetByID(ctx context.Context, tenantID tenant.ID, id invoice.ID) (*invoice.Invoice, error) {
+func (r *InvoiceRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id invoice.ID) (*invoice.Invoice, error) {
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse invoice id %q: %w", id, err)
@@ -79,7 +79,7 @@ func (r *InvoiceRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 }
 
 // GetByOrderID returns the order's invoice or [invoice.ErrNotFound].
-func (r *InvoiceRepository) GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID order.ID) (*invoice.Invoice, error) {
+func (r *InvoiceRepository) GetByOrderID(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (*invoice.Invoice, error) {
 	oid, err := uuid.Parse(orderID.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse order id %q: %w", orderID, err)
@@ -94,7 +94,7 @@ func (r *InvoiceRepository) GetByOrderID(ctx context.Context, tenantID tenant.ID
 // deadlocks the pool once the concurrent callers reach the pool size (every
 // connection held by a caller waiting for one more).
 func (r *InvoiceRepository) getOne(
-	ctx context.Context, tenantID tenant.ID,
+	ctx context.Context, tenantID tenancy.ID,
 	query func(context.Context, *db.Queries) (db.OrdersInvoice, error),
 ) (*invoice.Invoice, error) {
 	var out *invoice.Invoice
@@ -117,7 +117,7 @@ func (r *InvoiceRepository) getOne(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = run(ctx, tx)
 	} else {
-		err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+		err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 	}
 	if err != nil {
 		return nil, err
@@ -211,14 +211,14 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 		TaxBasis:  basis,
 		Totals:    totals,
 		ID:        invoice.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:  tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:   order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
 		Number:    num,
 		Buyer:     invoice.Buyer{LeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), Name: row.BuyerName, GSTIN: row.BuyerGstin},
 		LineItems: items,
 		TaxLines:  taxLines,
 		IssuedAt:  pgconv.TimeFromPg(row.IssuedAt),
-		Issuer:    invoice.Issuer{MembershipID: membership.ID(optionalID(row.IssuedByMembershipID)), OperatorPersonID: optionalID(row.IssuedByOperatorPersonID)},
+		Issuer:    invoice.Issuer{MembershipID: memberid.ID(optionalID(row.IssuedByMembershipID)), OperatorPersonID: optionalID(row.IssuedByOperatorPersonID)},
 		TermsDays: int(row.TermsDays),
 		DueOn:     pgconv.TimeFromPgDate(row.DueOn),
 	}), nil

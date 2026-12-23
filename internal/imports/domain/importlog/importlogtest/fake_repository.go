@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
@@ -22,7 +22,7 @@ type FakeRepository struct {
 }
 
 type key struct {
-	tenant tenant.ID
+	tenant tenancy.ID
 	id     importlog.ID
 }
 
@@ -63,7 +63,7 @@ func (f *FakeRepository) Add(_ context.Context, e *importlog.Entry) error {
 }
 
 // GetByID satisfies [importlog.Repository].
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id importlog.ID) (*importlog.Entry, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id importlog.ID) (*importlog.Entry, error) {
 	e, ok := f.entries[key{tenantID, id}]
 	if !ok {
 		return nil, importlog.ErrNotFound
@@ -72,7 +72,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id impor
 }
 
 // UpdateByID satisfies [importlog.Repository].
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id importlog.ID, mutator func(*importlog.Entry) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id importlog.ID, mutator func(*importlog.Entry) (bool, error)) error {
 	e, ok := f.entries[key{tenantID, id}]
 	if !ok {
 		return importlog.ErrNotFound
@@ -86,7 +86,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id im
 }
 
 // ListByKind satisfies [importlog.Repository]: newest first by (started_at, id), after the cursor.
-func (f *FakeRepository) ListByKind(_ context.Context, tenantID tenant.ID, kind string, after pagination.Cursor, limit int) ([]*importlog.Entry, error) {
+func (f *FakeRepository) ListByKind(_ context.Context, tenantID tenancy.ID, kind string, after pagination.Cursor, limit int) ([]*importlog.Entry, error) {
 	var out []*importlog.Entry
 	for k, e := range f.entries {
 		if k.tenant != tenantID || e.Kind() != kind {
@@ -118,7 +118,7 @@ func before(at time.Time, id string, cur pagination.Cursor) bool {
 }
 
 // Add satisfies [importlog.ChunkLedger].
-func (f *FakeChunkLedger) Add(_ context.Context, _ tenant.ID, _ importlog.ID, c importlog.Chunk) (bool, error) {
+func (f *FakeChunkLedger) Add(_ context.Context, _ tenancy.ID, _ importlog.ID, c importlog.Chunk) (bool, error) {
 	if f.chunks[c.ID] {
 		return false, nil
 	}
@@ -127,6 +127,6 @@ func (f *FakeChunkLedger) Add(_ context.Context, _ tenant.ID, _ importlog.ID, c 
 }
 
 // ExistsChunk satisfies [importlog.ChunkLedger].
-func (f *FakeChunkLedger) ExistsChunk(_ context.Context, _ tenant.ID, chunkID string) (bool, error) {
+func (f *FakeChunkLedger) ExistsChunk(_ context.Context, _ tenancy.ID, chunkID string) (bool, error) {
 	return f.chunks[chunkID], nil
 }

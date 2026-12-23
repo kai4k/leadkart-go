@@ -1,0 +1,2 @@
+migrations/20260101000001_bad.sql:tasks.outbox
+migrations/20260101000001_bad.sql:common.outbox

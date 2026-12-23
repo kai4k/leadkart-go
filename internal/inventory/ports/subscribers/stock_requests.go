@@ -6,9 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -82,8 +82,8 @@ func (s *OrderDispatchStartedSubscriber) Handle(ctx context.Context, evt *orders
 		expected = append(expected, command.ProductQuantity{ProductID: it.ProductID.String(), Quantity: it.Quantity})
 	}
 	if err := s.ship.Handle(ctx, command.ShipOrderForDispatchCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), RequestID: evt.AttemptID, OrderID: evt.OrderID, ConsignmentNoteID: evt.ConsignmentNoteID,
-		Actor: membership.ID(evt.RequestedByMembership.String()), Expected: expected,
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.AttemptID, OrderID: evt.OrderID, ConsignmentNoteID: evt.ConsignmentNoteID,
+		Actor: memberid.ID(evt.RequestedByMembership.String()), Expected: expected,
 	}); err != nil {
 		return fmt.Errorf("inventory ship-order-for-dispatch: %w", err)
 	}
@@ -119,8 +119,8 @@ func (s *GoodsReceiptRecordedSubscriber) Handle(ctx context.Context, evt *purcha
 		})
 	}
 	if err := s.receive.Handle(ctx, command.ReceiveGoodsReceiptCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), RequestID: evt.ReceiptID, Reference: evt.Number,
-		Actor: membership.ID(evt.RecordedByMembership.String()), Lines: lines,
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.ReceiptID, Reference: evt.Number,
+		Actor: memberid.ID(evt.RecordedByMembership.String()), Lines: lines,
 	}); err != nil {
 		return fmt.Errorf("inventory receive-goods-receipt: %w", err)
 	}
@@ -152,8 +152,8 @@ func (s *DebitNoteRecordedSubscriber) Handle(ctx context.Context, evt *purchasee
 		returns = append(returns, command.BatchQuantity{BatchID: batch.ID(r.BatchID.String()), Quantity: r.Quantity})
 	}
 	if err := s.send.Handle(ctx, command.ReturnDebitNoteGoodsCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), RequestID: evt.NoteID, Reference: evt.Number,
-		Actor: membership.ID(evt.RecordedByMembership.String()), Returns: returns,
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.NoteID, Reference: evt.Number,
+		Actor: memberid.ID(evt.RecordedByMembership.String()), Returns: returns,
 	}); err != nil {
 		return fmt.Errorf("inventory return-debit-note-goods: %w", err)
 	}

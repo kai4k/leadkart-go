@@ -29,3 +29,6 @@ func (h LoginHandler) WithGateAcquire(acquire func(ctx context.Context) (func(),
 
 // SignInVerifyFloor is K, the fewest Argon2id verifies a sign-in attempt runs, for the tests.
 const SignInVerifyFloor = signInVerifyFloor
+
+// SpendAttempt reaches the budget check every password handler shares, for the tests.
+func SpendAttempt(l AttemptLimiter, key string) error { return spendAttempt(l, key) }

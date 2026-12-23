@@ -38,9 +38,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Reason length bounds — exported so HTTP DTO validators reuse the
@@ -113,16 +113,16 @@ func (i ID) String() string { return string(i) }
 // Tenant-scoped via tenantID; RLS+FORCE scopes reads/writes.
 type Edge struct {
 	id                        ID
-	tenantID                  tenant.ID
+	tenantID                  tenancy.ID
 	childRoleID               role.ID
 	parentRoleID              role.ID
 	establishedAt             time.Time
-	establishedByMembershipID membership.ID // zero = system / migration
-	reason                    string        // empty allowed; if set, [MinReasonLength, MaxReasonLength]
+	establishedByMembershipID memberid.ID // zero = system / migration
+	reason                    string      // empty allowed; if set, [MinReasonLength, MaxReasonLength]
 
-	removedAt             time.Time     // zero = active
-	removedByMembershipID membership.ID // zero when not removed
-	removalReason         string        // empty when not removed
+	removedAt             time.Time   // zero = active
+	removedByMembershipID memberid.ID // zero when not removed
+	removalReason         string      // empty when not removed
 
 	events []Event
 }
@@ -143,9 +143,9 @@ type Edge struct {
 // trigger + composite FK).
 func New(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	childRoleID, parentRoleID role.ID,
-	establishedBy membership.ID,
+	establishedBy memberid.ID,
 	reason string,
 	now time.Time,
 ) (*Edge, error) {
@@ -196,7 +196,7 @@ func New(
 func (e *Edge) ID() ID { return e.id }
 
 // TenantID returns the tenant scope.
-func (e *Edge) TenantID() tenant.ID { return e.tenantID }
+func (e *Edge) TenantID() tenancy.ID { return e.tenantID }
 
 // ChildRoleID returns the child role.
 func (e *Edge) ChildRoleID() role.ID { return e.childRoleID }
@@ -209,7 +209,7 @@ func (e *Edge) EstablishedAt() time.Time { return e.establishedAt }
 
 // EstablishedByMembershipID returns the actor that created the edge.
 // Zero for system / migration edges.
-func (e *Edge) EstablishedByMembershipID() membership.ID { return e.establishedByMembershipID }
+func (e *Edge) EstablishedByMembershipID() memberid.ID { return e.establishedByMembershipID }
 
 // Reason returns the establishment justification. Empty when none
 // was supplied.
@@ -220,7 +220,7 @@ func (e *Edge) RemovedAt() time.Time { return e.removedAt }
 
 // RemovedByMembershipID returns the actor that removed the edge.
 // Zero when active OR when a system path removed it.
-func (e *Edge) RemovedByMembershipID() membership.ID { return e.removedByMembershipID }
+func (e *Edge) RemovedByMembershipID() memberid.ID { return e.removedByMembershipID }
 
 // RemovalReason returns the removal justification. Empty while
 // active OR when none was supplied.
@@ -239,7 +239,7 @@ func (e *Edge) IsActive() bool { return e.removedAt.IsZero() }
 // tenant-tear-down) carry no actor.
 //
 // `reason` is OPTIONAL; same bounds as construction-time reason.
-func (e *Edge) Remove(removedBy membership.ID, reason string, now time.Time) error {
+func (e *Edge) Remove(removedBy memberid.ID, reason string, now time.Time) error {
 	if !e.IsActive() {
 		return fmt.Errorf("%w: removed_at=%s", ErrNotActive, e.removedAt)
 	}
@@ -268,14 +268,14 @@ func (e *Edge) Remove(removedBy membership.ID, reason string, now time.Time) err
 // Mirror of the identity.role_hierarchy_edges column shape.
 type Snapshot struct {
 	ID                        ID
-	TenantID                  tenant.ID
+	TenantID                  tenancy.ID
 	ChildRoleID               role.ID
 	ParentRoleID              role.ID
 	EstablishedAt             time.Time
-	EstablishedByMembershipID membership.ID
+	EstablishedByMembershipID memberid.ID
 	Reason                    string
 	RemovedAt                 time.Time
-	RemovedByMembershipID     membership.ID
+	RemovedByMembershipID     memberid.ID
 	RemovalReason             string
 }
 

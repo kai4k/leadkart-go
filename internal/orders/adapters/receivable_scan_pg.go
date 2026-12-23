@@ -16,6 +16,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -68,7 +69,7 @@ func (r *ReceivableScanRepository) ListCandidates(ctx context.Context, tenantID 
 		params.HasCursor, params.CursorDueOn, params.CursorID = true, pgconv.PgDate(after.DueOn), pgconv.PgUUID(cid)
 	}
 	var out []jobs.AlertCandidate
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListReceivablesToAlert(ctx, params)
 		if err != nil {
 			return err
@@ -109,7 +110,7 @@ func (r *ReceivableScanRepository) EmitAndStamp(ctx context.Context, tenantID uu
 		return fmt.Errorf("receivable scan repo: parse document id: %w", err)
 	}
 	tierName := string(tier)
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		n, err := r.q.WithTx(tx).StampReceivableAlert(ctx, db.StampReceivableAlertParams{
 			AlertTier: &tierName, AlertOn: pgconv.PgDate(today), TenantID: pgconv.PgUUID(tenantID), DocumentKind: documentKind, DocumentID: pgconv.PgUUID(did),
 		})

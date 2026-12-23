@@ -3,13 +3,8 @@
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
 //
-// arch-test:parallel-safe — every test registers its own tenant and person with
-//   a unique email, and the phantom counter is keyed per address.
 //
 // arch-test:no-synctest — real Postgres wall-clock waits (lock and barrier proofs).
-//
-// arch-test:raw-sql-justified — the lock proof reads pg_stat_activity (is the
-//   share-lock read waiting?) straight from the server.
 
 package command_test
 
@@ -23,14 +18,16 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -46,7 +43,7 @@ func changePasswordFor(app wiredApp) command.ChangePasswordHandler {
 		app.logins,
 		adapters.NewRefreshTokenFamilyRepository(app.pool, tx),
 		adapters.NewTenantRepository(app.pool, tx),
-		tx, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) },
+		tx, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) }, testNewStamp,
 	)
 }
 
@@ -121,7 +118,7 @@ func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *te
 
 // lockEventsInOutbox counts the identity.person_account_locked.v1 rows the outbox holds for the
 // login of id (other tests' rows name other memberships).
-func lockEventsInOutbox(t *testing.T, app wiredApp, id membership.ID) int {
+func lockEventsInOutbox(t *testing.T, app wiredApp, id memberid.ID) int {
 	t.Helper()
 	n := 0
 	for _, r := range messagingtest.DrainOutbox(t.Context(), t, app.pool) {
@@ -202,7 +199,7 @@ func TestLogin_ALockIsAnnouncedOnceWhenTheCallerHangsUpDuringTheVerify(t *testin
 
 // The share lock itself: a password writer holds the company's login row; the login's
 // session-insert read waits for it and then sees the NEW hash. Proven with the database's
-// own view of who waits (pg_stat_activity), not with a sleep.
+// own view of who waits (the lock queue), not with a sleep.
 func TestLoginShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
@@ -219,12 +216,18 @@ func TestLoginShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
 	}
 
 	holding, release := make(chan struct{}), make(chan struct{})
+	holder := make(chan uint32, 1)
 	writerDone := make(chan error, 1)
 	go func() {
-		writerDone <- app.logins.UpdateByID(t.Context(), owner, func(loaded *login.Login) (bool, error) {
-			close(holding) // the row is locked FOR NO KEY UPDATE from here
-			<-release
-			return true, loaded.ChangePassword(newHash, time.Now())
+		// The writer joins an ambient transaction so its backend pid is known to the lock proof below.
+		writerDone <- tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+			ptx, _ := pg.TxFromContext(ctx)
+			holder <- ptx.Conn().PgConn().PID()
+			return app.logins.UpdateByID(ctx, owner, func(loaded *login.Login) (bool, error) {
+				close(holding) // the row is locked FOR NO KEY UPDATE from here
+				<-release
+				return true, loaded.ChangePassword(newHash, person.NewSecurityStamp(ids.NewV7()), time.Now())
+			})
 		})
 	}()
 	<-holding
@@ -234,6 +237,7 @@ func TestLoginShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
 		err  error
 	}
 	got := make(chan read, 1)
+	readDone := make(chan struct{})
 	go func() {
 		var r read
 		r.err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
@@ -243,25 +247,13 @@ func TestLoginShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
 			}
 			return err
 		})
+		close(readDone)
 		got <- r
 	}()
 
-	// Wait until the database reports the share-lock read as waiting on a lock.
-	deadline := time.Now().Add(10 * time.Second)
-	for { // arch-test:wait-justified polling the server's own wait state, bounded by the deadline
-		var waiting int
-		if err := app.pool.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND query LIKE '%identity.membership_logins%'`,
-		).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the share-lock read never waited for the password writer")
-		}
-		time.Sleep(10 * time.Millisecond) // arch-test:wait-justified polling the server's own wait state, bounded by the deadline above
+	// Wait until the database reports the share-lock read queued behind the writer's row lock.
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%membership_logins%FOR SHARE%", <-holder, readDone); err != nil {
+		t.Fatalf("the share-lock read must wait for the password writer: %v", err)
 	}
 	select {
 	case r := <-got:

@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-const company = tenant.ID("01890000-0000-7000-8000-000000000001")
+const company = tenancy.ID("01890000-0000-7000-8000-000000000001")
 
 var (
 	at = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	by = documentsettings.Author{MembershipID: membership.ID("01890000-0000-7000-8000-000000000002")}
+	by = documentsettings.Author{MembershipID: memberid.ID("01890000-0000-7000-8000-000000000002")}
 )
 
 func TestDocumentSettings_DefaultsWhenNeverSaved(t *testing.T) {

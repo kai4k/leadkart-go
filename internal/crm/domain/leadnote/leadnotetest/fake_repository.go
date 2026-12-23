@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository keeps notes in memory. Single-test-owner: not safe for concurrent use.
@@ -40,7 +40,7 @@ func (r *FakeRepository) Add(_ context.Context, n *leadnote.LeadNote) (bool, err
 }
 
 // ListPageByLead mirrors the adapter's keyset page: newest first on (created_at, id).
-func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*leadnote.LeadNote], error) {
+func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*leadnote.LeadNote], error) {
 	rows := r.ForLead(tenantID, leadID)
 	slices.SortFunc(rows, func(a, b *leadnote.LeadNote) int {
 		if c := b.CreatedAt().Compare(a.CreatedAt()); c != 0 {
@@ -60,7 +60,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 }
 
 // ForLead is a test helper: the (tenant, lead)'s notes in unspecified order.
-func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*leadnote.LeadNote {
+func (r *FakeRepository) ForLead(tenantID tenancy.ID, leadID crmlead.ID) []*leadnote.LeadNote {
 	out := []*leadnote.LeadNote{}
 	for _, n := range r.Notes {
 		if n.TenantID() == tenantID && n.LeadID() == leadID {

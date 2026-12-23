@@ -3,9 +3,9 @@ package rolehierarchy
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Event is the SEALED marker interface for Edge domain events.
@@ -29,10 +29,10 @@ type Event interface {
 // aggregate.
 type EstablishedEvent struct {
 	ID                        ID
-	TenantID                  tenant.ID
+	TenantID                  tenancy.ID
 	ChildRoleID               role.ID
 	ParentRoleID              role.ID
-	EstablishedByMembershipID membership.ID // zero = system / migration
+	EstablishedByMembershipID memberid.ID // zero = system / migration
 	Reason                    string
 	At                        time.Time
 }
@@ -44,10 +44,10 @@ func (EstablishedEvent) isEdgeEvent() {}
 // event so subscribers can pair them in audit dashboards.
 type RemovedEvent struct {
 	ID                    ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	ChildRoleID           role.ID
 	ParentRoleID          role.ID
-	RemovedByMembershipID membership.ID // zero = system / cascade
+	RemovedByMembershipID memberid.ID // zero = system / cascade
 	Reason                string
 	At                    time.Time
 }

@@ -4,10 +4,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // TestFakeRepository_UpdateByID_CommitFalseDiscardsMutations proves the
@@ -19,8 +20,8 @@ func TestFakeRepository_UpdateByID_CommitFalseDiscardsMutations(t *testing.T) {
 	t.Parallel()
 
 	const (
-		tenantID = tenant.ID("11111111-1111-1111-1111-111111111111")
-		memID    = membership.ID("22222222-2222-2222-2222-222222222222")
+		tenantID = tenancy.ID("11111111-1111-1111-1111-111111111111")
+		memID    = memberid.ID("22222222-2222-2222-2222-222222222222")
 		personID = person.ID("33333333-3333-3333-3333-333333333333")
 	)
 	now := time.Date(2026, 5, 29, 0, 0, 0, 0, time.UTC)
@@ -63,8 +64,8 @@ func TestFakeRepository_UpdateByID_CommitTruePersists(t *testing.T) {
 	t.Parallel()
 
 	const (
-		tenantID = tenant.ID("11111111-1111-1111-1111-111111111111")
-		memID    = membership.ID("22222222-2222-2222-2222-222222222222")
+		tenantID = tenancy.ID("11111111-1111-1111-1111-111111111111")
+		memID    = memberid.ID("22222222-2222-2222-2222-222222222222")
 		personID = person.ID("33333333-3333-3333-3333-333333333333")
 	)
 	now := time.Date(2026, 5, 29, 0, 0, 0, 0, time.UTC)

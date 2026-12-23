@@ -10,14 +10,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SeedSettingsCommand stores version 1 (the defaults and the GST 2.0 slabs as active rates) for a
 // tenant that has no stored policy. Driven by the tenant-registered subscriber.
 type SeedSettingsCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // SeedSettingsResult says whether the policy already existed (a replay).
@@ -72,7 +72,7 @@ var statutoryGSTRateNamespace = uuid.MustParse("3c1f1f6e-9a54-4b0e-8f0a-2d6f5b7c
 
 // statutoryGSTRateIDs names the seeded rate of each GST 2.0 slab for tenantID: a UUIDv5 of the company
 // and the slab, so the same company's seed always names the same rates.
-func statutoryGSTRateIDs(tenantID tenant.ID) map[int]string {
+func statutoryGSTRateIDs(tenantID tenancy.ID) map[int]string {
 	ids := map[int]string{}
 	for _, bps := range commercepolicy.GSTSlabsBps() {
 		ids[bps] = uuid.NewSHA1(statutoryGSTRateNamespace, []byte(tenantID.String()+"/"+strconv.Itoa(bps))).String()

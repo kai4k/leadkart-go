@@ -11,16 +11,16 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // rendererRetrySeconds is what a 503 tells the caller to wait.
@@ -35,7 +35,7 @@ var variants = map[string]rendition.Variant{
 // renderAuthorOf is who asked for the print, by the same rule as [authorOf].
 func renderAuthorOf(a bulkimport.Actor) rendition.Author {
 	if a.MembershipID != uuid.Nil {
-		return rendition.Author{MembershipID: membership.ID(a.MembershipID.String())}
+		return rendition.Author{MembershipID: memberid.ID(a.MembershipID.String())}
 	}
 	return rendition.Author{OperatorPersonID: a.OperatorPersonID.String()}
 }
@@ -112,7 +112,7 @@ func renderRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a a
 		return none, "", false
 	}
 	return command.RenderDocumentCommand{
-		TenantID: tenant.ID(effTenant), Kind: entry.Slug, SourceID: sourceID, Variant: variant,
+		TenantID: tenancy.ID(effTenant), Kind: entry.Slug, SourceID: sourceID, Variant: variant,
 		Params: params, Scope: scope, By: renderAuthorOf(actor), Trigger: rendition.TriggerRequested,
 	}, disposition, true
 }

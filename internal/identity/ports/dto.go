@@ -653,6 +653,7 @@ type UpdatePersonProfileRequest struct {
 // Cross-tenant view of every Membership the Person holds.
 type ListPersonMembershipsResponse struct {
 	Memberships []UserDto `json:"memberships"`
+	HasMore     bool      `json:"has_more"`
 }
 
 // ListAllTenantsResponse — GET /api/v1/platform/tenants.
@@ -679,6 +680,7 @@ type TenantStatusCountsDto struct {
 // "you can't see it", indistinguishable by design.
 type ListTenantsResponse struct {
 	Tenants []TenantDto `json:"tenants"`
+	HasMore bool        `json:"has_more"`
 }
 
 // ----- Platform: Impersonation sessions --------------------------------------
@@ -720,6 +722,7 @@ type ImpersonationSessionDto struct {
 // ListImpersonationSessionsResponse — GET .../impersonation/sessions.
 type ListImpersonationSessionsResponse struct {
 	Sessions []ImpersonationSessionDto `json:"sessions"`
+	HasMore  bool                      `json:"has_more"`
 }
 
 // ----- Platform: Stats -------------------------------------------------------
@@ -773,7 +776,8 @@ type RoleDto struct {
 
 // ListRolesResponse — GET /api/v1/roles. ?status=active|inactive|all (default active).
 type ListRolesResponse struct {
-	Roles []RoleDto `json:"roles"`
+	Roles   []RoleDto `json:"roles"`
+	HasMore bool      `json:"has_more"`
 	// StatusCounts is the company's roles per status, whatever ?status= is (the list is not
 	// paginated, so it is always present).
 	StatusCounts *lifecycle.Counts `json:"status_counts,omitzero"`
@@ -940,6 +944,7 @@ type SessionDto struct {
 // ListSessionsResponse — GET /api/v1/auth/sessions.
 type ListSessionsResponse struct {
 	Sessions []SessionDto `json:"sessions"`
+	HasMore  bool         `json:"has_more"`
 }
 
 // RevokeAllSessionsRequest — DELETE /api/v1/auth/sessions body. Optional.
@@ -1358,7 +1363,8 @@ type SavedViewDto struct {
 
 // SavedViewListDto is the views a member may open one list with.
 type SavedViewListDto struct {
-	Items []SavedViewDto `json:"items"`
+	Items   []SavedViewDto `json:"items"`
+	HasMore bool           `json:"has_more"`
 }
 
 // CreateSavedViewRequest saves a new view.

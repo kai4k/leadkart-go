@@ -1,0 +1,9 @@
+openapi: 3.0.3
+paths:
+  /api/v1/widgets:
+    get: {}
+  /api/v1/gadgets:
+    get: {}
+  /api/v1/ping:
+    get:
+      security: []

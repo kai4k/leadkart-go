@@ -5,7 +5,7 @@ package invoicetest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -40,7 +40,7 @@ func (r *FakeRepository) Add(_ context.Context, inv *invoice.Invoice) error {
 
 // GetByID satisfies [invoice.Repository].
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id invoice.ID,
+	_ context.Context, tenantID tenancy.ID, id invoice.ID,
 ) (*invoice.Invoice, error) {
 	inv, ok := r.Store[id]
 	if !ok || inv.TenantID() != tenantID {
@@ -51,7 +51,7 @@ func (r *FakeRepository) GetByID(
 
 // GetByOrderID satisfies [invoice.Repository].
 func (r *FakeRepository) GetByOrderID(
-	_ context.Context, tenantID tenant.ID, orderID order.ID,
+	_ context.Context, tenantID tenancy.ID, orderID order.ID,
 ) (*invoice.Invoice, error) {
 	id, ok := r.ByOrderID[orderID]
 	if !ok {

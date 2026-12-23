@@ -6,14 +6,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type addressRows map[crmlead.ID]query.LeadAddressFacts
 
-func (a addressRows) LeadAddressFacts(_ context.Context, _ tenant.ID, id crmlead.ID) (query.LeadAddressFacts, error) {
+func (a addressRows) LeadAddressFacts(_ context.Context, _ tenancy.ID, id crmlead.ID) (query.LeadAddressFacts, error) {
 	if f, ok := a[id]; ok {
 		return f, nil
 	}

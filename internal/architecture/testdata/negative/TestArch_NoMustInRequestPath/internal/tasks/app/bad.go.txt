@@ -1,0 +1,9 @@
+package app
+
+import "regexp"
+
+func Handle() { _ = regexp.MustCompile("x") }
+
+func MustNewThing() {}
+
+func Run() { MustNewThing() }

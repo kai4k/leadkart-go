@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -17,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -41,7 +41,7 @@ var (
 	_ query.HandoverReader  = (*MemberHandoverPG)(nil)
 )
 
-func (s *MemberHandoverPG) run(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
+func (s *MemberHandoverPG) run(ctx context.Context, tenantID tenancy.ID, fn func(q *db.Queries) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(s.q.WithTx(tx))
 	}
@@ -168,10 +168,10 @@ type handoverRow struct {
 func handoverViewOf(row handoverRow) *query.HandoverView {
 	v := &query.HandoverView{
 		ID: pgconv.UUIDFromPg(row.id).String(), WorkTo: membership.HandoverTo(row.workTo),
-		RequestedBy:       idOrZero[membership.ID](row.createdBy),
-		Lead:              idOrZero[membership.ID](row.lead),
-		WorkTarget:        idOrZero[membership.ID](row.target),
-		ReportsTo:         idOrZero[membership.ID](row.reportsTo),
+		RequestedBy:       idOrZero[memberid.ID](row.createdBy),
+		Lead:              idOrZero[memberid.ID](row.lead),
+		WorkTarget:        idOrZero[memberid.ID](row.target),
+		ReportsTo:         idOrZero[memberid.ID](row.reportsTo),
 		ReportsMoved:      int(row.reportsMoved),
 		ReportsSkipped:    int(row.reportsSkipped),
 		RequestsCancelled: int(row.cancelled),
@@ -182,14 +182,14 @@ func handoverViewOf(row handoverRow) *query.HandoverView {
 		Plan:              row.plan,
 	}
 	for _, id := range row.movedReports {
-		v.MovedReports = append(v.MovedReports, idOrZero[membership.ID](id))
+		v.MovedReports = append(v.MovedReports, idOrZero[memberid.ID](id))
 	}
 	return v
 }
 
 // LatestForRetry satisfies [command.HandoverRetryReader]: the member's latest hand-over as a retry
 // needs it, from the same two reads as [MemberHandoverPG.Latest].
-func (s *MemberHandoverPG) LatestForRetry(ctx context.Context, tenantID tenant.ID, id membership.ID) (*command.HandoverToRetry, error) {
+func (s *MemberHandoverPG) LatestForRetry(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*command.HandoverToRetry, error) {
 	v, err := s.Latest(ctx, tenantID, id)
 	if err != nil || v == nil {
 		return nil, err
@@ -237,14 +237,14 @@ func (s *MemberHandoverPG) InsertRetry(ctx context.Context, r command.HandoverRe
 
 func handoverResultView(kind string, target pgtype.UUID, chosen string, assigned, remaining int32) query.HandoverResultView {
 	return query.HandoverResultView{
-		Kind: kind, Target: idOrZero[membership.ID](target), Chosen: chosen, Assigned: int(assigned), Remaining: int(remaining),
+		Kind: kind, Target: idOrZero[memberid.ID](target), Chosen: chosen, Assigned: int(assigned), Remaining: int(remaining),
 	}
 }
 
 // LatestOf satisfies [query.HandoverReader]: the newest handover of each of the members that has one,
 // in two reads whatever the number of members (the handovers, then all their results).
-func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]*query.HandoverView, error) {
-	out := make(map[membership.ID]*query.HandoverView, len(ids))
+func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID) (map[memberid.ID]*query.HandoverView, error) {
+	out := make(map[memberid.ID]*query.HandoverView, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -274,7 +274,7 @@ func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenant.ID, ids
 				cancelled: row.RequestsCancelled, waiting: row.RequestsWaiting, waitingMoved: row.RequestsWaitingMoved, movedReports: row.MovedReportIds,
 				createdAt: row.CreatedAt, lastRetryAt: row.LastRetryAt, plan: row.Plan,
 			})
-			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = v
+			out[memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = v
 			byHandover[v.ID] = v
 			handovers = append(handovers, row.ID)
 		}
@@ -297,7 +297,7 @@ func (s *MemberHandoverPG) LatestOf(ctx context.Context, tenantID tenant.ID, ids
 
 // Latest satisfies [command.HandoverReader]: the member's newest handover with its results, or
 // (nil, nil) when the member never had one.
-func (s *MemberHandoverPG) Latest(ctx context.Context, tenantID tenant.ID, id membership.ID) (*query.HandoverView, error) {
+func (s *MemberHandoverPG) Latest(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*query.HandoverView, error) {
 	tid, err := reqUUID(tenantID.String())
 	if err != nil {
 		return nil, err

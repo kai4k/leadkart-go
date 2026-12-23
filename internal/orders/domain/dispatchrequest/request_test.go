@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -17,10 +17,10 @@ var now = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 
 func input() dispatchrequest.Input {
 	return dispatchrequest.Input{
-		ID: dispatchrequest.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+		ID: dispatchrequest.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
 		OrderID: order.ID(ids.NewV7().String()), ConsignmentNoteID: ids.NewV7().String(),
 		Items:       []dispatchrequest.Item{{ProductID: ids.NewV7().String(), Quantity: 5}},
-		RequestedBy: membership.ID(ids.NewV7().String()), Now: now,
+		RequestedBy: memberid.ID(ids.NewV7().String()), Now: now,
 	}
 }
 

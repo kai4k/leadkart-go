@@ -14,12 +14,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -45,7 +46,7 @@ type ImportMemberRow struct {
 // port. The new members' creator is derived from Actor: the importing member, or none for
 // LeadKart staff inside the operator scope.
 type ImportMembersCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Actor    authority.Actor
 	Request  bulkimport.Request[ImportMemberRow]
 	// CommandID is the request's X-Command-Id (zero when it named none). A commit requires one
@@ -123,7 +124,7 @@ type ImportMembersHandler struct {
 	events          ImportEventEnqueuer
 	now             func() time.Time
 	newPersonID     func() person.ID
-	newMembershipID func() membership.ID
+	newMembershipID func() memberid.ID
 	newChunkID      func() uuid.UUID
 }
 
@@ -131,7 +132,7 @@ type ImportMembersHandler struct {
 // required (`now` is required).
 func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, memberships membership.Repository, roles role.Repository,
 	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer,
-	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID, newChunkID func() uuid.UUID,
+	now func() time.Time, newPersonID func() person.ID, newMembershipID func() memberid.ID, newChunkID func() uuid.UUID,
 ) ImportMembersHandler {
 	if uow == nil || persons == nil || memberships == nil || roles == nil || history == nil || lock == nil || events == nil {
 		panic("command: NewImportMembersHandler all dependencies required")
@@ -242,7 +243,7 @@ func chunkFacts(cmd ImportMembersCommand, chunk uuid.UUID, now time.Time) (bulki
 // creatorOf is the membership the new members record as their creator: the actor's own when they
 // are a member of the company, none for LeadKart staff acting inside the operator scope (their
 // membership is another company's).
-func creatorOf(cmd ImportMembersCommand) membership.ID {
+func creatorOf(cmd ImportMembersCommand) memberid.ID {
 	if cmd.Actor.ActsAsMemberOf(cmd.TenantID) {
 		return cmd.Actor.MembershipID()
 	}
@@ -362,7 +363,7 @@ type importKnown struct {
 	members map[string]*membership.Membership // by email: this company's members, any status
 	roles   map[role.ID]*role.Role            // the company's roles, deleted ones included
 	// depths: how many members sit above each existing member a row names as its manager.
-	depths map[membership.ID]int
+	depths map[memberid.ID]int
 	// current: the current memberships of the existing persons the rows would add.
 	current map[person.ID][]membership.Ref
 	// mobiles: the current members of the company holding a mobile a row gives.
@@ -430,9 +431,9 @@ func mobilesOf(plans []importRowPlan) []string {
 }
 
 // managersAmong is every member of the company a row names as its manager, once each.
-func managersAmong(plans []importRowPlan, members map[string]*membership.Membership) []membership.ID {
-	var out []membership.ID
-	seen := map[membership.ID]struct{}{}
+func managersAmong(plans []importRowPlan, members map[string]*membership.Membership) []memberid.ID {
+	var out []memberid.ID
+	seen := map[memberid.ID]struct{}{}
 	for _, p := range plans {
 		m := members[p.manager.String()]
 		if p.manager.IsZero() || m == nil {
@@ -488,9 +489,9 @@ type importDecision struct {
 	chunk  uuid.UUID
 	placed []*placedRow
 	// managers caches each existing manager's projection and depth (read once per manager).
-	managers map[membership.ID]existingManager
+	managers map[memberid.ID]existingManager
 	// creator is the new members' creator: the importing member, zero for staff (creatorOf).
-	creator membership.ID
+	creator memberid.ID
 }
 
 type existingManager struct {
@@ -509,7 +510,7 @@ func (d *importDecision) decide() error {
 	inChunk := inChunkManagers(d.plans)
 	order, cyclic := orderByManager(inChunk)
 	d.placed = make([]*placedRow, len(d.plans))
-	d.managers = map[membership.ID]existingManager{}
+	d.managers = map[memberid.ID]existingManager{}
 	for _, i := range order {
 		if err := d.row(i, inChunk[i], cyclic[i]); err != nil {
 			return err
@@ -613,7 +614,7 @@ func roleIDsOf(roles []*role.Role) []role.ID {
 // rowManager is the manager decided for a row: none (zero id), a row of this chunk, or an
 // existing member.
 type rowManager struct {
-	id    membership.ID
+	id    memberid.ID
 	depth int // members above the row
 	// active: an existing Active member (a manager created in this chunk starts Inactive): the
 	// fact the new member's registration carries.

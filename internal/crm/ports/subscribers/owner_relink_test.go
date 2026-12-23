@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -167,4 +166,4 @@ func TestOwnerRelinkHandlers_AreSixAndReplaySafe(t *testing.T) {
 	}
 }
 
-func tenantOf(id uuid.UUID) tenant.ID { return tenant.ID(id.String()) }
+func tenantOf(id uuid.UUID) tenancy.ID { return tenancy.ID(id.String()) }

@@ -1,0 +1,5 @@
+package jwt
+
+import "time"
+
+const AccessTokenTTL = 2 * time.Hour

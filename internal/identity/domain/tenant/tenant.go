@@ -17,26 +17,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is returned (wrapped via %w) on invariant violation.
 // Callers branch via [errors.Is].
 var ErrInvalid = errs.New(errs.KindInvalidInput, "tenant", "invalid tenant")
 
-// PlatformSlug is the canonical slug of the LeadKart platform tenant.
-// Both the login command and platform-tier middleware anchor on this constant
-// so they can never disagree about which tenant is privileged.
-const PlatformSlug = "platform"
+// PlatformSlug is the canonical slug of the LeadKart platform tenant (the shared kernel names it).
+const PlatformSlug = tenancy.PlatformSlug
 
-// ID is the tenant primary key (UUIDv7 string). Wrapper type prevents
-// accidental swap with other domain ID types.
-type ID string
-
-// IsZero reports whether ID is unset.
-func (i ID) IsZero() bool { return i == "" }
-
-// String returns the underlying UUID string.
-func (i ID) String() string { return string(i) }
+// ID is the tenant primary key (UUIDv7 string), the kernel type the other modules name.
+type ID = tenancy.ID
 
 // ParseID canonicalises an untrusted tenant id (any RFC 4122 spelling) to the
 // lowercase hyphenated form repositories store; whitespace, empty and the nil

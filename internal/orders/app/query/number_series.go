@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
 
@@ -15,7 +15,7 @@ import (
 // each series' last serial and every prefix it printed (cancellation notes print the fixed CN and are
 // not a company series). The pg adapter implements it.
 type IssuedSeriesReader interface {
-	IssuedInYear(ctx context.Context, tenantID tenant.ID, fy invoicenumber.FinancialYear) (commercepolicy.IssuedSeries, error)
+	IssuedInYear(ctx context.Context, tenantID tenancy.ID, fy invoicenumber.FinancialYear) (commercepolicy.IssuedSeries, error)
 }
 
 // NumberSeriesHandler answers company settings' question before a document prefix changes (through
@@ -36,7 +36,7 @@ func NewNumberSeriesHandler(issued IssuedSeriesReader, policy PolicyReader, now 
 
 // NumberSeriesQuery asks what the company's series printed in the current financial year.
 type NumberSeriesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // Handle reads the series of the financial year of the company's business day.

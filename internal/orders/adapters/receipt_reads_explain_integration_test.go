@@ -1,10 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 30,000 receipts, their 30,000 orders, the effects of the cancelled ones and a tail
-// of 5,000 small companies in bulk statements as the schema owner (foreign keys off: the plan, not the order graph, is
-// under test) for realistic statistics.
 
 package adapters_test
 
@@ -22,7 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -43,16 +40,13 @@ import (
 // The facts a row carries are a probe each of a primary key (the order's, the effect's), never a scan. Never a Seq Scan, and the
 // gate proves each Sort's input is under a Limit.
 func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "rcl"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	receiptRows, orderRows, effectRows := companies, companies, companies
-	receiptRows.Table, orderRows.Table, effectRows.Table = "orders.receipts", "orders.orders", "orders.receipt_order_effects"
-	sharedPG.GiveBack(t, effectRows, receiptRows, orderRows, tail.Rows("orders.receipts"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// order g of company 0 when g is even, else of one of the other four. One in twelve is the order the receipt g is earmarked
@@ -140,7 +134,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	pgtest.Seeded(t, owner, "orders.orders", "orders.receipt_order_effects") // the seed above analysed them
 	pgtest.SeedTail(t, owner, tail, "orders.receipts")                       // and analysed
 
-	tid := tenant.ID(pgtest.Company(seed, 0))
+	tid := tenancy.ID(pgtest.Company(seed, 0))
 	// the gate's company holds enough for ADR 0089 section 7, the cancelled ones inside it
 	var inCompany, cancelledInCompany, rare int
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE cancelled_at IS NOT NULL), count(*) FILTER (WHERE status IN ('cancelled', 'pending', 'held'))

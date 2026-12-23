@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"net/http"
+)
+
+func TestA(t *testing.T) {
+	_, _ = http.Get("http://example.com")
+}

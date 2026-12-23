@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -23,11 +22,12 @@ import (
 // ADR 0077: a task moved by platform staff is stored with the operator's person and no member, reads
 // back as support, and keeps its assigner; a member's move still names the member.
 func TestStaffStamp_TaskHistoryRoundTrip(t *testing.T) {
-	pool := sharedPG.Pool()
+	t.Parallel()
+	pool := sharedPG.Pool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewWorkItemRepository(pool, tx)
 	history := adapters.NewAssignmentHistoryPG(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	leaver, heir, admin, operator := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)

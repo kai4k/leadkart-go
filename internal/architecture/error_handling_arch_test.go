@@ -19,27 +19,22 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SentinelErrorsNamedErr(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SentinelErrorsNamedErr", checkSentinelErrorsNamedErr)
+}
 
-	root := internalDir(t)
-	// Look for `errors.New("...")` that's NOT preceded on the same
-	// line by `var ErrXxx =`.
+func checkSentinelErrorsNamedErr(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	// Package-level `[var ]x = errors.New(` must be named Err*/err*.
 	pkgLvlNewRE := regexp.MustCompile(`(?m)^(?:var\s+)?(\w+)\s*=\s*errors\.New\(`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := stripGoComments(string(src))
-		for _, m := range pkgLvlNewRE.FindAllStringSubmatch(body, -1) {
-			name := m[1]
-			if !strings.HasPrefix(name, "Err") && !strings.HasPrefix(name, "err") {
-				bad = append(bad, pathToSlash(path)+": "+name+" = errors.New(...)")
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		for _, m := range pkgLvlNewRE.FindAllStringSubmatch(stripGoComments(string(src)), -1) {
+			if name := m[1]; !strings.HasPrefix(name, "Err") && !strings.HasPrefix(name, "err") {
+				out = append(out, finding{key: rel, msg: name + " = errors.New(...) not named Err*/err*"})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("package-level errors.New() not named Err*/err* (Go errors-package convention):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_NoErrorDotMessageInProduction asserts err.Error() is absent from
@@ -47,16 +42,20 @@ func TestArch_SentinelErrorsNamedErr(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoErrorDotMessageInProduction(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoErrorDotMessageInProduction", checkNoErrorDotMessageInProduction)
+}
 
-	root := internalDir(t)
+func checkNoErrorDotMessageInProduction(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	// Match `err.Error()` (or `e.Error()`, `xerr.Error()` etc.).
 	errMethodRE := regexp.MustCompile(`\b\w*[Ee]rr\w*\.Error\(\s*\)`)
-	var bad []string
 
-	for _, mod := range modulesUnderInternal(t) {
+	for _, mod := range fxaModules(root) {
 		for _, layer := range []string{"app", "adapters"} {
-			dir := filepath.Join(root, mod, layer)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
+			dir := filepath.Join(internalRoot, mod, layer)
+			fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 				slash := pathToSlash(path)
 				if strings.Contains(slash, "/adapters/db/") {
 					return
@@ -78,16 +77,12 @@ func TestArch_NoErrorDotMessageInProduction(t *testing.T) {
 						strings.Contains(ln, "ErrorResponse{") {
 						continue
 					}
-					bad = append(bad, slash+":"+itoa(i+1))
+					out = append(out, finding{key: fxaKey(root, path), msg: slash + ":" + itoa(i+1)})
 				}
 			})
 		}
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("err.Error() outside log/HTTP layer — use errors.Is/As (text matching is fragile):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_CustomErrorsImplementIs asserts error types wrapping a sentinel
@@ -95,13 +90,17 @@ func TestArch_NoErrorDotMessageInProduction(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CustomErrorsImplementIs(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CustomErrorsImplementIs", checkCustomErrorsImplementIs)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkCustomErrorsImplementIs(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
-		modDir := filepath.Join(root, mod)
-		walkGoFiles(t, modDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		modDir := filepath.Join(internalRoot, mod)
+		fxaWalk(t, ext, modDir, false, func(path string, src []byte) {
 			_, file := parseFile(t, path, src)
 			info := map[string]struct {
 				hasError, hasIs, hasSentinel, optOut bool
@@ -158,15 +157,11 @@ func TestArch_CustomErrorsImplementIs(t *testing.T) {
 					strings.Contains(body, "arch-test:no-errors-is") {
 					continue
 				}
-				bad = append(bad, pathToSlash(path)+": "+name)
+				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + name})
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("error type wraps a sentinel field but lacks Is() — errors.Is won't traverse:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_NoPanicString asserts panic("...") is absent. Use panic(fmt.Errorf(...))
@@ -174,19 +169,19 @@ func TestArch_CustomErrorsImplementIs(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoPanicString(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoPanicString", checkNoPanicString)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := string(src)
-		lines := strings.Split(body, "\n")
+func checkNoPanicString(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		lines := strings.Split(string(src), "\n")
 		for i, ln := range lines {
-			trimmed := strings.TrimSpace(ln)
-			if !strings.HasPrefix(trimmed, "panic(\"") {
+			if !strings.HasPrefix(strings.TrimSpace(ln), "panic(\"") {
 				continue
 			}
-			// Allow the canonical guard pattern: panic after a nil/zero check.
+			// Allow the canonical guard pattern: panic right after a nil/zero check.
 			isGuard := false
 			for j := i - 1; j >= 0 && j > i-4; j-- {
 				p := strings.TrimSpace(lines[j])
@@ -199,17 +194,12 @@ func TestArch_NoPanicString(t *testing.T) {
 					break
 				}
 			}
-			if isGuard {
-				continue
+			if !isGuard {
+				out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": panic(\"...\") loses the structured chain; use panic(fmt.Errorf(...)) or return"})
 			}
-			bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("panic(\"...\") loses structured chain — use panic(fmt.Errorf(...)) or return:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_NoMessageStringMatching asserts strings.Contains(err.Error(), ...)
@@ -217,22 +207,19 @@ func TestArch_NoPanicString(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoMessageStringMatching(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoMessageStringMatching", checkNoMessageStringMatching)
+}
 
-	root := internalDir(t)
+func checkNoMessageStringMatching(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	matchRE := regexp.MustCompile(`strings\.Contains\(\s*\w*[Ee]rr\w*\.Error\(\)`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := stripGoComments(string(src))
-		if matchRE.MatchString(body) {
-			bad = append(bad, pathToSlash(path))
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if matchRE.MatchString(stripGoComments(string(src))) {
+			out = append(out, finding{key: rel, msg: "strings.Contains(err.Error(), ...); use errors.Is + typed sentinel"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("strings.Contains(err.Error(), ...) — use errors.Is + typed sentinel:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_ErrorsAsOverTypeAssertion asserts raw err.(*T) type-assertions are
@@ -240,26 +227,26 @@ func TestArch_NoMessageStringMatching(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ErrorsAsOverTypeAssertion(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ErrorsAsOverTypeAssertion", checkErrorsAsOverTypeAssertion)
+}
 
-	root := internalDir(t)
+func checkErrorsAsOverTypeAssertion(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	// Raw assert on an err-named symbol: `err.(*FooErr)` outside
 	// type-switch context.
 	assertRE := regexp.MustCompile(`\b\w*[Ee]rr\w*\.\(\*?\w+(?:\.\w+)?\)`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		body := stripGoComments(string(src))
 		// Strip type-switch blocks (`err.(type)`).
 		body = regexp.MustCompile(`\b\w*[Ee]rr\w*\.\(type\)`).ReplaceAllString(body, "")
 		if assertRE.MatchString(body) {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path)})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("raw err.(*T) assertion — use errors.As (Go 1.13+ wrap-safe):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_PackageExportsErrSentinels asserts every domain aggregate package
@@ -267,47 +254,38 @@ func TestArch_ErrorsAsOverTypeAssertion(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PackageExportsErrSentinels(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PackageExportsErrSentinels", checkPackageExportsErrSentinels)
+}
 
+func checkPackageExportsErrSentinels(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	pureVO := map[string]bool{
 		"errs": true, "ids": true, "slug": true, "email": true,
 		"phone": true, "pan": true, "gst": true, "postaladdress": true,
 		"druglicence": true, "pagination": true, "tenancy": true,
 	}
-
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(root, mod, "domain")
-		entries, err := readDirSafe(domainDir)
-		if err != nil {
-			continue
+	sentinelRE := regexp.MustCompile(`(?m)^(?:var\s+)?Err\w+\s*=`)
+	hasErr := map[string]bool{} // "<mod>/domain/<pkg>" -> has an Err* sentinel
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" {
+			return
 		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			if pureVO[e.Name()] {
-				continue
-			}
-			pkgDir := filepath.Join(domainDir, e.Name())
-			hasErr := false
-			walkGoFiles(t, pkgDir, false, func(_ string, src []byte) {
-				body := stripGoComments(string(src))
-				if regexp.MustCompile(`(?m)^(?:var\s+)?Err\w+\s*=`).MatchString(body) {
-					hasErr = true
-				}
-			})
-			if !hasErr {
-				bad = append(bad, mod+"/domain/"+e.Name())
-			}
+		tail, found := strings.CutPrefix(rest, "domain/")
+		pkg, _, nested := strings.Cut(tail, "/")
+		if !found || !nested || pureVO[pkg] {
+			return
+		}
+		k := mod + "/domain/" + pkg
+		hasErr[k] = hasErr[k] || sentinelRE.MatchString(stripGoComments(string(src)))
+	})
+	var out []finding
+	for k, ok := range hasErr {
+		if !ok {
+			out = append(out, finding{key: "internal/" + k, msg: "domain aggregate package exports no Err* sentinel (handlers can't map errors)"})
 		}
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("domain aggregate package exports no Err* sentinel (handlers can't map errors):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_DomainErrorsNoUserStrings asserts domain Err sentinel messages don't
@@ -315,35 +293,35 @@ func TestArch_PackageExportsErrSentinels(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_DomainErrorsNoUserStrings(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DomainErrorsNoUserStrings", checkDomainErrorsNoUserStrings)
+}
 
-	root := internalDir(t)
+func checkDomainErrorsNoUserStrings(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	// Match `Err... = errors.New("...")`.
 	errLitRE := regexp.MustCompile(`Err\w+\s*=\s*errors\.New\("([^"]+)"`)
-	var bad []string
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(root, mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(internalRoot, mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			body := stripGoComments(string(src))
 			for _, m := range errLitRE.FindAllStringSubmatch(body, -1) {
 				msg := m[1]
 				// User-string heuristic: starts with capital + has
 				// spaces + ends with period OR contains "Please".
 				if strings.Contains(msg, "Please ") {
-					bad = append(bad, pathToSlash(path)+": "+truncate(msg, 50))
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + truncate(msg, 50)})
 					continue
 				}
 				if len(msg) > 0 && msg[0] >= 'A' && msg[0] <= 'Z' &&
 					strings.Contains(msg, " ") &&
 					strings.HasSuffix(msg, ".") {
-					bad = append(bad, pathToSlash(path)+": "+truncate(msg, 50))
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + truncate(msg, 50)})
 				}
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("domain sentinel message looks user-facing — HTTP layer maps; domain text is debug-tier:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }

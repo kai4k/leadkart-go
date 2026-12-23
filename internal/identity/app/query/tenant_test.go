@@ -15,16 +15,6 @@ import (
 
 // ----- GetTenantHandler ----------------------------------------------------
 
-func TestNewGetTenantHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetTenantHandler(nil, companylicencetest.NewFakeRepository(), licenceClock) // arch-test:ignore-err - test fixture setup
-}
-
 func TestGetTenant_RejectsZeroID(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetTenantHandler(tenanttest.NewFakeRepository(), companylicencetest.NewFakeRepository(), licenceClock)
@@ -136,16 +126,6 @@ func TestGetTenant_DefaultZeroVOsProjectAsEmpty(t *testing.T) {
 
 // ----- GetTenantBySlugHandler ---------------------------------------------
 
-func TestNewGetTenantBySlugHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetTenantBySlugHandler(nil, companylicencetest.NewFakeRepository(), licenceClock) // arch-test:ignore-err - test fixture setup
-}
-
 func TestGetTenantBySlug_RejectsZeroSlug(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetTenantBySlugHandler(tenanttest.NewFakeRepository(), companylicencetest.NewFakeRepository(), licenceClock)
@@ -213,4 +193,12 @@ func TestGetTenant_FreshTenantReportsTheDefaultPasswordPolicy(t *testing.T) {
 	if diff := cmp.Diff(want, bySlug.PasswordPolicy); diff != "" {
 		t.Errorf("GetTenantBySlug policy (-want +got):\n%s", diff)
 	}
+}
+
+func TestNewTenantHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetTenant":       func() { query.NewGetTenantHandler(nil, companylicencetest.NewFakeRepository(), licenceClock) },
+		"GetTenantBySlug": func() { query.NewGetTenantBySlugHandler(nil, companylicencetest.NewFakeRepository(), licenceClock) },
+	})
 }

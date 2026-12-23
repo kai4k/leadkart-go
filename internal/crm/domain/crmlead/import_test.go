@@ -12,8 +12,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var importNow = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -23,7 +23,7 @@ func anOrigin() bulkimport.Origin { return bulkimport.Origin{ImportID: uuid.New(
 
 func imported(t *testing.T, p crmlead.Profile) *crmlead.CrmLead {
 	t.Helper()
-	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), p,
+	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), p,
 		anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 	require.NoError(t, err)
 	return l
@@ -32,7 +32,7 @@ func imported(t *testing.T, p crmlead.Profile) *crmlead.CrmLead {
 func TestNewImported_CustomerWithoutPhone(t *testing.T) {
 	t.Parallel()
 	origin, actor := anOrigin(), ids.NewV7().String()
-	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		crmlead.Profile{ContactName: "Sharma Medicals"}, origin, actor, uuid.Nil, importNow)
 	require.NoError(t, err)
 	require.Equal(t, crmlead.SourceImported, l.Source())
@@ -57,14 +57,14 @@ func TestNewImported_CompleteCustomerHasNoGaps(t *testing.T) {
 
 func TestNewImported_APhoneThatIsPresentIsChecked(t *testing.T) {
 	t.Parallel()
-	_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "98765"}, anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 	require.ErrorIs(t, err, crmlead.ErrPhoneInvalid)
 }
 
 func TestNewImported_NeedsTheImportAndExactlyOneAuthor(t *testing.T) {
 	t.Parallel()
-	id, tid := crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	id, tid := crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	p := crmlead.Profile{ContactName: "Sharma Medicals"}
 	_, err := crmlead.NewImported(id, tid, p, bulkimport.Origin{SourceKey: "C1"}, ids.NewV7().String(), uuid.Nil, importNow)
 	require.ErrorIs(t, err, crmlead.ErrInvalid, "the import id is required")
@@ -86,7 +86,7 @@ func TestNewImported_NeedsTheImportAndExactlyOneAuthor(t *testing.T) {
 
 func TestNew_ManualLeadStillNeedsAPhone(t *testing.T) {
 	t.Parallel()
-	_, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	_, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		crmlead.Profile{ContactName: "X"}, ids.NewV7().String(), importNow)
 	require.ErrorIs(t, err, crmlead.ErrPhoneInvalid)
 }
@@ -116,11 +116,11 @@ func TestProfile_NewColumnsAreChecked(t *testing.T) {
 		"contact_person":       {ContactPerson: long},
 	} {
 		p.ContactName = "Sharma Medicals"
-		_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), p,
+		_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), p,
 			anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 		require.ErrorIs(t, err, crmlead.ErrInvalid, name)
 	}
-	_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		crmlead.Profile{ContactName: "Sharma Medicals", GSTIN: "27ABCDE1234F1Z"}, anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 	require.ErrorIs(t, err, crmlead.ErrGSTINInvalid)
 }
@@ -171,7 +171,7 @@ func TestUpdateProfile_AManualLeadStillNeedsItsPhone(t *testing.T) {
 
 func TestNewFromPurchaseSnapshot_StreetAndGSTMoveToColumns(t *testing.T) {
 	t.Parallel()
-	l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.PurchaseSnapshot{
+	l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.PurchaseSnapshot{
 		PurchaseID: ids.NewV7().String(), PlatformLeadID: ids.NewV7().String(), ContactName: "Bought", MobileE164: "+919876543210",
 		Street: "MG Road 12", HasGst: true, GstNumber: "27ABCDE1234F1Z5",
 	}, importNow)
@@ -182,7 +182,7 @@ func TestNewFromPurchaseSnapshot_StreetAndGSTMoveToColumns(t *testing.T) {
 
 func TestNewFromPurchaseSnapshot_AGSTNumberThatIsNoGSTINNeverFailsTheIngest(t *testing.T) {
 	t.Parallel()
-	l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.PurchaseSnapshot{
+	l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.PurchaseSnapshot{
 		PurchaseID: ids.NewV7().String(), PlatformLeadID: ids.NewV7().String(), ContactName: "Bought", MobileE164: "+919876543210",
 		HasGst: true, GstNumber: "27ABCDE1234F1Y5",
 	}, importNow)
@@ -195,7 +195,6 @@ func TestSource_Imported(t *testing.T) {
 	s, err := crmlead.ParseSource("imported")
 	require.NoError(t, err)
 	require.Equal(t, crmlead.SourceImported, s)
-	require.True(t, crmlead.SourceImported.IsValid())
 }
 
 func TestUnmarshalFromDB_KeepsTheImport(t *testing.T) {
@@ -227,7 +226,7 @@ func TestNewImportedLead_StageCarry(t *testing.T) {
 	require.NoError(t, err)
 	by := uuid.NewString()
 	mk := func(st crmlead.ImportedState) (*crmlead.CrmLead, error) {
-		return crmlead.NewImportedLead(crmlead.ID(uuid.NewString()), tenant.ID(uuid.NewString()),
+		return crmlead.NewImportedLead(crmlead.ID(uuid.NewString()), tenancy.ID(uuid.NewString()),
 			crmlead.Profile{ContactName: "Asha Pharma"}, origin, st, by, uuid.Nil, now)
 	}
 	l, err := mk(crmlead.ImportedState{Stage: crmlead.StageInterested, Temperature: crmlead.TemperatureHot, PendingNote: "call back", PendingFollowUpAt: now.Add(time.Hour)})

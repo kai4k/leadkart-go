@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 60,000 leads and 60,000 reminders as the schema owner and reads the plans of the
-// SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -26,10 +24,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Review G4 final M-14, the measured decision for the catch-all list that stays: the general pending
@@ -43,37 +43,26 @@ import (
 // g % 3000 of the prefix. The leads are seeded too: the lead-scope arm reads crm_leads, and without
 // them its plan was priced on whatever that table held when the gate ran. The statistics of both
 // tables are gathered as the owner, and the rows, pages and statistics go back after the test.
-func seedReminderCompanies(t *testing.T, prefix, reminders string) {
+func seedReminderCompanies(t *testing.T, prefix string, reminders func(*seeddb.Queries, context.Context, string) error) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	companies := "tenant_id IN (SELECT md5($1::text ||'t' || g)::uuid FROM generate_series(0, 5) g)"
 	tail := crmTail(prefix+"t", 6)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: companies, Args: []any{prefix}}, tail.Rows("crm.reminders"),
-		pgtest.Rows{Table: "crm.crm_leads", Where: companies, Args: []any{prefix}}, tail.Rows("crm.crm_leads"))
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
-		SELECT md5($1::text ||'l' || g)::uuid, md5($1::text ||'t' || (g % 6))::uuid, 'new', 'warm', 'Store ' || g, '+9195' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 10 <> 0 THEN md5($1::text ||'a' || (g % 400))::uuid END, now() - (g || ' minutes')::interval
-		FROM generate_series(0, 59999) g`, prefix)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, reminders, prefix)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx))
+	require.NoError(t, q.SeedCompanyLeads(ctx, prefix))
+	require.NoError(t, reminders(q, ctx, prefix))
 	// beside the long tail of one-lead companies (crmTail), which also gathers both tables' statistics
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.reminders")
 }
 
 func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	seedReminderCompanies(t, "g", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
-		FROM generate_series(1, 60000) g`)
-	var tenantID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('gt0')::uuid`).Scan(&tenantID))
+	seedReminderCompanies(t, "g", (*seeddb.Queries).SeedRemindersPending)
+	tenantID := crmtest.SeedUUID("gt0")
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListPendingRemindersPage")
 	args := st.Args(t, []any{tenantID}, map[string]any{"lead_unassigned": false, "page_size": 51})
@@ -81,9 +70,9 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
@@ -94,13 +83,10 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 // The lead page's closed reminders (sent or cancelled, newest closed first): the read is served by the
 // (tenant, lead, closed instant, id) index under a custom AND a generic plan, never a scan of the table.
 func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	seedReminderCompanies(t, "c", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, sent_at, marked_sent_by_membership_id)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'sent', now() + (g || ' minutes')::interval, now(), now() - (g || ' minutes')::interval, md5($1::text ||'a' || (g % 400))::uuid
-		FROM generate_series(1, 60000) g`)
-	var tenantID, leadID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('ct0')::uuid, md5('cl0')::uuid`).Scan(&tenantID, &leadID))
+	seedReminderCompanies(t, "c", (*seeddb.Queries).SeedRemindersSent)
+	tenantID, leadID := crmtest.SeedUUID("ct0"), crmtest.SeedUUID("cl0")
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListClosedRemindersPageByLead")
 	args := st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
@@ -108,9 +94,9 @@ func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testi
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
@@ -168,22 +154,15 @@ func followUpWalkRow(t *testing.T, name string, tenantID uuid.UUID, desc bool, i
 // for a member, one lead owner's, the pool's, and one lead's range of the lead index; the reader runs custom plans (JoinTxPgxTenantSnapshot), so
 // the statement's `walk` selector folds away.
 func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
-	ctx := t.Context()
+	t.Parallel()
 	// 6 companies x 10,000 pending reminders: 400 assignees each, 1 in 20 held for a stand-in
-	seedReminderCompanies(t, "r", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id, lead_owner_membership_id)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'pending', now() + (g || ' minutes')::interval, now(),
-		       CASE WHEN g % 20 = 0 THEN md5($1::text ||'s' || (g % 40))::uuid END,
-		       CASE WHEN (g % 3000) % 10 <> 0 THEN md5($1::text ||'a' || ((g % 3000) % 400))::uuid END
-		FROM generate_series(1, 60000) g`)
-	var tenantID, mine, owner, lead, leadOwner, otherLeadOwner uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid, md5('ra0')::uuid, md5('rl0')::uuid, md5('ra6')::uuid, md5('ra12')::uuid`).
-		Scan(&tenantID, &mine, &owner, &lead, &leadOwner, &otherLeadOwner))
+	seedReminderCompanies(t, "r", (*seeddb.Queries).SeedRemindersWalks)
+	tenantID, mine, owner, lead, leadOwner, otherLeadOwner := crmtest.SeedUUID("rt0"), crmtest.SeedUUID("rs0"), crmtest.SeedUUID("ra0"), crmtest.SeedUUID("rl0"), crmtest.SeedUUID("ra6"), crmtest.SeedUUID("ra12")
 	ownersOf := func(n int) []uuid.UUID { // the assignees a team filter names: most of the team's reminders belong to others
-		rows, err := sharedPG.Pool().Query(ctx, `SELECT md5('ra' || k)::uuid FROM generate_series(0, $1::int - 1) k`, n)
-		require.NoError(t, err)
-		out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-		require.NoError(t, err)
+		out := make([]uuid.UUID, n)
+		for k := range out {
+			out[k] = crmtest.SeedUUID(fmt.Sprintf("ra%d", k))
+		}
 		return out
 	}
 
@@ -214,7 +193,8 @@ func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
 		// a search that found leads is one walk per lead, on that lead's own range of the lead index (every state: the pending state is its residual)
 		add("a lead", byLead, map[string]any{"walk": "lead", "walk_lead": lead, "has_residual": true}, false)
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	require.Len(t, rows, 24, "12 walks, each in both directions: a dropped row is a walk no longer gated")
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // Fix wave 2 F1 and F2: the follow-ups read is bounded by the page, not by the company or the team. A company with
@@ -223,36 +203,23 @@ func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
 // no Sort, no join, no Seq Scan, the rows it reads are the page's (51), and the buffers it touches are a page's, not
 // the company's (the shape this replaces read the whole pending set: 82,342 buffers for 3 rows).
 func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	seedReminderCompanies(t, "b", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
-		SELECT gen_random_uuid(), md5($1::text ||'t0')::uuid, md5($1::text ||'l' || ((g % 500) * 6))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'pending',
-		       CASE WHEN (g % 500) IN (0, 10, 20) THEN now() + interval '1000 days' + (g || ' minutes')::interval ELSE now() + (g || ' minutes')::interval END,
-		       now()
-		FROM generate_series(1, 100000) g`)
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	seedReminderCompanies(t, "b", (*seeddb.Queries).SeedRemindersOfATeam)
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// three pool leads in company 0 (its leads 0, 60 and 120); the other 497 are given to 200 members; each reminder carries its lead's owner
-	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads l SET assignee_membership_id = md5('bm' || (n.rn % 200))::uuid
-		FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM crm.crm_leads
-		      WHERE tenant_id = md5('bt0')::uuid AND id NOT IN (md5('bl0')::uuid, md5('bl60')::uuid, md5('bl120')::uuid)) n
-		WHERE l.id = n.id`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = NULL WHERE id IN (md5('bl0')::uuid, md5('bl60')::uuid, md5('bl120')::uuid)`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `UPDATE crm.reminders r SET lead_owner_membership_id = l.assignee_membership_id
-		FROM crm.crm_leads l WHERE l.id = r.lead_id AND r.tenant_id = md5('bt0')::uuid`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `VACUUM (ANALYZE) crm.reminders`)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedTeamLeadOwners(ctx))
+	require.NoError(t, q.SeedPoolLeadsOfATeam(ctx))
+	require.NoError(t, q.SeedReminderLeadOwners(ctx))
+	require.NoError(t, q.VacuumAnalyzeReminders(ctx))
 	pgtest.Seeded(t, owner, "crm.reminders") // the seed's updates changed the table's pages: the gate records the statistics it plans over
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('bt0')::uuid`).Scan(&tenantID))
-	var members []uuid.UUID
-	rowsM, err := owner.Query(ctx, `SELECT DISTINCT assignee_membership_id FROM crm.crm_leads WHERE tenant_id = $1 AND assignee_membership_id IS NOT NULL ORDER BY 1`, tenantID)
+	tenantID := crmtest.SeedUUID("bt0")
+	memberIDs, err := q.LeadAssigneesOf(ctx, tenantID.String())
 	require.NoError(t, err)
-	members, err = pgx.CollectRows(rowsM, pgx.RowTo[uuid.UUID])
+	members := crmtest.ParseUUIDs(memberIDs)
 	require.NoError(t, err)
 	require.Len(t, members, 200, "the seed holds a 200-member team")
 
@@ -267,10 +234,9 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 		rows = append(rows, followUpWalkRow(t, "the pool", tenantID, desc, "idx_crm_reminders_pool_pending_due", map[string]any{"walk": "pool", "scoped": true, "scope_pool": true}, false))
 	}
 	// a member whose leads hold a pending reminder must read (asked of the seeded table, not assumed); one that holds none reads nothing
-	holderRows, err := owner.Query(ctx, `SELECT DISTINCT lead_owner_membership_id FROM crm.reminders WHERE tenant_id = $1 AND state = 'pending' AND lead_owner_membership_id IS NOT NULL`, tenantID)
+	holderTexts, err := q.PendingReminderLeadOwnersOf(ctx, tenantID.String())
 	require.NoError(t, err)
-	holderIDs, err := pgx.CollectRows(holderRows, pgx.RowTo[uuid.UUID])
-	require.NoError(t, err)
+	holderIDs := crmtest.ParseUUIDs(holderTexts)
 	require.NotEmpty(t, holderIDs, "the seed gives some members reminders")
 	holders := map[uuid.UUID]bool{}
 	for _, h := range holderIDs {
@@ -282,10 +248,10 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 			rows[i].MinMatched = 1
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 
 	// through the adapter: the team and the pool in one page, in the order the database would give them
-	repo := adapters.NewReminderRepository(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool()))
+	repo := adapters.NewReminderRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	scope := append(slices.Collect(func(yield func(string) bool) {
 		for _, m := range members {
 			if !yield(m.String()) {
@@ -293,22 +259,20 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 			}
 		}
 	}), crmlead.UnassignedPool)
-	got, err := repo.ListFollowUps(withTenantCtxFromString(ctx, tenantID.String()), tenant.ID(tenantID.String()), reminder.FollowUpFilter{LeadScope: scope},
+	got, err := repo.ListFollowUps(withTenantCtxFromString(ctx, tenantID.String()), tenancy.ID(tenantID.String()), reminder.FollowUpFilter{LeadScope: scope},
 		listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
 	require.Len(t, got.Items, 50)
 	require.True(t, got.HasMore)
-	wantRows, err := owner.Query(ctx, `SELECT r.id FROM crm.reminders r JOIN crm.crm_leads l ON l.id = r.lead_id
-		WHERE r.tenant_id = $1 AND r.state = 'pending' ORDER BY r.due_at, r.id LIMIT 50`, tenantID)
+	wantTexts, err := q.FirstPendingReminderIDsOf(ctx, tenantID.String())
 	require.NoError(t, err)
-	want, err := pgx.CollectRows(wantRows, pgx.RowTo[uuid.UUID])
-	require.NoError(t, err)
+	want := crmtest.ParseUUIDs(wantTexts)
 	var gotIDs []uuid.UUID
 	for _, r := range got.Items {
 		gotIDs = append(gotIDs, uuid.MustParse(r.ID().String()))
 	}
 	start := time.Now()
-	_, err = repo.ListFollowUps(withTenantCtxFromString(ctx, tenantID.String()), tenant.ID(tenantID.String()), reminder.FollowUpFilter{LeadScope: scope}, listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50)
+	_, err = repo.ListFollowUps(withTenantCtxFromString(ctx, tenantID.String()), tenancy.ID(tenantID.String()), reminder.FollowUpFilter{LeadScope: scope}, listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
 	t.Logf("one page of the 200-member team and the pool: %s", time.Since(start))
 	require.Equal(t, want, gotIDs, "a scope of the whole team and the pool is the company's first page")
@@ -318,20 +282,16 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 // company's walk, the leads (lead_id = ANY) a residual of it, so a search that names a handful of the company's leads reads up to the scan budget
 // and answers the short page it has. The "a lead" rows of TestFollowUps_WalksReadTheirIndex gate the walks up to the cap, one per lead.
 func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
-	ctx := t.Context()
-	seedReminderCompanies(t, "q", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id, lead_owner_membership_id)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'pending', now() + (g || ' minutes')::interval, now(), NULL, NULL
-		FROM generate_series(1, 60000) g`)
-	var tenantID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('qt0')::uuid`).Scan(&tenantID))
+	t.Parallel()
+	seedReminderCompanies(t, "q", (*seeddb.Queries).SeedRemindersManyLeads)
+	tenantID := crmtest.SeedUUID("qt0")
 	// company 0's leads are those l with l % 6 = 0 (3,000 of them, with 10,000 reminders); a search names 25 or 100 of them, the ones a name or a phone
 	// starts: a handful of the company's leads, as a search is
 	leadsOf := func(n int) []uuid.UUID {
-		rows, err := sharedPG.Pool().Query(ctx, `SELECT md5('ql' || (g * 6))::uuid FROM generate_series(0, $1::int - 1) g`, n)
-		require.NoError(t, err)
-		leads, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-		require.NoError(t, err)
+		leads := make([]uuid.UUID, n)
+		for g := range leads {
+			leads[g] = crmtest.SeedUUID(fmt.Sprintf("ql%d", g*6))
+		}
 		return leads
 	}
 	var rows []pgtest.SortGateRow
@@ -341,5 +301,6 @@ func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
 				map[string]any{"seek_leads": leadsOf(n), "has_residual": true}, n == 25))
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	require.Len(t, rows, 4, "25 and 100 leads, each in both directions")
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }

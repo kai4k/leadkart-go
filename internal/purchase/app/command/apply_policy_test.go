@@ -9,25 +9,25 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
 // policyTenantUoW runs fn directly and records the tenant the handler asked for.
 type policyTenantUoW struct{ tenants []string }
 
-func (u *policyTenantUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(context.Context) error) error {
-	u.tenants = append(u.tenants, tenantID)
+func (u *policyTenantUoW) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(context.Context) error) error {
+	u.tenants = append(u.tenants, tenantID.String())
 	return fn(ctx)
 }
 
 // versionGuardStore is the replica's rule in memory: store only a newer version.
 type versionGuardStore struct {
-	byTenant map[tenant.ID]commercepolicy.Versioned
+	byTenant map[tenancy.ID]commercepolicy.Versioned
 	err      error
 }
 
-func (s *versionGuardStore) StoreIfNewer(_ context.Context, id tenant.ID, p commercepolicy.Versioned) (bool, error) {
+func (s *versionGuardStore) StoreIfNewer(_ context.Context, id tenancy.ID, p commercepolicy.Versioned) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
@@ -42,10 +42,10 @@ func (s *versionGuardStore) StoreIfNewer(_ context.Context, id tenant.ID, p comm
 // a reordered event stores nothing.
 func TestApplyPolicyHandler_StoresNewerAndIgnoresReplayAndReorder(t *testing.T) {
 	t.Parallel()
-	store := &versionGuardStore{byTenant: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &versionGuardStore{byTenant: map[tenancy.ID]commercepolicy.Versioned{}}
 	uow := &policyTenantUoW{}
 	h := command.NewApplyPolicyHandler(uow, store)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	loose := commercepolicy.Default()
 	loose.Purchase.OverReceiptBps = 500
 
@@ -65,9 +65,9 @@ func TestApplyPolicyHandler_StoresNewerAndIgnoresReplayAndReorder(t *testing.T) 
 
 func TestApplyPolicyHandler_RefusesWhatItWouldNotStore(t *testing.T) {
 	t.Parallel()
-	store := &versionGuardStore{byTenant: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &versionGuardStore{byTenant: map[tenancy.ID]commercepolicy.Versioned{}}
 	h := command.NewApplyPolicyHandler(&policyTenantUoW{}, store)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	for name, cmd := range map[string]command.ApplyPolicyCommand{
 		"no tenant":       {Version: 1, Policy: commercepolicy.Default()},
 		"version zero":    {TenantID: tid, Version: 0, Policy: commercepolicy.Default()},

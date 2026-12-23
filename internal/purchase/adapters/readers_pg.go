@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -40,8 +40,8 @@ var (
 )
 
 // read runs fn on a tenant-scoped transaction (joining the caller's).
-func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
-	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
+func (r *Reader) read(ctx context.Context, tenantID tenancy.ID, fn func(q *db.Queries) error) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(_ context.Context, tx pgx.Tx) error {
 		return fn(r.q.WithTx(tx))
 	})
 }
@@ -54,8 +54,8 @@ func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Que
 // generic plan prices every company at a few rows beside the long tail of small ones, and then a bitmap read
 // of the company's history and a sort costs a hair under the walk (lane PL). Pinned by
 // TestPurchaseListReaders_PlanCustom; the plan gates plan the custom plan, the one these reads run.
-func (r *Reader) readList(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
-	return r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
+func (r *Reader) readList(ctx context.Context, tenantID tenancy.ID, fn func(q *db.Queries) error) error {
+	return r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(_ context.Context, tx pgx.Tx) error {
 		return fn(r.q.WithTx(tx))
 	})
 }
@@ -63,8 +63,8 @@ func (r *Reader) readList(ctx context.Context, tenantID tenant.ID, fn func(q *db
 // readListSnapshot is [Reader.readList] for a page read in several statements (a walk of keys, then the rows of the page): without a
 // caller's transaction it is one REPEATABLE READ, read-only transaction ([pg.Transactor.JoinTxPgxTenantSnapshot], custom plans too), so a
 // row changed between the statements is shown as the walk saw it, never as a row that no longer matches its own filter.
-func (r *Reader) readListSnapshot(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
-	return r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
+func (r *Reader) readListSnapshot(ctx context.Context, tenantID tenancy.ID, fn func(q *db.Queries) error) error {
+	return r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(_ context.Context, tx pgx.Tx) error {
 		return fn(r.q.WithTx(tx))
 	})
 }
@@ -107,7 +107,7 @@ func optUUID(s string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(id), nil
 }
 
-func tenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {
+func tenantUUID(tenantID tenancy.ID) (pgtype.UUID, error) {
 	id, err := parseID("tenant id", tenantID.String())
 	return pgconv.PgUUID(id), err
 }
@@ -128,7 +128,7 @@ func pageOf[T any](rows []T, p query.Page, bind pagination.Binding, cur func(T) 
 
 // readKeyset is the shared shape of a created-at keyset list (list is its key, which binds the cursors it mints): bind the tenant and the cursor, fetch
 // one page on the caller's transaction, build the page.
-func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, bound pagination.Binding, p query.Page, // arch-test:bare-any-generic — a row container.
+func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenancy.ID, bound pagination.Binding, p query.Page, // arch-test:bare-any-generic — a row container.
 	fetch func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]T, error), cur func(T) pagination.Cursor) (pagination.Page[T], error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
@@ -152,7 +152,7 @@ func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, bound
 
 // SupplierIDsByName satisfies [query.SupplierSearcher]: the suppliers whose name starts with prefix,
 // case-insensitively, at most limit of them (one index range, behind row-level security).
-func (r *Reader) SupplierIDsByName(ctx context.Context, tenantID tenant.ID, prefix string, limit int) ([]string, error) {
+func (r *Reader) SupplierIDsByName(ctx context.Context, tenantID tenancy.ID, prefix string, limit int) ([]string, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -247,7 +247,7 @@ func ofSupplier[T any](rows []T, supplier pgtype.UUID, of func(T) pgtype.UUID) [
 }
 
 // SupplierNames answers the display names of the given suppliers.
-func (r *Reader) SupplierNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error) {
+func (r *Reader) SupplierNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error) {
 	uids := make([]pgtype.UUID, 0, len(ids))
 	for _, s := range ids {
 		u, err := uuid.Parse(s)
@@ -271,7 +271,7 @@ var _ query.SupplierFactsReader = (*Reader)(nil)
 
 // SupplierFactsByIDs answers the facts of the company's suppliers among ids (an id not of the
 // company is not answered).
-func (r *Reader) SupplierFactsByIDs(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.SupplierFact, error) {
+func (r *Reader) SupplierFactsByIDs(ctx context.Context, tenantID tenancy.ID, ids []string) ([]query.SupplierFact, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
@@ -297,7 +297,7 @@ func (r *Reader) SupplierFactsByIDs(ctx context.Context, tenantID tenant.ID, ids
 
 // SupplierFactsByNames answers, per name asked, every supplier of the company whose name equals it
 // as the list compares names (trimmed, case ignored).
-func (r *Reader) SupplierFactsByNames(ctx context.Context, tenantID tenant.ID, names []string) (map[string][]query.SupplierFact, error) {
+func (r *Reader) SupplierFactsByNames(ctx context.Context, tenantID tenancy.ID, names []string) (map[string][]query.SupplierFact, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
@@ -321,7 +321,7 @@ type SupplierReader struct{ *Reader }
 var _ query.SupplierReader = SupplierReader{}
 
 // ListPage lists suppliers, newest first.
-func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.SupplierFilter, p query.Page) (pagination.Page[query.SupplierRow], error) {
+func (r SupplierReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.SupplierFilter, p query.Page) (pagination.Page[query.SupplierRow], error) {
 	restrict, ids, _, err := searchParams(p.Search)
 	if err != nil {
 		return pagination.Page[query.SupplierRow]{}, err
@@ -342,7 +342,7 @@ func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f quer
 }
 
 // Options lists the supplier picker entries.
-func (r SupplierReader) Options(ctx context.Context, tenantID tenant.ID, n int) ([]query.SupplierOption, error) {
+func (r SupplierReader) Options(ctx context.Context, tenantID tenancy.ID, n int) ([]query.SupplierOption, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -359,7 +359,7 @@ func (r SupplierReader) Options(ctx context.Context, tenantID tenant.ID, n int) 
 }
 
 // Balance reads what the company owes a supplier and the advances paid to it.
-func (r SupplierReader) Balance(ctx context.Context, tenantID tenant.ID, supplierID string) (outstanding, onAccount int64, err error) {
+func (r SupplierReader) Balance(ctx context.Context, tenantID tenancy.ID, supplierID string) (outstanding, onAccount int64, err error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return 0, 0, err
@@ -384,7 +384,7 @@ type MaterialReader struct{ *Reader }
 var _ query.MaterialReader = MaterialReader{}
 
 // ListPage lists packing materials, newest first.
-func (r MaterialReader) ListPage(ctx context.Context, tenantID tenant.ID, active string, p query.Page) (pagination.Page[query.MaterialRow], error) {
+func (r MaterialReader) ListPage(ctx context.Context, tenantID tenancy.ID, active string, p query.Page) (pagination.Page[query.MaterialRow], error) {
 	return readKeyset(ctx, r.Reader, tenantID, query.MaterialsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterials, tenantID), active), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MaterialRow, error) {
 		rows, err := q.ListMaterialsPage(ctx, db.ListMaterialsPageParams{TenantID: tid, ActiveFilter: active, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.MaterialRow, 0, len(rows))
@@ -399,7 +399,7 @@ func (r MaterialReader) ListPage(ctx context.Context, tenantID tenant.ID, active
 }
 
 // Options lists the packing-material picker entries.
-func (r MaterialReader) Options(ctx context.Context, tenantID tenant.ID, n int) ([]query.MaterialOption, error) {
+func (r MaterialReader) Options(ctx context.Context, tenantID tenancy.ID, n int) ([]query.MaterialOption, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -417,7 +417,7 @@ func (r MaterialReader) Options(ctx context.Context, tenantID tenant.ID, n int) 
 }
 
 // Movements lists one material's ledger, newest first.
-func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, materialID string, p query.Page) (pagination.Page[query.MovementRow], error) {
+func (r MaterialReader) Movements(ctx context.Context, tenantID tenancy.ID, materialID string, p query.Page) (pagination.Page[query.MovementRow], error) {
 	mid, err := optUUID(materialID)
 	if err != nil {
 		return pagination.Page[query.MovementRow]{}, err
@@ -437,7 +437,7 @@ func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, mater
 
 // SupplierFactsByKeys answers the facts of the company's suppliers that carry one of keys as the key an
 // import landed them under, keyed by that key (a key no supplier of the company carries is absent).
-func (r *Reader) SupplierFactsByKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]query.SupplierFact, error) {
+func (r *Reader) SupplierFactsByKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]query.SupplierFact, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)

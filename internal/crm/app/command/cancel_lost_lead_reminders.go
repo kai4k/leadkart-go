@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LostLeadReminderReason is the reason a lost lead's follow-ups are cancelled with.
@@ -18,7 +18,7 @@ const LostLeadReminderReason = "The lead was lost: its follow-ups ended."
 // CancelLostLeadRemindersCommand ends the pending reminders of a lead that was lost. By is the member who lost it: the
 // cancellation is theirs in the audit trail.
 type CancelLostLeadRemindersCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	By       string
 }

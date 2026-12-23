@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put rows
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put rows
 // under a Down that must refuse them.
 package pg_test
 
@@ -25,6 +25,7 @@ const beforePerCompanyLogin = 20261208000001
 // the import inbox, and the per-company logins refuse while their table holds a row, newest
 // first; each runs once its table is empty, and the whole set applies again.
 func TestMigrations_ADownRefusesWhileItsTableHoldsRows(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

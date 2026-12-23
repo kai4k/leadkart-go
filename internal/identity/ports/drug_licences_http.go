@@ -10,15 +10,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 func handleListDrugLicences(log *slog.Logger, a app.Application) http.Handler {
@@ -95,7 +95,7 @@ func handleSetDrugLicenceActive(log *slog.Logger, a app.Application, active bool
 	})
 }
 
-func licencePath(w http.ResponseWriter, r *http.Request, log *slog.Logger) (tenant.ID, companylicence.ID, bool) {
+func licencePath(w http.ResponseWriter, r *http.Request, log *slog.Logger) (tenancy.ID, companylicence.ID, bool) {
 	tid, ok := parseTenantIDPath(w, r)
 	if !ok {
 		return "", "", false
@@ -109,7 +109,7 @@ func licencePath(w http.ResponseWriter, r *http.Request, log *slog.Logger) (tena
 }
 
 // answerDrugLicence answers a write with the licence as the list shows it.
-func answerDrugLicence(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id companylicence.ID, err error) {
+func answerDrugLicence(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id companylicence.ID, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[DrugLicenceDto]{
 		Log: log, What: "read drug licence after write", Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { writeDrugLicenceError(w, log, r, err) },
@@ -128,7 +128,7 @@ func answerDrugLicence(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 	})
 }
 
-func drugLicences(ctx context.Context, a app.Application, tid tenant.ID) ([]DrugLicenceDto, error) {
+func drugLicences(ctx context.Context, a app.Application, tid tenancy.ID) ([]DrugLicenceDto, error) {
 	views, err := a.Queries.CompanyLicences.Handle(ctx, query.CompanyLicencesQuery{TenantID: tid})
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func licenceDate(field, raw string) (time.Time, error) {
 func licenceAuthor(ctx context.Context) companylicence.Author {
 	actor, _ := authn.ImportActor(ctx)
 	if actor.MembershipID != uuid.Nil {
-		return companylicence.Author{MembershipID: membership.ID(actor.MembershipID.String())}
+		return companylicence.Author{MembershipID: memberid.ID(actor.MembershipID.String())}
 	}
 	return companylicence.Author{OperatorPersonID: actor.OperatorPersonID.String()}
 }

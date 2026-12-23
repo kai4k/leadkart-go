@@ -13,10 +13,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const pdfType = "application/pdf"
@@ -41,7 +41,7 @@ type objectArchive interface {
 // RenderDocumentCommand asks for the archived PDF of one business document, printing it first when
 // none is archived.
 type RenderDocumentCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     kind.Slug
 	SourceID string
 	Variant  rendition.Variant
@@ -175,7 +175,7 @@ func (h RenderDocumentHandler) labels(ctx context.Context, job printJob) ([]stri
 	return labels, nil
 }
 
-func (h RenderDocumentHandler) archived(ctx context.Context, tenantID tenant.ID, key rendition.Key) (RenderResult, bool, error) {
+func (h RenderDocumentHandler) archived(ctx context.Context, tenantID tenancy.ID, key rendition.Key) (RenderResult, bool, error) {
 	r, err := h.deps.Renditions.GetByKey(ctx, tenantID, key)
 	if errors.Is(err, rendition.ErrNotFound) {
 		return RenderResult{}, false, nil

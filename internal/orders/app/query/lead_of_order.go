@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // OrderLeadReader reads the customer lead an order belongs to. The pg adapter reads orders.orders.
@@ -16,7 +15,7 @@ type OrderLeadReader interface {
 
 // LeadOfOrderQuery asks which lead an order belongs to.
 type LeadOfOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  string
 }
 

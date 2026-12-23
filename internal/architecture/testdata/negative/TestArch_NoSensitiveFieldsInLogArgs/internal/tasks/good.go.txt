@@ -1,0 +1,7 @@
+package tasks
+
+import "log/slog"
+
+func f() {
+	slog.Info("login", "user_id", "x")
+}

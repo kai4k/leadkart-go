@@ -1,19 +1,24 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
-// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
-// arch-test:raw-sql-justified — the RLS write-refusal check must name another company in a raw INSERT, which no typed helper can express.
 //
 // SQL-CONTRACT COVERAGE (design 4.5): the members-with-roles read ranks each member by the roles the
 // SQL returns (the Owner 0, a level-0 non-owner 50, the lowest live level, an inactive role skipped,
 // none 99); the two new SELECTs read nothing of another company inside a session bound to a
 // different tenant, and a write naming another company is refused by RLS; the ranked-holder reader
 // answers the asked company's holders and never another company's.
+//
+// SQL-CONTRACT COVERAGE (design 4.5): the members-with-roles read ranks each member by the roles the
+// SQL returns (the Owner 0, a level-0 non-owner 50, the lowest live level, an inactive role skipped,
+// none 99); the two new SELECTs read nothing of another company inside a session bound to a
+// different tenant, and a write naming another company is refused by RLS; the ranked-holder reader
+// answers the asked company's holders and never another company's.
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 
 package adapters_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,6 +26,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -29,10 +36,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type readersWorld struct {
@@ -40,11 +45,11 @@ type readersWorld struct {
 	persons     *adapters.PersonRepository
 	members     *adapters.MembershipRepository
 	roles       *adapters.RoleRepository
-	tnA, tnB    tenant.ID
+	tnA, tnB    tenancy.ID
 	seededRoles map[string]role.ID
 }
 
-func (w *readersWorld) role(tn tenant.ID, name string, system bool, level int, perms ...string) *role.Role {
+func (w *readersWorld) role(tn tenancy.ID, name string, system bool, level int, perms ...string) *role.Role {
 	w.t.Helper()
 	var ps []*permission.Permission
 	for _, p := range perms {
@@ -55,7 +60,7 @@ func (w *readersWorld) role(tn tenant.ID, name string, system bool, level int, p
 	return r
 }
 
-func (w *readersWorld) add(tn tenant.ID, first string, roles ...*role.Role) membership.ID {
+func (w *readersWorld) add(tn tenancy.ID, first string, roles ...*role.Role) memberid.ID {
 	w.t.Helper()
 	ctx := tenancy.WithID(w.t.Context(), tenancy.ID(tn.String()))
 	for _, r := range roles {
@@ -64,7 +69,7 @@ func (w *readersWorld) add(tn tenant.ID, first string, roles ...*role.Role) memb
 	base := newPerson(w.t, "ir-"+ids.NewV7().String()+"@example.test")
 	p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: first, LastName: "Reader", IsActive: true, CreatedAt: testNow})
 	require.NoError(w.t, w.persons.Add(w.t.Context(), p))
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn, memberid.ID(""), testNow)
 	require.NoError(w.t, err)
 	for _, r := range roles {
 		require.NoError(w.t, m.AssignRole(r.ID(), testNow))
@@ -97,7 +102,7 @@ func TestIdentityReaders_UnderRLS(t *testing.T) {
 	rolesRead := adapters.NewMemberRolesPG(pool, tx)
 	people, err := query.NewTargetPeopleHandler(rolesRead).Handle(t.Context(), query.TargetPeopleQuery{TenantID: tnA, All: true})
 	require.NoError(t, err)
-	rank := map[membership.ID]int{}
+	rank := map[memberid.ID]int{}
 	for _, p := range people {
 		rank[p.MembershipID] = p.Rank
 	}
@@ -109,13 +114,13 @@ func TestIdentityReaders_UnderRLS(t *testing.T) {
 	require.Equal(t, 99, rank[none])
 	require.Equal(t, 40, rank[holderA])
 
-	narrow, err := rolesRead.ListMembersWithRoles(t.Context(), tnA, []membership.ID{lead, holderB}, false)
+	narrow, err := rolesRead.ListMembersWithRoles(t.Context(), tnA, []memberid.ID{lead, holderB}, false)
 	require.NoError(t, err)
 	require.Len(t, narrow, 1, "an id of another company is not answered")
 	require.Equal(t, lead, narrow[0].ID)
 	require.Len(t, narrow[0].Roles, 2)
 
-	_, err = rolesRead.ListMembersWithRoles(t.Context(), tenant.ID("not-a-uuid"), nil, true)
+	_, err = rolesRead.ListMembersWithRoles(t.Context(), tenancy.ID("not-a-uuid"), nil, true)
 	require.Error(t, err)
 
 	holders, err := adapters.NewPermissionHolderReader(pool, tx).ActiveHoldersWithRank(t.Context(), tnA, []string{permission.IdentityPermissions.Users.Update})
@@ -127,7 +132,7 @@ func TestIdentityReaders_UnderRLS(t *testing.T) {
 	dbtx, err := pool.Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { _ = dbtx.Rollback(t.Context()) }()
-	rlstest.SetSessionTenant(t, t.Context(), dbtx, tnB.String())
+	rlstest.SetSessionTenant(t, t.Context(), dbtx, tenancy.ID(tnB.String()))
 	q := db.New(pool).WithTx(dbtx)
 	aID := pgconv.PgUUID(uuid.MustParse(tnA.String()))
 	rows, err := q.ListAllMembersForRanking(t.Context(), aID)
@@ -139,8 +144,10 @@ func TestIdentityReaders_UnderRLS(t *testing.T) {
 	assigned, err := q.ListRolesOfMembers(t.Context(), db.ListRolesOfMembersParams{TenantID: aID, MemberIds: []pgtype.UUID{pgconv.PgUUID(uuid.MustParse(lead.String()))}})
 	require.NoError(t, err)
 	require.Empty(t, assigned, "nor the roles assigned to them")
-	_, err = dbtx.Exec(t.Context(), `INSERT INTO identity.roles (id, tenant_id, name, hierarchy_level, created_at) VALUES ($1, $2, 'Sneaky', 40, now())`,
-		ids.NewV7().String(), tnA.String())
+	err = q.InsertRole(t.Context(), db.InsertRoleParams{
+		ID: pgconv.PgUUID(uuid.MustParse(ids.NewV7().String())), TenantID: aID, Name: "Sneaky", HierarchyLevel: 40,
+		Permissions: []byte("[]"), CreatedAt: pgconv.PgRequiredTimestamp(time.Now()),
+	})
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr, "RLS refuses a write that names another company")
 	require.Equal(t, "42501", pgErr.Code, "insufficient_privilege: the row violates the tenant policy")

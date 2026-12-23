@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid matches every refusal of a rule set.
@@ -38,7 +38,7 @@ type Input struct {
 
 // Rules is a company's rules.
 type Rules struct {
-	tenantID        tenant.ID
+	tenantID        tenancy.ID
 	items           []Rule
 	capOpenLeads    *int
 	fallback        string
@@ -49,7 +49,7 @@ type Rules struct {
 }
 
 // NewRules is a company's first rule set, written by member by.
-func NewRules(tenantID tenant.ID, in Input, by string, now time.Time) (*Rules, error) {
+func NewRules(tenantID tenancy.ID, in Input, by string, now time.Time) (*Rules, error) {
 	if _, err := uuid.Parse(tenantID.String()); err != nil {
 		return nil, fmt.Errorf("%w: tenant id", ErrInvalid)
 	}
@@ -61,7 +61,7 @@ func NewRules(tenantID tenant.ID, in Input, by string, now time.Time) (*Rules, e
 }
 
 // UnmarshalFromDB rebuilds rules from the store without validating them.
-func UnmarshalFromDB(tenantID tenant.ID, items []Rule, capOpenLeads *int, fallback string, firstCallHours *int, version int64, updatedAt time.Time, by string) *Rules {
+func UnmarshalFromDB(tenantID tenancy.ID, items []Rule, capOpenLeads *int, fallback string, firstCallHours *int, version int64, updatedAt time.Time, by string) *Rules {
 	return &Rules{tenantID: tenantID, items: items, capOpenLeads: capOpenLeads, fallback: fallback, firstCallHours: firstCallHours, version: version, updatedAt: updatedAt, updatedByMember: by}
 }
 
@@ -167,7 +167,7 @@ func (r *Rules) Pick(f LeadFacts, openLeads func(member string) int) (Pick, bool
 }
 
 // TenantID is the company.
-func (r *Rules) TenantID() tenant.ID { return r.tenantID }
+func (r *Rules) TenantID() tenancy.ID { return r.tenantID }
 
 // Items are the rules, in order (a copy).
 func (r *Rules) Items() []Rule { return slices.Clone(r.items) }

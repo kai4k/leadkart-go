@@ -18,7 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
@@ -40,7 +40,7 @@ var _ query.MovementRegisterReader = (*MovementRegisterReader)(nil)
 
 // ListRegister satisfies [query.MovementRegisterReader]: a walk of an (occurred_at, id) index under the list
 // scan budget ([pagination.ScanBudget]), then the page's rows by id.
-func (r *MovementRegisterReader) ListRegister(ctx context.Context, tenantID tenant.ID, f query.MovementRegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.MovementRegisterScan, error) {
+func (r *MovementRegisterReader) ListRegister(ctx context.Context, tenantID tenancy.ID, f query.MovementRegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.MovementRegisterScan, error) {
 	a, err := movementWalkArgs(tenantID, f, sort, cursor)
 	if err != nil {
 		return query.MovementRegisterScan{}, err
@@ -50,7 +50,7 @@ func (r *MovementRegisterReader) ListRegister(ctx context.Context, tenantID tena
 	a.ScanBudget = int32(pagination.ScanBudget)
 	a.PageSize = int32(limit) //nolint:gosec // G115: a clamped page size + 1
 	var scan query.MovementRegisterScan
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, qerr := walk(ctx, q, a)
 		if qerr != nil {
@@ -72,7 +72,7 @@ func (r *MovementRegisterReader) ListRegister(ctx context.Context, tenantID tena
 
 // movementWalkArgs binds the filters and the keyset bound. The first page starts at the sort's bound (never a
 // NULL arm): above every row for newest first, below every row for oldest first.
-func movementWalkArgs(tenantID tenant.ID, f query.MovementRegisterFilter, sort listquery.Sort, c pagination.Cursor) (db.WalkMovementsDescParams, error) {
+func movementWalkArgs(tenantID tenancy.ID, f query.MovementRegisterFilter, sort listquery.Sort, c pagination.Cursor) (db.WalkMovementsDescParams, error) {
 	var a db.WalkMovementsDescParams
 	a.Types = make([]string, len(f.Types))
 	for i, t := range f.Types {

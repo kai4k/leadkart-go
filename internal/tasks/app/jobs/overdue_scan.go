@@ -16,7 +16,7 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -28,6 +28,19 @@ const OverdueScanInterval = 15 * time.Minute
 // risk long-running scans on overdue backlogs; the periodic interval
 // catches up.
 const OverdueScanBatchSize = 500
+
+// OverdueCandidateLister lists the work items past their due date across all
+// companies (platform scope), oldest due first. It only lists: it takes
+// no lock and claims nothing.
+type OverdueCandidateLister interface {
+	ListOverdueCandidates(ctx context.Context, tenantID tenancy.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error)
+}
+
+// OverdueMarker flags one work item overdue in its own company
+// transaction.
+type OverdueMarker interface {
+	Handle(ctx context.Context, cmd command.MarkOverdueCommand) error
+}
 
 // OverdueScanJob is the river.JobArgs payload. Empty by design —
 // scans every tenant.
@@ -43,16 +56,19 @@ func (OverdueScanJob) Kind() string { return "tasks.overdue_scan" }
 type OverdueScanWorker struct {
 	river.WorkerDefaults[OverdueScanJob]
 
-	repo        workitem.Repository
-	markOverdue command.MarkOverdueHandler
+	repo        OverdueCandidateLister
+	markOverdue OverdueMarker
 	log         *slog.Logger
 	now         func() time.Time
 }
 
 // NewOverdueScanWorker wires the worker.
-func NewOverdueScanWorker(repo workitem.Repository, markOverdue command.MarkOverdueHandler, log *slog.Logger, now func() time.Time) *OverdueScanWorker {
+func NewOverdueScanWorker(repo OverdueCandidateLister, markOverdue OverdueMarker, log *slog.Logger, now func() time.Time) *OverdueScanWorker {
 	if repo == nil {
 		panic("jobs: NewOverdueScanWorker repo required")
+	}
+	if markOverdue == nil {
+		panic("jobs: NewOverdueScanWorker markOverdue required")
 	}
 	if log == nil {
 		panic("jobs: NewOverdueScanWorker log required")
@@ -66,7 +82,7 @@ func NewOverdueScanWorker(repo workitem.Repository, markOverdue command.MarkOver
 // Work executes one scan pass.
 func (w *OverdueScanWorker) Work(ctx context.Context, _ *river.Job[OverdueScanJob]) error {
 	asOf := w.now().UTC()
-	candidates, err := w.repo.ListOverdueCandidates(ctx, tenant.ID(""), asOf, OverdueScanBatchSize)
+	candidates, err := w.repo.ListOverdueCandidates(ctx, tenancy.ID(""), asOf, OverdueScanBatchSize)
 	if err != nil {
 		return fmt.Errorf("tasks overdue_scan: list: %w", err)
 	}

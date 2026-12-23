@@ -41,7 +41,7 @@ func (r *OrderLeadReader) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, 
 	}
 	var lead string
 	found := false
-	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).OrderLeadByID(ctx, db.OrderLeadByIDParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(oid)})
 		if qerr != nil {
 			return fmt.Errorf("orders lead of order: query: %w", qerr)

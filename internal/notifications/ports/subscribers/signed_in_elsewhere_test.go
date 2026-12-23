@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -24,12 +24,12 @@ import (
 type fixedElsewhere struct {
 	answer command.SignedInElsewhere
 	person uuid.UUID
-	in     tenant.ID
-	member membership.ID
+	in     tenancy.ID
+	member memberid.ID
 	calls  int
 }
 
-func (f *fixedElsewhere) SignedInElsewhere(_ context.Context, personID uuid.UUID, in tenant.ID, member membership.ID) (command.SignedInElsewhere, error) {
+func (f *fixedElsewhere) SignedInElsewhere(_ context.Context, personID uuid.UUID, in tenancy.ID, member memberid.ID) (command.SignedInElsewhere, error) {
 	f.person, f.in, f.member = personID, in, member
 	f.calls++
 	return f.answer, nil
@@ -48,7 +48,7 @@ func TestSignedInElsewhereSubscriber_TellsTheLoginsOwnCompany(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	x, inX, adminX, managerX := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	r := &fixedElsewhere{answer: command.SignedInElsewhere{Name: "Asha Rao", Tell: []membership.ID{membership.ID(adminX.String()), membership.ID(managerX.String())}}}
+	r := &fixedElsewhere{answer: command.SignedInElsewhere{Name: "Asha Rao", Tell: []memberid.ID{memberid.ID(adminX.String()), memberid.ID(managerX.String())}}}
 	sub := newElsewhereSub(repo, r)
 	person, session := uuid.New(), uuid.New()
 	evt := &identityevents.PersonSessionStartedV1{PersonID: person, SessionID: session, PreviousSessionID: uuid.New(), SessionTenantID: x, SessionMembershipID: inX}
@@ -56,8 +56,8 @@ func TestSignedInElsewhereSubscriber_TellsTheLoginsOwnCompany(t *testing.T) {
 		require.NoError(t, sub.Handle(t.Context(), evt))
 	}
 	require.Equal(t, person, r.person)
-	require.Equal(t, tenant.ID(x.String()), r.in)
-	require.Equal(t, membership.ID(inX.String()), r.member)
+	require.Equal(t, tenancy.ID(x.String()), r.in)
+	require.Equal(t, memberid.ID(inX.String()), r.member)
 
 	for _, who := range []uuid.UUID{adminX, managerX} {
 		got := noticesFor(t, repo, x, who)
@@ -80,7 +80,7 @@ func TestSignedInElsewhereSubscriber_AFirstSessionTellsNobodyAndNoName(t *testin
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	x, admin := uuid.New(), uuid.New()
-	r := &fixedElsewhere{answer: command.SignedInElsewhere{Tell: []membership.ID{membership.ID(admin.String())}}}
+	r := &fixedElsewhere{answer: command.SignedInElsewhere{Tell: []memberid.ID{memberid.ID(admin.String())}}}
 	sub := newElsewhereSub(repo, r)
 	require.NoError(t, sub.Handle(t.Context(), &identityevents.PersonSessionStartedV1{PersonID: uuid.New(), SessionID: uuid.New(), SessionTenantID: x, SessionMembershipID: uuid.New()}))
 	require.Zero(t, r.calls, "a first session must not resolve anyone")

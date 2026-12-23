@@ -1,0 +1,3 @@
+package app
+
+func run() { cache.Get(ctx, "demo:widget:1") }

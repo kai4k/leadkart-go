@@ -1,13 +1,15 @@
 package query_test
 
 import (
+	"context"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview/savedviewtest"
 )
@@ -23,7 +25,7 @@ func TestSavedViewsHandler_OwnAndManagersTeamViews(t *testing.T) {
 		{"v4", "peer", "peer team", "team"},
 	} {
 		view, err := savedview.New(savedview.NewParams{
-			ID: savedview.ID(v.id), TenantID: testTenantID, Owner: membership.ID(v.owner), Lists: lists,
+			ID: savedview.ID(v.id), TenantID: testTenantID, Owner: memberid.ID(v.owner), Lists: lists,
 			ListKey: "identity.permission_requests", Name: v.name, Visibility: v.visibility,
 			Payload: savedview.Payload{Version: 1, Layout: "list", JSON: []byte(`{}`)}, Now: time.Unix(1, 0),
 		})
@@ -51,4 +53,11 @@ func TestSavedViewsHandler_OwnAndManagersTeamViews(t *testing.T) {
 	if err != nil || none == nil || len(none) != 0 {
 		t.Errorf("no membership: %v %v", none, err)
 	}
+}
+
+// fixedAncestors is shared with saved_views_test.go.
+type fixedAncestors []hierarchy.Node
+
+func (f fixedAncestors) Ancestors(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	return f, nil
 }

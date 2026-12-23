@@ -1,0 +1,5 @@
+package ports
+
+import "x/internal/common/pagination"
+
+var _ = []string{pagination.ListGood, pagination.ListNoMint, pagination.ListTwoScopes}

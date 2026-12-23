@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrCustomerSearchTooBroad is returned when a customer-name search matches more leads than the list
@@ -93,7 +92,7 @@ type NoteScan struct {
 // NoteReader is the read side of the note list, declared with its consumer; the implementation lives
 // in dispatch/adapters. Rows come in the sort's order, after the cursor, at most limit.
 type NoteReader interface {
-	ListNotes(ctx context.Context, tenantID tenant.ID, filter NoteListFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (NoteScan, error)
+	ListNotes(ctx context.Context, tenantID tenancy.ID, filter NoteListFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (NoteScan, error)
 }
 
 // CustomerSearch answers which leads' names start with a text (CRM's LeadDirectory answers it): the
@@ -106,12 +105,12 @@ type CustomerSearch interface {
 // BusinessDayReader answers the company's civil-time offset from UTC in minutes (its commerce policy's
 // business day), which turns an asked day into instants.
 type BusinessDayReader interface {
-	OffsetMinutes(ctx context.Context, tenantID tenant.ID) (int, error)
+	OffsetMinutes(ctx context.Context, tenantID tenancy.ID) (int, error)
 }
 
 // ListConsignmentNotesPageQuery is the cursor-paginated note list under tenant scope.
 type ListConsignmentNotesPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Sort     listquery.Sort
 	Cursor   pagination.Cursor
 	PageSize int

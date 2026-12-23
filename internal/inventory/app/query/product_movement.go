@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -22,14 +22,14 @@ type ProductMovementView struct {
 // implementation lives in inventory/adapters.
 type ProductMovementReader interface {
 	// ProductExists is whether the company has the product (active or inactive).
-	ProductExists(ctx context.Context, tenantID tenant.ID, id product.ID) (bool, error)
+	ProductExists(ctx context.Context, tenantID tenancy.ID, id product.ID) (bool, error)
 	// ListProductMovements returns at most limit rows after cursor, newest first (occurred_at, id DESC).
-	ListProductMovements(ctx context.Context, tenantID tenant.ID, id product.ID, t batch.MovementType, cursor pagination.Cursor, limit int) ([]ProductMovementView, error)
+	ListProductMovements(ctx context.Context, tenantID tenancy.ID, id product.ID, t batch.MovementType, cursor pagination.Cursor, limit int) ([]ProductMovementView, error)
 }
 
 // ListProductMovementsPageQuery — the keyset-paginated ledger of one product, optionally of one type.
 type ListProductMovementsPageQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ProductID product.ID
 	Cursor    pagination.Cursor
 	PageSize  int

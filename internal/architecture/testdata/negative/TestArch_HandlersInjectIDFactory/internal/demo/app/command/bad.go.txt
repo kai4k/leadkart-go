@@ -1,0 +1,7 @@
+package command
+
+import "github.com/google/uuid"
+
+type BadHandler struct{}
+
+func (h *BadHandler) Handle() string { return uuid.New().String() }

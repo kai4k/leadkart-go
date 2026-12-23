@@ -18,8 +18,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -220,9 +220,9 @@ type BillQty struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID         ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	NumberSeq  int64
-	Actor      membership.ID
+	Actor      memberid.ID
 	SupplierID string
 	// PurchaseOrderID is empty for a receipt without an order.
 	PurchaseOrderID string
@@ -236,7 +236,7 @@ type NewInput struct {
 // GoodsReceipt is the aggregate root.
 type GoodsReceipt struct {
 	id              ID
-	tenantID        tenant.ID
+	tenantID        tenancy.ID
 	numberSeq       int64
 	supplierID      string
 	purchaseOrderID string
@@ -253,7 +253,7 @@ type GoodsReceipt struct {
 	lines         []Line
 	version       int64
 	createdAt     time.Time
-	createdBy     membership.ID
+	createdBy     memberid.ID
 	cancel        Cancellation
 	releasedBills []string
 	events        []Event
@@ -554,7 +554,7 @@ func (g *GoodsReceipt) ReleasedBills() []string { return slices.Clone(g.released
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID              ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	NumberSeq       int64
 	SupplierID      string
 	PurchaseOrderID string
@@ -569,7 +569,7 @@ type Snapshot struct {
 	Lines           []Line
 	Version         int64
 	CreatedAt       time.Time
-	CreatedBy       membership.ID
+	CreatedBy       memberid.ID
 	Cancel          Cancellation
 	ReleasedBills   []string
 }
@@ -585,7 +585,7 @@ func UnmarshalFromDB(s Snapshot) *GoodsReceipt {
 func (g *GoodsReceipt) ID() ID { return g.id }
 
 // TenantID returns the owning company.
-func (g *GoodsReceipt) TenantID() tenant.ID { return g.tenantID }
+func (g *GoodsReceipt) TenantID() tenancy.ID { return g.tenantID }
 
 // NumberSeq is the sequence value of the display number (GRN-0001).
 func (g *GoodsReceipt) NumberSeq() int64 { return g.numberSeq }
@@ -639,7 +639,7 @@ func (g *GoodsReceipt) Version() int64 { return g.version }
 func (g *GoodsReceipt) CreatedAt() time.Time { return g.createdAt }
 
 // CreatedBy returns the member that booked the receipt.
-func (g *GoodsReceipt) CreatedBy() membership.ID { return g.createdBy }
+func (g *GoodsReceipt) CreatedBy() memberid.ID { return g.createdBy }
 
 // PullEvents drains the recorded domain events.
 func (g *GoodsReceipt) PullEvents() []Event {

@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
 // is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gates seed 30,000 receipts, invoices, openings, their receivables and
-// applications in one statement each as the schema owner (foreign keys off: the plan, not the document graph, is under
-// test), plan the SHIPPED statement text, and give every row back.
 
 package adapters_test
 
@@ -142,16 +139,10 @@ func seedCreditReads(t *testing.T, owner *pgx.Conn, seed string) {
 func creditReadsGate(t *testing.T, seed string) (*pgx.Conn, string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	var give []pgtest.Rows
-	for _, table := range creditReadTables {
-		give = append(give, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-			tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, give...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	seedCreditReads(t, owner, seed)
@@ -176,6 +167,7 @@ func gateKey(t *testing.T, owner *pgx.Conn, seed, tag string, g int) string {
 // key, a receipt's, an invoice's, or an opening's receivable (where its number lives), one per document named, never a
 // table's rows.
 func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "cal"
 	owner, tid := creditReadsGate(t, seed)
 	party, source, target := gateKey(t, owner, seed, "c", 0), gateKey(t, owner, seed, "r", 0), gateKey(t, owner, seed, "inv", 810)
@@ -261,6 +253,7 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 // opening credit's bill date by a probe of the opening's key: the customer's live credits only, never its history of
 // receipts and bills. Under a custom and a generic plan; no Seq Scan, no Sort.
 func TestCustomerCredits_ReadsThePartialIndexes(t *testing.T) {
+	t.Parallel()
 	const seed = "ccr"
 	owner, tid := creditReadsGate(t, seed)
 	customer := gateKey(t, owner, seed, "c", 5)

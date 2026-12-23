@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -29,13 +29,13 @@ type applicationRows struct {
 	named   [][]query.CreditDocument
 }
 
-func (a *applicationRows) ListCreditApplications(_ context.Context, _ tenant.ID, f query.CreditApplicationFilter, _ pagination.Cursor,
+func (a *applicationRows) ListCreditApplications(_ context.Context, _ tenancy.ID, f query.CreditApplicationFilter, _ pagination.Cursor,
 	limit int) ([]query.CreditApplicationRow, error) {
 	a.asked, a.limit = &f, limit
 	return append([]query.CreditApplicationRow(nil), a.rows[:min(limit, len(a.rows))]...), nil
 }
 
-func (a *applicationRows) CreditDocumentNumbers(_ context.Context, _ tenant.ID, docs []query.CreditDocument) (map[query.CreditDocument]string, error) {
+func (a *applicationRows) CreditDocumentNumbers(_ context.Context, _ tenancy.ID, docs []query.CreditDocument) (map[query.CreditDocument]string, error) {
 	a.named = append(a.named, docs)
 	out := map[query.CreditDocument]string{}
 	for _, d := range docs {

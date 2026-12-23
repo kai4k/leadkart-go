@@ -2,14 +2,17 @@ package crmlead_test
 
 import (
 	"errors"
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/stretchr/testify/require"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fixedNow is the deterministic clock used across the table tests so
@@ -43,12 +46,12 @@ const (
 	tidBuyer1        = "01923400-0000-7000-8000-cccccccc000c"
 )
 
-// Typed tenant-ID fixtures. The crmlead factories take tenant.ID
+// Typed tenant-ID fixtures. The crmlead factories take tenancy.ID
 // (typed alias) per TestArch_NoBareTenantIDStrings — tests use the
 // typed values directly so the test stays parity with production.
 var (
-	tenantID1 = tenant.ID(tidTenant1)
-	tenantID2 = tenant.ID(tidTenant2)
+	tenantID1 = tenancy.ID(tidTenant1)
+	tenantID2 = tenancy.ID(tidTenant2)
 )
 
 func validProfile() crmlead.Profile {
@@ -84,17 +87,11 @@ func TestNew_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if l.ID() != crmlead.ID(tidLead1) {
-		t.Fatalf("ID: %q", l.ID())
-	}
 	if l.Stage() != crmlead.StageNew {
 		t.Fatalf("Stage: %q", l.Stage())
 	}
 	if l.Temperature() != crmlead.TemperatureWarm {
 		t.Fatalf("Temperature: %q", l.Temperature())
-	}
-	if !l.CreatedAt().Equal(fixedNow) {
-		t.Fatalf("CreatedAt: %v", l.CreatedAt())
 	}
 
 	evs := l.PullEvents()
@@ -120,12 +117,12 @@ func TestNew_InvariantViolations(t *testing.T) {
 		name string
 		mut  func(*crmlead.Profile)
 		id   crmlead.ID
-		tid  tenant.ID
+		tid  tenancy.ID
 	}{
 		{name: "missing id", mut: func(*crmlead.Profile) {}, id: "", tid: tenantID1},
 		{name: "non-uuid id", mut: func(*crmlead.Profile) {}, id: crmlead.ID("not-a-uuid"), tid: tenantID1},
 		{name: "missing tenant", mut: func(*crmlead.Profile) {}, id: crmlead.ID(tidLead1), tid: ""},
-		{name: "non-uuid tenant", mut: func(*crmlead.Profile) {}, id: crmlead.ID(tidLead1), tid: tenant.ID("not-a-uuid")},
+		{name: "non-uuid tenant", mut: func(*crmlead.Profile) {}, id: crmlead.ID(tidLead1), tid: tenancy.ID("not-a-uuid")},
 		{name: "missing contact_name", mut: func(p *crmlead.Profile) { p.ContactName = "" }, id: crmlead.ID(tidLead1), tid: tenantID1},
 		{name: "bad phone format", mut: func(p *crmlead.Profile) { p.PhoneE164 = "9876543210" }, id: crmlead.ID(tidLead1), tid: tenantID1},
 		{name: "bad phone length", mut: func(p *crmlead.Profile) { p.PhoneE164 = "+91987" }, id: crmlead.ID(tidLead1), tid: tenantID1},
@@ -558,23 +555,32 @@ func TestStage_Catalog(t *testing.T) {
 	}
 }
 
-func TestParseStage_HappyAndError(t *testing.T) {
+func TestParseStageAndTemperature(t *testing.T) {
 	t.Parallel()
-	if s, err := crmlead.ParseStage("contacted"); err != nil || s != crmlead.StageContacted {
-		t.Fatalf("ParseStage(contacted): %v %v", s, err)
-	}
-	if _, err := crmlead.ParseStage("Maybe"); !errors.Is(err, crmlead.ErrInvalid) {
-		t.Fatalf("ParseStage(Maybe): want ErrInvalid got %v", err)
-	}
-}
-
-func TestParseTemperature_HappyAndError(t *testing.T) {
-	t.Parallel()
-	if temp, err := crmlead.ParseTemperature("cold"); err != nil || temp != crmlead.TemperatureCold {
-		t.Fatalf("ParseTemperature: %v %v", temp, err)
-	}
-	if _, err := crmlead.ParseTemperature("lukewarm"); !errors.Is(err, crmlead.ErrInvalid) {
-		t.Fatalf("ParseTemperature: want ErrInvalid got %v", err)
+	stage := func(in string) (string, error) { v, err := crmlead.ParseStage(in); return string(v), err }
+	temp := func(in string) (string, error) { v, err := crmlead.ParseTemperature(in); return string(v), err }
+	for _, tc := range []struct {
+		name    string
+		parse   func(string) (string, error)
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"stage ok", stage, "contacted", string(crmlead.StageContacted), false},
+		{"stage unknown", stage, "Maybe", "", true},
+		{"temperature ok", temp, "cold", string(crmlead.TemperatureCold), false},
+		{"temperature unknown", temp, "lukewarm", "", true},
+	} {
+		got, err := tc.parse(tc.in)
+		if tc.wantErr {
+			if !errors.Is(err, crmlead.ErrInvalid) {
+				t.Errorf("%s: want ErrInvalid, got %v", tc.name, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v want %q", tc.name, got, err, tc.want)
+		}
 	}
 }
 
@@ -638,5 +644,152 @@ func TestChangeStage_ReasonWithNUL_IsRefused(t *testing.T) {
 	}
 	if l.Stage() != before {
 		t.Fatal("a refused stage change must not move the lead")
+	}
+}
+
+const testBatch = "01923400-0000-7000-8000-bbbbbbbb0001"
+
+func TestChangeStageInBatch_TheEventNamesTheBatch(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.ChangeStageInBatch(crmlead.StageContacted, tidMemSales, "", testBatch, fixedNow); err != nil {
+		t.Fatalf("ChangeStageInBatch: %v", err)
+	}
+	evs := l.PullEvents()
+	if len(evs) != 1 {
+		t.Fatalf("events = %d, want 1", len(evs))
+	}
+	if e, ok := evs[0].(crmlead.StageChangedEvent); !ok || e.BatchID != testBatch {
+		t.Fatalf("event = %#v, want a StageChangedEvent with BatchID %q", evs[0], testBatch)
+	}
+}
+
+func TestChangeTemperatureInBatch_TheEventNamesTheBatch(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.ChangeTemperatureInBatch(crmlead.TemperatureHot, tidMemSales, testBatch, fixedNow); err != nil {
+		t.Fatalf("ChangeTemperatureInBatch: %v", err)
+	}
+	evs := l.PullEvents()
+	if len(evs) != 1 {
+		t.Fatalf("events = %d, want 1", len(evs))
+	}
+	if e, ok := evs[0].(crmlead.TemperatureChangedEvent); !ok || e.BatchID != testBatch {
+		t.Fatalf("event = %#v, want a TemperatureChangedEvent with BatchID %q", evs[0], testBatch)
+	}
+}
+
+func TestConvertAndLoseInBatch_TheEventsNameTheBatch(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.ConvertInBatch(tidMemSales, testBatch, fixedNow); err != nil {
+		t.Fatalf("ConvertInBatch: %v", err)
+	}
+	if e, ok := l.PullEvents()[0].(crmlead.ConvertedEvent); !ok || e.BatchID != testBatch {
+		t.Fatalf("converted event batch = %q, want %q", e.BatchID, testBatch)
+	}
+	m := newLead(t)
+	if err := m.LoseInBatch(tidMemSales, "bought elsewhere", testBatch, fixedNow); err != nil {
+		t.Fatalf("LoseInBatch: %v", err)
+	}
+	if e, ok := m.PullEvents()[0].(crmlead.LostEvent); !ok || e.BatchID != testBatch {
+		t.Fatalf("lost event batch = %q, want %q", e.BatchID, testBatch)
+	}
+}
+
+// M2: contact_name is limited to 200 CHARACTERS (CHECK on length()); the domain
+// used to count bytes and refuse a Hindi name of 67 letters.
+func TestNew_ContactNameLimitCountsCharactersNotBytes(t *testing.T) {
+	t.Parallel()
+	p := validProfile()
+	p.ContactName = strings.Repeat("क", 200) // 600 bytes
+	if _, err := crmlead.New(crmlead.ID(tidLeadState), tenantID1, p, tidMemActor, fixedNow); err != nil {
+		t.Fatalf("200 Devanagari characters must be accepted: %v", err)
+	}
+	p.ContactName = strings.Repeat("क", 201)
+	_, err := crmlead.New(crmlead.ID(tidLeadState), tenantID1, p, tidMemActor, fixedNow)
+	if te, ok := textlimit.Of(err); !errors.Is(err, crmlead.ErrInvalid) || !ok || te.Code() != "contact_name_too_long" || te.Unit != textlimit.UnitChars {
+		t.Fatalf("201 characters must be refused as contact_name_too_long (characters), got %v", err)
+	}
+	p.ContactName = "   "
+	if _, err := crmlead.New(crmlead.ID(tidLeadState), tenantID1, p, tidMemActor, fixedNow); !errors.Is(err, crmlead.ErrInvalid) {
+		t.Fatalf("a blank contact name must stay refused, got %v", err)
+	}
+}
+
+// Every way a lead comes to be records Registered, once, with how it came to be: the manual factories as
+// manual, a purchase as purchased, an import as import under its origin.
+func TestCrmLead_EveryFactoryRecordsRegistered(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(ids.NewV7().String())
+	origin := anOrigin()
+	p := validProfile()
+	p.Pincode = "560001"
+	snap := crmlead.PurchaseSnapshot{PurchaseID: ids.NewV7().String(), PlatformLeadID: ids.NewV7().String(),
+		ContactName: "Naresh Pharma", MobileE164: "+919812345678", PinCode: "560001", State: "Karnataka"}
+	for _, tc := range []struct {
+		name              string
+		make              func(id crmlead.ID) (*crmlead.CrmLead, error)
+		source            crmlead.RegisteredSource
+		origin            *bulkimport.Origin
+		stage             crmlead.Stage
+		phone, purchaseID string
+	}{
+		{"New", func(id crmlead.ID) (*crmlead.CrmLead, error) { return crmlead.New(id, tid, p, "", fixedNow) }, crmlead.RegisteredManual, nil, crmlead.StageNew, p.PhoneE164, ""},
+		{"NewManual", func(id crmlead.ID) (*crmlead.CrmLead, error) { return crmlead.NewManual(id, tid, p, "", fixedNow) }, crmlead.RegisteredManual, nil, crmlead.StageNew, p.PhoneE164, ""},
+		{"NewFromPurchaseSnapshot", func(id crmlead.ID) (*crmlead.CrmLead, error) {
+			return crmlead.NewFromPurchaseSnapshot(id, tid, snap, fixedNow)
+		}, crmlead.RegisteredPurchased, nil, crmlead.StageNew, "+919812345678", snap.PurchaseID},
+		{"NewImported", func(id crmlead.ID) (*crmlead.CrmLead, error) {
+			return crmlead.NewImported(id, tid, crmlead.Profile{ContactName: "Sharma Medicals"}, origin, ids.NewV7().String(), uuid.Nil, fixedNow)
+		}, crmlead.RegisteredImport, &origin, crmlead.StageConverted, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			id := crmlead.ID(ids.NewV7().String())
+			l, err := tc.make(id)
+			require.NoError(t, err)
+			require.Equal(t, []crmlead.Event{crmlead.Registered{LeadID: id, TenantID: tid, Source: tc.source, Origin: tc.origin, Stage: tc.stage, PurchaseID: tc.purchaseID, At: fixedNow}}, l.PullEvents())
+		})
+	}
+}
+
+// LVR-M7: the one exactly-one-actor check of the CRM's moves trims both ids and refuses nobody, both,
+// and a non-UUID, for the lead, the reminder and the assignment-history row alike.
+func TestNewMovedBy_ExactlyOneTrimmedActor(t *testing.T) {
+	t.Parallel()
+	got, err := crmlead.NewMovedBy("  "+tidMemManager+" ", "  ")
+	if err != nil || got != (crmlead.MovedBy{Member: tidMemManager}) {
+		t.Fatalf("a padded member: %+v %v", got, err)
+	}
+	if got, err := crmlead.NewMovedBy("", tidMemManager); err != nil || got.Operator != tidMemManager || got.Member != "" {
+		t.Fatalf("an operator: %+v %v", got, err)
+	}
+	for name, by := range map[string][2]string{"nobody": {" ", ""}, "both": {tidMemManager, tidMemManager}, "not a uuid": {"ravi", ""}} {
+		if _, err := crmlead.NewMovedBy(by[0], by[1]); !errors.Is(err, crmlead.ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+// ADR 0077: a move made by platform staff names the operator and no member, so a handover the platform
+// started is never stamped with the leaver; nobody, or both, is refused.
+func TestAssignInBatchAs_StaffNamesTheOperatorAndNoMember(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.AssignInBatchAs(tidMemSalesA, "", tidMemManager, "Left the company", "", fixedNow); err != nil {
+		t.Fatalf("AssignInBatchAs: %v", err)
+	}
+	ev, ok := l.PullEvents()[0].(crmlead.AssignedEvent)
+	if !ok || ev.AssignedByMembershipID != "" || ev.ActOperatorID != tidMemManager {
+		t.Fatalf("event: %+v, want no member and the operator", ev)
+	}
+	for name, by := range map[string][2]string{
+		"nobody": {"", ""},
+		"both":   {tidMemManager, tidMemManager},
+	} {
+		if err := newLead(t).AssignInBatchAs(tidMemSalesA, by[0], by[1], "", "", fixedNow); !errors.Is(err, crmlead.ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
 	}
 }

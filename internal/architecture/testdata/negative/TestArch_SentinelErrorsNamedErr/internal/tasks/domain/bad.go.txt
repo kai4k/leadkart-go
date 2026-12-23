@@ -1,0 +1,4 @@
+package domain
+
+var missing = errors.New("not found")
+var bogus = errors.New("bogus")

@@ -11,10 +11,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -33,9 +33,9 @@ import (
 // TermsDays asks for credit terms for this order; longer than the customer's standard needs
 // CanManageCredit (orders.credit.manage).
 type ConfirmOrderCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	OrderID               order.ID
-	ConfirmedByMembership membership.ID
+	ConfirmedByMembership memberid.ID
 	OverrideReason        string
 	CanOverride           bool
 	TermsDays             *int
@@ -67,7 +67,7 @@ type ConfirmOrderHandler struct {
 
 // HeldTokenReader answers the money an order holds as its token: the sum of its held token receipts (the token saga).
 type HeldTokenReader interface {
-	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error)
+	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (int64, error)
 }
 
 // TokenLiveReader answers, in one statement in the caller's transaction, how much the money an order names as its token
@@ -75,7 +75,7 @@ type HeldTokenReader interface {
 // cheque line no cheque_return of the same cheque and presentation reverses. The money side takes token money away
 // under the customer's money lock and the order's own step follows by event, so a confirm reads it under that lock.
 type TokenLiveReader interface {
-	LiveTokenPaise(ctx context.Context, tid tenant.ID, ref order.TokenRef) (int64, error)
+	LiveTokenPaise(ctx context.Context, tid tenancy.ID, ref order.TokenRef) (int64, error)
 }
 
 // NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid and held the
@@ -224,7 +224,7 @@ func recordOverride(cmd ConfirmOrderCommand, o *order.Order, d customeraccount.D
 // receipt cancelled, or the cheque line that paid it returned after clearance, while the order's own step (the receipt
 // cancel's, the cheque return's) is still on its way. The money side takes token money away under that lock, so the
 // read (one statement, [TokenLiveReader]) is consistent with it. A token taken by hand names no money and is not read.
-func (h ConfirmOrderHandler) requireLiveToken(ctx context.Context, tid tenant.ID, o *order.Order) error {
+func (h ConfirmOrderHandler) requireLiveToken(ctx context.Context, tid tenancy.ID, o *order.Order) error {
 	ref, ok := o.TokenRef()
 	if !ok {
 		return nil
@@ -263,7 +263,7 @@ func (h ConfirmOrderHandler) resolveTerms(ctx context.Context, cmd ConfirmOrderC
 // credit), read under the order's row lock and the customer's money lock, as the other unbilled orders are judged net
 // of their payments: the order's total less its net payments and less the token receipts it holds (F22). The token is
 // counted from the receipts (held), never from the order's token ref, which names money but not that it is still there.
-func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenant.ID, o *order.Order) (int64, error) {
+func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenancy.ID, o *order.Order) (int64, error) {
 	paid, err := h.payments.ListByOrder(ctx, tid, o.ID())
 	if err != nil {
 		return 0, fmt.Errorf("read the order's payments: %w", err)
@@ -276,7 +276,7 @@ func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenant.ID, o *order
 }
 
 // quotedTerms is the credit terms the order's approved quotation asked for (nil = none asked).
-func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenant.ID, o *order.Order) (days int, asked bool, err error) {
+func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenancy.ID, o *order.Order) (days int, asked bool, err error) {
 	q, err := h.quotations.GetByID(ctx, tid, o.ApprovedQuotationID())
 	if err != nil {
 		if errors.Is(err, quotation.ErrNotFound) {
@@ -290,7 +290,7 @@ func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenant.ID, o *
 	return 0, false, nil
 }
 
-func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (integrationevents.OrderConfirmedV1, error) {
+func buildOrderConfirmed(o *order.Order, actor memberid.ID, now time.Time) (integrationevents.OrderConfirmedV1, error) {
 	tid, err := uuid.Parse(o.TenantID().String())
 	if err != nil {
 		return integrationevents.OrderConfirmedV1{}, fmt.Errorf("confirm: tenant id: %w", err)
@@ -312,13 +312,13 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (in
 // PackOrderCommand advances confirmed → packed + publishes the enriched
 // OrderPackedV1 (carrier logistics) for the Dispatch consignment-note slot.
 type PackOrderCommand struct {
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	OrderID            order.ID
 	CarrierName        string
 	BoxCount           int32
 	WeightGrams        int64
 	ExpectedDeliveryAt *time.Time
-	PackedByMembership membership.ID
+	PackedByMembership memberid.ID
 	// PackedByOperatorPersonID is LeadKart's operator person when staff pack inside the company's operator scope (their
 	// membership is the session's synthetic one), else "". The auto-invoice names them as the invoice's issuer.
 	PackedByOperatorPersonID string
@@ -428,7 +428,7 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 // §4). It changes no state; the dispatch saga dispatches the order (Order.ConfirmDispatch) when the goods
 // leave.
 type AttachConsignmentCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           order.ID
 	ConsignmentNoteID string
 }
@@ -459,9 +459,9 @@ func (h AttachConsignmentHandler) Handle(ctx context.Context, cmd AttachConsignm
 // MarkOrderDeliveredCommand advances dispatched → delivered. Saga-driven (the
 // Dispatch consignment-delivered subscriber) but also operator-reachable.
 type MarkOrderDeliveredCommand struct {
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	OrderID                  order.ID
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 // MarkOrderDeliveredHandler runs the delivered transition.
@@ -491,9 +491,9 @@ func (h MarkOrderDeliveredHandler) Handle(ctx context.Context, cmd MarkOrderDeli
 
 // CompleteOrderCommand advances delivered → complete.
 type CompleteOrderCommand struct {
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	OrderID                  order.ID
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 // CompleteOrderHandler runs the complete transition.
@@ -524,13 +524,13 @@ func (h CompleteOrderHandler) Handle(ctx context.Context, cmd CompleteOrderComma
 // CancelOrderCommand cancels a non-terminal order, with the person's word for the money on it; the drained
 // OrderCancelledV1 carries it to the cancel's settlement and the other modules' compensations (ADR 0063 §4).
 type CancelOrderCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	Reason   string
 	// CancelledByMembership is the membership the order moves with (an operator's session membership included);
 	// OperatorPersonID is LeadKart's operator person when staff cancel inside the company's operator scope, else "" (the
 	// settlement's author pair).
-	CancelledByMembership membership.ID
+	CancelledByMembership memberid.ID
 	OperatorPersonID      string
 	// Money is what the money on the order does (keep_as_advance, refund; "" when none is on it) and Refund how a refund
 	// is paid back (with refund only). Go never picks one (spec "Cancelling with money on it").

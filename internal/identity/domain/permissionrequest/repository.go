@@ -3,9 +3,9 @@ package permissionrequest
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // PendingFilter is which Pending requests one decider may decide, in the
@@ -16,10 +16,10 @@ import (
 type PendingFilter struct {
 	// ReportsTo, when non-zero, keeps only the requests of members whose
 	// effective manager is that membership (a decider below the Admin tier).
-	ReportsTo membership.ID
+	ReportsTo memberid.ID
 	// Excluding, when non-zero, is a requester never kept (the caller:
 	// nobody decides their own request).
-	Excluding membership.ID
+	Excluding memberid.ID
 	// RankBound keeps only the requests of members the caller outranks: whose
 	// rank (the most senior level among their live roles, 99 with none) is
 	// numerically above RankFloor. Unset, rank keeps everyone (an exempt
@@ -66,17 +66,17 @@ type Repository interface {
 	// persists, drains events. Per TDL Sep 2024 UpdateFn pattern
 	// (ADR 0004). Returns [ErrNotFound] if the row doesn't exist or
 	// RLS hides it.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Request) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*Request) (bool, error)) error
 
 	// GetByID returns the Request scoped to tenantID, or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Request, error)
 
 	// GetPendingForMembership returns every Pending request the
 	// supplied Membership has open in the supplied tenant. Used by
 	// the application service to pre-validate the at-most-one-pending
 	// invariant before mint AND by the requester's UI ("show my
 	// pending elevations").
-	GetPendingForMembership(ctx context.Context, tenantID tenant.ID, m membership.ID) ([]*Request, error)
+	GetPendingForMembership(ctx context.Context, tenantID tenancy.ID, m memberid.ID) ([]*Request, error)
 
 	// ListPendingInTenant returns the keyset-paginated queue of Pending
 	// requests of the tenant that filter keeps, in filter's order, scoped to
@@ -86,7 +86,7 @@ type Repository interface {
 	// HasMore true. First page passes the zero pagination.Cursor.
 	ListPendingInTenant(
 		ctx context.Context,
-		tenantID tenant.ID,
+		tenantID tenancy.ID,
 		filter QueueFilter,
 		pageSize int,
 		cursor pagination.Cursor,
@@ -98,15 +98,15 @@ type Repository interface {
 	// longest-waiting of them, oldest first (created_at ASC, id ASC). The count
 	// and the rows are ONE read of ONE set, so they never disagree; the count is
 	// taken even when rows is zero.
-	ListOldestPending(ctx context.Context, tenantID tenant.ID, filter PendingFilter, rows, window int) (OldestPending, error)
+	ListOldestPending(ctx context.Context, tenantID tenancy.ID, filter PendingFilter, rows, window int) (OldestPending, error)
 
 	// ListByRequester returns the keyset-paginated history of every
 	// state for the supplied Requester Membership, scoped to tenantID.
 	// Used by the requester's "my requests" UI.
 	ListByRequester(
 		ctx context.Context,
-		tenantID tenant.ID,
-		requester membership.ID,
+		tenantID tenancy.ID,
+		requester memberid.ID,
 		pageSize int,
 		cursor pagination.Cursor,
 	) (pagination.Page[*Request], error)

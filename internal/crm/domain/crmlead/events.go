@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the SEALED marker interface for CrmLead domain events.
@@ -39,7 +39,7 @@ const (
 // one write into one integration event.
 type Registered struct {
 	LeadID   ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Source   RegisteredSource
 	Origin   *bulkimport.Origin
 	Stage    Stage
@@ -55,7 +55,7 @@ func (Registered) isCrmLeadEvent() {}
 // PreviousAssignee is empty for the first assignment.
 type AssignedEvent struct {
 	LeadID                 ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	PreviousAssignee       string // empty for first assignment
 	AssigneeMembershipID   string
 	AssignedByMembershipID string // empty when platform staff made the move
@@ -73,7 +73,7 @@ func (AssignedEvent) isCrmLeadEvent() {}
 // Convert / Lose use [ConvertedEvent] / [LostEvent] instead.
 type StageChangedEvent struct {
 	LeadID                ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	OldStage              Stage
 	NewStage              Stage
 	ChangedByMembershipID string
@@ -88,7 +88,7 @@ func (StageChangedEvent) isCrmLeadEvent() {}
 // temperature axis.
 type TemperatureChangedEvent struct {
 	LeadID                ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	OldTemperature        Temperature
 	NewTemperature        Temperature
 	ChangedByMembershipID string
@@ -103,7 +103,7 @@ func (TemperatureChangedEvent) isCrmLeadEvent() {}
 // a Quotation skeleton (per ADR 0060 contract for the v0.4+ Orders work).
 type ConvertedEvent struct {
 	LeadID                  ID
-	TenantID                tenant.ID
+	TenantID                tenancy.ID
 	ConvertedByMembershipID string
 	At                      time.Time
 	BatchID                 string // the bulk call that made it; empty for a single conversion
@@ -115,7 +115,7 @@ func (ConvertedEvent) isCrmLeadEvent() {}
 // Reason MUST be non-empty (audit doctrine).
 type LostEvent struct {
 	LeadID             ID
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	LostByMembershipID string
 	Reason             string
 	At                 time.Time

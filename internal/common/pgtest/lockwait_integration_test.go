@@ -1,7 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-justified — takes advisory locks on owner connections: the lock waits under test.
 
 package pgtest_test
 
@@ -21,15 +20,22 @@ import (
 func lockTx(t *testing.T, key int64, marker string) pgx.Tx {
 	t.Helper()
 	tx := beginOwnerTx(t)
-	if _, err := tx.Exec(t.Context(), "SELECT /* "+marker+" */ pg_advisory_xact_lock($1)", key); err != nil {
+	if _, err := tx.Exec(t.Context(), markedLock(t, marker), key); err != nil {
 		t.Fatalf("lock %d: %v", key, err)
 	}
 	return tx
 }
 
+// markedLock is the shipped advisory-lock statement (pgtest's sqlc file) with marker as a leading comment: the text
+// RequireQueued matches in pg_stat_activity.
+func markedLock(t testing.TB, marker string) string {
+	t.Helper()
+	return "/* " + marker + " */ " + pgtest.ShippedStatement(t, "sql/tailtest.sql", "LockAdvisoryXact").SQL
+}
+
 func ownerConn(t *testing.T) *pgx.Conn {
 	t.Helper()
-	conn, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	conn, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("owner connect: %v", err)
 	}
@@ -56,9 +62,10 @@ func queueBehind(t *testing.T, key int64, marker string) <-chan struct{} {
 	// A failed test ends with the writer still queued: the canceled test context ends its wait, and
 	// its connection is rolled back and closed only after that (cleanups run last-first).
 	t.Cleanup(func() { <-proceeded })
+	lock := markedLock(t, marker)
 	go func() {
 		defer close(proceeded)
-		_, _ = tx.Exec(t.Context(), "SELECT /* "+marker+" */ pg_advisory_xact_lock($1)", key)
+		_, _ = tx.Exec(t.Context(), lock, key)
 	}()
 	return proceeded
 }
@@ -67,10 +74,11 @@ func pid(tx pgx.Tx) uint32 { return tx.Conn().PgConn().PID() }
 
 // A writer queued behind the holder is reported, and only once it really waits there.
 func TestRequireQueued_ReportsTheWriterQueuedBehindTheHolder(t *testing.T) {
+	t.Parallel()
 	key, marker := int64(7_100_001), "rq-"+uuid.NewString()
 	holder := lockTx(t, key, "rq-holder")
 	proceeded := queueBehind(t, key, marker)
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%"+marker+"%", pid(holder), proceeded); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%"+marker+"%", pid(holder), proceeded); err != nil {
 		t.Fatalf("the writer queued behind the holder was not reported: %v", err)
 	}
 	if err := holder.Commit(t.Context()); err != nil {
@@ -83,11 +91,12 @@ func TestRequireQueued_ReportsTheWriterQueuedBehindTheHolder(t *testing.T) {
 // matching by statement text alone let any same-statement waiter of a parallel test satisfy a
 // lock proof.
 func TestRequireQueued_IgnoresAWriterQueuedBehindAnotherHolder(t *testing.T) {
+	t.Parallel()
 	marker := "rq-" + uuid.NewString()
 	ours := lockTx(t, 7_100_002, "rq-ours")
 	theirs := lockTx(t, 7_100_003, "rq-theirs")
 	proceeded := queueBehind(t, 7_100_003, marker)
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%"+marker+"%", pid(theirs), proceeded); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%"+marker+"%", pid(theirs), proceeded); err != nil {
 		t.Fatalf("the writer never queued behind its own holder: %v", err)
 	}
 	// One look, no deadline: the writer is queued behind theirs (proved just above) and stays there
@@ -107,10 +116,11 @@ func TestRequireQueued_IgnoresAWriterQueuedBehindAnotherHolder(t *testing.T) {
 
 // A writer that goes through while the holder is open is reported as such, not waited for.
 func TestRequireQueued_FailsWhenTheWriterProceeds(t *testing.T) {
+	t.Parallel()
 	marker := "rq-" + uuid.NewString()
 	holder := lockTx(t, 7_100_004, "rq-holder")
 	proceeded := queueBehind(t, 7_100_005, marker) // another key: nothing blocks it
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%"+marker+"%", pid(holder), proceeded); !errors.Is(err, pgtest.ErrWriterProceeded) {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%"+marker+"%", pid(holder), proceeded); !errors.Is(err, pgtest.ErrWriterProceeded) {
 		t.Fatalf("a writer that took its lock at once: got %v, want %v", err, pgtest.ErrWriterProceeded)
 	}
 }

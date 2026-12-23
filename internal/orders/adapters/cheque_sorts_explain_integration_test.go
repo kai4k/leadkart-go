@@ -1,8 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
-// arch-test:raw-sql-justified — seeds 116,000 cheques as the schema owner (FK triggers off: the plan, not the cheque
-// graph, is under test) for realistic statistics.
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 
 package adapters_test
 
@@ -18,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -27,11 +25,11 @@ import (
 // plans custom: every filter is optional). One customer and a rep's scope read the customer index and sort what it returns,
 // bounded by that customer's or that scope's cheques.
 func TestChequeSorts_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.cheques", Where: "tenant_id IN (SELECT md5('cs' || g)::uuid FROM generate_series(0, 57) g)"})
 	// 58 companies of 2,000 cheques, mostly cleared; a tenth of each company's for its large customer and the rest for
 	// a hundred others
 	for _, stmt := range []string{
@@ -56,7 +54,7 @@ func TestChequeSorts_ReadTheirIndex(t *testing.T) {
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 
 	middle := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	amount := int64(500000)
@@ -89,7 +87,7 @@ func TestChequeSorts_ReadTheirIndex(t *testing.T) {
 			WantIndexes: []string{index}, WantIndexCond: map[string]string{index: c.keyset}, MinRows: 1,
 		})
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 
 	for _, c := range []struct {
 		sort      listquery.Sort

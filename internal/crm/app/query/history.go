@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // What a person did on a lead stays visible after they leave (ADR 0076 section 5.3, the owner's rule
@@ -32,7 +32,7 @@ type AssignmentView struct {
 
 // ListAssignmentHistoryQuery selects a lead's history, newest first, one page.
 type ListAssignmentHistoryQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	Cursor   pagination.Cursor
 	PageSize int
@@ -85,7 +85,7 @@ type CallLogView struct {
 
 // ListCallLogsQuery selects a lead's calls, newest first, one page.
 type ListCallLogsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	Cursor   pagination.Cursor
 	PageSize int

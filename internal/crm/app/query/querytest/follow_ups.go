@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FollowUps is the follow-ups worklist over lister, naming leads from contacts (by lead id), finding none by
@@ -36,7 +35,7 @@ func (c fakeContacts) Contacts(_ context.Context, _ tenancy.ID, ids []string) (m
 
 type utcDay struct{}
 
-func (utcDay) OffsetMinutes(context.Context, tenant.ID) (int, error) { return 0, nil }
+func (utcDay) OffsetMinutes(context.Context, tenancy.ID) (int, error) { return 0, nil }
 
 // Contacts names leads from contacts (by lead id).
 func Contacts(contacts map[string]leadcontact.Contact) query.LeadContactReader {

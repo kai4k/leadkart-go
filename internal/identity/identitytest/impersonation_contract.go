@@ -64,7 +64,7 @@ func ImpersonationStoreContract(t *testing.T, start time.Time, newStore func(now
 // openSession adds a session of operator lasting d, flagged Super Admin.
 func openSession(t *testing.T, store impersonation.Store, at *Clock, operator string, d time.Duration) impersonation.Session {
 	t.Helper()
-	sess, err := impersonation.NewSession(operator, uuid.NewString(), "contract ticket 4242 for a test", d, at.Now())
+	sess, err := impersonation.NewSession(uuid.NewString(), operator, uuid.NewString(), "contract ticket 4242 for a test", d, at.Now())
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}

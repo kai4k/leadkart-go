@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"log/slog"
+	"testing"
+)
+
+func TestA(t *testing.T) {
+	slog.Info("x", "password", 1)
+}

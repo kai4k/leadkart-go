@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -21,12 +21,12 @@ import (
 // TakeChequeTokenCommand is a cleared cheque line an order may take as its token: PaymentID is the full payment the
 // line wrote, on presentation Presentation of cheque ChequeID; By cleared it.
 type TakeChequeTokenCommand struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	OrderID      order.ID
 	PaymentID    payment.ID
 	ChequeID     string
 	Presentation int
-	By           membership.ID
+	By           memberid.ID
 }
 
 // TakeChequeTokenHandler moves an order waiting for its token (quotation_approved) to token_paid on a cleared cheque
@@ -79,10 +79,10 @@ func (h TakeChequeTokenHandler) Handle(ctx context.Context, cmd TakeChequeTokenC
 // ReturnChequeTokenCommand is a cleared cheque line taken back: PaymentID is the CLEARED payment the cheque_return
 // reverses; By recorded the bounce.
 type ReturnChequeTokenCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	PaymentID payment.ID
-	By        membership.ID
+	By        memberid.ID
 }
 
 // ReturnChequeTokenHandler gives a token back when the cheque line that paid it was returned. When the order holds

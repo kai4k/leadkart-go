@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 )
 
@@ -86,13 +85,13 @@ type CustomerAccountFilter struct {
 
 // CustomerAccountLister reads the customers list (one row more than the page, for HasMore).
 type CustomerAccountLister interface {
-	ListAccounts(ctx context.Context, tenantID tenant.ID, f CustomerAccountFilter, cursor pagination.Cursor, limit int) ([]CustomerAccountRow, error)
+	ListAccounts(ctx context.Context, tenantID tenancy.ID, f CustomerAccountFilter, cursor pagination.Cursor, limit int) ([]CustomerAccountRow, error)
 }
 
 // ListCustomerAccountsQuery is GET /orders/customer-accounts: the customers the caller may see who owe
 // something or have an account, longest overdue first.
 type ListCustomerAccountsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Scope    leadscope.Scope
@@ -187,7 +186,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 
 // GetCustomerAccountQuery reads one customer's account under the caller's lead scope.
 type GetCustomerAccountQuery struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	Scope          leadscope.Scope
 }

@@ -1,0 +1,3 @@
+package app
+
+func Bad() { _ = clock.Now() }

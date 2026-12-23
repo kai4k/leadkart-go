@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"math/rand"
+)
+
+func TestA(t *testing.T) {
+	_ = rand.New(rand.NewSource(1))
+}

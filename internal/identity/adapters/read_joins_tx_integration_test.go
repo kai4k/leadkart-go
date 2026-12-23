@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — own one-connection pool on the shared pgtest
-// container, fresh tenant_id, RLS isolation.
-
 package adapters_test
 
 import (
@@ -21,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurroundingTx
@@ -32,7 +28,7 @@ import (
 // request of every tenant.
 func TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurroundingTx(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}
@@ -45,7 +41,7 @@ func TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurrounding
 
 	tx := pg.NewTransactor(pool)
 	edges := adapters.NewRoleHierarchyEdgeRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	ctx, cancel := context.WithTimeout(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), 5*time.Second)
 	defer cancel()
 
@@ -63,7 +59,7 @@ func TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurrounding
 // person row; that read uses the guard's transaction, never a second pooled connection.
 func TestPersonRepository_GetByEmail_ReadsThroughTheSurroundingTx(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

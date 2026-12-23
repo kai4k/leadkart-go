@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -137,7 +137,7 @@ func LockedAsOfFromError(err error) time.Time {
 // attemptRefusal is the answer of a registered attempt that opens no session: [login.RefusalOf]
 // from what its registration wrote on each login, as the error the HTTP layer maps (423 with the
 // reopening time, else 401 with the countdown).
-func attemptRefusal(outs map[membership.ID]person.LockoutOutcome, now time.Time) error {
+func attemptRefusal(outs map[memberid.ID]person.LockoutOutcome, now time.Time) error {
 	r := login.RefusalOf(outs, now)
 	if r.Locked() {
 		return newLockedError(r.LockedUntil, now)

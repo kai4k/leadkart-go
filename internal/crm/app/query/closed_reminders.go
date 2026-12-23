@@ -6,16 +6,16 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ListClosedLeadRemindersQuery selects a lead's closed (sent or cancelled) reminders, newest closed
 // first, one page. Who may read them is the lead's scope, checked by the caller before this runs,
 // like the lead's other history reads.
 type ListClosedLeadRemindersQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 	Cursor   pagination.Cursor
 	PageSize int

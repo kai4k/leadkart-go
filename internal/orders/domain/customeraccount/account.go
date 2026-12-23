@@ -18,8 +18,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a refused account change. Map to HTTP 422.
@@ -46,14 +46,14 @@ func (h Hold) IsValid() bool { return h == HoldAuto || h == HoldOn || h == HoldO
 
 // Account is one customer's credit account.
 type Account struct {
-	tenantID   tenant.ID
+	tenantID   tenancy.ID
 	leadID     string
 	termsDays  *int
 	limitPaise *int64
 	hold       Hold
 	holdReason string
 	version    int64
-	updatedBy  membership.ID
+	updatedBy  memberid.ID
 	updatedAt  time.Time
 	changes    []Change
 	events     []Registered
@@ -68,7 +68,7 @@ type Change struct {
 	Hold       Hold
 	HoldReason string
 	Reason     string
-	By         membership.ID
+	By         memberid.ID
 	// Operator is the LeadKart staff person who made the change inside operator scope (an import, ADR
 	// 0080 precedent, preflight H1): By is then empty. Exactly one of the two is set.
 	Operator uuid.UUID
@@ -88,7 +88,7 @@ const ImportedReason = "Imported"
 // and operator, the LeadKart staff person importing inside operator scope ([completeness.CheckAuthor],
 // preflight H1). No rule is restated here: the terms and the limit are checked by [Account.Change].
 // Stored with [Repository.AddMany].
-func NewImported(tenantID tenant.ID, leadID string, termsDays *int, limitPaise *int64, origin bulkimport.Origin, createdBy membership.ID, operator uuid.UUID, now time.Time) (*Account, error) {
+func NewImported(tenantID tenancy.ID, leadID string, termsDays *int, limitPaise *int64, origin bulkimport.Origin, createdBy memberid.ID, operator uuid.UUID, now time.Time) (*Account, error) {
 	if now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
@@ -112,7 +112,7 @@ func NewImported(tenantID tenant.ID, leadID string, termsDays *int, limitPaise *
 // NewAccount is the account of a customer nobody set anything for: all defaults, version 0. It is
 // not stored until [Account.Change] is persisted, and it then records the account as registered by
 // hand ([Registered]).
-func NewAccount(tenantID tenant.ID, leadID string) (*Account, error) {
+func NewAccount(tenantID tenancy.ID, leadID string) (*Account, error) {
 	if tenantID == "" || leadID == "" {
 		return nil, fmt.Errorf("%w: tenant and customer lead id required", ErrInvalid)
 	}
@@ -123,14 +123,14 @@ func NewAccount(tenantID tenant.ID, leadID string) (*Account, error) {
 
 // Snapshot is the stored shape of an account, for [UnmarshalFromDB].
 type Snapshot struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	LeadID     string
 	TermsDays  *int
 	LimitPaise *int64
 	Hold       Hold
 	HoldReason string
 	Version    int64
-	UpdatedBy  membership.ID
+	UpdatedBy  memberid.ID
 	UpdatedAt  time.Time
 	// Origin is the import and source key the account landed from; zero for one made by hand.
 	Origin bulkimport.Origin
@@ -145,7 +145,7 @@ func UnmarshalFromDB(s Snapshot) *Account {
 }
 
 // TenantID is the company.
-func (a *Account) TenantID() tenant.ID { return a.tenantID }
+func (a *Account) TenantID() tenancy.ID { return a.tenantID }
 
 // LeadID is the customer lead.
 func (a *Account) LeadID() string { return a.leadID }
@@ -172,7 +172,7 @@ func (a *Account) UpdatedAt() time.Time { return a.updatedAt }
 func (a *Account) Origin() bulkimport.Origin { return a.origin }
 
 // UpdatedBy is who last changed it.
-func (a *Account) UpdatedBy() membership.ID { return a.updatedBy }
+func (a *Account) UpdatedBy() memberid.ID { return a.updatedBy }
 
 // ChangeInput is the whole new setting of the account (a PUT: nil terms or limit restore the default).
 type ChangeInput struct {
@@ -181,7 +181,7 @@ type ChangeInput struct {
 	Hold       Hold
 	HoldReason string
 	Reason     string
-	By         membership.ID
+	By         memberid.ID
 	// Operator is the LeadKart staff person making the change inside operator scope (an import), instead
 	// of By.
 	Operator uuid.UUID
@@ -246,9 +246,9 @@ func (e Exposure) TotalPaise() int64 {
 type ExposureReader interface {
 	// Exposure reads the customer's position through the transaction on ctx; overdueBefore is the
 	// cutoff for [Exposure.OverduePaise] (receivables due before it).
-	Exposure(ctx context.Context, tenantID tenant.ID, leadID string, overdueBefore time.Time) (Exposure, error)
+	Exposure(ctx context.Context, tenantID tenancy.ID, leadID string, overdueBefore time.Time) (Exposure, error)
 	// LockMoney takes the customer's money lock for the rest of the transaction on ctx.
-	LockMoney(ctx context.Context, tenantID tenant.ID, leadID string) error
+	LockMoney(ctx context.Context, tenantID tenancy.ID, leadID string) error
 }
 
 // ResolveTerms is the credit terms an order is confirmed under: its own override, else [TermsOr]

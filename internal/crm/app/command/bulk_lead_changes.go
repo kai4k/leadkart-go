@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxBulkChangeLeads is the most leads one bulk stage, temperature or reminder call changes: each lead is
@@ -51,7 +51,7 @@ type BulkChangeResult struct {
 
 // BulkLeadsSelection is who a bulk change is for: the listed leads, inside the caller's scope.
 type BulkLeadsSelection struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadIDs  []crmlead.ID
 	// ChangedBy is the member making the change (every lead's event and history carry it).
 	ChangedBy string

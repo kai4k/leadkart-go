@@ -5,12 +5,12 @@ package cancelsettlementtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 )
 
 type key struct {
-	tenant tenant.ID
+	tenant tenancy.ID
 	order  cancelsettlement.ID
 }
 
@@ -37,7 +37,7 @@ func (r *FakeRepository) Add(_ context.Context, s *cancelsettlement.Settlement) 
 }
 
 // GetByID returns the order's settlement, or cancelsettlement.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, orderID cancelsettlement.ID) (*cancelsettlement.Settlement, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, orderID cancelsettlement.ID) (*cancelsettlement.Settlement, error) {
 	s, ok := r.settlements[key{tenantID, orderID}]
 	if !ok {
 		return nil, cancelsettlement.ErrNotFound

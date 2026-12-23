@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -25,9 +25,9 @@ type MakerError = receiving.MakerError
 // free units; rejected units never come in) goes into the batch the manufacturer's batch number
 // names, created on the first receipt.
 type receiveLine struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ProductID         product.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	// Batch facts as printed on the carton. The maker (name and manufacturing licence) is read only
 	// for a new batch; an empty name falls back to the product's manufacturer.
 	BatchNumber                string
@@ -94,7 +94,7 @@ func (s receiveStep) lookup(ctx context.Context, cmd receiveLine) (*product.Prod
 }
 
 // window is the company's expiry rule now.
-func (s receiveStep) window(ctx context.Context, tenantID tenant.ID) (batch.SaleWindow, error) {
+func (s receiveStep) window(ctx context.Context, tenantID tenancy.ID) (batch.SaleWindow, error) {
 	w, err := saleWindow(ctx, s.policy, tenantID, s.now())
 	if err != nil {
 		return w, fmt.Errorf("receive purchased stock: %w", err)

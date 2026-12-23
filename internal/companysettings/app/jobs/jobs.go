@@ -22,8 +22,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // JobTimeout caps the republish run: one primary-key read, one outbox row per
@@ -94,7 +94,7 @@ func (w *RepublishWorker) Work(ctx context.Context, _ *river.Job[RepublishJob]) 
 			return fmt.Errorf("republish policies: list tenants after %s: %w", after, err)
 		}
 		for _, id := range page {
-			if err := w.republish.Handle(ctx, command.RepublishCommand{TenantID: tenant.ID(id.String())}); err != nil {
+			if err := w.republish.Handle(ctx, command.RepublishCommand{TenantID: tenancy.ID(id.String())}); err != nil {
 				w.log.ErrorContext(ctx, "companysettings: republish failed", "tenant_id", id.String(), "err", err)
 				failed = append(failed, fmt.Errorf("tenant %s: %w", id, err))
 				continue

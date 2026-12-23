@@ -1,0 +1,7 @@
+package tasks
+
+func G(v any) any {
+	x, ok := v.(*T)
+	_ = ok
+	return x
+}

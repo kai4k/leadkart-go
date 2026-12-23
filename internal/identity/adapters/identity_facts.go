@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
@@ -33,7 +34,7 @@ func NewWorkMembers(m membership.Repository, r *permissions.Resolver) *WorkMembe
 var _ query.WorkMemberReader = (*WorkMembers)(nil)
 
 // GetWorkMember satisfies [query.WorkMemberReader].
-func (w *WorkMembers) GetWorkMember(ctx context.Context, tenantID tenant.ID, id membership.ID) (query.WorkMember, error) {
+func (w *WorkMembers) GetWorkMember(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (query.WorkMember, error) {
 	ctx = tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
 	m, err := w.memberships.GetByID(ctx, tenantID, id)
 	if err != nil {
@@ -73,8 +74,8 @@ func NewEmailChangeApproverFacts(h *PermissionHolderReader, t *TenantRepository)
 var _ query.EmailChangeApproverReadModel = (*EmailChangeApproverFacts)(nil)
 
 // PlatformTenantID is LeadKart's own tenant, or zero while there is none.
-func (f *EmailChangeApproverFacts) PlatformTenantID(ctx context.Context) (tenant.ID, error) {
-	s, err := slug.New(tenant.PlatformSlug)
+func (f *EmailChangeApproverFacts) PlatformTenantID(ctx context.Context) (tenancy.ID, error) {
+	s, err := slug.New(tenancy.PlatformSlug)
 	if err != nil {
 		return "", err
 	}
@@ -106,7 +107,7 @@ func NewSignedInElsewhereFacts(h *PermissionHolderReader, m membership.Repositor
 var _ query.SignedInElsewhereReadModel = (*SignedInElsewhereFacts)(nil)
 
 // GetMember satisfies [query.SignedInElsewhereReadModel].
-func (f *SignedInElsewhereFacts) GetMember(ctx context.Context, tenantID tenant.ID, id membership.ID) (query.SignedInElsewhereMember, error) {
+func (f *SignedInElsewhereFacts) GetMember(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (query.SignedInElsewhereMember, error) {
 	m, err := f.memberships.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return query.SignedInElsewhereMember{}, err
@@ -141,7 +142,7 @@ func NewMemberStatuses(m membership.Repository, p person.Repository) *MemberStat
 var _ query.ActiveMemberReader = (*MemberStatuses)(nil)
 
 // MemberStatus satisfies [query.ActiveMemberReader]: [membership.ErrNotFound] for a member the company does not have.
-func (s *MemberStatuses) MemberStatus(ctx context.Context, tenantID tenant.ID, id membership.ID) (membership.Status, error) {
+func (s *MemberStatuses) MemberStatus(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (membership.Status, error) {
 	ctx = tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
 	m, err := s.memberships.GetByID(ctx, tenantID, id)
 	if err != nil {

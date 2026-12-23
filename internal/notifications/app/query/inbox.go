@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
@@ -56,8 +56,8 @@ func projectNotification(n *notification.Notification) NotificationView {
 
 // ListInboxQuery requests the recipient's paginated inbox.
 type ListInboxQuery struct {
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	Filter                notification.ListFilter
 	Cursor                pagination.Cursor
 	PageSize              int
@@ -88,8 +88,8 @@ func (h ListInboxHandler) Handle(ctx context.Context, q ListInboxQuery) (paginat
 
 // UnreadCountQuery requests the recipient's unread badge count.
 type UnreadCountQuery struct {
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 }
 
 // UnreadCountHandler returns the unread count.

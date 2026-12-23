@@ -2,10 +2,6 @@ package tenant_test
 
 import (
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
@@ -15,7 +11,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/stretchr/testify/require"
+	"strings"
+	"testing"
+	"time"
 )
 
 // testNow is the deterministic clock value passed to all domain factories and mutators.
@@ -39,9 +40,9 @@ func mustSlug(t *testing.T, raw string) slug.Slug {
 	return s
 }
 
-func newID(t *testing.T) tenant.ID {
+func newID(t *testing.T) tenancy.ID {
 	t.Helper()
-	return tenant.ID(ids.NewV7().String())
+	return tenancy.ID(ids.NewV7().String())
 }
 
 // ----- Factory: NewTenant ---------------------------------------------------
@@ -108,7 +109,7 @@ func TestNewTenant_EmitsTenantRegisteredEvent(t *testing.T) {
 
 func TestNewTenant_RejectsZeroID(t *testing.T) {
 	t.Parallel()
-	_, err := tenant.New(tenant.ID(""), mustSlug(t, "acme"), "L", "D", mustEmail(t, "a@b.io"), testNow)
+	_, err := tenant.New(tenancy.ID(""), mustSlug(t, "acme"), "L", "D", mustEmail(t, "a@b.io"), testNow)
 	if err == nil {
 		t.Fatal("expected error on zero ID")
 	}
@@ -392,10 +393,10 @@ func TestUnmarshalFromDB_DoesNotValidate(t *testing.T) {
 	// Re-hydration must accept data the factory would reject: data valid when
 	// stored must survive even if invariants later tighten.
 	tn := tenant.UnmarshalFromDB(tenant.Snapshot{
-		ID:          tenant.ID("not-a-real-uuid"), // factory would reject
-		Slug:        slug.Slug{},                  // factory would reject
-		LegalName:   "",                           // factory would reject
-		DisplayName: "",                           // factory would reject
+		ID:          tenancy.ID("not-a-real-uuid"), // factory would reject
+		Slug:        slug.Slug{},                   // factory would reject
+		LegalName:   "",                            // factory would reject
+		DisplayName: "",                            // factory would reject
 		Status:      tenant.StatusActive,
 		CreatedAt:   time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 	})
@@ -410,7 +411,7 @@ func TestUnmarshalFromDB_DoesNotValidate(t *testing.T) {
 func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 	t.Parallel()
 	tn := tenant.UnmarshalFromDB(tenant.Snapshot{
-		ID:          tenant.ID("019df708-f642-7f66-b73b-c7919f2447cb"),
+		ID:          tenancy.ID("019df708-f642-7f66-b73b-c7919f2447cb"),
 		Slug:        slug.Slug{},
 		LegalName:   "Acme",
 		DisplayName: "Acme",
@@ -426,7 +427,7 @@ func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 
 func TestErrInvalid_IsClassified(t *testing.T) {
 	t.Parallel()
-	_, err := tenant.New(tenant.ID(""), mustSlug(t, "acme"), "L", "D", mustEmail(t, "a@b.io"), testNow)
+	_, err := tenant.New(tenancy.ID(""), mustSlug(t, "acme"), "L", "D", mustEmail(t, "a@b.io"), testNow)
 	if !errors.Is(err, tenant.ErrInvalid) {
 		t.Fatalf("expected errors.Is(_, ErrInvalid), got %v", err)
 	}
@@ -892,7 +893,7 @@ func newSuspendedTenant(t *testing.T) *tenant.Tenant {
 func TestParseID_IsTheCanonicalFormOrErrInvalid(t *testing.T) {
 	t.Parallel()
 	got, err := tenant.ParseID("0190A000-0000-7000-8000-00000000000A")
-	if err != nil || got != tenant.ID("0190a000-0000-7000-8000-00000000000a") {
+	if err != nil || got != tenancy.ID("0190a000-0000-7000-8000-00000000000a") {
 		t.Fatalf("ParseID(upper) = %q, %v", got, err)
 	}
 	for _, bad := range []string{"", " 0190a000-0000-7000-8000-00000000000a", "0190a000-0000-7000-8000-00000000000a\n", "00000000-0000-0000-0000-000000000000", "nope"} {
@@ -953,4 +954,144 @@ func TestUpdateProfile_CompanyNamesAreTrimmedAndAnUnchangedStoredValueStaysAccep
 	if legacy.LegalName() != "New Legal" || legacy.DisplayName() != "New" {
 		t.Errorf("names = %q / %q, want them trimmed", legacy.LegalName(), legacy.DisplayName())
 	}
+}
+
+// The columns check length() <= 200, which counts characters; so does the domain.
+// 200 Devanagari letters are 600 bytes and must be accepted, 201 refused.
+func TestTenantNames_AreCountedInCharacters(t *testing.T) {
+	t.Parallel()
+	ok, over := strings.Repeat("अ", 200), strings.Repeat("अ", 201)
+	if _, err := tenant.New(newID(t), mustSlug(t, "hindi-co"), ok, ok, mustEmail(t, "a@b.io"), testNow); err != nil {
+		t.Fatalf("200 characters (600 bytes) refused on create: %v", err)
+	}
+	for field, args := range map[string][2]string{"legal_name": {over, "D"}, "display_name": {"L", over}} {
+		if _, err := tenant.New(newID(t), mustSlug(t, "hindi-co"), args[0], args[1], mustEmail(t, "a@b.io"), testNow); !errors.Is(err, tenant.ErrInvalid) {
+			t.Errorf("create with 201-character %s: err = %v, want ErrInvalid", field, err)
+		}
+	}
+	tn, err := tenant.New(newID(t), mustSlug(t, "hindi-co"), "L", "D", mustEmail(t, "a@b.io"), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tn.UpdateProfile(ok, ok, testNow); err != nil {
+		t.Fatalf("200 characters refused on update: %v", err)
+	}
+	if err := tn.UpdateProfile(over, ok, testNow); !errors.Is(err, tenant.ErrInvalid) {
+		t.Errorf("update with a 201-character legal name: err = %v", err)
+	}
+	if err := tn.UpdateProfile(ok, over, testNow); !errors.Is(err, tenant.ErrInvalid) {
+		t.Errorf("update with a 201-character display name: err = %v", err)
+	}
+}
+
+// An unchanged stored name is not measured again (only a changed one is), but a
+// changed one that is still over the cap is refused.
+func TestUpdateProfile_OnlyAChangedOverlongNameIsRefused(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("n", 250)
+	fresh := func() *tenant.Tenant {
+		return tenant.UnmarshalFromDB(tenant.Snapshot{ID: newID(t), Slug: mustSlug(t, "long-co"), LegalName: long, DisplayName: long, Status: tenant.StatusActive})
+	}
+	tn := fresh()
+	if err := tn.UpdateProfile(long, long, testNow); err != nil {
+		t.Fatalf("re-sending the stored over-long names: %v", err)
+	}
+	tn = fresh()
+	if err := tn.UpdateProfile(long, "Short", testNow); err != nil {
+		t.Fatalf("changing only the display name beside an over-long legal name: %v", err)
+	}
+	tn = fresh()
+	if err := tn.UpdateProfile("Short", long, testNow); err != nil {
+		t.Fatalf("changing only the legal name beside an over-long display name: %v", err)
+	}
+	for name, args := range map[string][2]string{"legal": {long + "x", "Short"}, "display": {"Short", long + "x"}} {
+		err := fresh().UpdateProfile(args[0], args[1], testNow)
+		var he *humantext.Error
+		if !errors.Is(err, tenant.ErrInvalid) || !errors.As(err, &he) || he.WireCode() != "too_long" {
+			t.Errorf("a changed over-long %s name: err = %v, want too_long", name, err)
+		}
+	}
+}
+
+// rlo is U+202E (right-to-left override): it reorders the text around it.
+var rlo = string(rune(0x202e))
+
+var rloName = "Acme" + rlo + "Ltd"
+
+func requireInvalidCharacters(t *testing.T, err error, field string) {
+	t.Helper()
+	var he *humantext.Error
+	if !errors.Is(err, tenant.ErrInvalid) || !errors.As(err, &he) || he.Field != field {
+		t.Fatalf("err = %v, want tenant.ErrInvalid + humantext.Error for %q", err, field)
+	}
+}
+
+func TestNew_RefusesNamesWithDirectionOverrideOrControlCharacters(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, legal, display, field string }{
+		{"display name", "Acme Pvt Ltd", rloName, "display_name"},
+		{"legal name", rloName, "Acme", "legal_name"},
+		{"control character", "Acme\x07Ltd", "Acme", "legal_name"},
+		{"line feed", "Acme", "Acme\nLtd", "display_name"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := tenant.New(tenancy.ID("11111111-1111-1111-1111-111111111111"), mustSlug(t, "acme-pharma"), c.legal, c.display, mustEmail(t, "a@b.io"), testNow)
+			requireInvalidCharacters(t, err, c.field)
+		})
+	}
+}
+
+func legacyTenant(t *testing.T) *tenant.Tenant {
+	t.Helper()
+	return tenant.UnmarshalFromDB(tenant.Snapshot{
+		ID: tenancy.ID("11111111-1111-1111-1111-111111111111"), Slug: mustSlug(t, "acme-pharma"),
+		LegalName: rloName, DisplayName: rloName, Status: tenant.StatusActive, CreatedAt: testNow,
+	})
+}
+
+func TestUpdateProfile_RefusesAChangedNameButAcceptsAnUnchangedLegacyOne(t *testing.T) {
+	t.Parallel()
+	tn := legacyTenant(t)
+
+	// A full replace that re-sends the stored (legacy) values changes nothing and is accepted.
+	if err := tn.UpdateProfile(rloName, rloName, testNow); err != nil {
+		t.Fatalf("unchanged legacy values must be accepted: %v", err)
+	}
+	// Changing one field to another bad value is refused, naming that field.
+	requireInvalidCharacters(t, tn.UpdateProfile(rloName, rloName+"x", testNow), "display_name")
+	requireInvalidCharacters(t, tn.UpdateProfile(rloName+"x", rloName, testNow), "legal_name")
+	if tn.DisplayName() != rloName || tn.LegalName() != rloName {
+		t.Fatal("a refused update must change nothing")
+	}
+	// Fixing one field while re-sending the other legacy value is accepted.
+	if err := tn.UpdateProfile("Acme Pvt Ltd", rloName, testNow); err != nil {
+		t.Fatalf("fixing one field: %v", err)
+	}
+}
+
+func TestSuspend_RefuseReasonsWithControlCharacters(t *testing.T) {
+	t.Parallel()
+	active := func() *tenant.Tenant {
+		return tenant.UnmarshalFromDB(tenant.Snapshot{ID: tenancy.ID("11111111-1111-1111-1111-111111111111"),
+			Slug: mustSlug(t, "acme-pharma"), LegalName: "Acme", DisplayName: "Acme", Status: tenant.StatusActive, CreatedAt: testNow})
+	}
+	requireInvalidCharacters(t, active().Suspend("unpaid"+rlo+"invoice", testNow), "reason")
+}
+
+// C5-1: a section edit that changes something moves the tenant's version by one; an edit that changes
+// nothing leaves it, so a re-sent unchanged form never makes a colleague's copy stale.
+func TestTenantVersion_MovesOnlyWithARealSectionChange(t *testing.T) {
+	t.Parallel()
+	tn := newPendingTenant(t)
+	require.EqualValues(t, 0, tn.Version(), "never changed")
+
+	require.NoError(t, tn.UpdateProfile("New Acme Pharma Pvt Ltd", "Acme New", testNow))
+	require.EqualValues(t, 1, tn.Version())
+
+	require.NoError(t, tn.UpdateProfile("New Acme Pharma Pvt Ltd", "Acme New", testNow))
+	require.EqualValues(t, 1, tn.Version(), "the same names again change nothing")
+
+	require.NoError(t, tn.UpdateProfile("Newer Acme Pharma Pvt Ltd", "Acme New", testNow))
+	require.EqualValues(t, 2, tn.Version())
 }

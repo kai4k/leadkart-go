@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every supplier domain event satisfies.
@@ -26,7 +26,7 @@ const (
 // transaction batches the Registered events of one write into one integration event.
 type Registered struct {
 	SupplierID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	Source     Source
 	Origin     *bulkimport.Origin
 	Kind       Kind
@@ -38,7 +38,7 @@ func (Registered) isSupplierEvent() {}
 // Updated — a supplier's details were changed.
 type Updated struct {
 	SupplierID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 
@@ -47,7 +47,7 @@ func (Updated) isSupplierEvent() {}
 // Deactivated — a supplier was made inactive.
 type Deactivated struct {
 	SupplierID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 
@@ -56,7 +56,7 @@ func (Deactivated) isSupplierEvent() {}
 // Reactivated — an inactive supplier was made active again.
 type Reactivated struct {
 	SupplierID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 

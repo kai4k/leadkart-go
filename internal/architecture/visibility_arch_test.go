@@ -22,29 +22,29 @@
 // surface leak worth lowercasing. The usage scan in pass 2 DOES include
 // tests, so a test-only consumer still counts as legitimate external use.
 //
-// arch-test:no-negative-fixture — a committed testdata fixture would be a
-// genuinely-dead exported func, which `unused`/review would flag anyway;
-// the RED→GREEN proof is the mutation test (export an unused helper → RED).
-//
 // arch-test:no-synctest — purely-static AST + text analysis.
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
-	"path/filepath"
+	"path"
 	"strings"
 	"testing"
 )
 
 func TestArch_NoGratuitousExports(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoGratuitousExports", checkNoGratuitousExports)
+}
 
+func checkNoGratuitousExports(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	const optOut = "arch-test:exported-for-wiring"
 
 	type candidate struct {
 		name string
 		file string
-		line int
 		dir  string
 	}
 	var candidates []candidate
@@ -56,12 +56,13 @@ func TestArch_NoGratuitousExports(t *testing.T) {
 	}
 
 	// Pass 1 — collect exported free-function candidates.
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if !isTargetPkg(slash) {
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !isTargetPkg(rel) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		examined++
+		_, f := parseFile(t, rel, src)
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil { // methods are part of a type's surface
@@ -73,29 +74,22 @@ func TestArch_NoGratuitousExports(t *testing.T) {
 			if fn.Doc != nil && strings.Contains(fn.Doc.Text(), optOut) {
 				continue
 			}
-			candidates = append(candidates, candidate{
-				name: fn.Name.Name,
-				file: slash,
-				line: fset.Position(fn.Pos()).Line,
-				dir:  pathToSlash(filepath.Dir(path)),
-			})
+			candidates = append(candidates, candidate{name: fn.Name.Name, file: rel, dir: path.Dir(rel)})
 		}
 	})
-
-	if len(candidates) == 0 {
-		return
+	if examined == 0 {
+		return vacuous(examined, "app/command, app/query or adapters file")
 	}
 
 	// Pass 2 — for each candidate name, which package dirs reference it as
 	// `.Name(`? Scan all of internal/ AND cmd/ (incl. tests — a test using
-	// the symbol is legitimate external use). Generated files are skipped by
-	// walkGoFiles.
+	// the symbol is legitimate external use). Generated files are skipped.
 	usedFromDir := make(map[string]map[string]bool, len(candidates))
 	for _, c := range candidates {
 		usedFromDir[c.name] = map[string]bool{}
 	}
-	scan := func(path string, src []byte) {
-		dir := pathToSlash(filepath.Dir(path))
+	scan := func(rel string, src []byte) {
+		dir := path.Dir(rel)
 		text := string(src)
 		for name := range usedFromDir {
 			if strings.Contains(text, "."+name+"(") {
@@ -103,10 +97,10 @@ func TestArch_NoGratuitousExports(t *testing.T) {
 			}
 		}
 	}
-	walkGoFiles(t, internalDir(t), true, scan)
-	walkGoFiles(t, filepath.Join(repoRoot(t), "cmd"), true, scan)
+	walkSources(t, root, "internal", ext, true, scan)
+	walkSources(t, root, "cmd", ext, true, scan)
 
-	var dead []candidate
+	var out []finding
 	for _, c := range candidates {
 		external := false
 		for dir := range usedFromDir[c.name] {
@@ -116,14 +110,8 @@ func TestArch_NoGratuitousExports(t *testing.T) {
 			}
 		}
 		if !external {
-			dead = append(dead, c)
+			out = append(out, finding{key: c.file + ":" + c.name, msg: fmt.Sprintf("func %s is used only within its own package — unexport it, or mark `// %s`", c.name, optOut)})
 		}
 	}
-
-	if len(dead) > 0 {
-		t.Errorf("%d exported function(s) with no cross-package use — unexport (Go 'internal by default'), or mark `// %s`:", len(dead), optOut)
-		for _, c := range dead {
-			t.Errorf("  %s:%d — func %s is used only within its own package", c.file, c.line, c.name)
-		}
-	}
+	return out
 }

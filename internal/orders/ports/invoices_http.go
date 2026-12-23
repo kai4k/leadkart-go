@@ -10,11 +10,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -105,7 +105,7 @@ func handleListInvoices(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // parseInvoiceListPage is the filter plus the list's cursor and page size.
-func parseInvoiceListPage(w http.ResponseWriter, r *http.Request, log *slog.Logger, tid tenant.ID) (query.ListInvoicesPageQuery, bool) {
+func parseInvoiceListPage(w http.ResponseWriter, r *http.Request, log *slog.Logger, tid tenancy.ID) (query.ListInvoicesPageQuery, bool) {
 	q := r.URL.Query()
 	p := query.ListInvoicesPageQuery{TenantID: tid}
 	refused := func(err error) bool {

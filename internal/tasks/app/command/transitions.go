@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -14,7 +14,7 @@ import (
 
 // StartWorkItemCommand carries a start-task request.
 type StartWorkItemCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	WorkItemID workitem.ID
 	ActorID    string // the membership flipping the task to in_progress
 	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8); nil = unrestricted.
@@ -70,7 +70,7 @@ func (h StartWorkItemHandler) Handle(ctx context.Context, cmd StartWorkItemComma
 
 // CompleteWorkItemCommand carries a complete-task request.
 type CompleteWorkItemCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	WorkItemID workitem.ID
 	ActorID    string
 	// OnlyVisibleTo is the caller's scope, checked inside the transaction (ADR 0076 W8); nil = unrestricted.
@@ -126,7 +126,7 @@ func (h CompleteWorkItemHandler) Handle(ctx context.Context, cmd CompleteWorkIte
 
 // CancelWorkItemCommand carries a cancel-task request.
 type CancelWorkItemCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	WorkItemID workitem.ID
 	ActorID    string
 	Reason     string
@@ -188,7 +188,7 @@ func (h CancelWorkItemHandler) Handle(ctx context.Context, cmd CancelWorkItemCom
 // MarkOverdueCommand carries an overdue-flag request from the
 // periodic OverdueScan job.
 type MarkOverdueCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	WorkItemID workitem.ID
 }
 

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -61,7 +61,7 @@ type shipPlan struct {
 // ([ErrOrderStockNotHeld]), equal to what the order confirmed ([ErrOrderStockMismatch]), and every held
 // batch within its printed expiry on the company business day ([batch.ErrExpired]; a batch with no expiry is
 // a [completeness.MissingError]). Refusals are a [*holdFault] where they name a product or batch.
-func (s shipStep) plan(ctx context.Context, tenantID tenant.ID, orderID string, expected []ProductQuantity) (shipPlan, error) {
+func (s shipStep) plan(ctx context.Context, tenantID tenancy.ID, orderID string, expected []ProductQuantity) (shipPlan, error) {
 	outstanding, err := lockedOrderHold(ctx, s.batches, s.ledger, tenantID, orderID)
 	if err != nil {
 		return shipPlan{}, fmt.Errorf("ship order stock: %w", err)
@@ -95,7 +95,7 @@ func (s shipStep) plan(ctx context.Context, tenantID tenant.ID, orderID string, 
 }
 
 // ship releases the hold and ships the units out of every held batch, writing both ledger rows.
-func (s shipStep) ship(ctx context.Context, tenantID tenant.ID, orderID string, actor membership.ID, plan shipPlan) error {
+func (s shipStep) ship(ctx context.Context, tenantID tenancy.ID, orderID string, actor memberid.ID, plan shipPlan) error {
 	now := s.now()
 	ref := orderID
 	releaseReason := truncateReason("order shipped (release hold): " + orderID)

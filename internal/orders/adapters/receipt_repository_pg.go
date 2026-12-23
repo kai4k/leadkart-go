@@ -17,10 +17,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -68,13 +68,13 @@ func (r *ReceiptRepository) Add(ctx context.Context, rc *receipt.Receipt) error 
 
 // GetByID satisfies [receipt.Repository]: the receipt, unlocked; a malformed id names nothing ([receipt.ErrNotFound]).
 // Joins the caller's transaction when there is one.
-func (r *ReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID, id receipt.ID) (*receipt.Receipt, error) {
+func (r *ReceiptRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id receipt.ID) (*receipt.Receipt, error) {
 	tid, rid, err := tenantAndID(tenantID, id.String())
 	if err != nil {
 		return nil, receipt.ErrNotFound
 	}
 	var out *receipt.Receipt
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetReceipt(ctx, db.GetReceiptParams{TenantID: tid, ID: rid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return receipt.ErrNotFound
@@ -95,7 +95,7 @@ func (r *ReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 // unlocked read of the immutable customer, so a caller without it never takes or waits for the row), the row locked
 // FOR NO KEY UPDATE, the mutator run; (true, nil) writes the moving parts at the version read and drains the events. A
 // malformed or unknown id is [receipt.ErrNotFound].
-func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id receipt.ID, mutator func(*receipt.Receipt) (bool, error)) error {
+func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id receipt.ID, mutator func(*receipt.Receipt) (bool, error)) error {
 	tid, rid, err := tenantAndID(tenantID, id.String())
 	if err != nil {
 		return receipt.ErrNotFound
@@ -148,7 +148,7 @@ func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 
 // GetByIDs satisfies [receipt.Repository]: the receipts named that are there, unlocked, in id order, in one read. Joins
 // the caller's transaction when there is one.
-func (r *ReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []receipt.ID) ([]*receipt.Receipt, error) {
+func (r *ReceiptRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []receipt.ID) ([]*receipt.Receipt, error) {
 	if len(ids) == 0 {
 		return []*receipt.Receipt{}, nil
 	}
@@ -165,7 +165,7 @@ func (r *ReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, id
 		return nil, err
 	}
 	var out []*receipt.Receipt
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).GetReceiptsByIDs(ctx, db.GetReceiptsByIDsParams{TenantID: tid, Ids: pids})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: get receipts: %w", qerr)
@@ -185,13 +185,13 @@ func (r *ReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, id
 
 // ListEarmarkedByOrder satisfies [receipt.Repository]: the ids of the order's receipts still earmarked (pending or
 // held, not cancelled), in id order. Joins the caller's transaction when there is one.
-func (r *ReceiptRepository) ListEarmarkedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]receipt.ID, error) {
+func (r *ReceiptRepository) ListEarmarkedByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]receipt.ID, error) {
 	tid, oid, err := tenantAndID(tenantID, orderID)
 	if err != nil {
 		return nil, err
 	}
 	var out []receipt.ID
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		ids, qerr := r.q.WithTx(tx).ListEarmarkedReceiptIDsByOrder(ctx, db.ListEarmarkedReceiptIDsByOrderParams{TenantID: tid, OrderID: oid})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: list earmarked receipts: %w", qerr)
@@ -208,13 +208,13 @@ func (r *ReceiptRepository) ListEarmarkedByOrder(ctx context.Context, tenantID t
 
 // GetHeldPaiseOfOrder satisfies [receipt.Repository]: the sum of the amounts of the order's held receipts. Joins the
 // caller's transaction when there is one.
-func (r *ReceiptRepository) GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error) {
+func (r *ReceiptRepository) GetHeldPaiseOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (int64, error) {
 	tid, oid, err := tenantAndID(tenantID, orderID)
 	if err != nil {
 		return 0, err
 	}
 	var out int64
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		held, qerr := r.q.WithTx(tx).GetHeldPaiseOfOrder(ctx, db.GetHeldPaiseOfOrderParams{TenantID: tid, OrderID: oid})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: held paise of order: %w", qerr)
@@ -305,15 +305,15 @@ func receiptFromRow(row db.OrdersReceipt) (*receipt.Receipt, error) {
 		return nil, err
 	}
 	return receipt.UnmarshalFromDB(receipt.Snapshot{CancelRequest: cancelRequest,
-		ID: receipt.ID(optionalID(row.ID)), TenantID: tenant.ID(optionalID(row.TenantID)), NumberSeq: row.NumberSeq,
+		ID: receipt.ID(optionalID(row.ID)), TenantID: tenancy.ID(optionalID(row.TenantID)), NumberSeq: row.NumberSeq,
 		CustomerLeadID: optionalID(row.CustomerLeadID), AmountPaise: row.AmountPaise, Method: payment.Method(row.Method),
 		FromOrderID: optionalID(row.FromOrderID), Reference: row.Reference, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Notes: row.Notes,
 		OnAccountPaise: row.OnAccountPaise, RefundedPaise: row.RefundedPaise, OrderID: optionalID(row.OrderID),
 		Earmark: receipt.Earmark(row.Earmark), EarmarkReason: receipt.ReleaseReason(row.EarmarkReason), Version: row.Version,
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: creditapplication.Author{MembershipID: memberid.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
 		TokenRequestedAt: pgconv.TimePtrFromPg(row.TokenRequestedAt),
 		CancelledAt:      pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
-		CancelledBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CancelledByMembershipID)),
+		CancelledBy: creditapplication.Author{MembershipID: memberid.ID(optionalID(row.CancelledByMembershipID)),
 			OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	}), nil
 }

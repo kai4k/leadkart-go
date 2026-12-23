@@ -5,10 +5,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -29,7 +29,7 @@ func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/retry", manage(http.HandlerFunc(s.retryReceipt)))
 }
 
-func (s server) readReceipt(ctx context.Context, tid tenant.ID, id string) (GoodsReceiptDto, error) {
+func (s server) readReceipt(ctx context.Context, tid tenancy.ID, id string) (GoodsReceiptDto, error) {
 	v, err := s.a.Queries.GetReceipt.Handle(ctx, query.GetReceiptQuery{TenantID: tid, ReceiptID: goodsreceipt.ID(id)})
 	if err != nil {
 		return GoodsReceiptDto{}, err

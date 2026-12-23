@@ -1,0 +1,9 @@
+package widget
+
+type Widget struct {
+	Kind string // "a" | "b"
+}
+
+type WidgetSnapshot struct {
+	Kind string // "a" | "b"
+}

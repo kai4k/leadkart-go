@@ -5,6 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
@@ -13,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The per-aggregate fakes live in the canonical <aggregate>test/
@@ -32,7 +32,7 @@ func newFakeReminders() *remindertest.FakeRepository { return remindertest.NewFa
 // that needs a tenant scope. Pinning a single value keeps the
 // per-aggregate fake's tenant-filter behavior aligned with the
 // command's TenantID payload.
-const testTenantID = tenant.ID("01923400-0000-7000-8000-000000000001")
+const testTenantID = tenancy.ID("01923400-0000-7000-8000-000000000001")
 
 // fakeUoW satisfies pg.UnitOfWork without opening a real tx. Just
 // runs the closure inline.

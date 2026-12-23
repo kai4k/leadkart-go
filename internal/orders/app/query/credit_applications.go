@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -86,15 +85,15 @@ type CreditDocument struct {
 type CreditApplicationReader interface {
 	// ListCreditApplications returns the filter's entries newest first, by (created_at, id) before cursor, at most limit,
 	// without their documents' numbers.
-	ListCreditApplications(ctx context.Context, tenantID tenant.ID, f CreditApplicationFilter, cursor pagination.Cursor, limit int) ([]CreditApplicationRow, error)
+	ListCreditApplications(ctx context.Context, tenantID tenancy.ID, f CreditApplicationFilter, cursor pagination.Cursor, limit int) ([]CreditApplicationRow, error)
 	// CreditDocumentNumbers returns each named document's number as people know it: a receipt's RCT-0001, an invoice's
 	// number, an opening's own (maybe empty). A document not there is absent.
-	CreditDocumentNumbers(ctx context.Context, tenantID tenant.ID, docs []CreditDocument) (map[CreditDocument]string, error)
+	CreditDocumentNumbers(ctx context.Context, tenantID tenancy.ID, docs []CreditDocument) (map[CreditDocument]string, error)
 }
 
 // ListCreditApplicationsQuery is the input of GET /orders/credit-applications.
 type ListCreditApplicationsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   CreditApplicationFilter
 	Cursor   pagination.Cursor
 	PageSize int
@@ -188,7 +187,7 @@ func (h ListCreditApplicationsHandler) inScope(ctx context.Context, q ListCredit
 
 // customerOf is the customer of the document id names: a receipt (when receiptToo: a source may be one), else an
 // invoice or an opening receivable. The id is a UUIDv7, so it names one document at most.
-func (h ListCreditApplicationsHandler) customerOf(ctx context.Context, tid tenant.ID, id string, receiptToo bool) (string, bool, error) {
+func (h ListCreditApplicationsHandler) customerOf(ctx context.Context, tid tenancy.ID, id string, receiptToo bool) (string, bool, error) {
 	if receiptToo {
 		r, err := h.receipts.GetByID(ctx, tid, receipt.ID(id))
 		switch {
@@ -213,7 +212,7 @@ func (h ListCreditApplicationsHandler) customerOf(ctx context.Context, tid tenan
 }
 
 // number fills the numbers of the page's documents, each document read once (never the row read past the page).
-func (h ListCreditApplicationsHandler) number(ctx context.Context, tid tenant.ID, rows []CreditApplicationRow) error {
+func (h ListCreditApplicationsHandler) number(ctx context.Context, tid tenancy.ID, rows []CreditApplicationRow) error {
 	if len(rows) == 0 {
 		return nil
 	}

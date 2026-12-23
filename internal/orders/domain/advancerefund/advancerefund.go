@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -46,7 +46,7 @@ func (i ID) String() string { return string(i) }
 // NewInput is the input of [New]. PaidOn is the day the money was paid back (the column paid_on); a calendar date.
 type NewInput struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	NumberSeq      int64
 	CustomerLeadID string
 	ReceiptID      receipt.ID
@@ -65,7 +65,7 @@ type NewInput struct {
 // Refund is the aggregate root: an advance refund, or the reversal of one.
 type Refund struct {
 	id             ID
-	tenantID       tenant.ID
+	tenantID       tenancy.ID
 	numberSeq      int64
 	customerLeadID string
 	receiptID      receipt.ID
@@ -177,7 +177,7 @@ func NewReversal(of *Refund, reason string, author creditapplication.Author, on,
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	NumberSeq      int64
 	CustomerLeadID string
 	ReceiptID      receipt.ID
@@ -206,7 +206,7 @@ func UnmarshalFromDB(s Snapshot) *Refund {
 func (r *Refund) ID() ID { return r.id }
 
 // TenantID returns the owning company.
-func (r *Refund) TenantID() tenant.ID { return r.tenantID }
+func (r *Refund) TenantID() tenancy.ID { return r.tenantID }
 
 // NumberSeq returns the refund's place in the company's RFD series; 0 for a reversal.
 func (r *Refund) NumberSeq() int64 { return r.numberSeq }

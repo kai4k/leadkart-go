@@ -4,14 +4,10 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — seeds rows shared by every subtest.
-// arch-test:raw-sql-justified — seeds tens of thousands of rows in a few statements as the schema owner and
-// reads the plans of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
-// aggregate at a time.
 
 package adapters_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"time"
@@ -20,13 +16,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The approvals notification's read of who may decide (design 2026-11-29): the active holders of a
@@ -34,64 +31,20 @@ import (
 // from the company's own roles and assignments by index under a custom and a generic plan, with
 // realistic statistics (60 companies, 600 members each, eight roles each, one in seven gone).
 func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	// the rows, their pages, their B-tree heights and their statistics go back with the test
-	companies := "tenant_id IN (SELECT md5('rk' || g)::uuid FROM generate_series(0, 59) g)"
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.membership_permission_overrides", Where: companies},
-		pgtest.Rows{Table: "identity.role_assignments", Where: companies},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies},
-		pgtest.Rows{Table: "identity.roles", Where: companies})
+	owner := replicaOwner(t)
 	// role 0 approves discounts at the team-lead level, role 1 is an administrator (tenant.admin), the rest neither
-	_, err = owner.Exec(ctx, `INSERT INTO identity.roles (id, tenant_id, name, hierarchy_level, permissions, created_at)
-		SELECT md5('rkr' || t || '-' || r)::uuid, md5('rk' || t)::uuid, 'Role ' || r,
-		       CASE r WHEN 0 THEN 30 WHEN 1 THEN 10 ELSE 50 END,
-		       CASE r WHEN 0 THEN '["orders.discounts.approve"]'::jsonb WHEN 1 THEN '["tenant.admin"]'::jsonb ELSE '["orders.quotations.read"]'::jsonb END,
-		       now()
-		FROM generate_series(0, 59) t, generate_series(0, 7) r`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
-		SELECT md5('rkm' || g)::uuid, md5('rkp' || g)::uuid, md5('rk' || (g % 60))::uuid,
-		       CASE WHEN g % 7 = 0 THEN 'left' ELSE 'active' END, now()
-		FROM generate_series(1, 36000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
-		SELECT md5('rkm' || g)::uuid, md5('rkr' || (g % 60) || '-' || ((g / 60) % 8))::uuid, md5('rk' || (g % 60))::uuid, now()
-		FROM generate_series(1, 36000) g`)
-	require.NoError(t, err)
-	// Per-member overrides, as the token reads them: one member in thirteen carries an unrelated
-	// grant (realistic statistics); in company 0, g=120 (a role without the permission) is granted it
-	// until tomorrow, g=180 (likewise) holds a grant that expired yesterday, g=480 (a discount
-	// approver by role) has it revoked, and g=60 (an administrator) has it revoked too but still
-	// holds tenant.admin, which implies it.
-	_, err = owner.Exec(ctx, `INSERT INTO identity.membership_permission_overrides (membership_id, permission_name, kind, tenant_id, updated_at, expires_at)
-		SELECT md5('rkm' || g)::uuid, 'orders.quotations.manage', 'granted', md5('rk' || (g % 60))::uuid, now(), NULL
-		FROM generate_series(1, 36000) g WHERE g % 13 = 0 AND g NOT IN (60, 120, 180, 480)
-		UNION ALL SELECT md5('rkm120')::uuid, 'orders.discounts.approve', 'granted', md5('rk0')::uuid, now(), now() + interval '1 day'
-		UNION ALL SELECT md5('rkm180')::uuid, 'orders.discounts.approve', 'granted', md5('rk0')::uuid, now(), now() - interval '1 day'
-		UNION ALL SELECT md5('rkm480')::uuid, 'orders.discounts.approve', 'revoked', md5('rk0')::uuid, now(), NULL
-		UNION ALL SELECT md5('rkm60')::uuid, 'orders.discounts.approve', 'revoked', md5('rk0')::uuid, now(), NULL`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.roles; ANALYZE identity.role_assignments; ANALYZE identity.tenant_memberships; ANALYZE identity.membership_permission_overrides`)
-	require.NoError(t, err)
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rk0')::uuid`).Scan(&tenantID))
-	member := func(g int) membership.ID {
-		var id uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rkm' || $1::int)::uuid`, g).Scan(&id))
-		return membership.ID(id.String())
-	}
+	seedtest.HolderGate(ctx, t, owner)
+	pgtest.Analyze(t, owner, "identity.roles", "identity.role_assignments", "identity.tenant_memberships", "identity.membership_permission_overrides")
+	tenantID := uuid.MustParse(pgtest.Company("rk", 0))
+	member := func(g int) memberid.ID { return memberid.ID(pgtest.Company("rkm", g)) }
 
-	got, err := adapters.NewPermissionHolderReader(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool())).
-		ActiveHoldersWithRank(ctx, tenant.ID(tenantID.String()), []string{"orders.discounts.approve", "tenant.admin"})
+	got, err := adapters.NewPermissionHolderReader(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t))).
+		ActiveHoldersWithRank(ctx, tenancy.ID(tenantID.String()), []string{"orders.discounts.approve", "tenant.admin"})
 	require.NoError(t, err)
 	ranks := map[int]int{}
-	held := map[membership.ID]int{}
+	held := map[memberid.ID]int{}
 	for _, h := range got {
 		ranks[h.Rank]++
 		held[h.ID] = h.Rank
@@ -108,17 +61,17 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	require.Equal(t, 10, held[member(60)], "an administrator holds it through tenant.admin, whatever the revoke of the permission itself")
 	require.Equal(t, 30, held[member(960)], "a plain role holder holds it")
 
-	memberKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "identity.tenant_memberships", "id")
-	roleKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "identity.roles", "id")
+	memberKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "identity.tenant_memberships", "id")
+	roleKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "identity.roles", "id")
 	st := pgtest.ShippedStatement(t, "sql/permission_holders.sql", "ListActiveHoldersWithRank")
 	args := st.Args(t, nil, map[string]any{"tenant_id": tenantID, "permissions": []string{"orders.discounts.approve", "tenant.admin"}, "now": time.Now().UTC()})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		out, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
@@ -154,34 +107,16 @@ var rankedHoldersIndexes = []string{
 // C4-1: the holder count is one grouped read inside the company: it counts active members only, and
 // walks the company's own assignments by index under a custom and a generic plan.
 func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	// The rows land in the package's shared tables, whose pages, B-tree heights and statistics every later
-	// plan gate reads: they go back with the test.
-	companies := "tenant_id IN (SELECT md5('ht' || g)::uuid FROM generate_series(0, 59) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.role_assignments", Where: companies},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies})
+	owner := replicaOwner(t)
 	// 60 companies x 600 members, two roles each; every 7th member has left
-	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
-		SELECT md5('hm' || g)::uuid, md5('hp' || g)::uuid, md5('ht' || (g % 60))::uuid,
-		       CASE WHEN g % 7 = 0 THEN 'left' ELSE 'active' END, now()
-		FROM generate_series(1, 36000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
-		SELECT md5('hm' || g)::uuid, md5('hr' || (g % 60) || '-' || r)::uuid, md5('ht' || (g % 60))::uuid, now()
-		FROM generate_series(1, 36000) g, generate_series(1, 2) r`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.tenant_memberships; ANALYZE identity.role_assignments`)
-	require.NoError(t, err)
-	var tenantID, roleID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ht0')::uuid, md5('hr0-1')::uuid`).Scan(&tenantID, &roleID))
+	seedtest.HolderCountGate(ctx, t, owner)
+	pgtest.Analyze(t, owner, "identity.tenant_memberships", "identity.role_assignments")
+	tenantID, roleID := uuid.MustParse(pgtest.Company("ht", 0)), uuid.MustParse(pgtest.Company("hr0-", 1))
 
-	got, err := adapters.NewRoleHoldersPG(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool())).
-		CountActiveHolders(ctx, tenant.ID(tenantID.String()))
+	got, err := adapters.NewRoleHoldersPG(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t))).
+		CountActiveHolders(ctx, tenancy.ID(tenantID.String()))
 	require.NoError(t, err)
 	// company 0 holds members g = 60, 120, ... 36000 (600 of them); the 85 whose g is a multiple of 7 left
 	require.Equal(t, 515, got[role.ID(roleID.String())])
@@ -193,9 +128,9 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		out, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
@@ -204,8 +139,8 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	}
 
 	// RG2-M12: one role's holders, counted from that role's own assignments.
-	one, err := adapters.NewRoleHoldersPG(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool())).
-		CountActiveHoldersOf(ctx, tenant.ID(tenantID.String()), role.ID(roleID.String()))
+	one, err := adapters.NewRoleHoldersPG(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t))).
+		CountActiveHoldersOf(ctx, tenancy.ID(tenantID.String()), role.ID(roleID.String()))
 	require.NoError(t, err)
 	require.Equal(t, 515, one, "the one-role count agrees with the grouped one")
 	single := pgtest.ShippedStatement(t, "sql/roles.sql", "CountActiveHoldersOfRole")
@@ -214,9 +149,9 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 		"custom":  func(tx pgx.Tx) (string, error) { return single.Plan(ctx, tx, singleArgs...) },
 		"generic": func(tx pgx.Tx) (string, error) { return single.GenericPlan(ctx, tx, singleArgs...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		out, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)

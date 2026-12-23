@@ -1,0 +1,3 @@
+migrations/20260101000002_good.sql:up
+migrations/20260101000002_good.sql:down
+migrations/20260101000001_bad.sql:up

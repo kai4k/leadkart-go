@@ -13,7 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -33,7 +33,7 @@ var _ command.MaterialLocker = (*MaterialLock)(nil)
 
 // LockMaterials satisfies [command.MaterialLocker]: the company's packing-material lock for the rest of the
 // transaction on ctx ([ErrNoTx] outside one).
-func (l *MaterialLock) LockMaterials(ctx context.Context, tenantID tenant.ID) error {
+func (l *MaterialLock) LockMaterials(ctx context.Context, tenantID tenancy.ID) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return ErrNoTx

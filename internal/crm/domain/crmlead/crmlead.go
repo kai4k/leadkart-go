@@ -24,8 +24,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // validateUUIDString returns ErrInvalid wrapping a clear message when
@@ -189,7 +189,7 @@ type ExtraProfile struct {
 //     same reason for Lose); otherwise rejected.
 type CrmLead struct {
 	id          ID
-	tenantID    tenant.ID // owning tenant (typed alias prevents accidental ID swap)
+	tenantID    tenancy.ID // owning tenant (typed alias prevents accidental ID swap)
 	profile     Profile
 	stage       Stage
 	temperature Temperature
@@ -249,7 +249,7 @@ type CrmLead struct {
 // drains via [PullEvents] when persisting.
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
-func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
+func New(id ID, tenantID tenancy.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
 	l, err := build(id, tenantID, p, createdByMembershipID, now)
 	if err != nil {
 		return nil, err
@@ -259,7 +259,7 @@ func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now
 }
 
 // build is the construction [New] and [NewManual] share: the validated lead, before it records that it was registered.
-func build(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
+func build(id ID, tenantID tenancy.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -337,7 +337,7 @@ type PurchaseSnapshot struct {
 // is a slice 2+ concern).
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
-func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now time.Time) (*CrmLead, error) {
+func NewFromPurchaseSnapshot(id ID, tenantID tenancy.ID, s PurchaseSnapshot, now time.Time) (*CrmLead, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -432,7 +432,7 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 // [UnmarshalFromDB] — keeps the adapter free of internal field knowledge.
 type Snapshot struct {
 	ID                      ID
-	TenantID                tenant.ID
+	TenantID                tenancy.ID
 	Profile                 Profile
 	Stage                   Stage
 	Temperature             Temperature
@@ -493,7 +493,7 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 func (l *CrmLead) ID() ID { return l.id }
 
 // TenantID returns the owning tenant ID.
-func (l *CrmLead) TenantID() tenant.ID { return l.tenantID }
+func (l *CrmLead) TenantID() tenancy.ID { return l.tenantID }
 
 // Profile returns the lead's BRD §6.3 profile snapshot.
 func (l *CrmLead) Profile() Profile { return l.profile }

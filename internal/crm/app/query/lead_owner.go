@@ -5,27 +5,27 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadAssigneeReader reads the current assignee of one lead, joining the transaction in ctx when there is
 // one: "" for an unassigned lead, [ErrLeadNotFound] for a lead the company does not have (an id that is no
 // lead id is none).
 type LeadAssigneeReader interface {
-	AssigneeOf(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (string, error)
+	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (string, error)
 }
 
 // LeadOwnerQuery names the lead.
 type LeadOwnerQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 }
 
 // LeadOwnerView is the member a lead is assigned to; Found is false for an unassigned or unknown lead.
 type LeadOwnerView struct {
-	Owner membership.ID
+	Owner memberid.ID
 	Found bool
 }
 
@@ -61,5 +61,5 @@ func (h LeadOwnerHandler) Handle(ctx context.Context, q LeadOwnerQuery) (LeadOwn
 	if assignee == "" {
 		return LeadOwnerView{}, nil
 	}
-	return LeadOwnerView{Owner: membership.ID(assignee), Found: true}, nil
+	return LeadOwnerView{Owner: memberid.ID(assignee), Found: true}, nil
 }

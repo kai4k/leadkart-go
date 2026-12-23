@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -34,6 +34,7 @@ func (r *stockRig) importedProductKeyed(t *testing.T, o bulkimport.Origin) *prod
 // ErrSourceKeyTaken (the import's commit makes it a conflict), another company's key is its own, and
 // the key read answers the record with the import that landed it.
 func TestProductRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	o := bulkimport.Origin{ImportID: uuid.New(), SourceKey: "row-7"}
 	first := rig.importedProductKeyed(t, o)
@@ -59,6 +60,7 @@ func TestProductRepository_SourceKeyIsUnique(t *testing.T) {
 }
 
 func TestBatchRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	o := bulkimport.Origin{ImportID: uuid.New(), SourceKey: "lot-1"}
@@ -88,8 +90,7 @@ func TestBatchRepository_SourceKeyIsUnique(t *testing.T) {
 
 // A chunk of imported products is one Registered event, written with the rows: never one per product.
 func TestProductRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	rig := newStockRig(t)
 	imp := uuid.New()
 	ps := make([]*product.Product, 3)
@@ -112,8 +113,7 @@ func TestProductRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 
 // A chunk of imported batches is one Registered event carrying each batch's opening stock.
 func TestBatchRepository_AddManyDrainsOneRegisteredEventWithOpeningStock(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	messagingtest.DrainOutbox(t.Context(), t, repoFixture(t)) // the product's own event

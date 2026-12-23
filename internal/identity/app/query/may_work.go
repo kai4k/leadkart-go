@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // WorkKind is a kind of work a member may be handed (ADR 0077).
@@ -31,13 +32,13 @@ type WorkMember struct {
 // WorkMemberReader is the read model of one member's standing: [membership.ErrNotFound] when the
 // company has no such member.
 type WorkMemberReader interface {
-	GetWorkMember(ctx context.Context, tenantID tenant.ID, member membership.ID) (WorkMember, error)
+	GetWorkMember(ctx context.Context, tenantID tenancy.ID, member memberid.ID) (WorkMember, error)
 }
 
 // MayWorkQuery asks whether Member may work Kind of work in TenantID now.
 type MayWorkQuery struct {
-	TenantID tenant.ID
-	Member   membership.ID
+	TenantID tenancy.ID
+	Member   memberid.ID
 	Kind     WorkKind
 }
 

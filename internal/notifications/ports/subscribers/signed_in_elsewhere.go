@@ -8,9 +8,9 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -55,7 +55,7 @@ func (h *SignedInElsewhereSubscriber) Handle(ctx context.Context, evt *identitye
 	if evt.PreviousSessionID == uuid.Nil {
 		return nil
 	}
-	in, member := tenant.ID(evt.SessionTenantID.String()), membership.ID(evt.SessionMembershipID.String())
+	in, member := tenancy.ID(evt.SessionTenantID.String()), memberid.ID(evt.SessionMembershipID.String())
 	got, err := h.resolver.SignedInElsewhere(ctx, evt.PersonID, in, member)
 	if err != nil {
 		return fmt.Errorf("notifications signed-in-elsewhere: resolve: %w", err)

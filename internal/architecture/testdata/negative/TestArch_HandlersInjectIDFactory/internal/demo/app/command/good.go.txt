@@ -1,0 +1,5 @@
+package command
+
+type GoodHandler struct{ newID func() string }
+
+func (h *GoodHandler) Handle() string { return h.newID() }

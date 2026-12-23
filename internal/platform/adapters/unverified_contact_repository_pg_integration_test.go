@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` already bound
 //   execution.
 //
@@ -40,8 +40,7 @@ func newSampleContact(t *testing.T) (*unverifiedcontact.UnverifiedContact, unver
 // writes the outbox row with the canonical topic and tenant_id NULL
 // (platform-scoped; ADR 0059, C3).
 func TestUnverifiedContactRepository_Add_DrainsCreatedEventToOutbox(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	_ = ctx // arch-test:integration-timeout-anchor

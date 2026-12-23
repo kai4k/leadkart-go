@@ -19,9 +19,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 //go:generate go run ./leadlistsgen/gen
@@ -242,7 +242,7 @@ func nameCursor(r db.CrmCrmLead) pagination.Cursor {
 // ListPage satisfies [crmlead.Repository]: the list in its default order (created:desc), as the commands
 // that walk leads read it. GUC bound from the explicit tenantID (ADR 0062). A page may be short with has_more (the scan budget); the caller follows
 // the cursor.
-func (r *CrmLeadRepository) ListPage(ctx context.Context, tenantID tenant.ID, filter crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
+func (r *CrmLeadRepository) ListPage(ctx context.Context, tenantID tenancy.ID, filter crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
 	sort := listquery.Sort{Key: "created", Dir: listquery.Desc}
 	page, err := r.listRows(ctx, tenantID, filter, sort, cursor, pageSize, pagination.BindTenant(pagination.ListCrmLeadsBulk, tenantID), false)
 	if err != nil {
@@ -260,7 +260,7 @@ func (r *CrmLeadRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 // ListSorted is the Leads list in the sort the client asked: a keyset page whose cursor carries the sort it was issued for. The reader runs custom
 // plans (its statements carry catch-all filter arms). A page may be short, even empty, with has_more: the walk spent its scan budget before the page
 // filled, and the cursor stands on the last row it scanned.
-func (r *CrmLeadRepository) ListSorted(ctx context.Context, tenantID tenant.ID, filter crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
+func (r *CrmLeadRepository) ListSorted(ctx context.Context, tenantID tenancy.ID, filter crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
 	page, err := r.listRows(ctx, tenantID, filter, sort, cursor, pageSize, pagination.BindTenant(pagination.ListCrmLeads, tenantID), true)
 	if err != nil {
 		return pagination.Page[crmlead.Listed]{}, err
@@ -279,7 +279,7 @@ func (r *CrmLeadRepository) ListSorted(ctx context.Context, tenantID tenant.ID, 
 // listRows is one page of the list in the sort: the handover batch's own statement, or the walks of lead_walk_pg.go, the rows read by id in the order the
 // walks answered them, all in one snapshot. A short page (the walk spent its budget) carries the cursor of the last row it scanned, sealed under bind;
 // sortKeyed says the cursors name their sort (the sorted list's do, the bulk walk's do not).
-func (r *CrmLeadRepository) listRows(ctx context.Context, tenantID tenant.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int, bind pagination.Binding, sortKeyed bool) (pagination.Page[db.CrmCrmLead], error) {
+func (r *CrmLeadRepository) listRows(ctx context.Context, tenantID tenancy.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int, bind pagination.Binding, sortKeyed bool) (pagination.Page[db.CrmCrmLead], error) {
 	clamped := pagination.ClampPageSize(pageSize)
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
@@ -288,7 +288,7 @@ func (r *CrmLeadRepository) listRows(ctx context.Context, tenantID tenant.ID, f 
 	limit := clamped + 1 // the look-ahead row of ADR 0038
 	var rows []db.CrmCrmLead
 	var resume *pagination.Cursor
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if f.BatchID != "" {
 			rows, err = pageBatch(ctx, q, pgconv.PgUUID(tid), f, sort, cursor, int32(limit)) //nolint:gosec // G115: at most 201
@@ -362,13 +362,13 @@ func leadsByKeys(ctx context.Context, q *db.Queries, tid pgtype.UUID, keys []db.
 }
 
 // GetListed reads one lead with the projections the list shows.
-func (r *CrmLeadRepository) GetListed(ctx context.Context, tenantID tenant.ID, id crmlead.ID) (crmlead.Listed, error) {
+func (r *CrmLeadRepository) GetListed(ctx context.Context, tenantID tenancy.ID, id crmlead.ID) (crmlead.Listed, error) {
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return crmlead.Listed{}, fmt.Errorf("crm lead repo: parse id %q: %w", id, err)
 	}
 	var out crmlead.Listed
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).GetCrmLeadByID(ctx, pgconv.PgUUID(lid))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

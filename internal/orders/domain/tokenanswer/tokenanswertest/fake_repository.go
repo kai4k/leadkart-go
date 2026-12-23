@@ -5,12 +5,12 @@ package tokenanswertest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer"
 )
 
 type key struct {
-	tenant  tenant.ID
+	tenant  tenancy.ID
 	receipt tokenanswer.ID
 }
 
@@ -37,7 +37,7 @@ func (r *FakeRepository) Add(_ context.Context, a *tokenanswer.Answer) error {
 }
 
 // GetByID returns the answer to the receipt, or tokenanswer.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, receiptID tokenanswer.ID) (*tokenanswer.Answer, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, receiptID tokenanswer.ID) (*tokenanswer.Answer, error) {
 	a, ok := r.answers[key{tenantID, receiptID}]
 	if !ok {
 		return nil, tokenanswer.ErrNotFound

@@ -10,9 +10,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // HoldingsReader is the pgx/sqlc implementation of [crmlead.HoldingsReader]: two counts under the
@@ -31,7 +31,7 @@ func NewHoldingsReader(pool *pgxpool.Pool, tx *pg.Transactor) *HoldingsReader {
 }
 
 // HoldingsOf satisfies [crmlead.HoldingsReader].
-func (r *HoldingsReader) HoldingsOf(ctx context.Context, tenantID tenant.ID, member string) (crmlead.Holdings, error) {
+func (r *HoldingsReader) HoldingsOf(ctx context.Context, tenantID tenancy.ID, member string) (crmlead.Holdings, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return crmlead.Holdings{}, fmt.Errorf("crm holdings: parse tenant id %q: %w", tenantID, err)
@@ -41,7 +41,7 @@ func (r *HoldingsReader) HoldingsOf(ctx context.Context, tenantID tenant.ID, mem
 		return crmlead.Holdings{}, fmt.Errorf("crm holdings: parse member id %q: %w", member, err)
 	}
 	out := crmlead.Holdings{LeadsByStage: map[string]int{}}
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, err := q.CountCrmLeadsByStageForAssignee(ctx, db.CountCrmLeadsByStageForAssigneeParams{TenantID: pgconv.PgUUID(tid), AssigneeMembershipID: pgconv.PgUUID(mid)})
 		if err != nil {

@@ -1,0 +1,5 @@
+package thing
+
+type T struct {
+	Name string `validate:"required"`
+}

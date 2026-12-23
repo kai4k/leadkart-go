@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: seeds a work item of a retired type and reads the
+// arch-test:raw-sql-reason — goose migration test: seeds a work item of a retired type and reads the
 // constraint from the catalog around a migration that must refuse, which no typed helper does.
 // arch-test:no-synctest — the migration runs against a real Postgres container; the test waits for its lock request on the database, which synctest cannot virtualise.
 package pg_test
@@ -23,6 +23,7 @@ const tasksWorkItemTypesMigration = 20261221010006
 // callback_reminder or reorder_reminder work item is refused by name; nothing is rewritten or deleted, the
 // old constraint stays and the version stays one behind. Without such a row the migration applies.
 func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
+	t.Parallel()
 	for _, retired := range []string{"callback_reminder", "reorder_reminder"} {
 		t.Run(retired, func(t *testing.T) {
 			t.Parallel()
@@ -79,7 +80,6 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 // Fix wave 2 F6: the migration takes its table lock before it counts the retired rows, so a row written while it
 // waits for the lock is counted: the refusal that names the cause is the only one. (Counting first would pass, wait,
 // and end on the bare constraint error of the ADD.)
-// arch-test:parallel-safe — own testcontainer (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 	t.Parallel()
 	dsn := startPostgres(t)
@@ -116,7 +116,7 @@ func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 			t.Fatalf("the migration ended before the writer committed: %v", err)
 		case <-time.After(50 * time.Millisecond):
 		}
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'tasks.work_items'::regclass)`).Scan(&waiting); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND NOT granted AND relation = 'tasks.work_items'::regclass)`).Scan(&waiting); err != nil {
 			t.Fatalf("read the locks: %v", err)
 		}
 	}

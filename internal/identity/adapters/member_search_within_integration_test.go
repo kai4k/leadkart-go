@@ -1,6 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — a fresh tenant per test on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 W5): the member picker is bounded IN the statement to the members
+// the caller may assign to: a team, a single member, nobody; an id of another company in the bound
+// matches nobody; and an unrestricted search is the whole company.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 W5): the member picker is bounded IN the statement to the members
@@ -16,13 +19,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestMemberSearchPG_WithinBoundsTheSearch(t *testing.T) {
@@ -35,7 +38,7 @@ func TestMemberSearchPG_WithinBoundsTheSearch(t *testing.T) {
 	tn, other := seedTenant(t, tenants).ID(), seedTenant(t, tenants).ID()
 	marker := "Wn" + ids.NewV7().String()[24:32]
 
-	seed := func(tid tenant.ID, last string) membership.ID {
+	seed := func(tid tenancy.ID, last string) memberid.ID {
 		t.Helper()
 		addr, err := email.New("wi-" + ids.NewV7().String() + "@example.test")
 		require.NoError(t, err)
@@ -43,7 +46,7 @@ func TestMemberSearchPG_WithinBoundsTheSearch(t *testing.T) {
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: marker, LastName: last,
 			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		require.NoError(t, members.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), m))
 		return m.ID()

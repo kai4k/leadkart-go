@@ -1,0 +1,10 @@
+package demo
+
+func Bad() *bool {
+	t := true
+	return &t
+}
+
+func Good(p int) *int {
+	return &p
+}

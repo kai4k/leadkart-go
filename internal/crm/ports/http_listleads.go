@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // listLeadsRequest is a parsed GET /api/v1/crm/leads query.
@@ -188,7 +188,7 @@ func parseLeadViews(q url.Values, r *listLeadsRequest) error {
 // parseListLeads reads the whole query through the sealed leads spec. Every refusal is a
 // *listquery.Error or a pagination.ErrInvalidCursor (answered by httpanswer.ListQueryProblem), or a
 // *filterRefusal for the list's own older params.
-func parseListLeads(q url.Values, tid tenant.ID) (listLeadsRequest, error) {
+func parseListLeads(q url.Values, tid tenancy.ID) (listLeadsRequest, error) {
 	var r listLeadsRequest
 	for _, gone := range []string{"assignee", "unassigned"} {
 		if _, ok := q[gone]; ok {
@@ -262,7 +262,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		params := r.URL.Query()
 		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
 		if !ok {

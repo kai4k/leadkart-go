@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -64,7 +64,7 @@ func NewMovementView(m *stockmovement.Movement) MovementView {
 // the HTTP layer). Per ADR 0062 (TDL canon): tenantID flows through
 // explicit query fields, not via context smuggling.
 type ListBatchMovementsPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	BatchID  batch.ID
 	Cursor   pagination.Cursor
 	PageSize int
@@ -73,7 +73,7 @@ type ListBatchMovementsPageQuery struct {
 
 // BatchMovementLister reads a batch's ledger a page at a time; the write model's repository satisfies it.
 type BatchMovementLister interface {
-	ListByBatchPage(ctx context.Context, tenantID tenant.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error)
+	ListByBatchPage(ctx context.Context, tenantID tenancy.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error)
 }
 
 // ListBatchMovementsPageHandler returns a keyset-paginated page.

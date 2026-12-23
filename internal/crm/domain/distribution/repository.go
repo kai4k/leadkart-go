@@ -3,7 +3,7 @@ package distribution
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Repository persists a company's rules, one set each.
@@ -13,8 +13,8 @@ type Repository interface {
 
 	// UpdateByID loads the company's rules under a row lock, runs fn and stores them when fn answers true; ErrNotFound when the
 	// company has none.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, fn func(*Rules) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, fn func(*Rules) (bool, error)) error
 
 	// GetByTenant reads the company's rules; ErrNotFound when it has none.
-	GetByTenant(ctx context.Context, tenantID tenant.ID) (*Rules, error)
+	GetByTenant(ctx context.Context, tenantID tenancy.ID) (*Rules, error)
 }

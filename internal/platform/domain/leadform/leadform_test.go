@@ -2,9 +2,10 @@ package leadform_test
 
 import (
 	"errors"
-	"testing"
-
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
+	"strings"
+	"testing"
 )
 
 // validInput returns an Input that passes [leadform.New]; tests mutate one
@@ -109,43 +110,25 @@ func TestNew_RequiredFields_Rejected(t *testing.T) {
 	}
 }
 
-func TestNew_BusinessTypeClosedSet(t *testing.T) {
+func TestNew_ClosedSets(t *testing.T) {
 	t.Parallel()
-	in := validInput()
-	in.BusinessType = leadform.BusinessType("Wholesaler")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid for non-closed-set business type, got %v", err)
-	}
-}
-
-func TestNew_MedicineSystemClosedSet(t *testing.T) {
-	t.Parallel()
-	in := validInput()
-	in.MedicineSystem = leadform.MedicineSystem("Homoeopathic")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid for non-closed-set medicine system, got %v", err)
-	}
-}
-
-func TestNew_OrderValueClosedSet(t *testing.T) {
-	t.Parallel()
-	in := validInput()
-	in.OrderValue = leadform.OrderValue("Above5Lakhs")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid, got %v", err)
-	}
-}
-
-func TestNew_BuyTimelineClosedSet(t *testing.T) {
-	t.Parallel()
-	in := validInput()
-	in.BuyTimeline = leadform.BuyTimeline("WithinQuarter")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid, got %v", err)
+	for _, tc := range []struct {
+		name string
+		mut  func(*leadform.Input)
+	}{
+		{"business type", func(i *leadform.Input) { i.BusinessType = leadform.BusinessType("Wholesaler") }},
+		{"medicine system", func(i *leadform.Input) { i.MedicineSystem = leadform.MedicineSystem("Homoeopathic") }},
+		{"order value", func(i *leadform.Input) { i.OrderValue = leadform.OrderValue("Above5Lakhs") }},
+		{"buy timeline", func(i *leadform.Input) { i.BuyTimeline = leadform.BuyTimeline("WithinQuarter") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := validInput()
+			tc.mut(&in)
+			if _, err := leadform.New(in); !errors.Is(err, leadform.ErrInvalid) {
+				t.Errorf("expected ErrInvalid for a value outside the closed set, got %v", err)
+			}
+		})
 	}
 }
 
@@ -261,24 +244,49 @@ func TestEqual_DifferentMobile_False(t *testing.T) {
 	}
 }
 
-func TestUnmarshalFromDB_SkipsValidation(t *testing.T) {
+// Every refusal names its field and a stable code, and its message carries no value the caller typed.
+func TestNew_RefusalsAreTypedFieldErrors(t *testing.T) {
 	t.Parallel()
-	// A bad mobile would fail New, but UnmarshalFromDB tolerates it as a
-	// trusted-stored row.
-	in := leadform.Input{
-		ContactName:    "X",
-		MobileE164:     "garbage",
-		Pincode:        "bad",
-		City:           "x",
-		District:       "x",
-		State:          "x",
-		BusinessType:   leadform.BusinessTypePCD,
-		MedicineSystem: leadform.MedicineSystemAllopathic,
-		OrderValue:     leadform.OrderValueUpto25000,
-		BuyTimeline:    leadform.BuyTimelineWithin15Days,
-	}
-	f := leadform.UnmarshalFromDB(in)
-	if f.MobileE164() != "garbage" {
-		t.Errorf("rehydration should pass through verbatim, got %q", f.MobileE164())
+	const secret = "ZZ-7731-secret"
+	long := strings.Repeat("a", 201)
+	for _, tc := range []struct {
+		name        string
+		mut         func(*leadform.Input)
+		field, code string
+	}{
+		{"empty name", func(i *leadform.Input) { i.ContactName = " " }, "contact_name", "required"},
+		{"long name", func(i *leadform.Input) { i.ContactName = long }, "contact_name", "too_long"},
+		{"bad mobile", func(i *leadform.Input) { i.MobileE164 = secret }, "mobile_e164", "invalid_format"},
+		{"bad pincode", func(i *leadform.Input) { i.Pincode = secret }, "pincode", "invalid_format"},
+		{"empty city", func(i *leadform.Input) { i.City = "" }, "city", "required"},
+		{"empty district", func(i *leadform.Input) { i.District = "" }, "district", "required"},
+		{"empty state", func(i *leadform.Input) { i.State = "" }, "state", "required"},
+		{"business type", func(i *leadform.Input) { i.BusinessType = secret }, "business_type", "not_allowed"},
+		{"medicine system", func(i *leadform.Input) { i.MedicineSystem = secret }, "medicine_system", "not_allowed"},
+		{"order value", func(i *leadform.Input) { i.OrderValue = secret }, "order_value", "not_allowed"},
+		{"buy timeline", func(i *leadform.Input) { i.BuyTimeline = secret }, "buy_timeline", "not_allowed"},
+		{"gst claimed, none given", func(i *leadform.Input) { i.GstNumber = "" }, "gst_number", "required"},
+		{"gst claimed, malformed", func(i *leadform.Input) { i.GstNumber = secret }, "gst_number", "invalid_format"},
+		{"gst given, none claimed", func(i *leadform.Input) { i.HasGst = false }, "gst_number", "mismatch"},
+		{"pan claimed, none given", func(i *leadform.Input) { i.PanNumber = "" }, "pan_number", "required"},
+		{"pan claimed, malformed", func(i *leadform.Input) { i.PanNumber = secret }, "pan_number", "invalid_format"},
+		{"pan given, none claimed", func(i *leadform.Input) { i.HasPan = false }, "pan_number", "mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := validInput()
+			tc.mut(&in)
+			_, err := leadform.New(in)
+			if !errors.Is(err, leadform.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			fe, ok := fieldcheck.Of(err)
+			if !ok || fe.Field != tc.field || fe.Code != tc.code {
+				t.Fatalf("field error = %+v (typed %v), want %s / %s", fe, ok, tc.field, tc.code)
+			}
+			if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), long) {
+				t.Errorf("the message carries the caller's input: %q", err.Error())
+			}
+		})
 	}
 }

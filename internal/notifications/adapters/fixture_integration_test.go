@@ -33,9 +33,7 @@ var sharedPG *pgtest.Container
 var fixedNow = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		TruncateSchemas: []string{"identity", "notifications"},
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil {
@@ -49,16 +47,16 @@ func TestMain(m *testing.M) {
 
 func repoFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // seedTenant inserts a tenant row via identity.TenantRepository, satisfying the
 // FK on notifications.notifications.tenant_id.
-func seedTenant(t *testing.T, pool *pgxpool.Pool) tenant.ID {
+func seedTenant(t *testing.T, pool *pgxpool.Pool) tenancy.ID {
 	t.Helper()
 	tx := pg.NewTransactor(pool)
 	repo := identityadapters.NewTenantRepository(pool, tx)
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	full := ids.NewV7().String()
 	s, err := slug.New("ntf-" + full[len(full)-8:])
 	if err != nil {
@@ -75,7 +73,7 @@ func seedTenant(t *testing.T, pool *pgxpool.Pool) tenant.ID {
 	return id
 }
 
-func tenantCtx(t *testing.T, id tenant.ID) context.Context {
+func tenantCtx(t *testing.T, id tenancy.ID) context.Context {
 	t.Helper()
 	return tenancy.WithID(t.Context(), tenancy.ID(id.String()))
 }

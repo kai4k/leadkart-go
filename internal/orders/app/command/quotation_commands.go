@@ -8,10 +8,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -25,13 +24,13 @@ import (
 // question; the composition root binds it to an Inventory read, because modules never import each
 // other. A product the company does not have is absent from the answer.
 type CatalogReader interface {
-	CatalogPrices(ctx context.Context, tenantID tenant.ID, productIDs []string) (map[string]quotation.CatalogPrice, error)
+	CatalogPrices(ctx context.Context, tenantID tenancy.ID, productIDs []string) (map[string]quotation.CatalogPrice, error)
 }
 
 // PolicyReader reads Orders' replica of the company commerce policy (ADR 0070) through the
 // transaction on ctx, if any.
 type PolicyReader interface {
-	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
+	ReadPolicy(ctx context.Context, tenantID tenancy.ID) (commercepolicy.Versioned, error)
 }
 
 // QuotationLine is the caller's say on one line: which product, how many, and the discount off its
@@ -50,10 +49,10 @@ type QuotationLine struct {
 // company record and CRM's lead.
 type SupplyStatesReader interface {
 	// Seller is asked before a transaction opens: Identity answers on a connection of its own.
-	Seller(ctx context.Context, tenantID tenant.ID) (quotation.Seller, error)
+	Seller(ctx context.Context, tenantID tenancy.ID) (quotation.Seller, error)
 	// Buyer joins the transaction in ctx when there is one. A lead the company does not have answers
 	// a buyer with no state.
-	Buyer(ctx context.Context, tenantID tenant.ID, leadID string) (quotation.Buyer, error)
+	Buyer(ctx context.Context, tenantID tenancy.ID, leadID string) (quotation.Buyer, error)
 }
 
 // salesTax is the GST rule the sales documents are given: common/gsttax, the one rule of the buy and
@@ -70,7 +69,7 @@ type pricedRevision struct {
 // and the customer's state now, and the company's round-off rule (invoice.round_off).
 func priceRevision(
 	ctx context.Context, prices CatalogReader, policy PolicyReader, states SupplyStatesReader,
-	tenantID tenant.ID, leadID string, lines []QuotationLine, mayOverrideRate bool,
+	tenantID tenancy.ID, leadID string, lines []QuotationLine, mayOverrideRate bool,
 ) (pricedRevision, error) {
 	items, p, err := priceLines(ctx, prices, policy, tenantID, lines, mayOverrideRate)
 	if err != nil {
@@ -100,7 +99,7 @@ func priceRevision(
 // company's rules that bind everyone before any approval: a typed rate only where
 // pricing.rate_override allows it and the caller may type one (mayOverrideRate), the discount
 // switch and the cap. It returns the policy it read.
-func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenant.ID, lines []QuotationLine, mayOverrideRate bool) ([]quotation.LineItem, commercepolicy.Versioned, error) {
+func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenancy.ID, lines []QuotationLine, mayOverrideRate bool) ([]quotation.LineItem, commercepolicy.Versioned, error) {
 	var none commercepolicy.Versioned
 	if len(lines) > quotation.MaxLineItems {
 		return nil, none, fmt.Errorf("%w: at most %d lines (got %d)", quotation.ErrInvalid, quotation.MaxLineItems, len(lines))
@@ -144,11 +143,11 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 
 // CreateQuotationCommand drives a fresh draft quotation (revision 1).
 type CreateQuotationCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	CustomerLeadID        string
 	Items                 []QuotationLine
 	Note                  string
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 	// MayOverrideRate is whether the caller holds orders.quotations.override_rate (a typed rate).
 	MayOverrideRate bool
 	// CreditTermsDays asks for credit terms for the order (nil = the customer's standard terms). Longer
@@ -240,7 +239,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 
 // ReviseQuotationCommand appends a new revision.
 type ReviseQuotationCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	QuotationID quotation.ID
 	// CustomerLeadID is the quotation's customer, as the caller's scope probe read it (a quotation's
 	// customer never changes). The revision is priced and taxed for it before the transaction; the
@@ -248,7 +247,7 @@ type ReviseQuotationCommand struct {
 	CustomerLeadID      string
 	Items               []QuotationLine
 	Note                string
-	RevisedByMembership membership.ID
+	RevisedByMembership memberid.ID
 	// MayOverrideRate is whether the caller holds orders.quotations.override_rate (a typed rate).
 	MayOverrideRate bool
 	// CreditTermsDays is the credit terms the revision asks for: a revision is whole, like its items, so
@@ -329,18 +328,18 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 
 // supersedeDiscountRequests retires the quotation's pending and approved discount requests: their
 // revision is no longer the tip (revise), or the quotation is closed (reject).
-func supersedeDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time) error {
+func supersedeDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenancy.ID, qid quotation.ID, now time.Time) error {
 	return retireDiscountRequests(ctx, approvals, tid, qid, now, false)
 }
 
 // supersedePendingDiscountRequests retires the quotation's pending requests when it converts: the
 // order is made, so nothing is left to decide. An approved request stays approved: it is the
 // authority the conversion used.
-func supersedePendingDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time) error {
+func supersedePendingDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenancy.ID, qid quotation.ID, now time.Time) error {
 	return retireDiscountRequests(ctx, approvals, tid, qid, now, true)
 }
 
-func retireDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenant.ID, qid quotation.ID, now time.Time, pendingOnly bool) error {
+func retireDiscountRequests(ctx context.Context, approvals approval.Repository, tid tenancy.ID, qid quotation.ID, now time.Time, pendingOnly bool) error {
 	ids, err := approvals.ListOpenByQuotation(ctx, tid, qid.String())
 	if err != nil {
 		return fmt.Errorf("open approval requests: %w", err)
@@ -362,10 +361,10 @@ func retireDiscountRequests(ctx context.Context, approvals approval.Repository, 
 
 // RejectQuotationCommand drives the terminal-reject transition.
 type RejectQuotationCommand struct {
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	QuotationID          quotation.ID
 	Reason               string
-	RejectedByMembership membership.ID
+	RejectedByMembership memberid.ID
 }
 
 // RejectQuotationHandler runs the reject transition.
@@ -410,9 +409,9 @@ func (h RejectQuotationHandler) Handle(ctx context.Context, cmd RejectQuotationC
 // frozen revision — one atomic UoW tx (the Order exists iff the Quotation is
 // approved, BRD §6.4).
 type ApproveQuotationCommand struct {
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	QuotationID          quotation.ID
-	ApprovedByMembership membership.ID
+	ApprovedByMembership memberid.ID
 	// ApproverRank is the converting member's rank (the token's claim; nil = none): their discount
 	// limit is their tier's.
 	ApproverRank *int
@@ -545,7 +544,7 @@ func (h ApproveQuotationHandler) Handle(ctx context.Context, cmd ApproveQuotatio
 			return fmt.Errorf("resolve seller: %w", err)
 		}
 		o, err := order.New(order.NewInput{
-			SellerMembershipID:    membership.ID(assignee),
+			SellerMembershipID:    memberid.ID(assignee),
 			NumberSeq:             seq,
 			ID:                    h.newOrderID(),
 			TenantID:              cmd.TenantID,

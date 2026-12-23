@@ -9,11 +9,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -40,11 +41,11 @@ func (s *recordingHandoverStore) InsertResult(context.Context, command.HandoverR
 }
 
 // fakeTeam is the reporting tree under each listed member (themself excluded), all active.
-type fakeTeam map[membership.ID][]membership.ID
+type fakeTeam map[memberid.ID][]memberid.ID
 
 func (f fakeTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	out := []hierarchy.Node{{ID: id}}
-	for _, m := range f[membership.ID(id)] {
+	for _, m := range f[memberid.ID(id)] {
 		out = append(out, hierarchy.Node{ID: m.String(), Depth: 1})
 	}
 	return out, nil
@@ -67,7 +68,7 @@ func newHandoverWorld(t *testing.T) *handoverWorld {
 	return w
 }
 
-func (w *handoverWorld) raise(t *testing.T, requester membership.ID) *permissionrequest.Request {
+func (w *handoverWorld) raise(t *testing.T, requester memberid.ID) *permissionrequest.Request {
 	t.Helper()
 	r, err := permissionrequest.New("0190a000-0000-7000-8000-0000000000c1", awTenant, requester,
 		permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), 7, "needed for the quarterly close", awClock())
@@ -266,7 +267,7 @@ func TestMarkMemberLeft_HandoverByPlatformStaffNamesTheOperatorNotAMember(t *tes
 	w := newHandoverWorld(t)
 	r := authority.RankOwner.Int()
 	op := person.ID(awID(8123))
-	staff, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9999)), TenantID: "44444444-4444-4444-4444-444444444444",
+	staff, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(awID(9999)), TenantID: "44444444-4444-4444-4444-444444444444",
 		Rank: &r, IsSuperUser: true, MayManageRoles: true, OperatorPersonID: op})
 	if err != nil {
 		t.Fatalf("NewActor: %v", err)
@@ -295,7 +296,7 @@ func TestMarkMemberLeft_HandoverRefusesAnIneligibleReceiver(t *testing.T) {
 	t.Parallel()
 	w := newHandoverWorld(t)
 	req := w.raise(t, w.leaver.ID())
-	for name, to := range map[string]membership.ID{"the leaver": w.leaver.ID(), "nobody": "0190a000-0000-7000-8000-0000000000ff"} {
+	for name, to := range map[string]memberid.ID{"the leaver": w.leaver.ID(), "nobody": "0190a000-0000-7000-8000-0000000000ff"} {
 		err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: to})
 		if !errors.Is(err, command.ErrHandoverAssigneeNotEligible) {
 			t.Errorf("%s: err = %v", name, err)
@@ -406,14 +407,14 @@ func TestMarkMemberLeft_HandoverSplitsTheWaitingRequestsByWhereTheReportWent(t *
 	t.Parallel()
 	w := newHandoverWorld(t)
 	peer := w.memberReporting(t, w.leaver.ID(), w.teamLead) // as senior as the new manager: stays
-	w.requests.ManagerLookup(func(id membership.ID) membership.ID {
+	w.requests.ManagerLookup(func(id memberid.ID) memberid.ID {
 		m, err := w.members.GetByID(t.Context(), awTenant, id)
 		if err != nil {
 			return ""
 		}
 		return m.ReportsTo()
 	})
-	for i, who := range []membership.ID{w.exec1.ID(), peer.ID()} {
+	for i, who := range []memberid.ID{w.exec1.ID(), peer.ID()} {
 		r, err := permissionrequest.New(permissionrequest.ID(awID(7100+i)), awTenant, who,
 			permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), 7, "needed for the quarterly close", awClock())
 		if err != nil {

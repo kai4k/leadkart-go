@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -42,7 +42,7 @@ func (r *CreditNoteRepository) Add(ctx context.Context, c *creditnote.CreditNote
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, c)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, c.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(c.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, c)
 	})
 }
@@ -71,13 +71,13 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 }
 
 // GetByID returns the credit note or [creditnote.ErrNotFound].
-func (r *CreditNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, id creditnote.ID) (*creditnote.CreditNote, error) {
+func (r *CreditNoteRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id creditnote.ID) (*creditnote.CreditNote, error) {
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse credit note id %q: %w", id, err)
 	}
 	var out *creditnote.CreditNote
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, gerr := r.q.WithTx(tx).GetCreditNoteByID(ctx, pgconv.PgUUID(lid))
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {
@@ -99,7 +99,7 @@ func (r *CreditNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, 
 }
 
 // ListByInvoice returns every credit note on the invoice in issue order.
-func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenant.ID, invoiceID invoice.ID) ([]*creditnote.CreditNote, error) {
+func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenancy.ID, invoiceID invoice.ID) ([]*creditnote.CreditNote, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse tenant id %q: %w", tenantID, err)
@@ -129,7 +129,7 @@ func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenan
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = run(ctx, tx)
 	} else {
-		err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+		err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 	}
 	if err != nil {
 		return nil, err
@@ -191,7 +191,7 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, 
 	}
 	return creditnote.UnmarshalFromDB(creditnote.Snapshot{
 		ID:        creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:  tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		InvoiceID: invoice.ID(pgconv.UUIDFromPg(row.InvoiceID).String()),
 		Number:    num,
 		Kind:      invoicenumber.Kind(row.NumberKind),
@@ -202,6 +202,6 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, 
 			RoundOffPaise: row.RoundOffPaise, AmountPaise: row.AmountPaise,
 		},
 		IssuedAt:           pgconv.TimeFromPg(row.IssuedAt),
-		IssuedByMembership: membership.ID(pgconv.UUIDFromPg(row.IssuedByMembershipID).String()),
+		IssuedByMembership: memberid.ID(pgconv.UUIDFromPg(row.IssuedByMembershipID).String()),
 	}), nil
 }

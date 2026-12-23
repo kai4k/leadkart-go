@@ -1,0 +1,1 @@
+migrations/20260101000001_nodown.sql:-- +goose Down

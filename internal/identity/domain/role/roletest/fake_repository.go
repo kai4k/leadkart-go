@@ -35,8 +35,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of [role.Repository].
@@ -73,7 +73,7 @@ func (f *FakeRepository) Add(_ context.Context, r *role.Role) error {
 }
 
 // activeHolder reports whether an active role other than except holds the name.
-func (f *FakeRepository) activeHolder(tid tenant.ID, name string, except role.ID) bool {
+func (f *FakeRepository) activeHolder(tid tenancy.ID, name string, except role.ID) bool {
 	for id, o := range f.rows {
 		if id != except && o.IsActive() && o.TenantID() == tid && o.Name() == name {
 			return true
@@ -90,7 +90,7 @@ func (f *FakeRepository) activeHolder(tid tenant.ID, name string, except role.ID
 // observes mutations even if it returns (false, nil). This mirrors
 // the pg adapter — both rely on aggregate invariants being re-checked
 // at persist time, not snapshot-rollback.
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id role.ID, fn func(*role.Role) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id role.ID, fn func(*role.Role) (bool, error)) error {
 
 	r, ok := f.rows[id]
 	if !ok {
@@ -116,7 +116,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id ro
 // GetByID returns the role (scoped to tenantID, active or inactive) or
 // [role.ErrNotFound]. Roles in other tenants are hidden — mirrors the SQL
 // adapter's RLS-bound behavior.
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id role.ID) (*role.Role, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id role.ID) (*role.Role, error) {
 
 	r, ok := f.rows[id]
 	if !ok {
@@ -130,7 +130,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id role.
 
 // GetByTenantAndName returns the role with the supplied (tenant, name), the active holder first,
 // then the newest inactive one, or [role.ErrNotFound].
-func (f *FakeRepository) GetByTenantAndName(_ context.Context, tid tenant.ID, name string) (*role.Role, error) {
+func (f *FakeRepository) GetByTenantAndName(_ context.Context, tid tenancy.ID, name string) (*role.Role, error) {
 	var best *role.Role
 	for _, r := range f.rows {
 		if r.TenantID() != tid || r.Name() != name {
@@ -151,7 +151,7 @@ func (f *FakeRepository) GetByTenantAndName(_ context.Context, tid tenant.ID, na
 // roles + roles outside the tenant are silently dropped — mirrors the
 // SQL adapter's `AND is_active` filter under RLS. Order of the
 // result is unspecified.
-func (f *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error) {
+func (f *FakeRepository) GetByIDs(_ context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 
 	out := make([]*role.Role, 0, len(ids))
 	for _, id := range ids {
@@ -168,7 +168,7 @@ func (f *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []r
 }
 
 // GetByIDsIncludingInactive is GetByIDs without the active filter.
-func (f *FakeRepository) GetByIDsIncludingInactive(_ context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error) {
+func (f *FakeRepository) GetByIDsIncludingInactive(_ context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 	out := make([]*role.Role, 0, len(ids))
 	for _, id := range ids {
 		r, ok := f.rows[id]
@@ -183,7 +183,7 @@ func (f *FakeRepository) GetByIDsIncludingInactive(_ context.Context, tenantID t
 // ListByTenant returns every role (active and inactive) for the tenant, ordered by
 // (hierarchy_level, name) — same order as the SQL adapter so callers
 // can rely on stable ordering.
-func (f *FakeRepository) ListByTenant(_ context.Context, tid tenant.ID) ([]*role.Role, error) {
+func (f *FakeRepository) ListByTenant(_ context.Context, tid tenancy.ID) ([]*role.Role, error) {
 
 	var out []*role.Role
 	for _, r := range f.rows {

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -36,13 +36,13 @@ type BankAccountInfo struct {
 // so the composition root binds it to the company settings query.
 type BankAccountReader interface {
 	// BankAccount returns the account or [ErrBankAccountNotFound].
-	BankAccount(ctx context.Context, tenantID tenant.ID, id string) (BankAccountInfo, error)
+	BankAccount(ctx context.Context, tenantID tenancy.ID, id string) (BankAccountInfo, error)
 }
 
 // slipLines locks the cheques a slip names, in id order (every writer locks cheques in id order, so two
 // slips over the same cheques queue instead of deadlocking), and refuses one that is not in hand. The caller
 // holds their customers' money locks ([lockSlipMoney]).
-func slipLines(ctx context.Context, cheques cheque.Repository, tid tenant.ID, chequeIDs []string) ([]depositslip.Line, error) {
+func slipLines(ctx context.Context, cheques cheque.Repository, tid tenancy.ID, chequeIDs []string) ([]depositslip.Line, error) {
 	ids := slices.Clone(chequeIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -67,7 +67,7 @@ func slipLines(ctx context.Context, cheques cheque.Repository, tid tenant.ID, ch
 // taken in ascending lead id, so two slips over the same customers, or a slip and a single-cheque writer (its customer's
 // lock, then its cheque), queue instead of deadlocking. An id that names no cheque takes no lock (the cheque's own read
 // refuses it later).
-func lockSlipMoney(ctx context.Context, money MoneyLocker, cheques cheque.Repository, tid tenant.ID, chequeIDs []string) error {
+func lockSlipMoney(ctx context.Context, money MoneyLocker, cheques cheque.Repository, tid tenancy.ID, chequeIDs []string) error {
 	ids := make([]cheque.ID, len(chequeIDs))
 	for i, id := range chequeIDs {
 		ids[i] = cheque.ID(id)
@@ -97,7 +97,7 @@ func lineIDs(lines []depositslip.Line) []string {
 
 // lockSlipCheques takes the row lock of every cheque on a slip, in id order, after the customers' money locks
 // ([lockSlipMoney]): every multi-cheque writer locks cheques in id order, so two of them queue instead of deadlocking.
-func lockSlipCheques(ctx context.Context, cheques cheque.Repository, tid tenant.ID, lines []depositslip.Line) error {
+func lockSlipCheques(ctx context.Context, cheques cheque.Repository, tid tenancy.ID, lines []depositslip.Line) error {
 	ids := lineIDs(lines)
 	slices.Sort(ids)
 	for _, id := range ids {
@@ -111,10 +111,10 @@ func lockSlipCheques(ctx context.Context, cheques cheque.Repository, tid tenant.
 // CreateDepositSlipCommand makes a draft slip for a bank account with the in-hand cheques to deposit
 // (orders.cheques.reconcile).
 type CreateDepositSlipCommand struct {
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	BankAccountID string
 	ChequeIDs     []string
-	By            membership.ID
+	By            memberid.ID
 }
 
 // CreateDepositSlipHandler makes a slip; the number is gapless (DS-0001) and commits with the slip.
@@ -187,7 +187,7 @@ func (h CreateDepositSlipHandler) Handle(ctx context.Context, cmd CreateDepositS
 
 // SetDepositSlipChequesCommand replaces the cheques on a draft slip (orders.cheques.reconcile).
 type SetDepositSlipChequesCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	SlipID    depositslip.ID
 	ChequeIDs []string
 }
@@ -237,7 +237,7 @@ func (h SetDepositSlipChequesHandler) Handle(ctx context.Context, cmd SetDeposit
 
 // DepositSlipCommand puts a draft slip to the bank (orders.cheques.reconcile): every cheque on it is deposited.
 type DepositSlipCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	SlipID   depositslip.ID
 	On       time.Time // zero = the business date
 }
@@ -295,12 +295,12 @@ func (h DepositSlipHandler) Handle(ctx context.Context, cmd DepositSlipCommand) 
 
 // ClearDepositSlipCommand clears the whole slip but the named cheques (orders.cheques.reconcile).
 type ClearDepositSlipCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	SlipID   depositslip.ID
 	On       time.Time // zero = the business date
 	// ExceptChequeIDs stay deposited (the accountant bounces or clears them one by one).
 	ExceptChequeIDs []string
-	By              membership.ID
+	By              memberid.ID
 }
 
 // ClearDepositSlipHandler clears every deposited cheque of a slip but the excepted ones, writing the

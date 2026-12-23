@@ -6,8 +6,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -42,8 +42,8 @@ func (r *chequeRig) take(t *testing.T, e integrationevents.OrderPaidByChequeV1) 
 	t.Helper()
 	h := command.NewTakeChequeTokenHandler(fakeUoW{}, r.orders, r.payments, r.clock())
 	require.NoError(t, h.Handle(t.Context(), command.TakeChequeTokenCommand{
-		TenantID: tenant.ID(e.TenantIDClaim.String()), OrderID: order.ID(e.OrderID), PaymentID: payment.ID(e.PaymentID),
-		ChequeID: e.ChequeID, Presentation: e.Presentation, By: membership.ID(e.ByMembershipID),
+		TenantID: tenancy.ID(e.TenantIDClaim.String()), OrderID: order.ID(e.OrderID), PaymentID: payment.ID(e.PaymentID),
+		ChequeID: e.ChequeID, Presentation: e.Presentation, By: memberid.ID(e.ByMembershipID),
 	}))
 }
 
@@ -52,8 +52,8 @@ func (r *chequeRig) giveBack(t *testing.T, e integrationevents.ChequePaymentRetu
 	t.Helper()
 	h := command.NewReturnChequeTokenHandler(fakeUoW{}, r.orders, r.payments, r.clock())
 	require.NoError(t, h.Handle(t.Context(), command.ReturnChequeTokenCommand{
-		TenantID: tenant.ID(e.TenantIDClaim.String()), OrderID: order.ID(e.OrderID), PaymentID: payment.ID(e.PaymentID),
-		By: membership.ID(e.ByMembershipID),
+		TenantID: tenancy.ID(e.TenantIDClaim.String()), OrderID: order.ID(e.OrderID), PaymentID: payment.ID(e.PaymentID),
+		By: memberid.ID(e.ByMembershipID),
 	}))
 }
 

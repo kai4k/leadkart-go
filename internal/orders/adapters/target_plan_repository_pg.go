@@ -14,10 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
@@ -40,8 +40,8 @@ func NewTargetPlanRepository(pool *pgxpool.Pool, tx *pg.Transactor) *TargetPlanR
 // UpdateByPeriod satisfies [targetplan.Repository]. It joins the surrounding transaction or opens
 // a tenant-scoped one (WithinTxPgxTenant binds the GUC: pg.TxScopeTenant).
 func (r *TargetPlanRepository) UpdateByPeriod(
-	ctx context.Context, tenantID tenant.ID, period targetplan.Period, members []membership.ID,
-	fn func(map[membership.ID]*targetplan.Plan) (bool, error),
+	ctx context.Context, tenantID tenancy.ID, period targetplan.Period, members []memberid.ID,
+	fn func(map[memberid.ID]*targetplan.Plan) (bool, error),
 ) error {
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, tenantID, period, members, fn)
@@ -49,11 +49,11 @@ func (r *TargetPlanRepository) UpdateByPeriod(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // UpdateByID satisfies [targetplan.Repository].
-func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, planID string, fn func(*targetplan.Plan) (bool, error)) error {
+func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, planID string, fn func(*targetplan.Plan) (bool, error)) error {
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := uuid.Parse(tenantID.String())
 		if err != nil {
@@ -80,7 +80,7 @@ func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenant.I
 			lines = append(lines, targetplan.Line{ProductID: id(l.ProductID), Quantity: l.Quantity})
 		}
 		p := targetplan.UnmarshalFromDB(targetplan.Snapshot{
-			TenantID: tenantID, ID: id(row.ID), MembershipID: membership.ID(id(row.MembershipID)), Period: targetplan.Period(row.Period),
+			TenantID: tenantID, ID: id(row.ID), MembershipID: memberid.ID(id(row.MembershipID)), Period: targetplan.Period(row.Period),
 			ValuePaise: row.ValuePaise, Lines: lines, Version: int(row.Version), UpdatedBy: updatedByOf(row.UpdatedBy),
 			UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		})
@@ -96,12 +96,12 @@ func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenant.I
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 func (r *TargetPlanRepository) updateOnTx(
-	ctx context.Context, tx pgx.Tx, tenantID tenant.ID, period targetplan.Period, members []membership.ID,
-	fn func(map[membership.ID]*targetplan.Plan) (bool, error),
+	ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, period targetplan.Period, members []memberid.ID,
+	fn func(map[memberid.ID]*targetplan.Plan) (bool, error),
 ) error {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
@@ -133,10 +133,10 @@ func (r *TargetPlanRepository) updateOnTx(
 	for _, l := range lineRows {
 		linesOf[id(l.PlanID)] = append(linesOf[id(l.PlanID)], targetplan.Line{ProductID: id(l.ProductID), Quantity: l.Quantity})
 	}
-	plans := make(map[membership.ID]*targetplan.Plan, len(members))
-	stored := map[membership.ID]bool{}
+	plans := make(map[memberid.ID]*targetplan.Plan, len(members))
+	stored := map[memberid.ID]bool{}
 	for _, row := range rows {
-		m := membership.ID(id(row.MembershipID))
+		m := memberid.ID(id(row.MembershipID))
 		plans[m] = targetplan.UnmarshalFromDB(targetplan.Snapshot{
 			TenantID: tenantID, ID: id(row.ID), MembershipID: m, Period: period, ValuePaise: row.ValuePaise,
 			Lines: linesOf[id(row.ID)], Version: int(row.Version), UpdatedBy: updatedByOf(row.UpdatedBy),
@@ -176,8 +176,8 @@ func (r *TargetPlanRepository) updateOnTx(
 // byUUID is members in the order Postgres sorts their ids (the bytes of the uuid), whatever the
 // spelling of the text: the order the rows were locked in. The ids were parsed already, so a malformed
 // one cannot reach here.
-func byUUID(members []membership.ID) []membership.ID {
-	return slices.SortedFunc(slices.Values(members), func(a, b membership.ID) int {
+func byUUID(members []memberid.ID) []memberid.ID {
+	return slices.SortedFunc(slices.Values(members), func(a, b memberid.ID) int {
 		ua, _ := uuid.Parse(a.String())
 		ub, _ := uuid.Parse(b.String())
 		return bytes.Compare(ua[:], ub[:])
@@ -185,11 +185,11 @@ func byUUID(members []membership.ID) []membership.ID {
 }
 
 // updatedByOf is the member who last changed a plan; "" when platform staff did (NULL).
-func updatedByOf(u pgtype.UUID) membership.ID {
+func updatedByOf(u pgtype.UUID) memberid.ID {
 	if !u.Valid {
 		return ""
 	}
-	return membership.ID(id(u))
+	return memberid.ID(id(u))
 }
 
 // insert stores a member-month's first plan. A concurrent first save of the same member-month

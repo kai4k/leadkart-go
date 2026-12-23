@@ -2,21 +2,19 @@ package order_test
 
 import (
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/stretchr/testify/require"
+	"strings"
+	"testing"
+	"time"
 )
 
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
@@ -51,11 +49,11 @@ func sampleNewInput(t *testing.T) order.NewInput {
 	return order.NewInput{
 		NumberSeq:             1,
 		ID:                    order.ID(ids.NewV7().String()),
-		TenantID:              tenant.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
 		ApprovedQuotationID:   quotation.ID(ids.NewV7().String()),
 		CustomerLeadID:        quotation.CustomerLeadID(ids.NewV7().String()),
 		ConfirmedItems:        sampleItems(),
-		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
+		CreatedByMembershipID: memberid.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
 		TaxRule:               gsttax.Sales{},
 		TaxBasis:              quotationtest.Within,
@@ -164,7 +162,7 @@ func TestOrder_HappyPath_FullLifecycle(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
 	o.PullEvents()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	now := fixedNow()
 
 	steps := []struct {
@@ -209,7 +207,7 @@ func TestOrder_HappyPath_FullLifecycle(t *testing.T) {
 func TestOrder_RejectsSkippingStates(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 
 	// quotation_approved → packed skips states.
 	err := ordertest.Pack(o, actor, fixedNow().Add(time.Hour))
@@ -228,7 +226,7 @@ func TestOrder_SelfTransitionIsIdempotent(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
 	o.PullEvents()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	ref := chequeRef()
 	require.NoError(t, o.RecordToken(ref, actor, fixedNow().Add(time.Hour)))
 	o.PullEvents()
@@ -244,7 +242,7 @@ func TestOrder_SelfTransitionIsIdempotent(t *testing.T) {
 
 func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 	t.Parallel()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 
 	// From quotation_approved.
 	{
@@ -295,7 +293,7 @@ func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 func TestOrder_CancelFromCompleteIsRejected(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 
 	// Walk to complete.
 	require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
@@ -315,7 +313,7 @@ func TestOrder_CancelFromCompleteIsRejected(t *testing.T) {
 func TestOrder_CancelIdempotent(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	require.NoError(t, o.Cancel("first", "", nil, actor, "", fixedNow().Add(time.Hour)))
 	o.PullEvents()
 
@@ -333,7 +331,7 @@ func TestOrder_CancelIdempotent(t *testing.T) {
 func TestOrder_AttachInvoiceRequiresInvoiceID(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
 	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow().Add(2 * time.Hour), ReservationRequestID: ids.NewV7().String()}))
 	require.NoError(t, ordertest.Pack(o, actor, fixedNow().Add(3*time.Hour)))
@@ -388,7 +386,7 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 
 	err = o.Cancel(strings.Repeat("é", 1001), "", nil, actor, "", fixedNow())
 	te, ok := textlimit.Of(err)
@@ -404,11 +402,11 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 }
 
 // invoicedOrder walks a new order to invoiced, drains its events.
-func invoicedOrder(t *testing.T) (*order.Order, membership.ID) {
+func invoicedOrder(t *testing.T) (*order.Order, memberid.ID) {
 	t.Helper()
 	o, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	now := fixedNow()
 	require.NoError(t, o.RecordToken(chequeRef(), actor, now))
 	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: now, ReservationRequestID: ids.NewV7().String()}))
@@ -474,7 +472,7 @@ func TestOrder_StartConfirmReverseDispatch(t *testing.T) {
 
 	t.Run("every other state refuses each edge", func(t *testing.T) {
 		t.Parallel()
-		actor := membership.ID(ids.NewV7().String())
+		actor := memberid.ID(ids.NewV7().String())
 		for _, st := range []order.State{
 			order.StateQuotationApproved, order.StateTokenPaid, order.StateConfirmed, order.StatePacked,
 			order.StateDispatched, order.StateDelivered, order.StateComplete, order.StateCancelled,
@@ -534,4 +532,422 @@ func TestOrder_ConfirmedPerProduct_SumsLinesOfAProduct(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []order.ProductQuantity{{ProductID: a, Quantity: 10}, {ProductID: b, Quantity: 7}}, o.ConfirmedPerProduct())
+}
+
+func TestOrder_SnapshotCreditTerms(t *testing.T) {
+	t.Parallel()
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	require.Nil(t, o.CreditTermsDays())
+	require.ErrorIs(t, o.SnapshotCreditTerms(366), order.ErrInvalid)
+	require.ErrorIs(t, o.SnapshotCreditTerms(-1), order.ErrInvalid)
+	require.NoError(t, o.SnapshotCreditTerms(45))
+	require.NoError(t, o.SnapshotCreditTerms(90), "a second call is a no-op: the terms are snapshotted once")
+	require.Equal(t, 45, *o.CreditTermsDays())
+}
+
+func TestOrder_RecordCreditOverride(t *testing.T) {
+	t.Parallel()
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	require.ErrorIs(t, o.RecordCreditOverride("m1", "  ", fixedNow()), order.ErrInvalid)
+	require.NoError(t, o.RecordCreditOverride("m1", " owner approved ", fixedNow()))
+	by, reason, at := o.CreditOverride()
+	require.EqualValues(t, "m1", by)
+	require.Equal(t, "owner approved", reason)
+	require.NotNil(t, at)
+}
+
+// advanceTo drives a fresh order to the named state and drains its events.
+func advanceTo(t *testing.T, target order.State) *order.Order {
+	t.Helper()
+	o, err := order.New(sampleNewInput(t))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	actor := memberid.ID(ids.NewV7().String())
+	now := fixedNow()
+	steps := []struct {
+		state order.State
+		fn    func() error
+	}{
+		{order.StateTokenPaid, func() error { return o.RecordToken(chequeRef(), actor, now) }},
+		{order.StateConfirmed, func() error {
+			return o.Confirm(order.ConfirmInput{Actor: actor, Now: now, ReservationRequestID: ids.NewV7().String()})
+		}},
+		{order.StatePacked, func() error { return ordertest.Pack(o, actor, now) }},
+		{order.StateInvoiced, func() error { return o.AttachInvoice("inv-1", actor, now) }},
+		{order.StateDispatched, func() error {
+			if err := o.StartDispatch(actor, now); err != nil {
+				return err
+			}
+			return o.ConfirmDispatch("cn-1", actor, now)
+		}},
+		{order.StateDelivered, func() error { return o.MarkDelivered(actor, now) }},
+		{order.StateComplete, func() error { return o.MarkComplete(actor, now) }},
+	}
+	for _, s := range steps {
+		if o.State() == target {
+			break
+		}
+		if err := s.fn(); err != nil {
+			t.Fatalf("advance to %s via %s: %v", target, s.state, err)
+		}
+	}
+	o.PullEvents()
+	return o
+}
+
+// TestOrder_AttachConsignment_ReplayTolerant pins the saga's at-least-once
+// contract: re-attaching the SAME consignment is a silent no-op at every later
+// state (dispatched, delivered, complete) — no error, no state change, no event.
+func TestOrder_AttachConsignment_ReplayTolerant(t *testing.T) {
+	t.Parallel()
+	for _, state := range []order.State{order.StateInvoiced, order.StateDispatched, order.StateDelivered, order.StateComplete} {
+		o := advanceTo(t, state)
+		if err := o.AttachConsignment("cn-1"); err != nil {
+			t.Fatalf("replay attach at %s: %v", state, err)
+		}
+		if o.State() != state {
+			t.Fatalf("replay attach at %s changed state to %s", state, o.State())
+		}
+		if n := len(o.PullEvents()); n != 0 {
+			t.Fatalf("replay attach at %s emitted %d events, want 0", state, n)
+		}
+	}
+}
+
+// TestOrder_AttachConsignment_RejectsDifferentConsignment pins the one-note-
+// per-order invariant: a SECOND consignment ID is a producer bug → ErrInvalid,
+// never a silent replacement.
+func TestOrder_AttachConsignment_RejectsDifferentConsignment(t *testing.T) {
+	t.Parallel()
+	o := advanceTo(t, order.StateDispatched)
+	err := o.AttachConsignment("cn-OTHER")
+	if !errors.Is(err, order.ErrInvalid) {
+		t.Fatalf("attach different consignment: err=%v want ErrInvalid", err)
+	}
+	if o.ConsignmentNoteID() != "cn-1" {
+		t.Fatalf("consignment overwritten to %q", o.ConsignmentNoteID())
+	}
+}
+
+// TestOrder_MarkDelivered_ReplayTolerant pins delivery replay: once
+// deliveredAt is stamped, replays no-op even after the order completes
+// (terminal) — at-least-once redelivery must never error.
+func TestOrder_MarkDelivered_ReplayTolerant(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	later := fixedNow().Add(24 * time.Hour)
+
+	for _, state := range []order.State{order.StateDelivered, order.StateComplete} {
+		o := advanceTo(t, state)
+		before := *o.DeliveredAt()
+		if err := o.MarkDelivered(actor, later); err != nil {
+			t.Fatalf("replay deliver at %s: %v", state, err)
+		}
+		if o.State() != state {
+			t.Fatalf("replay deliver at %s changed state to %s", state, o.State())
+		}
+		if !o.DeliveredAt().Equal(before) {
+			t.Fatalf("replay deliver at %s moved deliveredAt %v → %v", state, before, *o.DeliveredAt())
+		}
+		if n := len(o.PullEvents()); n != 0 {
+			t.Fatalf("replay deliver at %s emitted %d events, want 0", state, n)
+		}
+	}
+}
+
+// TestOrder_AttachConsignment_OnlyLinksTheNote pins review G2g: creating the consignment
+// note links it to the order and nothing else. The order stays invoiced (the goods are
+// still in the warehouse), no event is emitted and dispatchedAt stays unset.
+func TestOrder_AttachConsignment_OnlyLinksTheNote(t *testing.T) {
+	t.Parallel()
+	o := advanceTo(t, order.StateInvoiced)
+	if err := o.AttachConsignment("cn-1"); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if o.State() != order.StateInvoiced {
+		t.Fatalf("attach moved the order to %s", o.State())
+	}
+	if o.ConsignmentNoteID() != "cn-1" {
+		t.Fatalf("consignment = %q", o.ConsignmentNoteID())
+	}
+	if o.DispatchedAt() != nil {
+		t.Fatal("attach stamped dispatchedAt")
+	}
+	if n := len(o.PullEvents()); n != 0 {
+		t.Fatalf("attach emitted %d events, want 0", n)
+	}
+}
+
+// TestOrder_DispatchedIsReachedOnlyThroughDispatching pins the one edge into dispatched: the
+// order leaves invoiced by StartDispatch and is dispatched by ConfirmDispatch only from
+// dispatching. Any other state is an invalid transition, and a dispatched order is not
+// dispatched a second time.
+func TestOrder_DispatchedIsReachedOnlyThroughDispatching(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	now := fixedNow()
+
+	o := advanceTo(t, order.StateInvoiced)
+	if err := o.ConfirmDispatch("cn-1", actor, now); !errors.Is(err, order.ErrInvalidTransition) {
+		t.Fatalf("confirm from invoiced: err=%v want ErrInvalidTransition", err)
+	}
+	if err := o.StartDispatch(actor, now); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := o.ConfirmDispatch("cn-1", actor, now); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if o.State() != order.StateDispatched || o.DispatchedAt() == nil || !o.DispatchedAt().Equal(now) {
+		t.Fatalf("state=%s dispatchedAt=%v", o.State(), o.DispatchedAt())
+	}
+
+	for _, state := range []order.State{order.StatePacked, order.StateDispatched, order.StateDelivered} {
+		o := advanceTo(t, state)
+		if err := o.ConfirmDispatch("cn-1", actor, now); !errors.Is(err, order.ErrInvalidTransition) {
+			t.Errorf("confirm from %s: err=%v want ErrInvalidTransition", state, err)
+		}
+	}
+	c := advanceTo(t, order.StateInvoiced)
+	if err := c.Cancel("changed mind", "", nil, actor, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.StartDispatch(actor, now); !errors.Is(err, order.ErrInvalidTransition) {
+		t.Errorf("start dispatch of a cancelled order: err=%v want ErrInvalidTransition", err)
+	}
+}
+
+func receiptRef() order.TokenRef {
+	return order.TokenRef{Kind: order.TokenReceipt, ID: ids.NewV7().String()}
+}
+
+// tokenOrderAt is an order whose token is ref, driven to state (token_paid, or on from confirmed: packed, invoiced, the
+// dispatch states, complete, or cancelled once confirmed), confirmed under reservation request reserve with 30-day terms
+// and a credit override.
+func tokenOrderAt(t *testing.T, state order.State, ref order.TokenRef, reserve string) *order.Order {
+	t.Helper()
+	actor := memberid.ID(ids.NewV7().String())
+	at := fixedNow()
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	require.NoError(t, o.RecordToken(ref, actor, at))
+	if state != order.StateTokenPaid {
+		require.NoError(t, o.SnapshotCreditTerms(30))
+		require.NoError(t, o.RecordCreditOverride(actor, "known customer", at))
+		require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: reserve}))
+	}
+	past := map[order.State]int{order.StateInvoiced: 1, order.StateDispatching: 2, order.StateDispatched: 3, order.StateDelivered: 4, order.StateComplete: 5}
+	if state == order.StatePacked || past[state] > 0 {
+		require.NoError(t, ordertest.Pack(o, actor, at))
+	}
+	if past[state] >= 1 {
+		require.NoError(t, o.AttachInvoice(ids.NewV7().String(), actor, at))
+	}
+	if past[state] >= 2 {
+		require.NoError(t, o.StartDispatch(actor, at))
+	}
+	if past[state] >= 3 {
+		require.NoError(t, o.ConfirmDispatch(ids.NewV7().String(), actor, at))
+	}
+	if past[state] >= 4 {
+		require.NoError(t, o.MarkDelivered(actor, at))
+	}
+	if past[state] >= 5 {
+		require.NoError(t, o.MarkComplete(actor, at))
+	}
+	if state == order.StateCancelled {
+		require.NoError(t, o.Cancel("x", "", nil, actor, "", at))
+	}
+	_ = o.PullEvents()
+	return o
+}
+
+// Apply credit plan 2 T8: an order goes back to quotation only on the token that paid it. A token_paid order goes back
+// with nothing to release; a confirmed or packed order holds stock, so it records the release it asks Inventory for and
+// says so in one event; an invoiced order, or another token, is left alone. The first confirm's facts go with it (F19).
+func TestOrder_ReturnToQuotation(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	at := fixedNow().Add(time.Hour)
+	for _, tc := range []struct {
+		name    string
+		state   order.State
+		ref     func(held order.TokenRef) order.TokenRef
+		moved   bool
+		release bool
+	}{
+		{name: "token_paid goes back with no release", state: order.StateTokenPaid, ref: same, moved: true},
+		{name: "confirmed releases its stock", state: order.StateConfirmed, ref: same, moved: true, release: true},
+		{name: "packed releases its stock", state: order.StatePacked, ref: same, moved: true, release: true},
+		{name: "another token is left alone", state: order.StatePacked, ref: func(order.TokenRef) order.TokenRef { return receiptRef() }},
+		{name: "an invoiced order is left alone", state: order.StateInvoiced, ref: same},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			held, reserve, releaseID := receiptRef(), ids.NewV7().String(), ids.NewV7().String()
+			o := tokenOrderAt(t, tc.state, held, reserve)
+
+			moved, err := o.ReturnToQuotation(tc.ref(held), releaseID, actor, at)
+			require.NoError(t, err)
+			require.Equal(t, tc.moved, moved)
+			if !tc.moved {
+				require.Equal(t, tc.state, o.State())
+				got, has := o.TokenRef()
+				require.True(t, has)
+				require.Equal(t, held, got)
+				require.Empty(t, o.PullEvents())
+				return
+			}
+			require.Equal(t, order.StateQuotationApproved, o.State())
+			_, has := o.TokenRef()
+			require.False(t, has, "the token ref is cleared")
+			pending, since := o.StockReleasePending()
+			evs := o.PullEvents()
+			require.Len(t, evs, 1, "one event per fact")
+			if !tc.release {
+				require.Empty(t, pending, "a token_paid order holds no stock")
+				require.Nil(t, since)
+				require.IsType(t, order.AdvancedEvent{}, evs[0])
+				return
+			}
+			require.Equal(t, releaseID, pending)
+			require.Equal(t, at, *since)
+			require.Equal(t, order.ReopenedEvent{
+				OrderID: o.ID(), TenantID: o.TenantID(), PriorState: tc.state, ReservationRequestID: reserve, ReleaseRequestID: releaseID,
+				Reason: order.ReopenReasonTokenWithdrawn, ReopenedAt: at, ReopenedByMembership: actor,
+			}, evs[0])
+			// F19: a reconfirm re-runs every first-confirm fact.
+			require.Nil(t, o.ConfirmedAt())
+			require.Nil(t, o.PackedAt())
+			require.Nil(t, o.CreditTermsDays())
+			by, reason, overrideAt := o.CreditOverride()
+			require.Empty(t, by)
+			require.Empty(t, reason)
+			require.Nil(t, overrideAt)
+			require.Empty(t, o.ReservationRequestID(), "the reservation went with the stock")
+		})
+	}
+
+	t.Run("a packed order reconfirmed after the release snapshots its terms again", func(t *testing.T) {
+		t.Parallel()
+		held, releaseID := receiptRef(), ids.NewV7().String()
+		o := tokenOrderAt(t, order.StatePacked, held, ids.NewV7().String())
+		moved, err := o.ReturnToQuotation(held, releaseID, actor, at)
+		require.NoError(t, err)
+		require.True(t, moved)
+		require.True(t, o.StockReleased(releaseID))
+		require.NoError(t, o.RecordToken(receiptRef(), actor, at))
+		require.NoError(t, o.SnapshotCreditTerms(45))
+		again := ids.NewV7().String()
+		later := at.Add(time.Hour)
+		require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: later, ReservationRequestID: again}))
+		require.Equal(t, 45, *o.CreditTermsDays(), "the new terms, not the first confirm's")
+		require.Equal(t, later, *o.ConfirmedAt())
+		require.Equal(t, again, o.ReservationRequestID())
+	})
+
+	t.Run("a release request id is required when stock is held", func(t *testing.T) {
+		t.Parallel()
+		held := receiptRef()
+		o := tokenOrderAt(t, order.StateConfirmed, held, ids.NewV7().String())
+		_, err := o.ReturnToQuotation(held, "", actor, at)
+		require.ErrorIs(t, err, order.ErrInvalid)
+		require.Equal(t, order.StateConfirmed, o.State())
+	})
+}
+
+func same(held order.TokenRef) order.TokenRef { return held }
+
+// A confirm waits for the stock of the last reopen to be released: only the matching reply clears the wait; a stale reply
+// (of an earlier reopen) changes nothing.
+func TestOrder_ConfirmWaitsForItsStockRelease(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	at := fixedNow().Add(time.Hour)
+	held, releaseID := receiptRef(), ids.NewV7().String()
+	o := tokenOrderAt(t, order.StateConfirmed, held, ids.NewV7().String())
+	_, err := o.ReturnToQuotation(held, releaseID, actor, at)
+	require.NoError(t, err)
+	require.NoError(t, o.RecordToken(receiptRef(), actor, at))
+
+	require.ErrorIs(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}), order.ErrStockReleasePending)
+	require.Equal(t, order.StateTokenPaid, o.State())
+	require.False(t, o.StockReleased(ids.NewV7().String()), "a stale reply")
+	require.ErrorIs(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}), order.ErrStockReleasePending)
+	require.True(t, o.StockReleased(releaseID))
+	require.False(t, o.StockReleased(releaseID), "a redelivered reply changes nothing")
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}))
+}
+
+// A live order past its token (confirmed, packed, invoiced, dispatching, dispatched, delivered) keeps going without its
+// token when the person keeps it: only the ref goes (M1: an order that went on while the choice travelled did what the
+// person chose). A token_paid order goes back instead, a complete one is kept (applied), and a cancelled one is not.
+func TestOrder_KeepWithoutToken(t *testing.T) {
+	t.Parallel()
+	for _, state := range []order.State{order.StateConfirmed, order.StatePacked, order.StateInvoiced, order.StateDispatching, order.StateDispatched,
+		order.StateDelivered, order.StateComplete} {
+		held := receiptRef()
+		o := tokenOrderAt(t, state, held, ids.NewV7().String())
+		require.False(t, o.KeepWithoutToken(receiptRef()), "another token")
+		require.True(t, o.KeepWithoutToken(held), state)
+		_, has := o.TokenRef()
+		require.False(t, has)
+		require.Equal(t, state, o.State())
+		require.Empty(t, o.PullEvents())
+		require.False(t, o.KeepWithoutToken(held), "already kept")
+	}
+	held := receiptRef()
+	paid := tokenOrderAt(t, order.StateTokenPaid, held, "")
+	require.False(t, paid.KeepWithoutToken(held), "a token_paid order goes back instead")
+	for _, state := range []order.State{order.StateCancelled} {
+		over := tokenOrderAt(t, state, held, ids.NewV7().String())
+		require.False(t, over.KeepWithoutToken(held), state)
+		_, has := over.TokenRef()
+		require.True(t, has, "%s keeps its ref: the step clears it", state)
+	}
+}
+
+// The reservation request is the first confirm's: a confirm again (idempotent) keeps it.
+func TestOrder_ConfirmKeepsItsReservationRequest(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	first := ids.NewV7().String()
+	o := tokenOrderAt(t, order.StateConfirmed, receiptRef(), first)
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow(), ReservationRequestID: ids.NewV7().String()}))
+	require.Equal(t, first, o.ReservationRequestID())
+
+	fresh, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	require.NoError(t, fresh.RecordToken(receiptRef(), actor, fixedNow()))
+	require.ErrorIs(t, fresh.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow(), ReservationRequestID: ""}), order.ErrInvalid, "a confirm names its reservation")
+}
+
+// Try again of a stalled stock release (ADR 0086 §5): the order asks Inventory again under the release the return kept,
+// with the facts of the first ask (what the order was, what it had reserved, when and by whom it went back), and restarts
+// its stall clock. An order that waits for nothing has nothing to send.
+func TestOrder_ResendStockRelease(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	at := fixedNow().Add(time.Hour)
+	held, reserve, releaseID := receiptRef(), ids.NewV7().String(), ids.NewV7().String()
+	o := tokenOrderAt(t, order.StatePacked, held, reserve)
+	_, err := o.ReturnToQuotation(held, releaseID, actor, at)
+	require.NoError(t, err)
+	first := o.PullEvents()
+	require.Len(t, first, 1)
+
+	later := at.Add(time.Hour)
+	require.NoError(t, o.ResendStockRelease(later))
+	pending, since := o.StockReleasePending()
+	require.Equal(t, releaseID, pending, "the same release")
+	require.Equal(t, later, *since, "the stall clock restarts")
+	require.Equal(t, first, o.PullEvents(), "the same request, as the first ask made it")
+
+	require.True(t, o.StockReleased(releaseID))
+	require.ErrorIs(t, o.ResendStockRelease(later), order.ErrNoStockReleasePending)
+
+	token := tokenOrderAt(t, order.StateTokenPaid, receiptRef(), "")
+	require.ErrorIs(t, token.ResendStockRelease(later), order.ErrNoStockReleasePending)
 }

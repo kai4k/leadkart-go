@@ -1,0 +1,7 @@
+package agg
+
+type A struct{}
+
+func (a *A) SetState(s int) {}
+
+func (a *A) Settings() int { return 0 }

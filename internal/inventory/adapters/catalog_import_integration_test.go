@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -23,6 +23,7 @@ import (
 // The catalogue import's SKU read sees every product of the company, active or not (SKUs never free
 // up), and only the company's.
 func TestProductRepository_ListIDsBySKU(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	active := rig.importedProduct(t, product.ImportSpec{Active: true})
 	inactive := rig.importedProduct(t, product.ImportSpec{Active: false})
@@ -40,6 +41,7 @@ func TestProductRepository_ListIDsBySKU(t *testing.T) {
 // opening movement goes in with the chunk's other movements, by a member or by LeadKart staff; the
 // batch-number read finds it under its product only.
 func TestImportedStock_BatchesAndOpeningMovementsLandInOneStatementEach(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pool := repoFixture(t)
 	movements := adapters.NewStockMovementRepository(pool, pg.NewTransactor(pool))

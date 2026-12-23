@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 20,000 medicines, their stock facts and batches and a tail of 5,000 small companies in bulk
-// statements as the schema owner (foreign keys off: the plan, not the product graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -30,16 +28,15 @@ import (
 // hash of the medicines. The gated company holds 8,000 medicines (one in
 // ten with no sellable batch), beside four of 3,000 and a tail of 5,000 companies of one medicine each.
 func TestProductSorts_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	const seed = "psw"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	productRows, factRows, batchRows := companies, companies, companies
-	productRows.Table, factRows.Table, batchRows.Table = "inventory.products", "inventory.product_stock_facts", "inventory.batches"
-	sharedPG.GiveBack(t, productRows, factRows, batchRows, tail.Rows("inventory.products"))
+	// The pages these walks are priced on are the pages this seed writes, so the gate takes the tables' storage too:
+	// TRUNCATE, so the walks below are priced on the live size and not on pages a clone inherited from the template.
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// medicine g of the gated company when g < 8,000, else of one of the four others
@@ -149,7 +146,7 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 			rows = append(rows, spent)
 		}
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 
@@ -158,7 +155,7 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	t.Run("the page's rows by id", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/products.sql", "ListProductStockByIDs"),
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/products.sql", "ListProductStockByIDs"),
 			Named: map[string]any{"tenant_id": tid, "ids": ids, "min_sellable": day}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"uq_batches_product_number", "uq_products_id_tenant"}}})
 	})

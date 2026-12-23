@@ -70,9 +70,18 @@ func TestPurchaseSaga_AnAnswerNoRetryCanMendDeadLettersAtOnce(t *testing.T) {
 // replay-safe: a dead letter of it is replayed by the job, not left for a person.
 func TestHandlers_TheRegistrationStepIsReplaySafe(t *testing.T) {
 	t.Parallel()
-	h, _ := buildHandler(t)
+	h, accounts := buildHandler(t)
 	got := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil, nil))
 	if len(got) != 1 || got[0] != subscribers.HandlerInitialiseLeadAccount {
 		t.Fatalf("replay-safe = %v, want only %s", got, subscribers.HandlerInitialiseLeadAccount)
+	}
+	evt := validEvent(uuid.New())
+	for range 2 {
+		if err := h.Handle(t.Context(), evt); err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+	}
+	if n := len(accounts.Store); n != 1 {
+		t.Errorf("accounts after a redelivered registration = %d, want 1", n)
 	}
 }

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -36,6 +36,7 @@ import (
 // SQL-contract: InsertBatches, GetBatchByID, UpdateBatchWithVersionCheck and UpdateBatchesMany carry
 // opening_stock_pending; the batch.opening_stock filter; CompletenessBatchCounts.
 func TestOpeningStockGap_LandsCountsAndClearsOnAMovement(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
@@ -89,6 +90,7 @@ func TestOpeningStockGap_LandsCountsAndClearsOnAMovement(t *testing.T) {
 //
 // SQL-contract: ListProductPrices' batch_number IS NOT NULL.
 func TestProductPrices_ANumberlessBatchNeverSetsTheCap(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 25000})
@@ -119,6 +121,7 @@ func TestProductPrices_ANumberlessBatchNeverSetsTheCap(t *testing.T) {
 //
 // SQL-contract: UpdateBatchesMany's NULLIF(batch_number, ”).
 func TestMakerRelink_KeepsANumberlessBatchNumberless(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	waiting := rig.numberlessBatch(t, pid, "1001|||2028-03|250", batch.ImportSpec{PendingMakerKey: "SUP-NB"}, 5)
@@ -140,6 +143,7 @@ func TestMakerRelink_KeepsANumberlessBatchNumberless(t *testing.T) {
 //
 // SQL-contract: ListProductStockPage's sellable CASEs, ListProductsBelowReorderForTenant, HomeStockLow.
 func TestNumberlessStock_IsNeverSellableStock(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet", ReorderLevel: 10})
@@ -176,6 +180,7 @@ func TestNumberlessStock_IsNeverSellableStock(t *testing.T) {
 //
 // SQL-contract: ListBatchesForExpiryScan, HomeStockExpiry, HomeStockHeld, ListMovementsByProductPage.
 func TestNumberlessBatch_IsNamedByItsSourceKeyWhereABatchIsNamed(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet", ExpiryAlertThresholdDays: 90})

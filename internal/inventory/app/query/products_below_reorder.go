@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MaxBelowReorder bounds one low-stock read.
@@ -24,7 +24,7 @@ type LowStockProduct struct {
 // sellable units only (on hand less quarantined, expiry not before the company's sellable bound); the
 // lowest stock first, at most limit. It is the read the Home's low-stock alert makes, so the two agree.
 type ProductsBelowReorderReader interface {
-	ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]LowStockProduct, error)
+	ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]LowStockProduct, error)
 }
 
 // ProductsBelowReorderHandler answers Purchase's reorder question from the one low-stock read.
@@ -42,7 +42,7 @@ func NewProductsBelowReorderHandler(reader ProductsBelowReorderReader) ProductsB
 
 // ProductsBelowReorderQuery asks for at most Limit products on the company's Today.
 type ProductsBelowReorderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Today    time.Time
 	Limit    int
 }

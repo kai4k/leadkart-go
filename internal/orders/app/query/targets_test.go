@@ -10,13 +10,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
 const (
-	qTenant  = tenant.ID("11111111-1111-1111-1111-111111111111")
+	qTenant  = tenancy.ID("11111111-1111-1111-1111-111111111111")
 	qOwner   = "aaaaaaaa-0000-0000-0000-000000000001"
 	qManager = "aaaaaaaa-0000-0000-0000-000000000002"
 	qRepA    = "aaaaaaaa-0000-0000-0000-000000000003"
@@ -60,7 +59,7 @@ type people struct {
 	sellers map[string]bool
 }
 
-func (p people) Members(_ context.Context, _ tenant.ID, ids []string, all bool) ([]targetplan.Member, error) {
+func (p people) Members(_ context.Context, _ tenancy.ID, ids []string, all bool) ([]targetplan.Member, error) {
 	var out []targetplan.Member
 	for _, m := range p.all {
 		if all || slices.Contains(ids, m.MembershipID) {
@@ -70,7 +69,7 @@ func (p people) Members(_ context.Context, _ tenant.ID, ids []string, all bool) 
 	return out, nil
 }
 
-func (p people) Sellers(_ context.Context, _ tenant.ID, ids []string) (map[string]bool, error) {
+func (p people) Sellers(_ context.Context, _ tenancy.ID, ids []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, id := range ids {
 		if p.sellers[id] {
@@ -82,16 +81,16 @@ func (p people) Sellers(_ context.Context, _ tenant.ID, ids []string) (map[strin
 
 type names struct{}
 
-func (names) ProductNames(context.Context, tenant.ID, []string) (map[string]string, error) {
+func (names) ProductNames(context.Context, tenancy.ID, []string) (map[string]string, error) {
 	return map[string]string{qProduct: "Azee 250"}, nil
 }
-func (names) ActiveProducts(context.Context, tenant.ID, []string) (map[string]bool, error) {
+func (names) ActiveProducts(context.Context, tenancy.ID, []string) (map[string]bool, error) {
 	return map[string]bool{}, nil
 }
 
 type policyOf string
 
-func (p policyOf) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (p policyOf) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	v := commercepolicy.Initial()
 	v.Policy.Targets.Basis = string(p)
 	return v, nil

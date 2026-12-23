@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
@@ -28,8 +28,8 @@ type JobWorkLine struct {
 
 // SendJobWorkCommand is the input of POST /purchase/job-work.
 type SendJobWorkCommand struct {
-	TenantID    tenant.ID
-	Actor       membership.ID
+	TenantID    tenancy.ID
+	Actor       memberid.ID
 	JobWorkerID string
 	ChallanDate time.Time
 	Purpose     string
@@ -74,7 +74,7 @@ func (h SendJobWorkHandler) Handle(ctx context.Context, cmd SendJobWorkCommand) 
 		return SendJobWorkResult{}, err
 	}
 	var out SendJobWorkResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		// the company's packing-material lock first ([MaterialLocker])
 		if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
 			return err
@@ -143,8 +143,8 @@ func (h SendJobWorkHandler) issue(ctx context.Context, cmd SendJobWorkCommand, n
 
 // ReceiveJobWorkCommand is the input of POST /job-work/{id}/receipts.
 type ReceiveJobWorkCommand struct {
-	TenantID   tenant.ID
-	Actor      membership.ID
+	TenantID   tenancy.ID
+	Actor      memberid.ID
 	ChallanID  jobwork.ID
 	ReceivedOn time.Time
 	ChallanRef string
@@ -188,7 +188,7 @@ func NewReceiveJobWorkHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, chal
 }
 
 // checkReceipt refuses a goods receipt link that does not exist or is not the job worker's (PUR-M10).
-func (h ReceiveJobWorkHandler) checkReceipt(ctx context.Context, tenantID tenant.ID, grnID, jobWorkerID string) error {
+func (h ReceiveJobWorkHandler) checkReceipt(ctx context.Context, tenantID tenancy.ID, grnID, jobWorkerID string) error {
 	if grnID == "" {
 		return nil
 	}
@@ -212,7 +212,7 @@ func (h ReceiveJobWorkHandler) Handle(ctx context.Context, cmd ReceiveJobWorkCom
 		return ReceiveJobWorkResult{}, err
 	}
 	now := h.now()
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		// returned material goes back into stock: the company's packing-material lock first ([MaterialLocker])
 		if slices.ContainsFunc(cmd.Lines, func(l jobwork.ReceiptLine) bool { return l.QtyReturned > 0 }) {
 			if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {

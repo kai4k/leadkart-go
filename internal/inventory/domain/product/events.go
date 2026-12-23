@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker interface for product domain events.
@@ -27,8 +27,8 @@ const (
 // Origin is the import and source key an imported product carries; zero for one made by hand.
 type Registered struct {
 	ProductID ID
-	TenantID  tenant.ID
-	ActorID   membership.ID
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
 	Source    string
 	Origin    bulkimport.Origin
 	At        time.Time
@@ -40,8 +40,8 @@ func (Registered) isProductEvent() {}
 // ChangedFields holds snake_case wire-stable identifiers, sorted alphabetically.
 type UpdatedEvent struct {
 	ProductID     ID
-	TenantID      tenant.ID
-	ActorID       membership.ID
+	TenantID      tenancy.ID
+	ActorID       memberid.ID
 	ChangedFields []string
 	At            time.Time
 }
@@ -51,8 +51,8 @@ func (UpdatedEvent) isProductEvent() {}
 // CorrectedEvent fires on [Product.Correct]. ChangedFields is sorted. Maps to ProductCorrectedV1.
 type CorrectedEvent struct {
 	ProductID     ID
-	TenantID      tenant.ID
-	ActorID       membership.ID
+	TenantID      tenancy.ID
+	ActorID       memberid.ID
 	ChangedFields []string
 	Reason        string
 	At            time.Time
@@ -64,8 +64,8 @@ func (CorrectedEvent) isProductEvent() {}
 // ProductDeactivatedV1.
 type DeactivatedEvent struct {
 	ProductID ID
-	TenantID  tenant.ID
-	ActorID   membership.ID
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
 	At        time.Time
 }
 
@@ -75,8 +75,8 @@ func (DeactivatedEvent) isProductEvent() {}
 // Maps to ProductReactivatedV1.
 type ActivatedEvent struct {
 	ProductID ID
-	TenantID  tenant.ID
-	ActorID   membership.ID
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
 	At        time.Time
 }
 

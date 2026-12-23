@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 30,000 batches, their medicines and a tail of 5,000 small companies in bulk
-// statements as the schema owner (foreign keys off: the plan, not the product graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -27,16 +25,13 @@ import (
 // scan_budget + 1 entries read, never a Sort. The gated company holds 15,000 batches of 500 medicines (one in ten undated),
 // beside four companies of 3,750 batches and a tail of 5,000 companies of one batch each.
 func TestBatchRegister_UsesItsIndexPerSort(t *testing.T) {
+	t.Parallel()
 	const seed = "brg"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	batchRows, productRows := companies, companies
-	batchRows.Table, productRows.Table = "inventory.batches", "inventory.products"
-	sharedPG.GiveBack(t, batchRows, productRows, tail.Rows("inventory.batches"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
@@ -144,7 +139,7 @@ func TestBatchRegister_UsesItsIndexPerSort(t *testing.T) {
 			add("an expiry range", map[string]any{"expiry_from": day, "expiry_to": day.AddDate(2, 0, 0)}, false)
 		}
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 
@@ -153,7 +148,7 @@ func TestBatchRegister_UsesItsIndexPerSort(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	t.Run("the page's rows by id", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/batch_register.sql", "ListRegisterBatchesByIDs"),
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/batch_register.sql", "ListRegisterBatchesByIDs"),
 			Named: map[string]any{"tenant_id": tid, "ids": ids}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"uq_batches_id_tenant", "products_pkey"}}})
 	})

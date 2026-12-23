@@ -1,29 +1,11 @@
-// refresh_test.go — handler-unit tests for the RefreshHandler. Covers
-// every branch of refresh.go::Handle per ADR 0062 §6 (handler-unit
-// MANY). The reuse-detection branch (RFC 9700 §4.13) is security-load-
-// bearing: covered both by integration (flow_integration_test.go) AND
-// here at the unit layer per the doctrine that security invariants
-// MUST have unit-layer coverage that exercises the orchestration
-// directly, not just the end-to-end flow.
-//
-// Wired against the per-aggregate fakes (refreshtokentest,
-// persontest, membershiptest, tenanttest, roletest) + a real test-
-// signed JWT issuer. No SQL contract is exercised — per TDL canon §6
-// + ADR 0062 the orchestration coverage belongs at the fake-backed
-// unit layer.
-
 package command_test
 
 import (
 	"context"
 	"errors"
-	"log/slog"
-	"strings"
-	"testing"
-	"time"
-
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -39,9 +21,28 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
 )
+
+// refresh_test.go — handler-unit tests for the RefreshHandler. Covers
+// every branch of refresh.go::Handle per ADR 0062 §6 (handler-unit
+// MANY). The reuse-detection branch (RFC 9700 §4.13) is security-load-
+// bearing: covered both by integration (flow_integration_test.go) AND
+// here at the unit layer per the doctrine that security invariants
+// MUST have unit-layer coverage that exercises the orchestration
+// directly, not just the end-to-end flow.
+//
+// Wired against the per-aggregate fakes (refreshtokentest,
+// persontest, membershiptest, tenanttest, roletest) + a real test-
+// signed JWT issuer. No SQL contract is exercised — per TDL canon §6
+// + ADR 0062 the orchestration coverage belongs at the fake-backed
+// unit layer.
 
 // refreshTestSigningKey is the deterministic HS256 secret used by
 // refresh-handler tests. Scoped to refresh_test.go so it doesn't
@@ -106,7 +107,7 @@ type tenantErrRepo struct {
 	getByIDErr error
 }
 
-func (r *tenantErrRepo) GetByID(ctx context.Context, id tenant.ID) (*tenant.Tenant, error) {
+func (r *tenantErrRepo) GetByID(ctx context.Context, id tenancy.ID) (*tenant.Tenant, error) {
 	if r.getByIDErr != nil {
 		return nil, r.getByIDErr
 	}
@@ -118,7 +119,7 @@ type membershipErrRepo struct {
 	getActiveForPersonErr error
 }
 
-func (r *membershipErrRepo) GetActiveForPersonInTenant(ctx context.Context, tid tenant.ID, pid person.ID) (*membership.Membership, error) {
+func (r *membershipErrRepo) GetActiveForPersonInTenant(ctx context.Context, tid tenancy.ID, pid person.ID) (*membership.Membership, error) {
 	if r.getActiveForPersonErr != nil {
 		return nil, r.getActiveForPersonErr
 	}
@@ -176,7 +177,7 @@ func newRefreshRigIdleGrace(t *testing.T, idle, grace time.Duration, clock *time
 	build := func(attempts command.AttemptLimiter) command.RefreshHandler {
 		return command.NewRefreshHandler(
 			families, persons, logins, memberships, tenants, resolver, issuer, attempts,
-			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey,
+			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) },
 		)
 	}
 	return &refreshRig{
@@ -203,7 +204,7 @@ func seedFamilyForPersonTTL(t *testing.T, rig *refreshRig, p *person.Person, tn 
 		t.Fatalf("refreshmint.Mint: %v", err)
 	}
 	fam, err := refreshtoken.NewFamily(
-		refreshtoken.FamilyID(ids.NewV7().String()),
+		refreshtoken.FamilyID(ids.NewV7().String()), refreshtoken.TokenID(ids.NewV7().String()),
 		p.ID(), tn.ID(),
 		"test-device", pair.Hash,
 		ttl, testNow,
@@ -356,7 +357,7 @@ func TestRefresh_MustChangePassword_SurvivesRefreshAndClearsAfterChange(t *testi
 		t.Fatalf("NewPasswordHash: %v", err)
 	}
 	if err := rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(stored *login.Login) (bool, error) {
-		return true, stored.ChangePassword(newHash, testNow)
+		return true, stored.ChangePassword(newHash, person.NewSecurityStamp(ids.NewV7()), testNow)
 	}); err != nil {
 		t.Fatalf("logins.UpdateByID: %v", err)
 	}
@@ -742,7 +743,7 @@ func TestRefresh_ResolverError_Wrapped(t *testing.T) {
 	h := command.NewRefreshHandler(
 		rig.families, rig.persons, rig.logins, rig.memberships, rig.tenants,
 		resolver, rig.issuer, unlimitedAttempts{}, func() time.Time { return testNow }, 14*24*time.Hour, 14*24*time.Hour,
-		0, refreshTestSuccessorKey,
+		0, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) },
 	)
 	// Sanity — silence unused.
 	_ = roleID
@@ -791,23 +792,23 @@ type rolesErrRepo struct {
 	getByIDsErr error
 }
 
-func (r *rolesErrRepo) GetByIDs(_ context.Context, _ tenant.ID, _ []role.ID) ([]*role.Role, error) {
+func (r *rolesErrRepo) GetByIDs(_ context.Context, _ tenancy.ID, _ []role.ID) ([]*role.Role, error) {
 	return nil, r.getByIDsErr
 }
-func (r *rolesErrRepo) GetByIDsIncludingInactive(context.Context, tenant.ID, []role.ID) ([]*role.Role, error) {
+func (r *rolesErrRepo) GetByIDsIncludingInactive(context.Context, tenancy.ID, []role.ID) ([]*role.Role, error) {
 	return nil, r.getByIDsErr
 }
 func (r *rolesErrRepo) Add(context.Context, *role.Role) error { return nil }
-func (r *rolesErrRepo) UpdateByID(context.Context, tenant.ID, role.ID, func(*role.Role) (bool, error)) error {
+func (r *rolesErrRepo) UpdateByID(context.Context, tenancy.ID, role.ID, func(*role.Role) (bool, error)) error {
 	return nil
 }
-func (r *rolesErrRepo) GetByID(context.Context, tenant.ID, role.ID) (*role.Role, error) {
+func (r *rolesErrRepo) GetByID(context.Context, tenancy.ID, role.ID) (*role.Role, error) {
 	return nil, role.ErrNotFound
 }
-func (r *rolesErrRepo) GetByTenantAndName(context.Context, tenant.ID, string) (*role.Role, error) {
+func (r *rolesErrRepo) GetByTenantAndName(context.Context, tenancy.ID, string) (*role.Role, error) {
 	return nil, role.ErrNotFound
 }
-func (r *rolesErrRepo) ListByTenant(context.Context, tenant.ID) ([]*role.Role, error) {
+func (r *rolesErrRepo) ListByTenant(context.Context, tenancy.ID) ([]*role.Role, error) {
 	return nil, nil
 }
 
@@ -985,7 +986,7 @@ func TestNewRefreshHandler_ShortSuccessorKeyPanics(t *testing.T) {
 			t.Fatal("a successor key under 32 bytes must panic at construction")
 		}
 	}()
-	_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short")) // arch-test:ignore-err - test fixture setup
+	_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short"), nil) // arch-test:ignore-err - test fixture setup
 }
 
 // ----- absolute lifetime (fix round 13, item 12) -------------------------------
@@ -1181,5 +1182,181 @@ func TestRefresh_AccessTokenKeepsItsFamily(t *testing.T) {
 	fams, err := rig.families.ListActiveForPerson(t.Context(), fx.person.ID())
 	if err != nil || len(fams) != 1 || fams[0].ID().String() != claims.FamilyID {
 		t.Errorf("family_id = %q, families %v (%v); want the one rotated family", claims.FamilyID, fams, err)
+	}
+}
+
+// Refresh meets no per-address limit (owner decision 2026-11-29): its budget is the
+// session's, keyed by the person the presented token's family belongs to (one device
+// at a time, so the person is the session), so every device behind one office address
+// refreshes on its own budget. Keying by the person, not the family id, bounds the
+// limiter's keys by the number of people: a person who keeps the refresh token of
+// every family they ever opened (each sign-in revokes the last) cannot fill the key
+// table and lock every other session out (review PSR-M1). A refused refresh rotates
+// nothing.
+func TestRefresh_PerSessionAttemptBudget(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	budget := &spyAttempts{left: 1}
+	h := rig.within(budget)
+
+	first, err := h.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if err != nil {
+		t.Fatalf("first refresh: %v", err)
+	}
+	_, err = h.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: first.RefreshTokenPlain})
+	var tooMany *signin.TooManyAttemptsError
+	if !errors.As(err, &tooMany) || tooMany.RetryAfter <= 0 {
+		t.Fatalf("second refresh over the budget: %v, want signin.TooManyAttemptsError carrying the wait", err)
+	}
+	fam, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, first.RefreshTokenPlain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(budget.keys) != 2 || budget.keys[0] != fam.PersonID().String() || budget.keys[1] != fam.PersonID().String() {
+		t.Fatalf("budget keyed by %v, want the person id %s twice", budget.keys, fam.PersonID())
+	}
+	if cur := fam.CurrentToken(); cur == nil || !cur.Hash().Equal(refreshmintHashOf(t, first.RefreshTokenPlain)) {
+		t.Fatal("a refused refresh rotated the family")
+	}
+}
+
+// A token that names no session spends no budget (there is no session to key), and is
+// refused as before.
+func TestRefresh_AnUnknownTokenSpendsNoBudget(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	budget := &spyAttempts{left: 5}
+	h := rig.within(budget)
+	if _, err := h.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: "not-a-token-anyone-was-given"}); !errors.Is(err, command.ErrRefreshRejected) {
+		t.Fatalf("err = %v, want ErrRefreshRejected", err)
+	}
+	if len(budget.keys) != 0 {
+		t.Fatalf("budget consulted for an unknown token: %v", budget.keys)
+	}
+}
+
+// The device a sign-in elsewhere ended: its family was revoked as session_replaced, so
+// its refresh answers ErrRefreshRejected together with ErrSessionReplaced (the BFF
+// says why), and mints nothing.
+func TestRefresh_ASessionEndedBySignInElsewhereAnswersSessionReplaced(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	fam, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, fx.plaintext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInElsewhere(t, rig, fx)
+	if err := rig.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
+		return true, f.Revoke(refreshtoken.RevokeReasonSessionReplaced, testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if !errors.Is(err, command.ErrRefreshRejected) || !errors.Is(err, command.ErrSessionReplaced) {
+		t.Fatalf("err = %v (token %q), want ErrRefreshRejected and ErrSessionReplaced", err, res.AccessToken)
+	}
+}
+
+// ADR 0079 (review T7 M1): a session a company switch ended answers like one a sign-in
+// elsewhere ended (the switch's new session replaced it): ErrSessionReplaced, the same reason the
+// access token of that session already gets from authn.
+func TestRefresh_ASessionEndedByACompanySwitchAnswersSessionReplaced(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	fam, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, fx.plaintext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInElsewhere(t, rig, fx)
+	if err := rig.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
+		return true, f.Revoke(refreshtoken.RevokeReasonCompanySwitched, testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if !errors.Is(err, command.ErrRefreshRejected) || !errors.Is(err, command.ErrSessionReplaced) {
+		t.Fatalf("err = %v (token %q), want ErrRefreshRejected and ErrSessionReplaced", err, res.AccessToken)
+	}
+}
+
+// A family that is not the person's current session (a sign-in elsewhere committed
+// while this refresh ran, or a session from before the column existed) is ended as
+// replaced at its refresh, and no token is minted for it.
+func TestRefresh_AFamilyThatIsNotTheCurrentSessionIsEndedAsReplaced(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	fam, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, fx.plaintext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInElsewhere(t, rig, fx)
+
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if !errors.Is(err, command.ErrRefreshRejected) || !errors.Is(err, command.ErrSessionReplaced) {
+		t.Fatalf("err = %v (token %q), want ErrRefreshRejected and ErrSessionReplaced", err, res.AccessToken)
+	}
+	got, err := rig.families.GetByID(t.Context(), fam.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IsRevoked() || got.RevokeReason() != refreshtoken.RevokeReasonSessionReplaced {
+		t.Fatalf("family revoked=%v reason=%q, want revoked as session_replaced", got.IsRevoked(), got.RevokeReason())
+	}
+}
+
+// The refreshed token of the current session names that session, like the login's.
+func TestRefresh_TheTokenNamesTheCurrentSession(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := rig.issuer.Verify(res.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := rig.persons.GetByID(t.Context(), fx.person.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.FamilyID == "" || person.SessionID(claims.FamilyID) != onlySession(t, p) {
+		t.Fatalf("family_id %q, want the current session %q", claims.FamilyID, onlySession(t, p))
+	}
+}
+
+// signInElsewhere makes a new session the current one of the fixture's login, as a
+// sign-in on another device does.
+func signInElsewhere(t *testing.T, rig *refreshRig, fx refreshFixture) {
+	t.Helper()
+	startSessionIn(t, rig, fx.person.ID(), person.SessionCompany{TenantID: fx.tenant.ID().String(), MembershipID: fx.mem.ID().String()})
+}
+
+func startSessionIn(t *testing.T, rig *refreshRig, id person.ID, in person.SessionCompany) {
+	t.Helper()
+	if err := rig.persons.UpdateByID(t.Context(), id, func(p *person.Person) (bool, error) {
+		return true, p.StartSession(person.SessionID(ids.NewV7().String()), in, testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One device per login (fix round 1, I1): a session the same person opened in another
+// company leaves this one current, and its refresh succeeds.
+func TestRefresh_ASessionInAnotherCompanyLeavesThisOneCurrent(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	startSessionIn(t, rig, fx.person.ID(), person.SessionCompany{TenantID: ids.NewV7().String(), MembershipID: ids.NewV7().String()})
+
+	if _, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext}); err != nil {
+		t.Fatalf("refresh after a sign-in in another company = %v, want success", err)
 	}
 }

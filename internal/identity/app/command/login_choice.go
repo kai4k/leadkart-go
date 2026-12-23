@@ -8,10 +8,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
@@ -150,7 +150,7 @@ func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused
 // still stands ([LoginHandler.announceLocks]), so a lock an undo lifted is never announced and a
 // lock a rollback left standing always is. See [LoginHandler.clearAttempt].
 func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []signin.Candidate) error {
-	accepted := make(map[membership.ID]bool, len(cs))
+	accepted := make(map[memberid.ID]bool, len(cs))
 	undo := false
 	for _, c := range cs {
 		accepted[c.Company.MembershipID] = true
@@ -193,7 +193,7 @@ type verifiedLogin struct {
 	// session transaction clears the proven logins' (only the lock it set itself, never
 	// another's) and may undo it on the rest; Handle then announces the locks that stand
 	// ([LoginHandler.announceLocks]).
-	attempts map[membership.ID]person.LockoutOutcome
+	attempts map[memberid.ID]person.LockoutOutcome
 	at       time.Time
 	// refused is the attempt's answer as a wrong password ([attemptRefusal]): a refusal after
 	// the verify answers with it, so it never says the password was right.
@@ -209,7 +209,7 @@ type verifiedLogin struct {
 
 // ownLock is the lock this attempt's own registration set on the login of id when it crossed
 // the threshold (zero for every other attempt): the only lock a right password clears.
-func (v verifiedLogin) ownLock(id membership.ID) time.Time {
+func (v verifiedLogin) ownLock(id memberid.ID) time.Time {
 	if o := v.attempts[id]; o.JustLocked {
 		return o.LockedUntil
 	}

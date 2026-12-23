@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the new column and the
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the new column and the
 // indexes can be read from.
 package pg_test
 
@@ -23,6 +23,7 @@ const (
 // The plan-gate migration adds the name-key column (generated, lower-cased) and the four indexes the gates demanded; its
 // Down removes them all, and the Up runs again.
 func TestMigration_PlanGateIndexesAddTheNameKeyAndTheFilterIndexes(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

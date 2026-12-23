@@ -16,10 +16,61 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 )
+
+// Person is one identity.persons fixture. A blank ID, Email or name is filled
+// by [SeedPerson] with a generated value; there is no other required field, so
+// a caller that only needs "a person exists" writes [Person{}].
+type Person struct {
+	ID        string // persons.id
+	Email     string // persons.email, unique
+	FirstName string
+	LastName  string
+}
+
+// SeedPerson writes one identity.persons row and answers its id. It goes
+// through the shipped query the repository's create path uses
+// ([db.Queries.InsertPerson]), so a fixture cannot drift from the column list,
+// cannot miss a NOT NULL the schema grew later, and cannot seed a row the
+// application could not itself produce. Persons are global, not tenant-scoped:
+// no tenant transaction is needed, exactly as the sign-up path writes them.
+// The test's clone database is dropped when it ends.
+func SeedPerson(t testing.TB, pool *pgxpool.Pool, p Person) string {
+	t.Helper()
+	if p.ID == "" {
+		p.ID = ids.NewV7().String()
+	}
+	if p.Email == "" {
+		p.Email = p.ID + "@identitytest.local"
+	}
+	if p.FirstName == "" {
+		p.FirstName = "Test"
+	}
+	if p.LastName == "" {
+		p.LastName = "Person"
+	}
+	id, err := pgconv.ParseUUID("person id", p.ID)
+	require.NoErrorf(t, err, "identitytest.SeedPerson: fixture id %q", p.ID)
+	require.NoErrorf(t, db.New(pool).InsertPerson(t.Context(), db.InsertPersonParams{
+		ID:        id,
+		Email:     p.Email,
+		FirstName: p.FirstName,
+		LastName:  p.LastName,
+		IsActive:  true,
+		CreatedAt: pgconv.PgRequiredTimestamp(time.Now()),
+		// NOT NULL with a CHECK that it is a JSON object: an empty map, not NULL.
+		CurrentSessions: []byte("{}"),
+	}), "identitytest.SeedPerson(%s)", p.Email)
+	return p.ID
+}
 
 // Session ensures the person has an open current session in tenantID (one per company: one
 // device per login, persons.current_sessions) and answers its id and the security stamp of the
@@ -30,7 +81,7 @@ import (
 // tenantID that is still open is kept; otherwise one is opened (a family row, as a sign-in on a
 // device writes). A membership with no login yet is given one (a fresh stamp, no password).
 // Call it before the person's first request: the session guard is cached for 30 s.
-func Session(t testing.TB, pool *pgxpool.Pool, personID string, tenantID tenant.ID) (session, stamp string) {
+func Session(t testing.TB, pool *pgxpool.Pool, personID string, tenantID tenancy.ID) (session, stamp string) {
 	t.Helper()
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
@@ -38,32 +89,16 @@ func Session(t testing.TB, pool *pgxpool.Pool, personID string, tenantID tenant.
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
 	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
-	const ensureLogin = `INSERT INTO identity.membership_logins (membership_id, security_stamp, updated_at)
-		SELECT m.id, gen_random_uuid(), now() FROM identity.tenant_memberships m
-		WHERE  m.person_id = $1 AND m.tenant_id = $2
-		ON CONFLICT (membership_id) DO NOTHING`
-	if _, err := tx.Exec(t.Context(), ensureLogin, personID, tenantID.String()); err != nil {
+	if err := seedtest.EnsureLogin(t.Context(), tx, personID, tenantID.String()); err != nil {
 		t.Fatalf("identitytest.Session(%s): login: %v", personID, err)
 	}
-	const readStamp = `SELECT l.security_stamp::text FROM identity.membership_logins l
-		JOIN identity.tenant_memberships m ON m.id = l.membership_id
-		WHERE m.person_id = $1 AND m.tenant_id = $2`
-	if err := tx.QueryRow(t.Context(), readStamp, personID, tenantID.String()).Scan(&stamp); err != nil {
+	stamp, err = seedtest.LoginStamp(t.Context(), tx, personID, tenantID.String())
+	if err != nil {
 		t.Fatalf("identitytest.Session(%s): no membership in %s: %v", personID, tenantID, err)
 	}
-	const current = `SELECT f.id::text FROM identity.persons p
-		JOIN identity.refresh_token_families f ON f.id = (p.current_sessions ->> $2::text)::uuid
-		WHERE p.id = $1 AND f.tenant_id = $2::text::uuid AND f.revoked_at IS NULL`
-	err = tx.QueryRow(t.Context(), current, personID, tenantID.String()).Scan(&session)
+	session, err = seedtest.OpenSession(t.Context(), tx, personID, tenantID.String())
 	if errors.Is(err, pgx.ErrNoRows) {
-		const open = `WITH f AS (
-			INSERT INTO identity.refresh_token_families (id, person_id, tenant_id, device_label, created_at, last_used_at)
-			VALUES (gen_random_uuid(), $1, $2::text::uuid, 'identitytest', now(), now()) RETURNING id)
-			UPDATE identity.persons
-			SET    current_sessions = current_sessions || jsonb_build_object($2::text, (SELECT id::text FROM f))
-			WHERE  id = $1
-			RETURNING current_sessions ->> $2::text`
-		err = tx.QueryRow(t.Context(), open, personID, tenantID.String()).Scan(&session)
+		session, err = seedtest.OpenNewSession(t.Context(), tx, personID, tenantID.String())
 	}
 	if err != nil {
 		t.Fatalf("identitytest.Session(%s): session: %v", personID, err)
@@ -90,15 +125,11 @@ func ClearMustChangePassword(t testing.TB, pool *pgxpool.Pool, email string) {
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
 	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
-	const q = `UPDATE identity.membership_logins l
-		SET    must_change_password = false, temporary_password_expires_at = NULL
-		FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
-		WHERE  m.id = l.membership_id AND p.email = lower($1)`
-	tag, err := tx.Exec(t.Context(), q, email)
+	n, err := seedtest.ClearMustChangePassword(t.Context(), tx, email)
 	if err != nil {
 		t.Fatalf("identitytest.ClearMustChangePassword(%s): %v", email, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		t.Fatalf("identitytest.ClearMustChangePassword(%s): the person has no login", email)
 	}
 	if err := tx.Commit(t.Context()); err != nil {
@@ -119,10 +150,9 @@ func SetPermissionRequestPermission(t testing.TB, pool *pgxpool.Pool, requestID,
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
 	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
-	const q = `UPDATE identity.permission_requests SET permission_constant = $1 WHERE id = $2`
-	tag, err := tx.Exec(t.Context(), q, permission, requestID)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("identitytest.SetPermissionRequestPermission(%s): rows %d err %v, want exactly 1 row", requestID, tag.RowsAffected(), err)
+	n, err := seedtest.SetPermissionRequestPermission(t.Context(), tx, requestID, permission)
+	if err != nil || n != 1 {
+		t.Fatalf("identitytest.SetPermissionRequestPermission(%s): rows %d err %v, want exactly 1 row", requestID, n, err)
 	}
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatalf("identitytest.SetPermissionRequestPermission: commit: %v", err)
@@ -134,13 +164,11 @@ func SetPermissionRequestPermission(t testing.TB, pool *pgxpool.Pool, requestID,
 // replay (which only moves the consumed token's replay counter) leaves it unchanged.
 func CountFamilyTokens(t testing.TB, pool *pgxpool.Pool, tokenHash string) int {
 	t.Helper()
-	var n int
-	const q = `SELECT count(*) FROM identity.refresh_tokens
-		WHERE family_id = (SELECT family_id FROM identity.refresh_tokens WHERE token_hash = $1)`
-	if err := pool.QueryRow(t.Context(), q, tokenHash).Scan(&n); err != nil {
+	n, err := seedtest.CountFamilyTokens(t.Context(), pool, tokenHash)
+	if err != nil {
 		t.Fatalf("identitytest.CountFamilyTokens: %v", err)
 	}
-	return n
+	return int(n)
 }
 
 // RestoreTemporaryPassword makes the current password of the membership's login a temporary
@@ -150,13 +178,12 @@ func CountFamilyTokens(t testing.TB, pool *pgxpool.Pool, tokenHash string) int {
 // change.
 func RestoreTemporaryPassword(t testing.TB, pool *pgxpool.Pool, membershipID string, expiresAt time.Time) {
 	t.Helper()
-	const q = `UPDATE identity.membership_logins SET must_change_password = true, temporary_password_expires_at = $2 WHERE membership_id = $1`
-	tag, err := pool.Exec(t.Context(), q, membershipID, expiresAt)
+	n, err := seedtest.RestoreTemporaryPassword(t.Context(), pool, membershipID, expiresAt)
 	if err != nil {
 		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %v", membershipID, err)
 	}
-	if tag.RowsAffected() != 1 {
-		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %d rows changed, want 1", membershipID, tag.RowsAffected())
+	if n != 1 {
+		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %d rows changed, want 1", membershipID, n)
 	}
 }
 
@@ -164,36 +191,32 @@ func RestoreTemporaryPassword(t testing.TB, pool *pgxpool.Pool, membershipID str
 // races that must leave exactly one person behind an address.
 func CountPersonsWithEmail(t testing.TB, pool *pgxpool.Pool, email string) int {
 	t.Helper()
-	var n int
-	const q = `SELECT count(*) FROM identity.persons WHERE email = lower($1)`
-	if err := pool.QueryRow(t.Context(), q, email).Scan(&n); err != nil {
+	n, err := seedtest.CountPersonsWithEmail(t.Context(), pool, email)
+	if err != nil {
 		t.Fatalf("identitytest.CountPersonsWithEmail(%s): %v", email, err)
 	}
-	return n
+	return int(n)
 }
 
 // CountMfaFactors returns how many second factors of the person are live and how many revoked
 // (production lane Task 14: a new sign-in enrolment revokes the earlier challenge's factor).
 func CountMfaFactors(t testing.TB, pool *pgxpool.Pool, personID string) (live, revoked int) {
 	t.Helper()
-	const q = `SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FILTER (WHERE revoked_at IS NOT NULL)
-		FROM identity.mfa_factors WHERE person_id = $1`
-	if err := pool.QueryRow(t.Context(), q, personID).Scan(&live, &revoked); err != nil {
+	l, r, err := seedtest.CountMfaFactors(t.Context(), pool, personID)
+	if err != nil {
 		t.Fatalf("identitytest.CountMfaFactors(%s): %v", personID, err)
 	}
-	return live, revoked
+	return int(l), int(r)
 }
 
 // CountUsedRecoveryCodes returns how many recovery codes of the person's factors were spent.
 func CountUsedRecoveryCodes(t testing.TB, pool *pgxpool.Pool, personID string) int {
 	t.Helper()
-	var n int
-	const q = `SELECT count(*) FROM identity.mfa_recovery_codes c
-		JOIN identity.mfa_factors f ON f.id = c.factor_id WHERE f.person_id = $1 AND c.used_at IS NOT NULL`
-	if err := pool.QueryRow(t.Context(), q, personID).Scan(&n); err != nil {
+	n, err := seedtest.CountUsedRecoveryCodes(t.Context(), pool, personID)
+	if err != nil {
 		t.Fatalf("identitytest.CountUsedRecoveryCodes(%s): %v", personID, err)
 	}
-	return n
+	return int(n)
 }
 
 // SettlePassword makes every login of the person with this email hold a password older than the lockout
@@ -208,15 +231,11 @@ func SettlePassword(t testing.TB, pool *pgxpool.Pool, email string) {
 	}
 	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
 	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
-	const q = `UPDATE identity.membership_logins l
-		SET    password_set_at = now() - interval '1 hour'
-		FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
-		WHERE  m.id = l.membership_id AND p.email = lower($1)`
-	tag, err := tx.Exec(t.Context(), q, email)
+	n, err := seedtest.SettlePassword(t.Context(), tx, email)
 	if err != nil {
 		t.Fatalf("identitytest.SettlePassword(%s): %v", email, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		t.Fatalf("identitytest.SettlePassword(%s): the person has no login", email)
 	}
 	if err := tx.Commit(t.Context()); err != nil {

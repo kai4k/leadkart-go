@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -24,13 +24,13 @@ type BatchAllocation struct {
 // BatchAllocationWriter keeps the batches held for an order: the rows of requestID become the current ones, earlier
 // requests' rows are kept as superseded. requestedBy is the member whose action asked for the reservation.
 type BatchAllocationWriter interface {
-	ReplaceCurrent(ctx context.Context, tid tenant.ID, orderID, requestID string, rows []BatchAllocation,
-		requestedBy membership.ID, at time.Time) error
+	ReplaceCurrent(ctx context.Context, tid tenancy.ID, orderID, requestID string, rows []BatchAllocation,
+		requestedBy memberid.ID, at time.Time) error
 }
 
 // StockReservedCommand is Inventory's answer that it holds the stock for request RequestID.
 type StockReservedCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	OrderID     order.ID
 	RequestID   string
 	Allocations []BatchAllocation
@@ -38,7 +38,7 @@ type StockReservedCommand struct {
 
 // StockShortCommand is Inventory's answer that it cannot hold the stock for request RequestID.
 type StockShortCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	OrderID    order.ID
 	RequestID  string
 	Shortfalls []order.Shortfall
@@ -71,8 +71,8 @@ func NewStockReservedHandler(uow pg.TenantUnitOfWork, orders order.Repository, a
 // behaviour of their own.
 func (h StockReservedHandler) Handle(ctx context.Context, cmd StockReservedCommand) error {
 	at := h.now()
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		held, requestedBy := false, membership.ID("")
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
+		held, requestedBy := false, memberid.ID("")
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
 			held, requestedBy = o.StockReserved(cmd.RequestID, at), o.StockRequestedBy()
 			return held, nil

@@ -4,9 +4,6 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — seeds rows in the table every later gate reads statistics of.
-// arch-test:raw-sql-justified — seeds 50,000 companies in one statement as the schema owner and reads the
-// plan of the SHIPPED statement text (read out of the sqlc file); the repositories insert one aggregate
-// at a time.
 
 package adapters_test
 
@@ -24,11 +21,11 @@ import (
 // RW3-1: the statement that names the companies of a page is a primary-key probe per id under a custom
 // and a generic plan, on a realistically sized, analysed table.
 func TestListTenantNamesByIDs_IsAPrimaryKeyProbe(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenants", Where: `slug LIKE 'tn-%'`})
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenants (id, slug, legal_name, display_name, status, created_at)
 		SELECT gen_random_uuid(), 'tn-' || md5(g::text), 'Legal ' || md5((g * 7)::text), 'Display ' || md5((g * 13)::text),
 		       'active', now() - (g || ' minutes')::interval
@@ -43,7 +40,7 @@ func TestListTenantNamesByIDs_IsAPrimaryKeyProbe(t *testing.T) {
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))

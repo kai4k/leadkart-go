@@ -35,26 +35,27 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoContextBackgroundOutsideMainOrTest(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoContextBackgroundOutsideMainOrTest", checkNoContextBackgroundOutsideMainOrTest)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoContextBackgroundOutsideMainOrTest(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		// Subscribers can legitimately spawn child contexts at boot
 		// time (their lifecycle is owned by the router), but the call
 		// inside a handler is still flagged — caught by F3 / F5.
 		body := stripGoComments(string(src))
 		if strings.Contains(body, "context.Background()") {
-			bad = append(bad, slash)
+			out = append(out, finding{key: fxaKey(root, path), msg: slash})
 		}
 	})
 
 	// Cmd is not under internal/; not walked. Verify that.
-	if len(bad) > 0 {
-		t.Fatalf("context.Background() in production internal/ code — accept ctx from caller (Mills GopherCon 2018):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -68,21 +69,21 @@ func TestArch_NoContextBackgroundOutsideMainOrTest(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoContextTODOInProduction(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoContextTODOInProduction", checkNoContextTODOInProduction)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoContextTODOInProduction(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		body := stripGoComments(string(src))
 		if strings.Contains(body, "context.TODO()") {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path)})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("context.TODO() in production code (placeholder; plumb ctx instead):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -96,14 +97,15 @@ func TestArch_NoContextTODOInProduction(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_WithTimeoutHasDeferCancel(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_WithTimeoutHasDeferCancel", checkWithTimeoutHasDeferCancel)
+}
 
-	root := internalDir(t)
+func checkWithTimeoutHasDeferCancel(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	declRE := regexp.MustCompile(`(\w+),\s*(\w+)\s*:=\s*context\.With(?:Timeout|Cancel|Deadline)`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := string(src)
-		lines := strings.Split(body, "\n")
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		lines := strings.Split(string(src), "\n")
 		for i, ln := range lines {
 			m := declRE.FindStringSubmatch(ln)
 			if m == nil {
@@ -119,15 +121,11 @@ func TestArch_WithTimeoutHasDeferCancel(t *testing.T) {
 				}
 			}
 			if !found {
-				bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+				out = append(out, finding{key: rel + ":" + cancelName, msg: "context.With* without `defer " + cancelName + "()` within 5 lines (goroutine + timer leak)"})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("context.With* missing defer cancel() within 5 lines (goroutine + timer leak):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -141,23 +139,23 @@ func TestArch_WithTimeoutHasDeferCancel(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CtxValueKeysAreTyped(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CtxValueKeysAreTyped", checkCtxValueKeysAreTyped)
+}
 
-	root := internalDir(t)
+func checkCtxValueKeysAreTyped(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	// Detect `ctx.Value("...")` (string literal first arg).
 	stringKeyRE := regexp.MustCompile(`\bctx\.Value\(\s*"[^"]+"\s*\)`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		body := stripGoComments(string(src))
 		if stringKeyRE.MatchString(body) {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path)})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("ctx.Value(\"raw string\") — keys MUST be typed package values (context godoc):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -177,20 +175,24 @@ func TestArch_CtxValueKeysAreTyped(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CtxFirstParamInExportedFns(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CtxFirstParamInExportedFns", checkCtxFirstParamInExportedFns)
+}
 
+func checkCtxFirstParamInExportedFns(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	ioMarkers := []string{
 		".Query(", ".QueryRow(", ".Exec(", ".QueryContext(",
 		".ExecContext(", ".Do(", "http.NewRequest", "http.Get",
 		"http.Post",
 	}
 
-	root := internalDir(t)
-	var bad []string
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
+	for _, mod := range fxaModules(root) {
 		for _, layer := range []string{"app", "adapters"} {
-			dir := filepath.Join(root, mod, layer)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
+			dir := filepath.Join(internalRoot, mod, layer)
+			fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 				slash := pathToSlash(path)
 				if strings.Contains(slash, "/adapters/db/") {
 					return // generated sqlc
@@ -228,24 +230,20 @@ func TestArch_CtxFirstParamInExportedFns(t *testing.T) {
 						return true
 					}
 					if fd.Type.Params == nil || len(fd.Type.Params.List) == 0 {
-						bad = append(bad, slash+": "+fd.Name.Name+" has no ctx param")
+						out = append(out, finding{key: fxaKey(root, path), msg: slash + ": " + fd.Name.Name + " has no ctx param"})
 						return true
 					}
 					first := fd.Type.Params.List[0]
 					typeStr := exprString(first.Type)
 					if typeStr != "context.Context" {
-						bad = append(bad, slash+": "+fd.Name.Name+" first param is "+typeStr)
+						out = append(out, finding{key: fxaKey(root, path), msg: slash + ": " + fd.Name.Name + " first param is " + typeStr})
 					}
 					return true
 				})
 			})
 		}
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("exported I/O-doing fn doesn't take ctx as first param (pgx/HTTP canon):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -263,13 +261,17 @@ func TestArch_CtxFirstParamInExportedFns(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_GoroutinesInheritCtx(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_GoroutinesInheritCtx", checkGoroutinesInheritCtx)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkGoroutinesInheritCtx(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
-		modDir := filepath.Join(root, mod)
-		walkGoFiles(t, modDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		modDir := filepath.Join(internalRoot, mod)
+		fxaWalk(t, ext, modDir, false, func(path string, src []byte) {
 			lines := strings.Split(string(src), "\n")
 			for i, ln := range lines {
 				if !strings.Contains(ln, "go func(") {
@@ -293,16 +295,12 @@ func TestArch_GoroutinesInheritCtx(t *testing.T) {
 					}
 				}
 				if hasIO && !hasCtx {
-					bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ":" + itoa(i+1)})
 				}
 			}
 		})
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("goroutine does I/O without ctx in scope (cancellation can't reach worker):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // exprString flattens an AST expression to its source-like textual

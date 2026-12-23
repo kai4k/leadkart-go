@@ -3,8 +3,8 @@ package approval
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every approval domain event satisfies.
@@ -13,15 +13,15 @@ type Event interface{ isApprovalEvent() }
 // Ref is the state of a request at the moment of an event: the outbox row is the audit (ADR 0027).
 type Ref struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	Kind           Kind
 	Subject        Subject
 	RequestedValue int64
 	LimitAtRequest int64
-	Requester      membership.ID
+	Requester      memberid.ID
 	RequesterRank  int
 	State          State
-	DecidedBy      membership.ID // "" until decided
+	DecidedBy      memberid.ID // "" until decided
 	DecisionReason string
 	WriteOffID     string
 	At             time.Time
@@ -29,7 +29,7 @@ type Ref struct {
 
 func (r *Request) snapshotRef() Ref {
 	at := r.createdAt
-	var by membership.ID
+	var by memberid.ID
 	if r.decidedAt != nil {
 		at = *r.decidedAt
 	}

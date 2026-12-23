@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; one order and one payment.
+// arch-test:no-timeout-needed — per-test clone database; one order and one payment.
 // arch-test:sql-contract — the Home collections (home_facts.sql) and the orders list's placed-date
 //   filter (orders.sql) put one instant on the same business day, on real Postgres under RLS.
 
@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -43,9 +42,10 @@ var _ query.LeadSource = noLeadSource{}
 // on the same business day in the Home's collections and in the orders list's placed-date filter,
 // the day expiry.BusinessDay names, both through expiry.DayStart.
 func TestBusinessDay_APaymentAndAnOrderAtTheSameInstantShareTheirDay(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	at := time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC)
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, uuid.NewString(), at)
 	addPayment(t, adapters.NewPaymentRepository(pool, tx), tid, o.ID().String(), payment.KindFull, 100, at)

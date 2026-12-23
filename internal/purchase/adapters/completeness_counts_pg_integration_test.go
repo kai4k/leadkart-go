@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -31,6 +30,7 @@ import (
 // SQL-contract: CompletenessSupplierCounts against Supplier.MissingFields and ListSuppliersPage's
 // missing filter.
 func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
@@ -41,7 +41,7 @@ func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
 		// arch-test:serial — integration cases run one at a time (ADR 0062); each seeds a company of its own.
 		t.Run(field, func(t *testing.T) {
 			ctx := t.Context()
-			tid := tenant.ID(ids.NewV7().String())
+			tid := tenancy.ID(ids.NewV7().String())
 			d := supplier.Details{Name: "Nemo Labs", Kind: supplier.KindManufacturer, StateCode: "27", DrugLicence: "MH-DL-20B-0001", MfgLicence: "MH-MFG-0001"}
 			switch field {
 			case supplier.FieldState:
@@ -79,12 +79,13 @@ func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
 // SQL-contract: CompletenessSupplierCounts' active filter and its per-kind licence rule, against
 // ListPage's missing and active filters.
 func TestCompletenessCounts_Purchase_Population(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
 	reader := adapters.SupplierReader{Reader: adapters.NewReader(pool, tx)}
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	var activeMaker string
 	for _, in := range []supplier.NewInput{
 		{Details: supplier.Details{Name: "Old Maker", Kind: supplier.KindManufacturer, StateCode: "27"}, Inactive: true},
@@ -131,6 +132,7 @@ func nonZero(counts []completeness.Count) map[string]int64 {
 // SQL-contract: CompletenessOpeningPayableCounts against OpeningPayable.MissingFields and ListPayablesPage's
 // missing_bill_number filter.
 func TestCompletenessCounts_OpeningPayables_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)

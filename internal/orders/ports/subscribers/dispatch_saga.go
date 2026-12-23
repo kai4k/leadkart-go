@@ -6,10 +6,10 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
@@ -46,11 +46,11 @@ func NewDispatchSagaSubscriber(start command.StartDispatchHandler, confirm comma
 // HandleRequested is the typed cqrs handler for `dispatch.consignment_dispatch_requested.v1`.
 func (s *DispatchSagaSubscriber) HandleRequested(ctx context.Context, evt *dispatchevents.ConsignmentDispatchRequestedV1) error {
 	if err := s.start.Handle(ctx, command.StartDispatchCommand{
-		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:          tenancy.ID(evt.TenantIDClaim.String()),
 		AttemptID:         dispatchrequest.ID(evt.AttemptID.String()),
 		OrderID:           order.ID(evt.OrderID.String()),
 		ConsignmentNoteID: evt.ConsignmentNoteID.String(),
-		RequestedBy:       membership.ID(evt.RequestedByMembership.String()),
+		RequestedBy:       memberid.ID(evt.RequestedByMembership.String()),
 	}); err != nil {
 		return fmt.Errorf("orders dispatch-requested: %w", err)
 	}
@@ -60,7 +60,7 @@ func (s *DispatchSagaSubscriber) HandleRequested(ctx context.Context, evt *dispa
 // HandleShipped is the typed cqrs handler for `inventory.order_stock_shipped.v1`.
 func (s *DispatchSagaSubscriber) HandleShipped(ctx context.Context, evt *inventoryevents.OrderStockShippedV1) error {
 	if err := s.confirm.Handle(ctx, command.ConfirmDispatchCommand{
-		TenantID:  tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:  tenancy.ID(evt.TenantIDClaim.String()),
 		AttemptID: dispatchrequest.ID(evt.AttemptID.String()),
 	}); err != nil {
 		return fmt.Errorf("orders order-stock-shipped: %w", err)
@@ -75,7 +75,7 @@ func (s *DispatchSagaSubscriber) HandleShipRefused(ctx context.Context, evt *inv
 		return messaging.NonRetryable(fmt.Errorf("orders order-stock-ship-refused: %w", err))
 	}
 	if err := s.reverse.Handle(ctx, command.ReverseDispatchCommand{
-		TenantID:  tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:  tenancy.ID(evt.TenantIDClaim.String()),
 		AttemptID: dispatchrequest.ID(evt.AttemptID.String()),
 		Reason:    reason,
 	}); err != nil {

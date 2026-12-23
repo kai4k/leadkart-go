@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the policy, history and GST rate
 // queries against real Postgres under RLS, see the header below.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — every test seeds a FRESH tenant; the history table
-// is RLS-scoped.
 
 package adapters_test
 
@@ -18,11 +16,11 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
 func TestSettingsHistoryReader_NewestFirstWithActorReasonAndKeys(t *testing.T) {
@@ -31,7 +29,7 @@ func TestSettingsHistoryReader_NewestFirstWithActorReasonAndKeys(t *testing.T) {
 	repo := newRepo(t)
 	reader := adapters.NewSettingsHistoryReader(p, pg.NewTransactor(p))
 	tid := seedTenant(t, p)
-	actor := commercesettings.Actor{MembershipID: membership.ID(ids.NewV7().String()), ImpersonatorOperatorID: "op-7"}
+	actor := commercesettings.Actor{MembershipID: memberid.ID(ids.NewV7().String()), ImpersonatorOperatorID: "op-7"}
 	seed(t, repo, tid)
 	err := repo.UpdateByID(t.Context(), tid, func(s *commercesettings.Settings) (bool, error) {
 		res, err := s.Change(commercesettings.ChangeInput{

@@ -1,10 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the package-level
+// arch-test:no-timeout-needed — per-test clone database; the package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
 //
-// arch-test:parallel-safe — every test registers its own tenant + person with a
-//   unique email; no cross-test rows are read.
 //
 // arch-test:no-synctest — real Postgres transactions and real row locks; the
 //   race test exercises the database's concurrency, which a virtual clock cannot model.
@@ -24,13 +22,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -49,7 +47,7 @@ type sessionRig struct {
 	email    email.Address
 	personID person.ID
 	// membershipID is the registration's membership: its login is the one the rig changes.
-	membershipID membership.ID
+	membershipID memberid.ID
 }
 
 func newSessionRig(t *testing.T) sessionRig {
@@ -277,7 +275,7 @@ func TestFamilyUpdate_RotationAndRevocationSerialiseOnTheFamilyRow(t *testing.T)
 				case <-ctx.Done():
 					return false, ctx.Err()
 				}
-				return true, f.Rotate(presented, next.Hash, time.Hour, fam.CreatedAt().Add(time.Minute))
+				return true, f.Rotate(presented, next.Hash, refreshtoken.TokenID(ids.NewV7().String()), time.Hour, fam.CreatedAt().Add(time.Minute))
 			})
 		})
 	}()
@@ -293,7 +291,7 @@ func TestFamilyUpdate_RotationAndRevocationSerialiseOnTheFamilyRow(t *testing.T)
 	}()
 	// Deterministic, no timing window: either the revocation reads the family while the rotation holds
 	// it (no row lock: fail at once) or Postgres shows its load queued on the rotation's lock.
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%GetRefreshTokenFamilyByIDForUpdate%", <-holder, revocationRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%GetRefreshTokenFamilyByIDForUpdate%", <-holder, revocationRead); err != nil {
 		t.Fatalf("the revocation must queue behind the rotation's row lock: %v", err)
 	}
 	free()

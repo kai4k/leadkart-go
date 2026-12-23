@@ -5,25 +5,25 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // historyRequest is what the two history reads share: the caller's tenant, the lead (404 when the
 // lead is outside the caller's scope, exactly like a missing one), the cursor and the page size.
 // ok false means the answer is already written.
-func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, list string) (tid tenant.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int, ok bool) {
+func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, list string) (tid tenancy.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int, ok bool) {
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", pagination.Cursor{}, 0, false
 	}
-	tid = tenant.ID(effTenant)
+	tid = tenancy.ID(effTenant)
 	if id, ok = parseLeadID(w, r); !ok {
 		return "", "", pagination.Cursor{}, 0, false
 	}

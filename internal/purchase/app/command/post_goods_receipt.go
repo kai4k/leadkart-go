@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -40,8 +40,8 @@ type ReceiptLine struct {
 // PostGoodsReceiptCommand is the input of POST /purchase/goods-receipts. The caller's right to post
 // without an order (purchase.receipts.direct) is decided at the route.
 type PostGoodsReceiptCommand struct {
-	TenantID        tenant.ID
-	Actor           membership.ID
+	TenantID        tenancy.ID
+	Actor           memberid.ID
 	SupplierID      string
 	PurchaseOrderID string
 	SupplierRef     string
@@ -118,7 +118,7 @@ func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceip
 		return PostGoodsReceiptResult{}, err
 	}
 	var out PostGoodsReceiptResult
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		// the company's packing-material lock is the transaction's first lock ([MaterialLocker])
 		if slices.ContainsFunc(cmd.Lines, func(l ReceiptLine) bool { return l.Kind == goodsreceipt.LineMaterial }) {
 			if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
@@ -311,7 +311,7 @@ func (h PostGoodsReceiptHandler) resolveLines(ctx context.Context, cmd PostGoods
 
 // requireActiveMaterials refuses a receipt that names a packing material that is unknown or inactive: the one check
 // a material line is judged by, made when the receipt is posted.
-func requireActiveMaterials(ctx context.Context, materials material.Repository, tenantID tenant.ID, lines []goodsreceipt.Line) error {
+func requireActiveMaterials(ctx context.Context, materials material.Repository, tenantID tenancy.ID, lines []goodsreceipt.Line) error {
 	for _, l := range lines {
 		if l.Kind != goodsreceipt.LineMaterial {
 			continue
@@ -332,7 +332,7 @@ func requireActiveMaterials(ctx context.Context, materials material.Repository, 
 // completes even if it was deactivated since ([material.Material.ApplyPostedReceipt]), so this step cannot refuse
 // for it; it runs when the receipt is received: at post (strict: the active check is made under the material's lock), or
 // when Inventory took the product lines in (never refusing).
-func moveMaterials(ctx context.Context, materials material.Repository, g *goodsreceipt.GoodsReceipt, actor membership.ID, newMoveID func() string, now time.Time, strict bool) error {
+func moveMaterials(ctx context.Context, materials material.Repository, g *goodsreceipt.GoodsReceipt, actor memberid.ID, newMoveID func() string, now time.Time, strict bool) error {
 	lines := g.Lines()
 	slices.SortFunc(lines, func(a, b goodsreceipt.Line) int { return compareStrings(a.ItemID, b.ItemID) })
 	number := docnumber.Format(docnumber.KindGoodsReceipt, g.NumberSeq())

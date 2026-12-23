@@ -7,15 +7,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
 
 var at = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 
-func newIDs() (stockrequest.ID, tenant.ID, membership.ID) {
-	return stockrequest.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+func newIDs() (stockrequest.ID, tenancy.ID, memberid.ID) {
+	return stockrequest.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 }
 
 func TestNewDone_RecordsTheAnswer(t *testing.T) {

@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // UserView composes per-Membership context with the Person's global identity fields.
@@ -46,8 +47,8 @@ type UserView struct {
 // GetUserQuery returns the UserView for a Membership in the supplied tenant.
 // TenantID is explicit per ADR 0062; cross-tenant access surfaces as ErrNotFound.
 type GetUserQuery struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 }
 
 // GetUserHandler composes membership + person reads.
@@ -94,7 +95,7 @@ func (h GetUserHandler) Handle(ctx context.Context, q GetUserQuery) (UserView, e
 // ListUsersQuery returns all Memberships in the supplied tenant.
 // TenantID is explicit per ADR 0062; RLS + JWT-bridge ensure it matches the caller's scope.
 type ListUsersQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // ListUsersHandler runs the list query.
@@ -154,13 +155,13 @@ func (h ListUsersHandler) Handle(ctx context.Context, q ListUsersQuery) ([]UserV
 // The active listing keeps the partial index
 // from migration 20260518000001; inactive, left and all read the tenant's own rows.
 type ListUsersPagedQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	// Status selects the listing; the zero value is the active listing.
 	Status membership.StatusFilter
 	// ReportsTo keeps the direct reports of one member (ADR 0076 L8).
-	ReportsTo membership.ID
+	ReportsTo memberid.ID
 	// Manager keeps members with no manager, or whose manager has left.
 	Manager membership.ManagerFilter
 	// RoleID keeps the holders of one role.
@@ -298,9 +299,9 @@ type UserOverridesView struct {
 
 // GetUserOverridesQuery asks for one member's overrides on behalf of Actor.
 type GetUserOverridesQuery struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value sees nothing.
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
+	// Actor is built once by the port via AuthorityFrom; the zero value sees nothing.
 	Actor authority.Actor
 }
 
@@ -396,7 +397,7 @@ type UserStatusCounts struct {
 }
 
 // CountUsersByStatusQuery asks for the counts of one tenant.
-type CountUsersByStatusQuery struct{ TenantID tenant.ID }
+type CountUsersByStatusQuery struct{ TenantID tenancy.ID }
 
 // CountUsersByStatusHandler reads the counts (one grouped read of the tenant's rows).
 type CountUsersByStatusHandler struct{ memberships MemberCountReader }

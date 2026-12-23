@@ -3,8 +3,8 @@ package leadnote
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Event is the sealed marker of LeadNote domain events.
@@ -14,7 +14,7 @@ type Event interface{ isLeadNoteEvent() }
 type AddedEvent struct {
 	NoteID   ID
 	LeadID   crmlead.ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	By       string
 	At       time.Time
 }

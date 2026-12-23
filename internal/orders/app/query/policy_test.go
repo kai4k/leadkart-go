@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 type failingPolicy struct{ err error }
 
-func (f failingPolicy) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (f failingPolicy) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	return commercepolicy.Versioned{}, f.err
 }
 

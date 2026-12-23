@@ -10,13 +10,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings/commercesettingstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-var tenantID = tenant.ID(uuid.NewString())
+var tenantID = tenancy.ID(uuid.NewString())
 
 func TestGetSettingsHandler_TenantWithNoRowReadsTheDefaultsAtVersionZero(t *testing.T) {
 	t.Parallel()
@@ -86,7 +86,7 @@ func TestListHistoryHandler_ClampsThePageSize(t *testing.T) {
 
 type recordingReader struct{ size int }
 
-func (r *recordingReader) ListHistory(_ context.Context, _ tenant.ID, _ pagination.Cursor, size int) (pagination.Page[query.HistoryEntry], error) {
+func (r *recordingReader) ListHistory(_ context.Context, _ tenancy.ID, _ pagination.Cursor, size int) (pagination.Page[query.HistoryEntry], error) {
 	r.size = size
 	return pagination.Page[query.HistoryEntry]{}, nil
 }

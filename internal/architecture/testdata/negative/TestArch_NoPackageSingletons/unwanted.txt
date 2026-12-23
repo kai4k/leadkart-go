@@ -1,0 +1,2 @@
+internal/tasks/app/good.go:ErrX
+internal/tasks/app/good.go

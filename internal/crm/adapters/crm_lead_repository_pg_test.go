@@ -17,8 +17,8 @@
 // coverage moved to [crmleadtest.FakeRepository]. ListPage index gate
 // stays in keyset_explain_integration_test.go.
 //
-// PARALLELISM POLICY: outbox-observing tests use newCrmOutboxFixture
-// + sharedPG.TruncateAll(t) + NO t.Parallel (strict-TDL outbox rule).
+// PARALLELISM POLICY: every test is t.Parallel() on its own clone database,
+// outbox-observing tests included (newCrmOutboxFixture).
 
 package adapters_test
 
@@ -26,14 +26,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // newSnapshot returns a valid PurchaseSnapshot keyed by a fresh
@@ -47,7 +48,7 @@ func newSnapshot(t *testing.T, purchaseID, platformLeadID, buyer string) crmlead
 		PurchasedByMembershipID: buyer,
 		ContactName:             "Test Pharma Store",
 		MobileE164:              "+919812345678",
-		Email:                   "owner@example.com",
+		Email:                   faketest.New(t).Email("owner"),
 		PinCode:                 "411001",
 		City:                    "Pune",
 		District:                "Pune",
@@ -72,10 +73,8 @@ func newSnapshot(t *testing.T, purchaseID, platformLeadID, buyer string) crmlead
 // per ADR 0008. Verified end-to-end: production CRM forwarder drains
 // the outbox + the in-process Watermill subscriber receives the event.
 // Strict TDL canon per ADR 0062 Amendment 1.
-//
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll.
 func TestCrmLeadRepository_Add_PersistsAndEmitsOutbox(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 
@@ -85,7 +84,7 @@ func TestCrmLeadRepository_Add_PersistsAndEmitsOutbox(t *testing.T) {
 	leadID := crmlead.ID(ids.NewV7().String())
 	purchaseID := ids.NewV7().String()
 	snap := newSnapshot(t, purchaseID, ids.NewV7().String(), ids.NewV7().String())
-	l, err := crmlead.NewFromPurchaseSnapshot(leadID, tenant.ID(tenantID.String()), snap, time.Now().UTC())
+	l, err := crmlead.NewFromPurchaseSnapshot(leadID, tenancy.ID(tenantID.String()), snap, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("factory: %v", err)
 	}

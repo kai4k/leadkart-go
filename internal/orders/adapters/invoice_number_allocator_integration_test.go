@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; the
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; the
 // allocator runs millisecond UPDATEs inside short UoW txs, no long scans.
 
 package adapters_test
@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
@@ -32,16 +31,16 @@ var (
 
 // tenantCtx returns a context bound to tenantID so a TxScopeTenant UoW tx
 // sets app.tenant_id (RLS) when it opens.
-func tenantCtx(t *testing.T, tid tenant.ID) context.Context {
+func tenantCtx(t *testing.T, tid tenancy.ID) context.Context {
 	t.Helper()
 	return tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 }
 
 // allocate runs one allocation inside a fresh tenant-scoped UoW tx. The UoW
 // stashes the pgx.Tx in ctx, which is what the allocator reads.
-func allocate(t *testing.T, tx *pg.Transactor, tid tenant.ID, at time.Time, kind invoicenumber.Kind) invoicenumber.Number {
+func allocate(t *testing.T, tx *pg.Transactor, tid tenancy.ID, at time.Time, kind invoicenumber.Kind) invoicenumber.Number {
 	t.Helper()
-	alloc := adapters.NewInvoiceNumberAllocator(sharedPG.Pool())
+	alloc := adapters.NewInvoiceNumberAllocator(sharedPG.Pool(t))
 	var got invoicenumber.Number
 	err := tx.WithinTx(tenantCtx(t, tid), pg.TxScopeTenant, func(ctx context.Context) error {
 		n, aerr := alloc.Allocate(ctx, tid, at, kind)
@@ -53,7 +52,7 @@ func allocate(t *testing.T, tx *pg.Transactor, tid tenant.ID, at time.Time, kind
 }
 
 // storePolicy stores p as the tenant's commerce policy replica (version 1).
-func storePolicy(t *testing.T, tid tenant.ID, p commercepolicy.Policy) {
+func storePolicy(t *testing.T, tid tenancy.ID, p commercepolicy.Policy) {
 	t.Helper()
 	repo := adapters.NewPolicyReplicaRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
 	stored, err := repo.StoreIfNewer(t.Context(), tid, commercepolicy.Versioned{Version: 1, Policy: p})
@@ -65,8 +64,9 @@ func storePolicy(t *testing.T, tid tenant.ID, p commercepolicy.Policy) {
 // successive allocations for one (tenant, fy, kind) return 1, 2, 3 … and the
 // display string is the canonical INV/26-27/00001 form.
 func TestInvoiceNumberAllocator_Sequential(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 
 	n1 := allocate(t, tx, tid, inFY2026, invoicenumber.KindInvoice)
 	n2 := allocate(t, tx, tid, inFY2026, invoicenumber.KindInvoice)
@@ -82,9 +82,10 @@ func TestInvoiceNumberAllocator_Sequential(t *testing.T) {
 // TestInvoiceNumberAllocator_IndependentPerKindFYTenant asserts each
 // (tenant, fy, kind) triple owns an independent counter.
 func TestInvoiceNumberAllocator_IndependentPerKindFYTenant(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
-	other := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	other := tenancy.ID(uuid.NewString())
 
 	require.Equal(t, int64(1), allocate(t, tx, tid, inFY2026, invoicenumber.KindInvoice).Seq())
 	require.Equal(t, int64(2), allocate(t, tx, tid, inFY2026, invoicenumber.KindInvoice).Seq())
@@ -101,8 +102,9 @@ func TestInvoiceNumberAllocator_IndependentPerKindFYTenant(t *testing.T) {
 // company's business day (IST by default, no policy stored), never the UTC date: on 1 April from
 // 00:00 to 05:30 IST it is still 31 March in UTC, and the document opens the new year's series.
 func TestInvoiceNumberAllocator_FinancialYearFromISTBusinessDay(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 
 	last := allocate(t, tx, tid, time.Date(2027, time.March, 31, 23, 59, 0, 0, ist), invoicenumber.KindInvoice)
 	require.Equal(t, invoicenumber.FinancialYear("2026-27"), last.FinancialYear())
@@ -118,8 +120,9 @@ func TestInvoiceNumberAllocator_FinancialYearFromISTBusinessDay(t *testing.T) {
 // TestInvoiceNumberAllocator_FinancialYearFromStoredOffset proves the allocator reads the company's
 // stored business-day offset: at offset 0, 1 April 05:29 IST is still 31 March.
 func TestInvoiceNumberAllocator_FinancialYearFromStoredOffset(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	p := commercepolicy.Default()
 	p.Expiry.BusinessDayUTCOffsetMinutes = 0
 	storePolicy(t, tid, p)
@@ -132,8 +135,9 @@ func TestInvoiceNumberAllocator_FinancialYearFromStoredOffset(t *testing.T) {
 // the company's doc.invoice_prefix / doc.credit_note_prefix, the short financial year and a five-digit
 // serial, at most 16 characters (CGST Rule 46(b)); a cancellation note prints CN.
 func TestInvoiceNumberAllocator_PrintsTheCompanyPrefixesInSixteenCharacters(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	p := commercepolicy.Default()
 	p.Doc.InvoicePrefix, p.Doc.CreditNotePrefix = "TAX1", "CR"
 	storePolicy(t, tid, p)
@@ -148,16 +152,17 @@ func TestInvoiceNumberAllocator_PrintsTheCompanyPrefixesInSixteenCharacters(t *t
 		require.LessOrEqual(t, len(n.String()), commercepolicy.MaxDocumentNumberLength)
 	}
 	// The default policy prints INV.
-	require.Equal(t, "INV/27-28/00001", allocate(t, tx, tenant.ID(uuid.NewString()), inFY2027, invoicenumber.KindInvoice).String())
+	require.Equal(t, "INV/27-28/00001", allocate(t, tx, tenancy.ID(uuid.NewString()), inFY2027, invoicenumber.KindInvoice).String())
 }
 
 // TestInvoiceNumberAllocator_RollbackIsGapless asserts a rolled-back tx rolls
 // back the increment, so the NEXT successful allocation reuses the number —
 // gaplessness survives failure (ADR 0063 §3).
 func TestInvoiceNumberAllocator_RollbackIsGapless(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 
 	// First allocation commits → seq 1.
 	require.Equal(t, int64(1), allocate(t, tx, tid, inFY2026, invoicenumber.KindInvoice).Seq())
@@ -181,7 +186,8 @@ func TestInvoiceNumberAllocator_RollbackIsGapless(t *testing.T) {
 // TestInvoiceNumberAllocator_RequiresTx asserts Allocate refuses to run
 // outside a UoW tx (allocating without a tx would leak numbers on rollback).
 func TestInvoiceNumberAllocator_RequiresTx(t *testing.T) {
+	t.Parallel()
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
-	_, err := alloc.Allocate(t.Context(), tenant.ID(uuid.NewString()), inFY2026, invoicenumber.KindInvoice)
+	_, err := alloc.Allocate(t.Context(), tenancy.ID(uuid.NewString()), inFY2026, invoicenumber.KindInvoice)
 	require.ErrorIs(t, err, adapters.ErrNoTx)
 }

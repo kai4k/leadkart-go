@@ -18,6 +18,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"regexp"
@@ -67,7 +68,12 @@ var tenantOwningSchemas = map[string]bool{
 // `-- arch-test:opt-out-rls (reason)` is allowed.
 func TestArch_EveryTenantTableHasRLSAndForce(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryTenantTableHasRLSAndForce", checkEveryTenantTableHasRLSAndForce)
+}
 
+func checkEveryTenantTableHasRLSAndForce(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var out []finding
 	// Closed: migration 20260603000202_force_rls_on_tenant_tables.sql adds
 	// FORCE ROW LEVEL SECURITY to all 15 ENABLE-without-FORCE tables that
 	// existed at the time the suite first ran. New tables must ship FORCE
@@ -85,7 +91,7 @@ func TestArch_EveryTenantTableHasRLSAndForce(t *testing.T) {
 	}
 	var violations []violation
 
-	entries, err := readDirSafe(migrationsDir(t))
+	entries, err := readDirSafe(filepath.Join(root, "migrations"))
 	if err != nil {
 		t.Fatalf("read migrations/: %v", err)
 	}
@@ -106,7 +112,7 @@ func TestArch_EveryTenantTableHasRLSAndForce(t *testing.T) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
 		}
-		path := filepath.Join(migrationsDir(t), e.Name())
+		path := filepath.Join(filepath.Join(root, "migrations"), e.Name())
 		raw, rerr := readFileBytes(path)
 		if rerr != nil {
 			t.Errorf("read %s: %v", path, rerr)
@@ -164,17 +170,10 @@ func TestArch_EveryTenantTableHasRLSAndForce(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("TENANT-TABLE RLS+FORCE VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0006 + multi-tenancy.md: every tenant-scoped table")
-		t.Logf("must enable AND force RLS in the same migration. Without")
-		t.Logf("FORCE, the table owner bypasses RLS — leakage path.")
-		t.Logf("Opt-out: prefix the CREATE TABLE with")
-		t.Logf("  -- arch-test:opt-out-rls (rationale)")
-		for _, v := range violations {
-			t.Errorf("%s — %s missing %s", v.file, v.table, v.missing)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.table + ":" + v.missing, msg: fmt.Sprintf("%s — %s missing %s", v.file, v.table, v.missing)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -186,7 +185,12 @@ func TestArch_EveryTenantTableHasRLSAndForce(t *testing.T) {
 // everything — table is effectively unreachable.
 func TestArch_EveryTenantTableHasRLSPolicies(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryTenantTableHasRLSPolicies", checkEveryTenantTableHasRLSPolicies)
+}
 
+func checkEveryTenantTableHasRLSPolicies(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var out []finding
 	enableRE := regexp.MustCompile(`(?im)\bALTER TABLE\s+([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY`)
 	// Matches both:
 	//   CREATE POLICY <name> ON <schema>.<table> FOR SELECT ...
@@ -206,7 +210,7 @@ func TestArch_EveryTenantTableHasRLSPolicies(t *testing.T) {
 	// Walk per-file; the policy assertion is per-migration.
 	var violations []violation
 
-	entries, err := readDirSafe(migrationsDir(t))
+	entries, err := readDirSafe(filepath.Join(root, "migrations"))
 	if err != nil {
 		t.Fatalf("read migrations/: %v", err)
 	}
@@ -214,7 +218,7 @@ func TestArch_EveryTenantTableHasRLSPolicies(t *testing.T) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
 		}
-		path := filepath.Join(migrationsDir(t), e.Name())
+		path := filepath.Join(filepath.Join(root, "migrations"), e.Name())
 		raw, rerr := readFileBytes(path)
 		if rerr != nil {
 			t.Errorf("read %s: %v", path, rerr)
@@ -268,14 +272,10 @@ func TestArch_EveryTenantTableHasRLSPolicies(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("RLS POLICY-MISSING VIOLATIONS — %d", len(violations))
-		t.Logf("Every RLS-enabled tenant table needs at least SELECT + INSERT")
-		t.Logf("policies (or one FOR ALL). Without policies RLS denies everything.")
-		for _, v := range violations {
-			t.Errorf("%s — %s missing policies for: %v", v.file, v.table, v.missing)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.table, msg: fmt.Sprintf("%s — %s missing policies for: %v", v.file, v.table, v.missing)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -292,6 +292,11 @@ func TestArch_EveryTenantTableHasRLSPolicies(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TenantEntitiesCarryTenantID", checkTenantEntitiesCarryTenantID)
+}
+
+func checkTenantEntitiesCarryTenantID(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// Aggregates that are global by design (not tenant-scoped).
 	// arch-relaxation: TestArch_TenantEntitiesCarryTenantID | Aggregates that are global by design (the tenant, global identity, platform-owned surfaces, append-only ledgers keyed through a parent); each is documented at its entry.
@@ -313,81 +318,56 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 		"preference":        true, // a person's saved look: keyed by person across every company, no tenant
 	}
 
-	type violation struct {
-		pkgDir string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		entries, err := readDirSafe(domainDir)
-		if err != nil {
-			continue
+	type domainPkg struct{ isAgg, hasTenant bool }
+	pkgs := map[string]*domainPkg{} // "<mod>/domain/<agg>"
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" {
+			return
 		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
+		tail, found := strings.CutPrefix(rest, "domain/")
+		aggName, _, nested := strings.Cut(tail, "/")
+		if !found || !nested || globalAggs[aggName] {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		k := mod + "/domain/" + aggName
+		if pkgs[k] == nil {
+			pkgs[k] = &domainPkg{}
+		}
+		p := pkgs[k]
+		// Inspect EVERY exported struct in the package: the aggregate root may be named after
+		// the noun (permissionrequest -> Request), so tenantID on any exported struct counts.
+		ast.Inspect(f, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
 			}
-			aggName := e.Name()
-			if globalAggs[aggName] {
-				continue
+			if _, isIface := ts.Type.(*ast.InterfaceType); isIface && ts.Name.Name == "Repository" {
+				p.isAgg = true
 			}
-			pkgDir := filepath.Join(domainDir, aggName)
-			isAgg := false
-			hasTenantField := false
-
-			// Inspect EVERY exported struct in the package — the aggregate
-			// root may be named after the noun (e.g. permissionrequest →
-			// Request, refreshtoken → Family). We accept tenantID on any
-			// exported struct that owns mutator methods.
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok {
-						return true
-					}
-					if ts.Name.Name == "Repository" {
-						if _, ok := ts.Type.(*ast.InterfaceType); ok {
-							isAgg = true
+			if st, ok := ts.Type.(*ast.StructType); ok && ast.IsExported(ts.Name.Name) {
+				for _, field := range st.Fields.List {
+					for _, fn := range field.Names {
+						if fn.Name == "tenantID" || fn.Name == "TenantID" {
+							p.hasTenant = true
 						}
 					}
-					st, ok := ts.Type.(*ast.StructType)
-					if !ok {
-						return true
-					}
-					if !ast.IsExported(ts.Name.Name) {
-						return true
-					}
-					for _, field := range st.Fields.List {
-						for _, fn := range field.Names {
-							if fn.Name == "tenantID" || fn.Name == "TenantID" {
-								hasTenantField = true
-							}
-						}
-					}
-					return true
-				})
-			})
-			if !isAgg {
-				continue
+				}
 			}
-			if hasTenantField {
-				continue
-			}
-			violations = append(violations, violation{pkgDir: pkgDir})
+			return true
+		})
+	})
+	var out []finding
+	for k, p := range pkgs {
+		if p.isAgg && !p.hasTenant {
+			out = append(out, finding{key: "internal/" + k, msg: "missing tenantID field on aggregate root (or add it to globalAggs with a rationale)"})
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Logf("AGGREGATE TENANT-ID-FIELD VIOLATIONS — %d", len(violations))
-		t.Logf("Every tenant-scoped aggregate carries a tenantID field. If")
-		t.Logf("this aggregate is global, add it to the test's globalAggs")
-		t.Logf("allow-list with a documented rationale.")
-		for _, v := range violations {
-			t.Errorf("%s — missing tenantID field on aggregate root", v.pkgDir)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -405,6 +385,11 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RepoTenantScopedReadsUseTxScopeTenant", checkRepoTenantScopedReadsUseTxScopeTenant)
+}
+
+func checkRepoTenantScopedReadsUseTxScopeTenant(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// Adapters that are platform-only by design.
 	// arch-relaxation: TestArch_RepoTenantScopedReadsUseTxScopeTenant | Adapters that run under TxScopePlatform by design, each documented in its godoc (platform-wide scans, cross-tenant listers).
@@ -416,7 +401,6 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/identity/adapters/mfa_repository_pg.go",        // per-person tables (identity.mfa_factors, mfa_recovery_codes, no tenant, no RLS)
 		"internal/identity/adapters/mfa_challenge_strikes_pg.go", // per-person table (identity.mfa_challenges, no tenant, no RLS)
 		"internal/identity/adapters/mfa_reseal_pg.go",            // per-person table (identity.mfa_factors) and its audit row, no tenant
-		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/platform_stats_pg.go",
 		"internal/identity/adapters/refresh_token_repository_pg.go",
 		"internal/identity/adapters/search_index_pg.go",
@@ -440,8 +424,6 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/platform/adapters/contact_upload_repository_pg.go", // platform-only table (cu_platform_only RLS) — every write under TxScopePlatform
 		"internal/platform/adapters/unverified_contact_reader_pg.go", // platform-only table (uvc_platform_only RLS) — reads under TxScopePlatform
 		"internal/platform/adapters/verification_call_repository_pg.go",
-		"internal/platform/adapters/platform_lead_reader_pg.go",
-		"internal/platform/adapters/outbox_forwarder.go",
 		// CRM mature-lead scan runs cross-tenant under TxScopePlatform
 		// per BRD §4.7 — one daily sweep across every tenant's
 		// crm.crm_leads. Per-row reminder writes happen via the
@@ -456,49 +438,26 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/purchase/adapters/saga_stall_pg.go",
 		"internal/dispatch/adapters/saga_stall_pg.go",
 	}
-
-	type violation struct {
-		file string
+	if ext == ".go" { // the allowlist names repo paths; a fixture tree holds none of them
+		requirePathsExist(t, root, "TestArch_RepoTenantScopedReadsUseTxScopeTenant", platformOnly...)
 	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		adaptersDir := filepath.Join(internalDir(t), mod, "adapters")
-		walkGoFiles(t, adaptersDir, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			if !strings.HasSuffix(slashPath, "_pg.go") {
-				return
-			}
-			for _, allowed := range platformOnly {
-				if strings.HasSuffix(slashPath, allowed) {
-					return
-				}
-			}
-			text := string(src)
-			if !strings.Contains(text, "WithinTx") {
-				return
-			}
-			if strings.Contains(text, "TxScopeTenant") {
-				return
-			}
-			// Allow files that go through addOnTx (which itself goes
-			// through TxScopeTenant).
-			if strings.Contains(text, "addOnTx") {
-				return
-			}
-			violations = append(violations, violation{file: path})
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("TX-SCOPE-TENANT VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0006: tenant-scoped adapter methods open tx via")
-		t.Logf("pg.TxScopeTenant (or the addOnTx helper). The wrong scope")
-		t.Logf("loses RLS isolation.")
-		for _, v := range violations {
-			t.Errorf("%s — WithinTx callers but no TxScopeTenant reference (use addOnTx?)", v.file)
+	var out []finding
+	walkModuleSub(t, root, ext, "adapters", func(rel string, src []byte) {
+		if !strings.HasSuffix(rel, "_pg.go") {
+			return
 		}
-	}
+		for _, allowed := range platformOnly {
+			if strings.HasSuffix(rel, allowed) {
+				return
+			}
+		}
+		text := string(src)
+		// addOnTx itself goes through TxScopeTenant.
+		if strings.Contains(text, "WithinTx") && !strings.Contains(text, "TxScopeTenant") && !strings.Contains(text, "addOnTx") {
+			out = append(out, finding{key: rel, msg: "WithinTx callers but no TxScopeTenant reference (use addOnTx?)"})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -520,16 +479,21 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CrossTenantOperationsCheckIsPlatform(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CrossTenantOperationsCheckIsPlatform", checkCrossTenantOperationsCheckIsPlatform)
+}
 
+func checkCrossTenantOperationsCheckIsPlatform(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		fn   string
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(internalDir(t), mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		appDir := filepath.Join(filepath.Join(root, "internal"), mod, "app")
+		fxaWalk(t, ext, appDir, false, func(path string, src []byte) {
 			_, f := parseFile(t, path, src)
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
@@ -556,14 +520,10 @@ func TestArch_CrossTenantOperationsCheckIsPlatform(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("CROSS-TENANT IS-PLATFORM-CHECK VIOLATIONS — %d", len(violations))
-		t.Logf("Cross-tenant handlers must check claims.IsPlatform OR be")
-		t.Logf("route-wired via RequirePlatform.")
-		for _, v := range violations {
-			t.Errorf("%s — handler %s suggests cross-tenant scope but lacks IsPlatform check", v.file, v.fn)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.fn, msg: fmt.Sprintf("%s — handler %s suggests cross-tenant scope but lacks IsPlatform check", v.file, v.fn)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -580,19 +540,12 @@ func TestArch_CrossTenantOperationsCheckIsPlatform(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoBareTenantIDStrings(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoBareTenantIDStrings", checkNoBareTenantIDStrings)
+}
 
-	// Files where bare `tenantID string` is acceptable because the
-	// function operates at the substrate boundary (email gateway,
-	// subscriber dispatch by Watermill metadata string).
-	// arch-relaxation: TestArch_NoBareTenantIDStrings | Substrate boundaries where the tenant id is a plain string (email gateway, Watermill metadata, pg tenancy and transactor); callers convert tenant.ID at the boundary (ADR 0047).
-	allowList := []string{
-		"internal/common/email/gateway.go",                       // gateway crosses substrate; ID is a metadata string
-		"internal/identity/ports/subscribers/revoke_families.go", // Watermill metadata is plain string
-		"internal/common/pg/rlstest/rlstest.go",                  // test-helper in common/; same boundary constraint
-		"internal/common/pg/tenancy.go",                          // pg substrate; can't import identity/domain/tenant per ADR 0047 — callers convert tenant.ID via .String() at the boundary
-		"internal/common/pg/transactor.go",                       // pg substrate; same boundary constraint
-	}
-
+func checkNoBareTenantIDStrings(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -601,13 +554,7 @@ func TestArch_NoBareTenantIDStrings(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slashPath := pathToSlash(path)
-		for _, allowed := range allowList {
-			if strings.HasSuffix(slashPath, allowed) {
-				return
-			}
-		}
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
@@ -634,12 +581,8 @@ func TestArch_NoBareTenantIDStrings(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Logf("BARE TENANT-ID-STRING VIOLATIONS — %d", len(violations))
-		t.Logf("tenant.ID is a typed string. Take tenant.ID, not bare string —")
-		t.Logf("the typed alias prevents accidental swap with other IDs.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s(%s string) (use tenant.ID)", v.file, v.line, v.fn, v.arg)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.fn, msg: fmt.Sprintf("%s:%d — %s(%s string) (use tenant.ID)", v.file, v.line, v.fn, v.arg)})
 	}
+	return out
 }

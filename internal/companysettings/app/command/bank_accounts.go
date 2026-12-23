@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CreateBankAccountCommand adds a company bank account (company_settings.manage).
 type CreateBankAccountCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Fields   bankaccount.Fields
-	By       membership.ID
+	By       memberid.ID
 }
 
 // CreateBankAccountHandler adds an account.
@@ -53,7 +53,7 @@ func (h CreateBankAccountHandler) Handle(ctx context.Context, cmd CreateBankAcco
 
 // UpdateBankAccountCommand replaces an account's facts (company_settings.manage).
 type UpdateBankAccountCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       bankaccount.ID
 	Fields   bankaccount.Fields
 }
@@ -91,7 +91,7 @@ func (h UpdateBankAccountHandler) Handle(ctx context.Context, cmd UpdateBankAcco
 
 // SetBankAccountActiveCommand deactivates or reactivates an account (company_settings.manage).
 type SetBankAccountActiveCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       bankaccount.ID
 	Active   bool
 }

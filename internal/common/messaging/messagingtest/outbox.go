@@ -1,29 +1,22 @@
 //go:build integration
 
-// Package messagingtest provides integration-test helpers for asserting
-// on the transactional outbox without driving the production Watermill
-// Forwarder (which is library code, tested by watermill-sql itself).
-//
-// The canonical assertion after ADR 0064: the producer wrote an enveloped
-// row to common.outbox in the same tx as the aggregate write. DrainOutbox
-// reads those rows + unwraps the forwarder envelope so tests can assert on
-// the destination topic, event_type / tenant metadata, and payload that
-// the forwarder will republish — the observable contract, minus the broker
-// hop.
 package messagingtest
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // OutboxRow is one unwrapped outbox entry: the destination module topic
@@ -55,20 +48,13 @@ type envelope struct {
 func DrainOutbox(ctx context.Context, t *testing.T, pool *pgxpool.Pool) []OutboxRow {
 	t.Helper()
 
-	//nolint:gosec // test helper; table name is a package constant, not user input.
-	q := fmt.Sprintf(`SELECT payload FROM %s ORDER BY "offset" ASC`, messaging.OutboxTable)
-	rows, err := pool.Query(ctx, q)
+	payloads, err := tsdb.New(pool).ListOutboxPayloads(ctx)
 	if err != nil {
 		t.Fatalf("messagingtest: query %s: %v", messaging.OutboxTable, err)
 	}
-	defer rows.Close()
 
 	var out []OutboxRow
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			t.Fatalf("messagingtest: scan outbox row: %v", err)
-		}
+	for _, raw := range payloads {
 		var env envelope
 		if err := json.Unmarshal(raw, &env); err != nil {
 			t.Fatalf("messagingtest: unmarshal envelope: %v", err)
@@ -76,9 +62,6 @@ func DrainOutbox(ctx context.Context, t *testing.T, pool *pgxpool.Pool) []Outbox
 		msg := message.NewMessage(env.UUID, env.Payload)
 		msg.Metadata = env.Metadata
 		out = append(out, OutboxRow{DestinationTopic: env.DestinationTopic, Message: msg})
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("messagingtest: iterate outbox rows: %v", err)
 	}
 	return out
 }
@@ -112,32 +95,33 @@ func EventTypes(rows []OutboxRow) []string {
 // has (a poisoned message is salvaged there after its retries are spent).
 func DeadLetterCount(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerName string) int {
 	t.Helper()
-	var n int
-	const q = `
-		SELECT count(*) FROM common.dead_letter WHERE handler_name = $1
-	`
-	if err := pool.QueryRow(ctx, q, handlerName).Scan(&n); err != nil {
+	n, err := tsdb.New(pool).CountDeadLettersByHandler(ctx, handlerName)
+	if err != nil {
 		t.Fatalf("messagingtest: count dead letters: %v", err)
 	}
-	return n
+	return int(n)
 }
 
 // ReplayCount returns how many replays of the named handler's dead letters are
 // recorded in common.dead_letter_replay.
 func ReplayCount(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerName string) int {
 	t.Helper()
-	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM common.dead_letter_replay WHERE handler_name = $1`, handlerName).Scan(&n); err != nil {
+	n, err := tsdb.New(pool).CountReplaysByHandler(ctx, handlerName)
+	if err != nil {
 		t.Fatalf("messagingtest: count replays: %v", err)
 	}
-	return n
+	return int(n)
 }
 
 // DeadLetterMessageIDs returns the distinct original message ids the named handler
 // dead-lettered.
 func DeadLetterMessageIDs(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerName string) []string {
 	t.Helper()
-	return deadLetterColumn(ctx, t, pool, `SELECT DISTINCT message_id FROM common.dead_letter WHERE handler_name = $1 ORDER BY message_id`, handlerName)
+	ids, err := tsdb.New(pool).ListDeadLetterMessageIDsByHandler(ctx, handlerName)
+	if err != nil {
+		t.Fatalf("messagingtest: read dead letters: %v", err)
+	}
+	return ids
 }
 
 // DeadLetterHandlersOf returns the handlers that dead-lettered the message with the given id (its
@@ -145,29 +129,25 @@ func DeadLetterMessageIDs(ctx context.Context, t *testing.T, pool *pgxpool.Pool,
 // waits for a message to be handled reads it to tell "handled and failed" from a wrong outcome.
 func DeadLetterHandlersOf(ctx context.Context, t *testing.T, pool *pgxpool.Pool, messageID string) []string {
 	t.Helper()
-	return deadLetterColumn(ctx, t, pool, `SELECT DISTINCT handler_name FROM common.dead_letter WHERE message_id = $1 ORDER BY handler_name`, messageID)
-}
-
-// deadLetterColumn runs a one-column, one-argument read of common.dead_letter.
-func deadLetterColumn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, q, arg string) []string {
-	t.Helper()
-	rows, err := pool.Query(ctx, q, arg)
+	hs, err := tsdb.New(pool).ListDeadLetterHandlersByMessage(ctx, messageID)
 	if err != nil {
 		t.Fatalf("messagingtest: read dead letters: %v", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			t.Fatalf("messagingtest: scan dead letter: %v", err)
-		}
-		out = append(out, v)
+	return hs
+}
+
+// DeadLetterReasonOf returns the reason and handler of the dead letter written for messageID, and false when none
+// is written yet (the caller polls).
+func DeadLetterReasonOf(ctx context.Context, t testing.TB, pool *pgxpool.Pool, messageID string) (reason, handler string, ok bool) {
+	t.Helper()
+	r, err := tsdb.New(pool).GetDeadLetterByMessage(ctx, messageID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("messagingtest: read dead letters: %v", err)
+	if err != nil {
+		t.Fatalf("messagingtest: read dead letter of %s: %v", messageID, err)
 	}
-	return out
+	return r.Reason, r.HandlerName, true
 }
 
 // SeedDeadLetter writes one dead letter of the named handler at the given time and returns its id: a gate
@@ -175,9 +155,18 @@ func deadLetterColumn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, q, 
 // persist) does not give.
 func SeedDeadLetter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerName string, at time.Time) uuid.UUID {
 	t.Helper()
+	return SeedDeadLetterWith(ctx, t, pool, "seeded.events", handlerName, uuid.NewString(), "seeded", at)
+}
+
+// SeedDeadLetterWith is [SeedDeadLetter] with the topic, message id and reason chosen too.
+func SeedDeadLetterWith(ctx context.Context, t *testing.T, pool *pgxpool.Pool, topic, handlerName, messageID, reason string, at time.Time) uuid.UUID {
+	t.Helper()
 	id := uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO common.dead_letter (id, topic, handler_name, message_id, reason, payload, metadata, dead_lettered_at)
-		VALUES ($1, 'seeded.events', $2, $3, 'seeded', '\x7b7d', '{}', $4)`, id, handlerName, uuid.NewString(), at); err != nil {
+	err := tsdb.New(pool).InsertDeadLetter(ctx, tsdb.InsertDeadLetterParams{
+		ID: id, Topic: topic, HandlerName: handlerName, MessageID: messageID, Reason: reason,
+		Payload: []byte("{}"), Metadata: []byte("{}"), DeadLetteredAt: pgtype.Timestamptz{Time: at, Valid: true},
+	})
+	if err != nil {
 		t.Fatalf("messagingtest: seed dead letter: %v", err)
 	}
 	return id
@@ -186,8 +175,11 @@ func SeedDeadLetter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handl
 // SeedReplay records one replay of the dead letter deadLetterID (as the replay job does) at the given time.
 func SeedReplay(ctx context.Context, t *testing.T, pool *pgxpool.Pool, deadLetterID uuid.UUID, handlerName string, at time.Time) {
 	t.Helper()
-	if _, err := pool.Exec(ctx, `INSERT INTO common.dead_letter_replay (id, dead_letter_id, message_id, handler_name, replayed_at)
-		VALUES ($1, $2, 'seeded', $3, $4)`, uuid.New(), deadLetterID, handlerName, at); err != nil {
+	err := tsdb.New(pool).InsertDeadLetterReplay(ctx, tsdb.InsertDeadLetterReplayParams{
+		ID: uuid.New(), DeadLetterID: deadLetterID, MessageID: "seeded", HandlerName: handlerName,
+		ReplayedAt: pgtype.Timestamptz{Time: at, Valid: true},
+	})
+	if err != nil {
 		t.Fatalf("messagingtest: seed replay: %v", err)
 	}
 }

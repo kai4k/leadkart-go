@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
@@ -44,7 +44,7 @@ func TestEditRow_RecordsTheEditor(t *testing.T) {
 	r := newInboxRig(t)
 	require.NoError(t, r.editRow(t, p9Row, `{"source_key":"P9","name":"NEMOCIN 500 INJ","sku":"NEM500-B"}`, all))
 	got := r.row(t, p9Row)
-	require.Equal(t, importlog.Actor{MembershipID: membership.ID(actor.String())}, got.EditedBy())
+	require.Equal(t, importlog.Actor{MembershipID: memberid.ID(actor.String())}, got.EditedBy())
 	require.Equal(t, at, got.EditedAt())
 
 	operator := uuid.MustParse("0190a000-0000-7000-8000-0000000000ff")

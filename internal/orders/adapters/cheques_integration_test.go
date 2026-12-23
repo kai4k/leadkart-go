@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the cheque register, its allocations and the receivables it feeds, on real Postgres under RLS.
 
 package adapters_test
@@ -18,13 +18,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -40,14 +39,15 @@ import (
 // A cheque is promised money until it clears: in_cheques_paise shows it on the receivable while it
 // is in hand or deposited, and only clearance writes the payment (and so lowers what is owed).
 func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	store := adapters.NewReceivableStore(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	seedInvoiceGraph(t, tx, other, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -187,14 +187,15 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 // receivable owes it again; clearing the re-presented cheque a second time pays it again; the unique
 // payment index (cheque, order, kind, presentation) lets both clearances and the reversal coexist.
 func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	store := adapters.NewReceivableStore(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -257,14 +258,15 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 // The unallocated rest of a cleared cheque goes to another order of the customer, and its payment is
 // written in the same transaction as the allocation (RCV-I1), on the presentation that cleared.
 func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -312,12 +314,13 @@ func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
 // A series of PDCs is one transaction: a number already in play refuses the whole series and logs none
 // of it (RCV-I14).
 func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	lead := uuid.NewString()
@@ -341,12 +344,13 @@ func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
 
 // A history list (here: handed back) reads newest cheque date first, keyset descending (RCV-M7).
 func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
@@ -375,12 +379,13 @@ func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
 
 // A handed-back cheque frees its (bank, number); a cheque dated in the future cannot be deposited.
 func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
@@ -420,14 +425,15 @@ func paidByChequeEvents(t *testing.T, pool *pgxpool.Pool, chequeID string) []str
 // token_payment_id (a foreign key to the payment) and read back; a bounce handled before the take leaves the order
 // waiting, because the take reads the cheque_return under the order's lock (F5).
 func TestChequeToken_TheOrderTakesTheClearedLineByItsRef(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -503,14 +509,15 @@ func TestChequeToken_TheOrderTakesTheClearedLineByItsRef(t *testing.T) {
 // On real Postgres: the token cheque bounces while another cleared cheque of the order is live, so the token moves to
 // it (token_payment_id is rewritten, orders.order_token_moved.v1 is in the outbox) and the order stays token_paid.
 func TestChequeToken_AnotherLivePaymentKeepsTheToken(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)

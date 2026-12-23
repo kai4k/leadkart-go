@@ -1,0 +1,5 @@
+package app
+
+func Login(a Auditor) {
+	a.Record(Audit{Payload: map[string]any{"person_id": "x"}})
+}

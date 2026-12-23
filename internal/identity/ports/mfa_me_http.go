@@ -7,14 +7,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // Signed-in second factor routes (production lane Task 15, ADR staff-two-step). Self-service: the
@@ -31,7 +31,7 @@ func signedInSession(w http.ResponseWriter, r *http.Request) (command.SignedInSe
 		return command.SignedInSession{}, false
 	}
 	return command.SignedInSession{
-		PersonID: person.ID(c.Subject), LoginID: membership.ID(c.MembershipID),
+		PersonID: person.ID(c.Subject), LoginID: memberid.ID(c.MembershipID),
 		FamilyID: refreshtoken.FamilyID(c.FamilyID), StepUpAt: c.StepUpTime(), Platform: c.IsPlatform,
 		Device: deviceTokenOf(r),
 	}, true
@@ -202,7 +202,7 @@ func handlePlatformMfaReset(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.MfaReset.Handle(r.Context(), command.MfaResetCommand{
-			PersonID: pid, Reason: req.Reason, Actor: authn.AuthorityFrom(r.Context()), StepUpAt: stepUpAtOf(r),
+			PersonID: pid, Reason: req.Reason, Actor: query.AuthorityFrom(r.Context()), StepUpAt: stepUpAtOf(r),
 		})
 		switch {
 		case errors.Is(err, command.ErrMfaResetReason):

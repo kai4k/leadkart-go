@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type fakeProjection struct {
@@ -19,12 +19,12 @@ type fakeProjection struct {
 	recomputed []crmlead.ID
 }
 
-func (f *fakeProjection) SetLastContacted(_ context.Context, _ tenant.ID, _ crmlead.ID, at time.Time) error {
+func (f *fakeProjection) SetLastContacted(_ context.Context, _ tenancy.ID, _ crmlead.ID, at time.Time) error {
 	f.contacted = append(f.contacted, at)
 	return nil
 }
 
-func (f *fakeProjection) RecomputeNextFollowUp(_ context.Context, _ tenant.ID, l crmlead.ID) error {
+func (f *fakeProjection) RecomputeNextFollowUp(_ context.Context, _ tenancy.ID, l crmlead.ID) error {
 	f.recomputed = append(f.recomputed, l)
 	return nil
 }

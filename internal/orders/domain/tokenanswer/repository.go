@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — the order has not answered the receipt.
@@ -20,5 +20,5 @@ type Repository interface {
 	// Add writes the answer in the order's transaction on ctx; a second answer to one receipt is [ErrAlreadyAnswered].
 	Add(ctx context.Context, a *Answer) error
 	// GetByID returns the answer to the receipt, or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, receiptID ID) (*Answer, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, receiptID ID) (*Answer, error)
 }

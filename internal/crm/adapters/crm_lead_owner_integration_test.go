@@ -3,10 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — writes rows the domain would refuse (a pending owner on an owned customer,
-// a malformed key) to prove the CHECKs, and reads the partial indexes' definitions (their predicates are
-// the contract under test), and reads pg_stat_activity (the race test waits for the
-// database's own report that a statement waits on a row lock, never a sleep).
 
 package adapters_test
 
@@ -24,11 +20,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ownedBy gives l to member, assigned by another member (a customer with an owner has no owner gap).
@@ -39,7 +36,7 @@ func ownedBy(t *testing.T, l *crmlead.CrmLead, member string) {
 }
 
 // waitingCustomer is an imported customer of tid (imported by member importer) waiting on keys.
-func waitingCustomer(t *testing.T, tid tenant.ID, name, phone, importer string, keys crmlead.OwnerKeys) *crmlead.CrmLead {
+func waitingCustomer(t *testing.T, tid tenancy.ID, name, phone, importer string, keys crmlead.OwnerKeys) *crmlead.CrmLead {
 	t.Helper()
 	l := importedCustomer(t, tid, crmlead.Profile{ContactName: name, PhoneE164: phone, Pincode: "411001", AddressLine1: "Shop 1", StateCode: "27"},
 		ids.NewV7().String(), importer, uuid.Nil)
@@ -56,12 +53,13 @@ func waitingCustomer(t *testing.T, tid tenant.ID, name, phone, importer string, 
 // ListPendingOwnersOfCrmLeads, ListCrmLeadsForUpdate + UpdateCrmLeadOwners, InsertAssignmentHistories and
 // the owner arm of ListCustomerCrmLeadsPage's missing filter.
 func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
 	history := adapters.NewAssignmentHistoryRepository(pool, tx)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	importer, member := uuid.NewString(), uuid.NewString()
 
 	byMobile := waitingCustomer(t, tid, "By Mobile", "+919876500101", importer, crmlead.OwnerKeys{Mobile: "+919829000101"})
@@ -103,7 +101,7 @@ func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
 	limited, err := repo.ListIDsByPendingOwners(ctx, tid, keys, 2)
 	require.NoError(t, err)
 	require.Len(t, limited, 2, "the batch is bounded")
-	other, err := repo.ListIDsByPendingOwners(ctx, tenant.ID(ids.NewV7().String()), keys, 10)
+	other, err := repo.ListIDsByPendingOwners(ctx, tenancy.ID(ids.NewV7().String()), keys, 10)
 	require.NoError(t, err)
 	require.Empty(t, other, "another company's keys are its own")
 
@@ -113,7 +111,7 @@ func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
 
 	batch := ids.NewV7().String()
 	var entries []*assignmenthistory.Entry
-	err = tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
+	err = tx.WithinTenantTx(ctx, tenancy.ID(tid), func(ctx context.Context) error {
 		if err := repo.UpdateByIDs(ctx, tid, []crmlead.ID{byMobile.ID(), byEmail.ID()}, func(l *crmlead.CrmLead) (bool, error) {
 			ok, err := l.ClaimOwner(l.PendingOwner(), member, batch, importedAt)
 			if err != nil || !ok {
@@ -156,10 +154,11 @@ func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
 //
 // SQL-contract: UpdateCrmLead writes the cleared keys; ListCrmLeadIDsByPendingOwners skips the lead.
 func TestOwnerWaits_AHandAssignmentEndsTheWait(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	importer, byHand := uuid.NewString(), uuid.NewString()
 	l := waitingCustomer(t, tid, "Waiting", "+919876500111", importer, crmlead.OwnerKeys{Mobile: "+919829000111"})
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{l}))
@@ -181,32 +180,37 @@ func TestOwnerWaits_AHandAssignmentEndsTheWait(t *testing.T) {
 //
 // SQL-contract: chk_crm_leads_pending_owner_unowned, _mobile, _email; idx_crm_leads_pending_owner_*.
 func TestOwnerWaits_TheSchemaHoldsTheRules(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	l := waitingCustomer(t, tid, "Waiting", "+919876500121", uuid.NewString(), crmlead.OwnerKeys{Mobile: "+919829000121"})
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{l}))
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	for name, tc := range map[string]struct{ set, constraint string }{
-		"owned":  {`assignee_membership_id = gen_random_uuid()`, "chk_crm_leads_pending_owner_unowned"},
-		"mobile": {`pending_owner_mobile = '9829000121'`, "chk_crm_leads_pending_owner_mobile"},
-		"email":  {`pending_owner_email = 'Rep@Owner.test'`, "chk_crm_leads_pending_owner_email"},
+	q := seeddb.New(owner)
+	for name, tc := range map[string]struct {
+		set        func(context.Context, string) error
+		constraint string
+	}{
+		"owned":  {q.SeedLeadOwned, "chk_crm_leads_pending_owner_unowned"},
+		"mobile": {q.SeedLeadPendingOwnerMobile, "chk_crm_leads_pending_owner_mobile"},
+		"email":  {q.SeedLeadPendingOwnerEmail, "chk_crm_leads_pending_owner_email"},
 	} {
 		// arch-test:serial — the cases share one row and each is refused, so none changes it.
 		t.Run(name, func(t *testing.T) {
-			_, err := owner.Exec(ctx, `UPDATE crm.crm_leads SET `+tc.set+` WHERE id = $1`, l.ID().String())
+			err := tc.set(ctx, l.ID().String())
 			var pgErr *pgconn.PgError
 			require.ErrorAs(t, err, &pgErr)
 			require.Equal(t, tc.constraint, pgErr.ConstraintName)
 		})
 	}
 	for _, idx := range []string{"idx_crm_leads_pending_owner_mobile", "idx_crm_leads_pending_owner_email"} {
-		var def string
-		require.NoError(t, owner.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'crm' AND indexname = $1`, idx).Scan(&def))
+		def, err := q.PgIndexDef(ctx, idx)
+		require.NoError(t, err)
 		require.Contains(t, def, "tenant_id")
 		require.Contains(t, def, "IS NOT NULL")
 	}
@@ -219,7 +223,7 @@ type oneOwner struct {
 	hold, release  chan struct{}
 }
 
-func (o oneOwner) MembersByOwnerKeys(context.Context, tenant.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
+func (o oneOwner) MembersByOwnerKeys(context.Context, tenancy.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
 	if o.hold != nil {
 		close(o.hold)
 		<-o.release
@@ -227,7 +231,7 @@ func (o oneOwner) MembersByOwnerKeys(context.Context, tenant.ID, crmlead.OwnerKe
 	return command.OwnerMatches{ByMobile: map[string]string{o.mobile: o.member}, ByEmail: map[string]string{}}, nil
 }
 
-func (o oneOwner) OwnerKeysOf(context.Context, tenant.ID, []string) (map[string]crmlead.OwnerKeys, error) {
+func (o oneOwner) OwnerKeysOf(context.Context, tenancy.ID, []string) (map[string]crmlead.OwnerKeys, error) {
 	return map[string]crmlead.OwnerKeys{o.member: {Mobile: o.mobile}}, nil
 }
 
@@ -237,10 +241,8 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, statement string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for { // arch-test:wait-justified polling the server's own wait state, bounded by the deadline
-		var waiting int
-		require.NoError(t, pool.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`,
-			"name: "+statement).Scan(&waiting))
+		waiting, err := seeddb.New(pool).CountLockWaiters(t.Context(), "name: "+statement)
+		require.NoError(t, err)
 		if waiting > 0 {
 			return
 		}
@@ -260,12 +262,13 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, statement string) {
 // SQL-contract: ListPendingOwnersOfCrmLeads and ListCrmLeadsForUpdate (FOR UPDATE, re-checked after the
 // wait) against GetCrmLeadByIDForUpdate.
 func TestOwnerWaits_AHandAssignmentAndAClaimRace(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
 	history := adapters.NewAssignmentHistoryRepository(pool, tx)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	importer, member, byHand := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	const key = "+919829000131"
 	newClaim := func(dir command.OwnerDirectory) command.ClaimOwnersHandler {
@@ -304,7 +307,7 @@ func TestOwnerWaits_AHandAssignmentAndAClaimRace(t *testing.T) {
 		},
 		"UpdateByIDs alone": func(l *crmlead.CrmLead) (int, error) {
 			n := 0
-			err := tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
+			err := tx.WithinTenantTx(ctx, tenancy.ID(tid), func(ctx context.Context) error {
 				return repo.UpdateByIDs(ctx, tid, []crmlead.ID{l.ID()}, func(l *crmlead.CrmLead) (bool, error) {
 					ok, err := l.ClaimOwner(l.PendingOwner(), member, ids.NewV7().String(), importedAt)
 					if ok {

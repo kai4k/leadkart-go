@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:sql-contract — the invoices list's plans on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds invoices and their receivables as the schema owner (FK triggers off: the
-// list's plans, not the order graph, are under test).
 
 package adapters_test
 
@@ -21,7 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -30,13 +28,11 @@ import (
 // the keyset in its Index Cond: the issue index, and for open and overdue the open receivables' one. Cancelled
 // reads the cancellation notes and sorts them.
 func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	t.Parallel()
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	mine := pgtest.Rows{Where: "tenant_id IN (SELECT md5('il' || g)::uuid FROM generate_series(0, 2) g)"}
-	invoices, receivables, notes := mine, mine, mine
-	invoices.Table, receivables.Table, notes.Table = "orders.invoices", "orders.receivables", "orders.credit_notes"
-	sharedPG.GiveBack(t, notes, receivables, invoices)
+	mine := "tenant_id IN (SELECT md5('il' || g)::uuid FROM generate_series(0, 2) g)"
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// 3 companies of 40,000 invoices over 2,000 customers; one in two still owed
@@ -52,7 +48,7 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT tenant_id, id, order_id, customer_lead_id, number_display, issued_at, 1000, CASE WHEN (number_seq / 10) % 2 = 0 THEN 0 ELSE 1000 END, 0,
 		       CASE WHEN (number_seq / 10) % 2 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), due_on
-		FROM orders.invoices WHERE `+mine.Where)
+		FROM orders.invoices WHERE `+mine)
 	require.NoError(t, err)
 	// one invoice in 200 was cancelled, one in 4 had goods returned (a plain credit note)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq,
@@ -61,7 +57,7 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 		SELECT gen_random_uuid(), tenant_id, id, CASE WHEN number_seq % 200 < 3 THEN 'cancellation_note' ELSE 'credit_note' END, '2026-27',
 		       number_seq, 'CN/' || number_seq, 'reason', 1000, now(),
 		       gen_random_uuid(), 1000, 0, 0, 0, 0, '[{}]'
-		FROM orders.invoices WHERE (number_seq % 200 < 3 OR number_seq % 4 = 0) AND `+mine.Where)
+		FROM orders.invoices WHERE (number_seq % 200 < 3 OR number_seq % 4 = 0) AND `+mine)
 	require.NoError(t, err)
 	pgtest.Analyze(t, owner, "orders.invoices", "orders.receivables", "orders.credit_notes")
 
@@ -106,7 +102,7 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 				q := c.q
 				q.Today, q.Sort = today, listquery.Sort{Key: query.InvoiceSortIssued, Dir: dir.dir}
 				cursor := pagination.Cursor{ID: uuid.NewString(), SortValue: today.AddDate(0, 0, -20)}
-				params, err := adapters.InvoicesPageParams(tenant.ID(tid), q, cursor, 51)
+				params, err := adapters.InvoicesPageParams(tenancy.ID(tid), q, cursor, 51)
 				require.NoError(t, err)
 				statement, id := "ListInvoices", "id"
 				if c.index == cancelled {
@@ -116,7 +112,7 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 					statement, id = "ListOpenInvoices", "document_id"
 				}
 				statement += map[listquery.Dir]string{listquery.Desc: "Desc", listquery.Asc: "Asc"}[dir.dir]
-				plan := listPlan(t, tenant.ID(tid), "sql/invoice_list.sql", statement, params)
+				plan := listPlan(t, tenancy.ID(tid), "sql/invoice_list.sql", statement, params)
 				keyset := ""
 				if !c.sorts {
 					keyset = "ROW(issued_at, " + id + ") " + dir.cmp + " ROW("
@@ -154,11 +150,11 @@ func requireInvoiceWalk(t *testing.T, plan, index, keyset string, sorts bool) {
 // An open or overdue list holds only invoices whose receivable is open, with a typed number or without: one issued
 // a moment ago is on the whole list, not yet on those.
 func TestInvoiceList_OpenAndOverdueWithANumberNeedAReceivable(t *testing.T) {
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	t.Parallel()
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	tid := uuid.NewString()
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.invoices", Where: "tenant_id = '" + tid + "'"})
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq,
@@ -168,7 +164,7 @@ func TestInvoiceList_OpenAndOverdueWithANumberNeedAReceivable(t *testing.T) {
 		        current_date + 30, '29', '29', false, gen_random_uuid(), 'Buyer')`, tid)
 	require.NoError(t, err)
 
-	reader := adapters.NewInvoiceListReader(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool()))
+	reader := adapters.NewInvoiceListReader(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	// today is a month past the due date for overdue, so only the missing receivable keeps the row out of either
 	today := time.Now()
 	for status, c := range map[query.InvoiceStatus]struct {
@@ -177,7 +173,7 @@ func TestInvoiceList_OpenAndOverdueWithANumberNeedAReceivable(t *testing.T) {
 	}{"": {today, 1}, query.InvoiceOpen: {today, 0}, query.InvoiceOverdue: {today.AddDate(0, 2, 0), 0}} {
 		q := query.InvoiceReadQuery{Number: "INV/7", NumberSeq: 7, Status: status, Today: c.today,
 			Sort: listquery.Sort{Key: query.InvoiceSortIssued, Dir: listquery.Desc}}
-		rows, err := reader.ListInvoices(t.Context(), tenant.ID(tid), q, pagination.Cursor{}, 51)
+		rows, err := reader.ListInvoices(t.Context(), tenancy.ID(tid), q, pagination.Cursor{}, 51)
 		require.NoError(t, err)
 		require.Len(t, rows, c.rows, "status %q", status)
 	}

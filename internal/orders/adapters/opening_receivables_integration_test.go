@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — opening receivables in the receivables projection, ageing, balances and exposure on real Postgres under RLS.
 
 package adapters_test
@@ -16,13 +16,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -41,7 +40,7 @@ type openingAt struct {
 
 // postOpenings posts the customer's openings in one AddMany (one import chunk) and returns their ids in
 // the order given.
-func postOpenings(t *testing.T, repo *adapters.OpeningReceivableRepository, tid tenant.ID, lead string, entries ...openingAt) []openingreceivable.ID {
+func postOpenings(t *testing.T, repo *adapters.OpeningReceivableRepository, tid tenancy.ID, lead string, entries ...openingAt) []openingreceivable.ID {
 	t.Helper()
 	rs := make([]*openingreceivable.OpeningReceivable, 0, len(entries))
 	for i, e := range entries {
@@ -53,7 +52,7 @@ func postOpenings(t *testing.T, repo *adapters.OpeningReceivableRepository, tid 
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
 			BillDate: due.AddDate(0, 0, -30), DueOn: due, TermsDays: 30, OpenPaise: e.open, ImportID: uuid.NewString(),
-			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+			Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 		})
 		require.NoError(t, err)
 		rs = append(rs, o)
@@ -76,9 +75,10 @@ func date(t *testing.T, s string) time.Time {
 // An opening bill counts like an invoice: due 2026-05-10 and read on 2026-06-20 it is 41 days past due,
 // in the 31-60 bucket of the Home and in the receivables list's 31-60 range, with its document kind and id.
 func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, lead, openingAt{"2026-05-10", 80_000})
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := date(t, "2026-06-20")
@@ -112,7 +112,7 @@ func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
 	require.NotNil(t, ex.OldestDueOn)
 	require.Equal(t, "2026-05-10", ex.OldestDueOn.Format(time.DateOnly))
 
-	other := tenant.ID(uuid.NewString())
+	other := tenancy.ID(uuid.NewString())
 	none, err := adapters.NewReceivableStore(pool, tx).ListOpen(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, query.ReceivableFilter{}, pagination.Cursor{}, 10)
 	require.NoError(t, err)
 	require.Empty(t, none, "another company sees none of it")
@@ -122,10 +122,11 @@ func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
 // (open bills less the credit to apply) and the exposure the credit gate judges (Task 12), but is never aged or listed,
 // and it covers no bill until it is applied: the open bills stay gross and the invoice ages whole.
 func TestReceivables_OpeningCreditNetsTheBalanceAndTheExposureButIsNotAged(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -181,6 +182,7 @@ func TestReceivables_OpeningCreditNetsTheBalanceAndTheExposureButIsNotAged(t *te
 // and owed whole, and the credit stands to apply; applied 600 + 400, only the 800 bill is left, at 400, with 400
 // applied in. The Home, the list, the customers list, the exposure and each opening's own figures agree.
 func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, lead,
@@ -252,10 +254,11 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 // is neither listed nor aged, the Home and the exposure count the bills gross (Task 12 nets the exposure), and the
 // customers list nets it into the balance and shows it as the credit to apply.
 func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -307,10 +310,11 @@ func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
 // The credit gate counts what a customer owed at the cut-over: a 100,800 order alone fits a 150,000
 // limit, but not on top of a 100,000 opening bill.
 func TestCreditGate_CountsOpeningReceivables(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
-	actor := membership.ID(uuid.NewString())
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
+	actor := memberid.ID(uuid.NewString())
 	storeCreditPolicy(t, tx, tid, 150_000)
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
@@ -332,10 +336,11 @@ func TestCreditGate_CountsOpeningReceivables(t *testing.T) {
 // An import LeadKart staff run inside the company's operator scope names the operator's person, not a
 // membership (ADR 0080, preflight H1): the opening and its receivable row store it, and it reads back.
 func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
-	tid, lead, operator := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
+	tid, lead, operator := tenancy.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
 	o, err := openingreceivable.New(openingreceivable.NewInput{
 		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
 		Number: "OLD-9", BillDate: date(t, "2026-04-01"), TermsDays: 15, OpenPaise: 12_345, ImportID: uuid.NewString(),
@@ -354,7 +359,7 @@ func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
 
 	_, err = repo.GetByID(ctx, tid, openingreceivable.ID(uuid.NewString()))
 	require.ErrorIs(t, err, openingreceivable.ErrNotFound)
-	_, err = repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), tenant.ID(uuid.NewString()), o.ID())
+	_, err = repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), tenancy.ID(uuid.NewString()), o.ID())
 	require.ErrorIs(t, err, openingreceivable.ErrNotFound)
 }
 
@@ -362,10 +367,11 @@ func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
 // bill date), a difference per customer. ListIDsByKey answers the posted ones by key; a second entry of
 // a key is ErrDuplicate and posts nothing, its receivable neither.
 func TestOpeningReceivables_ANaturalKeyIsPostedOnce(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ids := postOpenings(t, repo, tid, lead, openingAt{"2026-05-10", 80_000}, openingAt{"2026-04-01", -5_000})
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
@@ -387,7 +393,7 @@ func TestOpeningReceivables_ANaturalKeyIsPostedOnce(t *testing.T) {
 }
 
 // mustOpening is postOpenings' first entry for e: a bill OLD-A, or a difference when e.open < 0.
-func mustOpening(t *testing.T, tid tenant.ID, lead string, e openingAt) *openingreceivable.OpeningReceivable {
+func mustOpening(t *testing.T, tid tenancy.ID, lead string, e openingAt) *openingreceivable.OpeningReceivable {
 	t.Helper()
 	due := date(t, e.due)
 	kind, number := openingreceivable.KindBill, "OLD-A"
@@ -397,20 +403,20 @@ func mustOpening(t *testing.T, tid tenant.ID, lead string, e openingAt) *opening
 	o, err := openingreceivable.New(openingreceivable.NewInput{
 		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
 		BillDate: due.AddDate(0, 0, -30), DueOn: due, TermsDays: 30, OpenPaise: e.open, ImportID: uuid.NewString(),
-		Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 	})
 	require.NoError(t, err)
 	return o
 }
 
 // importedOpening is one entry a workbook import landed under key, of customer lead.
-func importedOpening(t *testing.T, tid tenant.ID, lead, key, number string) *openingreceivable.OpeningReceivable {
+func importedOpening(t *testing.T, tid tenancy.ID, lead, key, number string) *openingreceivable.OpeningReceivable {
 	t.Helper()
 	origin, err := bulkimport.NewOrigin(uuid.New(), key)
 	require.NoError(t, err)
 	o, err := openingreceivable.NewImported(openingreceivable.NewInput{
 		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill, Number: number,
-		BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 100_000, Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 100_000, Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 	}, origin)
 	require.NoError(t, err)
 	return o
@@ -421,9 +427,10 @@ func importedOpening(t *testing.T, tid tenant.ID, lead, key, number string) *ope
 // the key. A landing is one orders.opening_receivables_posted event; the known keys answer each key's entry
 // and the import that landed it.
 func TestOpeningReceivableRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewOpeningReceivableRepository(pool, pg.NewTransactor(pool))
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	lead := uuid.NewString()
 	first := importedOpening(t, tid, lead, "B1", "INV-1")
@@ -458,13 +465,13 @@ func TestOpeningReceivableRepository_SourceKeyIsUnique(t *testing.T) {
 
 // onAccountReceipt is an on-account receipt of lead (lane OA): money the customer paid that the old books
 // never set against a bill, dated date, with the voucher number (optional).
-func onAccountReceipt(t *testing.T, tid tenant.ID, lead, number, date string, open int64) *openingreceivable.OpeningReceivable {
+func onAccountReceipt(t *testing.T, tid tenancy.ID, lead, number, date string, open int64) *openingreceivable.OpeningReceivable {
 	t.Helper()
 	d, err := time.Parse(time.DateOnly, date)
 	require.NoError(t, err)
 	o, err := openingreceivable.New(openingreceivable.NewInput{
 		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindOnAccount,
-		Number: number, BillDate: d, OpenPaise: open, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		Number: number, BillDate: d, OpenPaise: open, ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 	})
 	require.NoError(t, err)
 	return o
@@ -475,9 +482,10 @@ func onAccountReceipt(t *testing.T, tid tenant.ID, lead, number, date string, op
 // balance on the customers list, covers no bill until it is applied (plan 2 Task 11), and is never listed, aged, overdue
 // or alerted.
 func TestOpeningReceivables_AnOnAccountReceiptIsACreditOnTheCustomersAccount(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
 	bill := postOpenings(t, repo, tid, lead, openingAt{"2026-05-10", 80_000})[0]
@@ -536,16 +544,17 @@ func TestOpeningReceivables_AnOnAccountReceiptIsACreditOnTheCustomersAccount(t *
 // A bill without its number (MARG invoice type I; owner 2026-12-14) is posted, incomplete: it has no natural
 // key, so two of one customer on one date both stand and ListIDsByKey answers neither; both are owed.
 func TestOpeningReceivables_BillsWithoutANumberAllStand(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
 	numberless := func() *openingreceivable.OpeningReceivable {
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
 			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
-			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+			Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 		})
 		require.NoError(t, err)
 		return o
@@ -571,16 +580,17 @@ func TestOpeningReceivables_BillsWithoutANumberAllStand(t *testing.T) {
 // bill of the customer holds on that date is ErrDuplicate and changes nothing; a free one is stored, keys
 // the bill from then on, and is the receivable's number the reminders name.
 func TestOpeningReceivables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
 	bill := func(number string) *openingreceivable.OpeningReceivable {
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
 			Number: number, BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
-			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+			Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 		})
 		require.NoError(t, err)
 		return o
@@ -623,15 +633,16 @@ func TestOpeningReceivables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
 // ?missing=bill_number (lane OA round 1) lists the open opening bills imported without a number: never a
 // numbered bill, never a difference (it has no number to miss), never an invoice.
 func TestReceivables_MissingBillNumberListsTheBillsWithoutANumber(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	post := func(kind openingreceivable.Kind, number string) openingreceivable.ID {
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
 			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
-			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+			Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 		})
 		require.NoError(t, err)
 		require.NoError(t, adapters.NewOpeningReceivableRepository(pool, tx).AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{o}))
@@ -655,15 +666,16 @@ func TestReceivables_MissingBillNumberListsTheBillsWithoutANumber(t *testing.T) 
 // without its number by its kind and bill date, the ledger difference by its kind; a numbered one by its
 // number alone.
 func TestReceivableScan_AnOpeningWithoutANumberCarriesItsKindAndDate(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, lead := tenancy.ID(uuid.NewString()), uuid.NewString()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	post := func(kind openingreceivable.Kind, number string) string {
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
 			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
-			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+			Actor: memberid.ID(uuid.NewString()), Now: nowUTC(),
 		})
 		require.NoError(t, err)
 		require.NoError(t, adapters.NewOpeningReceivableRepository(pool, tx).AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{o}))

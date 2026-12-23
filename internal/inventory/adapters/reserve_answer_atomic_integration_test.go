@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every statement runs on the test's context.
+// arch-test:no-timeout-needed — per-test clone database; every statement runs on the test's context.
 
 package adapters_test
 
@@ -28,7 +28,8 @@ func (failingOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) er
 // The decision, the hold and the answer commit together: an answer that cannot be enqueued leaves no
 // decision and no hold, held or short, so the redelivery decides the request afresh.
 func TestReserveOrderStock_DecisionAndAnswerCommitTogether(t *testing.T) {
-	// arch-test:serial — an integration test on the shared container (serial by default)
+	t.Parallel()
+	// arch-test:serial — the subtests take their locks one after the other
 	for name, qty := range map[string]int64{"held": 10, "short": 500} {
 		t.Run(name, func(t *testing.T) {
 			rig := newReservationRig(t)

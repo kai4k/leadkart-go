@@ -7,7 +7,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
@@ -41,7 +41,7 @@ func (r *FakeRepository) Add(ctx context.Context, g *goodsreceipt.GoodsReceipt) 
 }
 
 // GetByID returns the receipt of the tenant or goodsreceipt.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error) {
 	g, ok := r.Receipts[id]
 	if !ok || g.TenantID() != tenantID {
 		return nil, goodsreceipt.ErrNotFound
@@ -50,7 +50,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id goods
 }
 
 // GetByIDs returns the tenant's receipts among ids.
-func (r *FakeRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
+func (r *FakeRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
 	var out []*goodsreceipt.GoodsReceipt
 	for _, id := range ids {
 		if g, err := r.GetByID(ctx, tenantID, id); err == nil {
@@ -61,7 +61,7 @@ func (r *FakeRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids [
 }
 
 // GetBooking answers the stored, neither failed nor cancelled, receipt of the supplier whose challan key and a line key match.
-func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenancy.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
 	// a failed or cancelled receipt has released its keys (released_at in purchase.goods_receipt_keys)
 	for _, g := range r.Receipts {
 		if g.TenantID() != tenantID || g.SupplierID() != supplierID || goodsreceipt.RefKey(g.SupplierRef()) != refKey || g.Status() == goodsreceipt.StatusFailed || g.Status() == goodsreceipt.StatusCancelled {
@@ -77,7 +77,7 @@ func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenant.ID, suppl
 }
 
 // GetLatestWithBatch returns the supplier's latest stored receipt carrying the batch.
-func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenancy.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	for _, g := range r.Receipts {
 		if g.TenantID() != tenantID || g.SupplierID() != supplierID {
@@ -96,7 +96,7 @@ func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenant.I
 }
 
 // UpdateByID runs the mutator on the stored receipt and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id goodsreceipt.ID, mutator func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id goodsreceipt.ID, mutator func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
 	g, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

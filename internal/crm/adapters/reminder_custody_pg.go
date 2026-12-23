@@ -10,9 +10,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderCustodyPG is the pgx/sqlc-backed [jobs.CustodyStore] (ADR 0076 L4). The holders read runs
@@ -41,7 +41,7 @@ func (s *ReminderCustodyPG) PendingHolders(ctx context.Context) ([]jobs.PendingH
 		out = make([]jobs.PendingHolder, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, jobs.PendingHolder{
-				TenantID:    tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				TenantID:    tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 				Assignee:    pgconv.UUIDFromPg(row.AssignedToMembershipID).String(),
 				Responsible: uuidStringOrEmpty(row.ResponsibleMembershipID),
 			})
@@ -53,7 +53,7 @@ func (s *ReminderCustodyPG) PendingHolders(ctx context.Context) ([]jobs.PendingH
 
 // SetResponsible satisfies [jobs.CustodyStore]. It runs in a [pg.TxScopeTenant] transaction bound
 // to the company, so RLS confines the update to that company's rows.
-func (s *ReminderCustodyPG) SetResponsible(ctx context.Context, tenantID tenant.ID, assignee, responsible string) (int, error) {
+func (s *ReminderCustodyPG) SetResponsible(ctx context.Context, tenantID tenancy.ID, assignee, responsible string) (int, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return 0, fmt.Errorf("crm reminder custody: parse tenant id %q: %w", tenantID, err)
@@ -63,7 +63,7 @@ func (s *ReminderCustodyPG) SetResponsible(ctx context.Context, tenantID tenant.
 		return 0, fmt.Errorf("crm reminder custody: parse assignee %q: %w", assignee, err)
 	}
 	var n int64
-	err = s.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var uerr error
 		n, uerr = s.q.WithTx(tx).SetPendingRemindersResponsible(ctx, db.SetPendingRemindersResponsibleParams{
 			Responsible: uuidParamOpt(responsible),

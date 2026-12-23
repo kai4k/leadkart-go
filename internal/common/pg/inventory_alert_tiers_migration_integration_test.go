@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds rows under the schema of the migration under test (two tiers of one batch on one date), which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds rows under the schema of the migration under test (two tiers of one batch on one date), which no typed helper can produce.
 package pg_test
 
 import (
@@ -20,6 +20,7 @@ const alertEmissionTiersMigration = 20261124000002
 // TestMigration_AlertEmissionTiersDownWorksOnData: one batch can raise two tiers on one
 // date; Down must still restore the old (tenant, kind, subject, date) key (review S10).
 func TestMigration_AlertEmissionTiersDownWorksOnData(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

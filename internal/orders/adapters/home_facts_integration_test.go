@@ -1,10 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the Home reads of orders (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds ten thousand orders with their invoices, payments and
-// receivables in four statements as the schema owner (the repositories insert one aggregate at a time, which
-// cannot make a company of the size the planner needs) and deletes them again in t.Cleanup.
 
 package adapters_test
 
@@ -24,13 +21,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/adapterstest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -40,17 +37,17 @@ import (
 )
 
 // seedPackedOrderAt persists an order that was confirmed and packed at the given instant.
-func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, lead string, at time.Time) string {
+func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenancy.ID, lead string, at time.Time) string {
 	t.Helper()
 	o := seedOrderAt(t, repo, tid, lead, at)
-	actor := membership.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ref := storedToken(t, tid, o.ID())
 	require.NoError(t, repo.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, o.ID(), func(loaded *order.Order) (bool, error) {
-		token := func(by membership.ID, at time.Time) error { return loaded.RecordToken(ref, by, at) }
-		confirm := func(by membership.ID, at time.Time) error {
+		token := func(by memberid.ID, at time.Time) error { return loaded.RecordToken(ref, by, at) }
+		confirm := func(by memberid.ID, at time.Time) error {
 			return loaded.Confirm(order.ConfirmInput{Actor: by, Now: at, ReservationRequestID: uuid.NewString()})
 		}
-		for _, step := range []func(membership.ID, time.Time) error{token, confirm, func(by membership.ID, at time.Time) error { return ordertest.Pack(loaded, by, at) }} {
+		for _, step := range []func(memberid.ID, time.Time) error{token, confirm, func(by memberid.ID, at time.Time) error { return ordertest.Pack(loaded, by, at) }} {
 			if err := step(actor, at); err != nil {
 				return false, err
 			}
@@ -61,11 +58,12 @@ func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.
 }
 
 func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTenant(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
 	facts := adapters.NewHomeFacts(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	mine, theirs := uuid.NewString(), uuid.NewString()
 	day := func(d, h int) time.Time { return time.Date(2026, 11, d, h, 0, 0, 0, time.UTC) }
 
@@ -147,11 +145,12 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 // Review RG1-M9: the owner Home's two "sold" numbers are one measure, the value of the lines
 // before tax, so the top-products bars and the team numbers of a month add up to the same.
 func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
 	facts := adapters.NewHomeFacts(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	a := seedOrderAt(t, repo, tid, uuid.NewString(), time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC))
 	b := seedOrderAt(t, repo, tid, uuid.NewString(), time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC))
 	require.Greater(t, a.GrandTotalPaise(), a.SubtotalPaise(), "setup: the lines carry GST")
@@ -193,11 +192,12 @@ func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) 
 // Review RG1-I5: a payment's business day is its instant at the company's offset, whatever the
 // database session's TimeZone (a managed Postgres in India often defaults to Asia/Kolkata).
 func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTimeZone(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, uuid.NewString(), time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
 	// 20:00 UTC on the 23rd is 01:30 on the 24th in the company's day (+05:30); 14:30 UTC on the
 	// 23rd is 20:00 there, still the 23rd.
@@ -210,11 +210,10 @@ func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTime
 	want := []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7}, {Date: "2026-11-24", Paise: 100}, {Date: "2026-11-25", Paise: 35}}
 	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
 	for _, zone := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
-		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		require.NoError(t, tx.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 			ambient, ok := pg.TxFromContext(ctx)
 			require.True(t, ok)
-			_, err := ambient.Exec(ctx, "SET LOCAL TimeZone = '"+zone+"'")
-			require.NoError(t, err)
+			require.NoError(t, adapterstest.SetLocalTimeZone(ctx, ambient, zone))
 			got, err := facts.CollectedByDay(ctx, tenancy.ID(tid), homefacts.LeadRestriction{}, from, to, 330)
 			require.NoError(t, err)
 			require.Equal(t, want, got, "session TimeZone %s", zone)
@@ -224,6 +223,7 @@ func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTime
 }
 
 func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	facts := adapters.NewHomeFacts(pool, pg.NewTransactor(pool))
 	got, err := facts.Policy(t.Context(), tenancy.ID(uuid.NewString()))
@@ -242,19 +242,12 @@ const realisticOrders = 10000
 // own the tables, and PostgreSQL then skips an ANALYZE with only a warning). Planner choices at a
 // few hundred rows are noise, so the plan gate seeds a company of the size it speaks about. The rows
 // go away with the test, so they never change the statistics another test reads.
-func seedRealisticOrders(t *testing.T, tid tenant.ID) {
+func seedRealisticOrders(t *testing.T, tid tenancy.ID) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	// the rows, their pages and their statistics go back: a deleted row's page is still priced by the next plan gate
-	seeded := pgtest.Rows{Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)", Args: []any{tid.String()}}
-	var giveBack []pgtest.Rows
-	for _, table := range []string{"orders.target_plan_lines", "orders.target_plans", "orders.receivables", "orders.sales_ledger", "orders.receipts", "orders.payments", "orders.invoices", "orders.orders"} {
-		seeded.Table = table
-		giveBack = append(giveBack, seeded)
-	}
 	// the long tail of small companies beside them: the generic plan prices the company at 1 / n_distinct(tenant_id). A
 	// small company has payments as it has orders, so both tables carry the tail: a tail on the orders alone priced the
 	// company at a few orders beside thousands of payments, a lopsided estimate no real table has.
@@ -264,115 +257,24 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// their indexes cheapest); analysed empty, a Seq Scan of no pages won.
 	// The receipts are tailed like the payments (plan 2 Task 11: the Home's money arms read both).
 	tailed := []string{"orders.orders", "orders.payments", "orders.receipts", "orders.target_plans", "orders.target_plan_lines"}
-	for _, table := range tailed {
-		giveBack = append(giveBack, tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, giveBack...)
-	for _, stmt := range []string{
-		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
-		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, cancel_prior_state, cancelled_by_membership_id, cancel_requested_at, created_at, created_by_membership_id, seller_membership_id,
-		                            company_state_code, place_of_supply, round_off_rule)
-		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
-		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '30049099')),
-		        (40000 + (g % 20) * 1000), 0, (40000 + (g % 20) * 1000), g,
-		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
-		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,
-		        CASE WHEN s.rank >= 7 THEN a.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN a.at + interval '3 days' END,
-		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, CASE WHEN s.state = 'cancelled' THEN 'quotation_approved' END,
-		        CASE WHEN s.state = 'cancelled' THEN md5('gm')::uuid END, CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid,
-		        '29', '29', false
-		 FROM (SELECT $1::uuid AS id, $2::int AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
-		 CROSS JOIN LATERAL generate_series(1, c.n) g
-		 CROSS JOIN LATERAL (SELECT timestamptz '2026-01-01' + g * interval '40 minutes' AS at) a
-		 CROSS JOIN LATERAL (SELECT CASE
-		        WHEN g % 100 < 82 THEN 'complete'  WHEN g % 100 < 88 THEN 'cancelled' WHEN g % 100 < 91 THEN 'quotation_approved'
-		        WHEN g % 100 < 93 THEN 'token_paid' WHEN g % 100 < 95 THEN 'confirmed' WHEN g % 100 < 97 THEN 'packed'
-		        WHEN g % 100 < 98 THEN 'invoiced' ELSE 'dispatched' END AS state) st
-		 CROSS JOIN LATERAL (SELECT st.state, CASE st.state WHEN 'quotation_approved' THEN 1 WHEN 'token_paid' THEN 2 WHEN 'confirmed' THEN 3
-		        WHEN 'packed' THEN 4 WHEN 'invoiced' THEN 5 WHEN 'dispatched' THEN 6 WHEN 'complete' THEN 8 ELSE 0 END AS rank) s`,
-		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on,
-		                              company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'invoice', '2025-26', o.number_seq, 'INV/' || o.number_seq, o.grand_total_paise, 0, o.grand_total_paise, o.invoiced_at, md5('gm')::uuid, 30, o.invoiced_at::date + 30,
-		        '29', '29', false, o.customer_lead_id, 'Buyer'
-		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
-		   AND o.state IN ('complete', 'invoiced', 'dispatched')`,
-		`INSERT INTO orders.sales_ledger (tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id, product_id, occurred_at, paise, quantity, created_by_membership_id)
-		 SELECT i.tenant_id, i.id, 0, 'invoice', o.seller_membership_id, o.customer_lead_id, md5('gp' || (o.number_seq % 300))::uuid, i.issued_at, o.subtotal_paise, 10, md5('gm')::uuid
-		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
-		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
-		        cheque_id, cheque_presentation, customer_lead_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'cheque', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid,
-		        gen_random_uuid(), 1, o.customer_lead_id
-		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
-		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
-		// plan 2 Task 11: receipts at the volume a company records them (fix round, review M1: a receipt for every seventh
-		// order priced the company at about one receipt under a generic plan, where its two receipts indexes tie): every
-		// completed order's money also came in as a receipt, on the day it completed (on the company's day), recorded then;
-		// one in five of those left some on account
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-		                              created_at, created_by_membership_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.number_seq, o.customer_lead_id, o.grand_total_paise, 'neft',
-		        (o.completed_at AT TIME ZONE 'UTC' + interval '5 hours 30 minutes')::date, CASE WHEN o.number_seq % 5 = 0 THEN 100 ELSE 0 END,
-		        o.completed_at, md5('gm')::uuid
-		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
-		   AND o.state = 'complete'`,
-		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
-		 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
-		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid, i.due_on
-		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
-		 LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
-		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
-		// Task 9 (review I1): the opening receivables of the old books, 5,000 for the company (300 for each
-		// other), over its customers: one in ten an opening credit, one in ten paid, due over the four months
-		// before the cut-over and the month after
-		`INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
-		 SELECT c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, 'OLD-' || g, timestamptz '2025-12-01',
-		        CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
-		        CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, md5('gm')::uuid, date '2025-09-01' + (g % 150)
-		 FROM (SELECT $1::uuid AS id, 5000 AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
-		 CROSS JOIN LATERAL generate_series(1, c.n) g`,
-		// the sales targets of the company's 30 sellers and every other company's, a year of months each: half set
-		// as a value, half as product lines (three a plan)
-		`INSERT INTO orders.target_plans (tenant_id, id, membership_id, period, value_paise, version, updated_by, updated_at, created_by_membership_id)
-		 SELECT c.id, md5(c.id::text || 'tp' || m || '-' || p)::uuid, md5('gs' || m)::uuid,
-		        to_char(date '2025-10-01' + p * interval '1 month', 'YYYY-MM'), CASE WHEN m % 2 = 0 THEN 500000 END, 1, md5('gm')::uuid, now(), md5('gm')::uuid
-		 FROM (SELECT $1::uuid AS id UNION ALL SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k) c
-		 CROSS JOIN generate_series(0, 29) m CROSS JOIN generate_series(0, 11) p`,
-		`INSERT INTO orders.target_plan_lines (tenant_id, plan_id, product_id, quantity, created_by_membership_id)
-		 SELECT tp.tenant_id, tp.id, md5('gp' || j)::uuid, 10, md5('gm')::uuid
-		 FROM orders.target_plans tp CROSS JOIN generate_series(0, 2) j
-		 WHERE (tp.tenant_id = $1::uuid OR tp.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)) AND tp.value_paise IS NULL`,
-	} {
-		var args []any
-		if strings.Contains(stmt, "$1") {
-			args = append(args, tid.String())
-		}
-		if strings.Contains(stmt, "$2") {
-			args = append(args, realisticOrders)
-		}
-		_, err = owner.Exec(ctx, stmt, args...)
-		require.NoError(t, err, stmt)
-	}
-	for _, table := range []string{"orders.orders", "orders.payments", "orders.receipts", "orders.invoices", "orders.receivables", "orders.sales_ledger", "orders.target_plans", "orders.target_plan_lines"} {
-		_, err = owner.Exec(ctx, "ANALYZE "+table)
-		require.NoError(t, err)
-	}
+	require.NoError(t, adapterstest.ReplicaRole(ctx, owner)) // no foreign keys: the rows are the statistics, not the graph
+	require.NoError(t, adapterstest.SeedHomeCompany(ctx, owner, tenancy.ID(tid.String()), realisticOrders))
+	pgtest.Analyze(t, owner, "orders.orders", "orders.payments", "orders.receipts", "orders.invoices", "orders.receivables", "orders.sales_ledger", "orders.target_plans", "orders.target_plan_lines")
 	pgtest.SeedTail(t, owner, tail, tailed...)
 }
 
 // The Home statements as the application runs them, under RLS: the month count and the
 // invoice queue are served by the tenant/state/created indexes, never a sequential scan.
 func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	seedRealisticOrders(t, tid)
 	// every read below runs in a transaction of its own, under the company's tenant for that transaction only
 	begin := func() pgx.Tx {
 		dbtx, err := pool.Begin(t.Context())
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, t.Context(), dbtx, tid.String())
+		rlstest.SetSessionTenant(t, t.Context(), dbtx, tenancy.ID(tid.String()))
 		return dbtx
 	}
 	reads := begin()
@@ -384,14 +286,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	// A rep's scope (review RG1-I3): 40 of the company's 1,000 customer leads, about 400 orders.
 	repLeads := make([]string, 0, 40)
 	for k := range 40 {
-		var id string
-		require.NoError(t, reads.QueryRow(t.Context(), `SELECT md5('gl' || $1::int)::uuid::text`, k).Scan(&id))
-		repLeads = append(repLeads, id)
+		repLeads = append(repLeads, pgtest.Company("gl", k))
 	}
-	var someOrders []string
-	rows, err := reads.Query(t.Context(), `SELECT id::text FROM orders.orders WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 8`, tid.String())
-	require.NoError(t, err)
-	someOrders, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	someOrders, err := adapterstest.NewestOrderIDs(t.Context(), reads, tenancy.ID(tid.String()))
 	require.NoError(t, err)
 	require.NoError(t, reads.Rollback(t.Context()))
 	named := func(restricted bool) map[string]any {
@@ -584,23 +481,24 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 // that day is 500 (the transfer neither adds nor takes away), and the recent payments list the payment only, for the
 // company and for a restricted scope.
 func TestHomeCollectedByDay_SkipsATransfer(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	lead := uuid.NewString()
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, lead, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
 	at := time.Date(2026, 11, 23, 6, 0, 0, 0, time.UTC)
 	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 500, at)
 	out, err := payment.NewTransferOut(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), AmountPaise: 500,
-		ReceivedAt: at.Add(time.Hour), RecordedAt: at.Add(time.Hour), RecordedByMembership: membership.ID(uuid.NewString())})
+		ReceivedAt: at.Add(time.Hour), RecordedAt: at.Add(time.Hour), RecordedByMembership: memberid.ID(uuid.NewString())})
 	require.NoError(t, err)
 	require.NoError(t, underOrderMoneyLock(t, tx, tid, o.ID().String(), func(ctx context.Context) error { return payments.Add(ctx, out) }))
 
 	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
 	for name, r := range map[string]homefacts.LeadRestriction{"the company": {}, "a restricted scope": {Restricted: true, LeadIDs: []string{lead}}} {
-		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		require.NoError(t, tx.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 			got, err := facts.CollectedByDay(ctx, tenancy.ID(tid), r, from, to, 330)
 			require.NoError(t, err)
 			require.Equal(t, []homefacts.DayAmount{{Date: "2026-11-23", Paise: 500}}, got, name)
@@ -620,6 +518,7 @@ func TestHomeCollectedByDay_SkipsATransfer(t *testing.T) {
 // moves money already counted and counts neither way. A receipt of another customer, a day earlier, is the company's
 // and outside the scope.
 func TestHomeCollectedByDay_CountsReceipts(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead, other := uuid.NewString(), uuid.NewString()
 	day := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
@@ -675,6 +574,7 @@ func TestHomeCollectedByDay_CountsReceipts(t *testing.T) {
 // that day, so the list reads newest first. An order transfer (its receipt and its transfer_out) and a cancelled receipt
 // are not listed. The company and a restricted scope answer the same rows.
 func TestHomeRecentPayments_OneOrderAcrossReceiptsAndCheques(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	d1, d2, d3 := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
@@ -797,6 +697,7 @@ func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
 // Receipts of one day, recorded at the same instant, are told apart by id (`received_on DESC, id DESC`): with UUIDv7 ids
 // minted in order (what the wires mint), the last recorded comes first, in the company's list and a restricted scope's.
 func TestHomeRecentPayments_ReceiptsOfOneDayComeNewestMintedFirst(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	day := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)

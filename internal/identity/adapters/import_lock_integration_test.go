@@ -25,6 +25,7 @@ import (
 )
 
 func TestGetManyByEmail_PersonWritersGoOnAndAnEmailChangeWaits(t *testing.T) {
+	t.Parallel()
 	r := newImportRig(t, repoFixture(t))
 	ps := awaiting(t, 2)
 	require.NoError(t, r.persons.AddMany(t.Context(), ps))
@@ -55,7 +56,7 @@ func TestGetManyByEmail_PersonWritersGoOnAndAnEmailChangeWaits(t *testing.T) {
 				return p.ChangeEmail(moved, person.EmailChange{By: person.ID(ids.NewV7().String())}, testNow)
 			})
 		}()
-		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%UPDATE identity.persons%", holder.Conn().PgConn().PID(), changedDone); err != nil {
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%UPDATE identity.persons%", holder.Conn().PgConn().PID(), changedDone); err != nil {
 			return fmt.Errorf("an email change must wait for the import that read the person: %w", err)
 		}
 		return nil

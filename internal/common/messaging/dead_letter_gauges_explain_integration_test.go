@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the dead-letter gauge's count is planned with realistic
 // statistics, under a custom and a generic plan.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-justified — seeds 50,000 dead letters (most replayed) as the schema owner and plans the
-//   SHIPPED gauge statement.
 
 package messaging_test
 
@@ -26,13 +24,11 @@ import (
 // replay's unique key per dead letter, never scanning either table, over a history of 50,000
 // dead letters (most of them replayed, all but a few hundred older than the window).
 func TestDeadLetterGauges_PlanUsesTheTimeIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "common.dead_letter_replay", Where: `handler_name LIKE 'plan.gate.%'`},
-		pgtest.Rows{Table: "common.dead_letter", Where: `handler_name LIKE 'plan.gate.%'`})
 	_, err = owner.Exec(ctx, `INSERT INTO common.dead_letter (id, topic, handler_name, message_id, reason, payload, metadata, dead_lettered_at)
 		SELECT md5('dl' || g)::uuid, 'plan.events', 'plan.gate.' || (g % 40), 'm' || g, 'boom', '\x7b7d', '{}',
 		       CASE WHEN g % 1000 = 0 THEN now() - (g / 1000) * interval '12 hours' ELSE now() - interval '31 days' - g * interval '1 minute' END
@@ -50,7 +46,7 @@ func TestDeadLetterGauges_PlanUsesTheTimeIndex(t *testing.T) {
 		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
 	} {
-		dbtx, err := sharedPG.Pool().Begin(ctx)
+		dbtx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))

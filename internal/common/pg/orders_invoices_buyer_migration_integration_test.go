@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: a raw insert is the only way to put an invoice row under
+// arch-test:raw-sql-reason — goose schema-migration test: a raw insert is the only way to put an invoice row under
 // the Down guard under test.
 package pg_test
 
@@ -23,6 +23,7 @@ const invoiceBuyerSnapshotMigration = 20261231400005
 // refuses once one does. The refusal is run by a role that row-level security binds, so it holds only while the guard
 // declares itself platform-wide.
 func TestOrdersInvoicesMigration_BuyerSnapshotDownGuard(t *testing.T) {
+	t.Parallel()
 	db, owner, dir := invoiceBuyerSnapshotDB(t)
 	ctx := t.Context()
 	if err := goose.DownToContext(ctx, db, dir, invoiceBuyerSnapshotMigration-1); err != nil {
@@ -37,6 +38,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownGuard(t *testing.T) {
 
 // An invoice still uncommitted when the rollback starts is not lost: the Down takes the table lock before it looks.
 func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) {
+	t.Parallel()
 	db, owner, dir := invoiceBuyerSnapshotDB(t)
 	ctx := t.Context()
 	issue, err := db.BeginTx(ctx, nil)
@@ -58,7 +60,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) 
 		case err := <-down:
 			t.Fatalf("down finished while an invoice was uncommitted: %v", err)
 		default:
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'orders.invoices'::regclass)`).Scan(&waiting); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND NOT granted AND relation = 'orders.invoices'::regclass)`).Scan(&waiting); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -75,7 +77,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) 
 // NOBYPASSRLS role that owns orders.invoices, so FORCE ROW LEVEL SECURITY applies to what it runs.
 func invoiceBuyerSnapshotDB(t *testing.T) (db, owner *sql.DB, dir string) {
 	t.Helper()
-	dsn := startPostgres(t)
+	dsn := startPostgres(t, "mig")
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

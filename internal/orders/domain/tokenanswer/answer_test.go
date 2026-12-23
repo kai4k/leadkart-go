@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer/tokenanswertest"
 )
@@ -17,8 +17,8 @@ import (
 // construction. The store keeps one answer per receipt.
 func TestAnswer_OnePerReceipt(t *testing.T) {
 	t.Parallel()
-	in := tokenanswer.NewInput{TenantID: tenant.ID(uuid.NewString()), OrderID: uuid.NewString(), ReceiptID: tokenanswer.ID(uuid.NewString()),
-		Outcome: tokenanswer.Refused, Reason: tokenanswer.ReasonTokenAlreadyRecorded, By: membership.ID(uuid.NewString()),
+	in := tokenanswer.NewInput{TenantID: tenancy.ID(uuid.NewString()), OrderID: uuid.NewString(), ReceiptID: tokenanswer.ID(uuid.NewString()),
+		Outcome: tokenanswer.Refused, Reason: tokenanswer.ReasonTokenAlreadyRecorded, By: memberid.ID(uuid.NewString()),
 		At: time.Date(2026, 6, 1, 12, 0, 0, 123456789, time.UTC)}
 	refused, err := tokenanswer.New(in)
 	require.NoError(t, err)

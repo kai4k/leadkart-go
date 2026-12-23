@@ -23,9 +23,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 func main() {
@@ -68,9 +70,10 @@ func run(ctx context.Context, args []string, out io.Writer, getenv func(string) 
 
 	tx := pg.NewTransactor(pool)
 	memberships, persons, logins := adapters.NewMembershipRepository(pool, tx), adapters.NewPersonRepository(pool, tx), adapters.NewLoginRepository(pool, tx)
-	guard := command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), memberships, adapters.NewRoleRepository(pool, tx), persons, logins, time.Now)
+	newStamp := func() person.SecurityStamp { return person.NewSecurityStamp(ids.NewV7()) }
+	guard := command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), memberships, adapters.NewRoleRepository(pool, tx), persons, logins, newStamp, time.Now)
 	reset := command.NewMfaResetHandler(guard, memberships, logins, adapters.NewRefreshTokenFamilyRepository(pool, tx),
-		adapters.NewMfaRepositoryPG(pool, tx), adapters.NewMfaCodeCountsPG(pool, tx), adapters.NewOutboxEnqueuer(), time.Now)
+		adapters.NewMfaRepositoryPG(pool, tx), adapters.NewMfaCodeCountsPG(pool, tx), adapters.NewOutboxEnqueuer(), time.Now, newStamp)
 	done, err := command.NewMfaServerResetHandler(reset, persons, adapters.MfaServerResetAuditPG{}).
 		Handle(ctx, command.MfaServerResetCommand{Email: addr, Reason: reason})
 	if err != nil {

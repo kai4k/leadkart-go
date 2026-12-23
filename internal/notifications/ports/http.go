@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/query"
@@ -194,7 +194,7 @@ func handleMarkAllRead(log *slog.Logger, a app.Application) http.Handler {
 // callerContext resolves the caller's recipient membership + tenant, writing a
 // 401 and returning ok=false when either is missing. Returns the membership id
 // (not the raw claims) so this package needs no identity/app dependency.
-func callerContext(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, bool) {
+func callerContext(w http.ResponseWriter, r *http.Request) (memberid.ID, tenancy.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
@@ -205,8 +205,8 @@ func callerContext(w http.ResponseWriter, r *http.Request) (membership.ID, tenan
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
-	tid := tenant.ID(effTenant)
-	return membership.ID(c.MembershipID), tid, true
+	tid := tenancy.ID(effTenant)
+	return memberid.ID(c.MembershipID), tid, true
 }
 
 func parseNotificationID(w http.ResponseWriter, r *http.Request) (notification.ID, bool) {

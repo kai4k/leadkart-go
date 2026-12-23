@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -24,13 +24,13 @@ var noLeads = &leadsFake{}
 type fakeOrderReader struct {
 	rows   []query.OrderView
 	err    error
-	gotTID tenant.ID
+	gotTID tenancy.ID
 	gotLim int
 	gotF   query.OrderListFilter
 	gotCur pagination.Cursor
 }
 
-func (f *fakeOrderReader) ListOrders(_ context.Context, tid tenant.ID, flt query.OrderListFilter, cur pagination.Cursor, limit int) ([]query.OrderView, error) {
+func (f *fakeOrderReader) ListOrders(_ context.Context, tid tenancy.ID, flt query.OrderListFilter, cur pagination.Cursor, limit int) ([]query.OrderView, error) {
 	f.gotTID, f.gotF, f.gotCur, f.gotLim = tid, flt, cur, limit
 	return f.rows, f.err
 }
@@ -38,12 +38,12 @@ func (f *fakeOrderReader) ListOrders(_ context.Context, tid tenant.ID, flt query
 type fakeQuotationReader struct {
 	rows   []query.QuotationView
 	err    error
-	gotTID tenant.ID
+	gotTID tenancy.ID
 	gotLim int
 	gotF   query.QuotationListFilter
 }
 
-func (f *fakeQuotationReader) ListQuotations(_ context.Context, tid tenant.ID, flt query.QuotationListFilter, _ pagination.Cursor, limit int) ([]query.QuotationView, error) {
+func (f *fakeQuotationReader) ListQuotations(_ context.Context, tid tenancy.ID, flt query.QuotationListFilter, _ pagination.Cursor, limit int) ([]query.QuotationView, error) {
 	f.gotTID, f.gotF, f.gotLim = tid, flt, limit
 	return f.rows, f.err
 }
@@ -64,7 +64,7 @@ func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 	page, err := h.Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 2, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, 3, r.gotLim, "handler asks for page size + 1")
-	require.Equal(t, tenant.ID("t1"), r.gotTID)
+	require.Equal(t, tenancy.ID("t1"), r.gotTID)
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
 	cur := bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersOrders, "t1"), "placed:desc", pagination.ValueTime)
@@ -112,7 +112,7 @@ func TestListOrdersPageHandler_PassesFilter(t *testing.T) {
 
 type policyAt struct{ offsetMinutes int }
 
-func (p policyAt) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (p policyAt) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	v := commercepolicy.Initial()
 	v.Policy.Expiry.BusinessDayUTCOffsetMinutes = p.offsetMinutes
 	return v, nil

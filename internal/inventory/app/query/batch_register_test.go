@@ -11,7 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
@@ -23,7 +23,7 @@ type registerReader struct {
 	resume *pagination.Cursor
 }
 
-func (r *registerReader) ListRegister(_ context.Context, _ tenant.ID, f query.RegisterFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.BatchRegisterScan, error) {
+func (r *registerReader) ListRegister(_ context.Context, _ tenancy.ID, f query.RegisterFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.BatchRegisterScan, error) {
 	r.filter, r.limit = f, limit
 	return query.BatchRegisterScan{Resume: r.resume}, nil
 }
@@ -54,7 +54,7 @@ func TestListBatchRegisterHandler_FoldsTheStatusAndHorizonIntoExpiryBounds(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			reader := &registerReader{}
-			tc.q.TenantID, tc.q.Sort, tc.q.PageSize = tenant.ID(uuid.NewString()), listquery.Sort{Key: "expiry", Dir: listquery.Asc}, 20
+			tc.q.TenantID, tc.q.Sort, tc.q.PageSize = tenancy.ID(uuid.NewString()), listquery.Sort{Key: "expiry", Dir: listquery.Asc}, 20
 
 			_, err := query.NewListBatchRegisterHandler(reader, policytest.Default(), registerNow).Handle(t.Context(), tc.q)
 
@@ -73,7 +73,7 @@ func TestListBatchRegisterHandler_AShortScanStillOffersTheNextPage(t *testing.T)
 	resume := query.RegisterKey{ID: uuid.NewString(), QuantityOnHand: 7}.Cursor(sort)
 
 	page, err := query.NewListBatchRegisterHandler(&registerReader{resume: &resume}, policytest.Default(), registerNow).Handle(t.Context(),
-		query.ListBatchRegisterQuery{TenantID: tenant.ID(uuid.NewString()), Sort: sort})
+		query.ListBatchRegisterQuery{TenantID: tenancy.ID(uuid.NewString()), Sort: sort})
 
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)

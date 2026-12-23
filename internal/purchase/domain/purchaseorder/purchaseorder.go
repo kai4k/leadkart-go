@@ -14,8 +14,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -125,9 +125,9 @@ type Details struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	NumberSeq int64
-	Actor     membership.ID
+	Actor     memberid.ID
 	Details   Details
 	Now       time.Time
 }
@@ -135,7 +135,7 @@ type NewInput struct {
 // PurchaseOrder is the aggregate root.
 type PurchaseOrder struct {
 	id         ID
-	tenantID   tenant.ID
+	tenantID   tenancy.ID
 	numberSeq  int64
 	supplierID string
 	state      State
@@ -146,7 +146,7 @@ type PurchaseOrder struct {
 	version    int64
 	createdAt  time.Time
 	updatedAt  time.Time
-	createdBy  membership.ID
+	createdBy  memberid.ID
 	events     []Event
 }
 
@@ -387,7 +387,7 @@ func (po *PurchaseOrder) touch(now time.Time) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID         ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	NumberSeq  int64
 	SupplierID string
 	State      State
@@ -398,7 +398,7 @@ type Snapshot struct {
 	Version    int64
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
-	CreatedBy  membership.ID
+	CreatedBy  memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -412,7 +412,7 @@ func UnmarshalFromDB(s Snapshot) *PurchaseOrder {
 func (po *PurchaseOrder) ID() ID { return po.id }
 
 // TenantID returns the owning company.
-func (po *PurchaseOrder) TenantID() tenant.ID { return po.tenantID }
+func (po *PurchaseOrder) TenantID() tenancy.ID { return po.tenantID }
 
 // NumberSeq is the sequence value of the display number (PO-0001).
 func (po *PurchaseOrder) NumberSeq() int64 { return po.numberSeq }
@@ -462,7 +462,7 @@ func (po *PurchaseOrder) CreatedAt() time.Time { return po.createdAt }
 func (po *PurchaseOrder) UpdatedAt() time.Time { return po.updatedAt }
 
 // CreatedBy returns the member that raised the order.
-func (po *PurchaseOrder) CreatedBy() membership.ID { return po.createdBy }
+func (po *PurchaseOrder) CreatedBy() memberid.ID { return po.createdBy }
 
 // PullEvents drains the recorded domain events.
 func (po *PurchaseOrder) PullEvents() []Event {

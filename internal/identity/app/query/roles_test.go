@@ -5,25 +5,15 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy/rolehierarchytest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ----- GetRoleHandler ------------------------------------------------------
-
-func TestNewGetRoleHandler_PanicsOnNilRoles(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil roles")
-		}
-	}()
-	_ = query.NewGetRoleHandler(nil, rolehierarchytest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-}
 
 func TestNewGetRoleHandler_NilEdgesAllowed(t *testing.T) {
 	t.Parallel()
@@ -161,7 +151,7 @@ type edgesErrRepo struct {
 	err error
 }
 
-func (r edgesErrRepo) GetActiveByChild(_ context.Context, _ tenant.ID, _ role.ID) (*rolehierarchy.Edge, error) {
+func (r edgesErrRepo) GetActiveByChild(_ context.Context, _ tenancy.ID, _ role.ID) (*rolehierarchy.Edge, error) {
 	return nil, r.err
 }
 
@@ -182,16 +172,6 @@ func TestGetRole_PropagatesEdgesError(t *testing.T) {
 }
 
 // ----- ListRolesHandler ----------------------------------------------------
-
-func TestNewListRolesHandler_PanicsOnNilRoles(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil roles")
-		}
-	}()
-	_ = query.NewListRolesHandler(nil, rolehierarchytest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-}
 
 func TestNewListRolesHandler_NilEdgesAllowed(t *testing.T) {
 	t.Parallel()
@@ -225,7 +205,7 @@ type rolesListErrRepo struct {
 	err error
 }
 
-func (r rolesListErrRepo) ListByTenant(_ context.Context, _ tenant.ID) ([]*role.Role, error) {
+func (r rolesListErrRepo) ListByTenant(_ context.Context, _ tenancy.ID) ([]*role.Role, error) {
 	return nil, r.err
 }
 
@@ -313,4 +293,12 @@ func TestListRoles_NilEdgesReturnsViewsWithEmptyParent(t *testing.T) {
 	if got.Roles[0].ParentRoleID != "" {
 		t.Errorf("ParentRoleID = %q, want empty", got.Roles[0].ParentRoleID)
 	}
+}
+
+func TestNewRoleHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetRole":   func() { query.NewGetRoleHandler(nil, rolehierarchytest.NewFakeRepository()) },
+		"ListRoles": func() { query.NewListRolesHandler(nil, rolehierarchytest.NewFakeRepository()) },
+	})
 }

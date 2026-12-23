@@ -3,14 +3,14 @@ package emailchange
 import (
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
 // Holder is an Active member who holds the permission a decision needs, with their rank
 // ([authority.RankOf]).
 type Holder struct {
-	ID   membership.ID
+	ID   memberid.ID
 	Rank int
 }
 
@@ -19,8 +19,8 @@ type Holder struct {
 // ([authority.Actor.MayManageCredentials]: the Administrator tier, strictly above the requester),
 // never the requester. In the platform tenant only a super user decides, so only its super users
 // are kept (inPlatform).
-func CompanyApprovers(holders []Holder, requester membership.ID, requesterRank int, inPlatform bool, supers []membership.ID) []membership.ID {
-	out := []membership.ID{}
+func CompanyApprovers(holders []Holder, requester memberid.ID, requesterRank int, inPlatform bool, supers []memberid.ID) []memberid.ID {
+	out := []memberid.ID{}
 	for _, h := range holders {
 		if h.ID != requester && h.Rank <= authority.RankAdmin.Int() && h.Rank < requesterRank {
 			out = append(out, h.ID)
@@ -35,8 +35,8 @@ func CompanyApprovers(holders []Holder, requester membership.ID, requesterRank i
 // StaffApprovers are who decides a request LeadKart staff decide: the platform tenant's holders of
 // platform.users.manage. A staff member's own request (ownRequest) is decided by a super user other
 // than the requester only.
-func StaffApprovers(holders []Holder, requester membership.ID, ownRequest bool, supers []membership.ID) []membership.ID {
-	out := make([]membership.ID, 0, len(holders))
+func StaffApprovers(holders []Holder, requester memberid.ID, ownRequest bool, supers []memberid.ID) []memberid.ID {
+	out := make([]memberid.ID, 0, len(holders))
 	for _, h := range holders {
 		out = append(out, h.ID)
 	}
@@ -47,8 +47,8 @@ func StaffApprovers(holders []Holder, requester membership.ID, ownRequest bool, 
 }
 
 // onlySuperUsers keeps the candidates who are super users, never the requester.
-func onlySuperUsers(candidates []membership.ID, requester membership.ID, supers []membership.ID) []membership.ID {
-	out := []membership.ID{}
+func onlySuperUsers(candidates []memberid.ID, requester memberid.ID, supers []memberid.ID) []memberid.ID {
+	out := []memberid.ID{}
 	for _, id := range candidates {
 		if id != requester && slices.Contains(supers, id) {
 			out = append(out, id)

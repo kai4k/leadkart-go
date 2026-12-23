@@ -11,11 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -43,7 +43,7 @@ func (r *StockMovementRepository) Add(ctx context.Context, m *stockmovement.Move
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, m)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, m.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(m.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, m)
 	})
 }
@@ -57,9 +57,9 @@ func (r *StockMovementRepository) addOnTx(ctx context.Context, tx pgx.Tx, m *sto
 }
 
 // GetByID satisfies [stockmovement.Repository]. GUC bound from tenantID (ADR 0062).
-func (r *StockMovementRepository) GetByID(ctx context.Context, tenantID tenant.ID, id stockmovement.ID) (*stockmovement.Movement, error) {
+func (r *StockMovementRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id stockmovement.ID) (*stockmovement.Movement, error) {
 	var out *stockmovement.Movement
-	err := r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		mid, perr := uuid.Parse(id.String())
 		if perr != nil {
@@ -84,7 +84,7 @@ func (r *StockMovementRepository) GetByID(ctx context.Context, tenantID tenant.I
 // ListByBatchPage satisfies [stockmovement.Repository]. Keyset on
 // (occurred_at DESC, id DESC) via idx_movements_batch_keyset.
 // GUC bound from tenantID (ADR 0062).
-func (r *StockMovementRepository) ListByBatchPage(ctx context.Context, tenantID tenant.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error) {
+func (r *StockMovementRepository) ListByBatchPage(ctx context.Context, tenantID tenancy.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error) {
 	bid, err := uuid.Parse(batchID.String())
 	if err != nil {
 		return pagination.Page[*stockmovement.Movement]{}, fmt.Errorf("movement repo: parse batch id: %w", err)
@@ -103,7 +103,7 @@ func (r *StockMovementRepository) ListByBatchPage(ctx context.Context, tenantID 
 	filterType := string(req.Filter.Type)
 
 	var out []*stockmovement.Movement
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, err := q.ListMovementsByBatchPage(ctx, db.ListMovementsByBatchPageParams{
 			BatchID:          pgconv.PgUUID(bid),
@@ -140,7 +140,7 @@ func (r *StockMovementRepository) ListByBatchPage(ctx context.Context, tenantID 
 // quantity per batch for an order — the release/consume handlers iterate these
 // to know which batches to release/ship (ADR 0063 §4). Joins the ambient UoW
 // tx when present. Satisfies command.ReservationLedger.
-func (r *StockMovementRepository) ListOutstandingReservationsForOrder(ctx context.Context, tenantID tenant.ID, orderRef string) ([]stockmovement.OutstandingReservation, error) {
+func (r *StockMovementRepository) ListOutstandingReservationsForOrder(ctx context.Context, tenantID tenancy.ID, orderRef string) ([]stockmovement.OutstandingReservation, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("movement repo: parse tenant id: %w", err)
@@ -168,7 +168,7 @@ func (r *StockMovementRepository) ListOutstandingReservationsForOrder(ctx contex
 		return run(ctx, tx)
 	}
 	var out []stockmovement.OutstandingReservation
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, qerr := run(ctx, tx)
 		if qerr != nil {
 			return qerr
@@ -183,7 +183,7 @@ func (r *StockMovementRepository) ListOutstandingReservationsForOrder(ctx contex
 // whose printed expiry month is over on the business day `today`. Joins the
 // ambient tx when present, else opens its own tenant-scoped read tx. Satisfies
 // query.HeldStockReader.
-func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Context, tenantID tenant.ID, orderRef string, today time.Time) (int64, error) {
+func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Context, tenantID tenancy.ID, orderRef string, today time.Time) (int64, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return 0, fmt.Errorf("movement repo: parse tenant id: %w", err)
@@ -200,7 +200,7 @@ func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Con
 		return run(ctx, tx)
 	}
 	var n int64
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, qerr := run(ctx, tx)
 		if qerr != nil {
 			return fmt.Errorf("movement repo: count expired held batches: %w", qerr)
@@ -214,7 +214,7 @@ func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Con
 // FirstHeldBatchMissingForInvoice answers a batch the order still holds units on that misses its batch
 // number or its printed MRP, and that field (a missing number first, then the lowest batch number). Joins the ambient tx when present, else opens its own tenant-scoped
 // read tx. Satisfies query.HeldInvoiceGapReader.
-func (r *StockMovementRepository) FirstHeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderRef string) (query.HeldGap, bool, error) {
+func (r *StockMovementRepository) FirstHeldBatchMissingForInvoice(ctx context.Context, tenantID tenancy.ID, orderRef string) (query.HeldGap, bool, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return query.HeldGap{}, false, fmt.Errorf("movement repo: parse tenant id: %w", err)
@@ -224,7 +224,7 @@ func (r *StockMovementRepository) FirstHeldBatchMissingForInvoice(ctx context.Co
 		out   query.HeldGap
 		found bool
 	)
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).FirstHeldBatchMissingForInvoice(ctx, db.FirstHeldBatchMissingForInvoiceParams{TenantID: pgconv.PgUUID(tid), SourceReference: &ref})
 		if qerr != nil {
 			return fmt.Errorf("movement repo: held batch missing for the invoice: %w", qerr)
@@ -299,10 +299,10 @@ func rowToMovement(row db.InventoryStockMovement) *stockmovement.Movement {
 	mid := stockmovement.ID(pgconv.UUIDFromPg(row.ID).String())
 	bid := batch.ID(pgconv.UUIDFromPg(row.BatchID).String())
 	pid := product.ID(pgconv.UUIDFromPg(row.ProductID).String())
-	tid := tenant.ID(pgconv.UUIDFromPg(row.TenantID).String())
-	var aid membership.ID // NULL when LeadKart staff posted an imported opening stock (operator_person_id)
+	tid := tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String())
+	var aid memberid.ID // NULL when LeadKart staff posted an imported opening stock (operator_person_id)
 	if row.ActorMembershipID.Valid {
-		aid = membership.ID(pgconv.UUIDFromPg(row.ActorMembershipID).String())
+		aid = memberid.ID(pgconv.UUIDFromPg(row.ActorMembershipID).String())
 	}
 	return stockmovement.UnmarshalFromDB(stockmovement.Snapshot{
 		ID:                  mid,
@@ -325,7 +325,7 @@ func rowToMovement(row db.InventoryStockMovement) *stockmovement.Movement {
 // never COPY, which row-level security refuses), in the ambient unit of work or a tenant-scoped
 // transaction of its own. Each movement opens its batch, so its on-hand after is its quantity. A
 // movement with events is refused (this path would lose them).
-func (r *StockMovementRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*stockmovement.Movement) error {
+func (r *StockMovementRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ms []*stockmovement.Movement) error {
 	if len(ms) == 0 {
 		return nil
 	}
@@ -342,12 +342,12 @@ func (r *StockMovementRepository) AddMany(ctx context.Context, tenantID tenant.I
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // insertMovementsParams is the column arrays of [StockMovementRepository.AddMany], one element per
 // movement; the author not set travels NULL, as a movement without a source reference.
-func insertMovementsParams(tenantID tenant.ID, ms []*stockmovement.Movement) (db.InsertStockMovementsParams, error) {
+func insertMovementsParams(tenantID tenancy.ID, ms []*stockmovement.Movement) (db.InsertStockMovementsParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertStockMovementsParams{}, fmt.Errorf("movement repo: %w", err)

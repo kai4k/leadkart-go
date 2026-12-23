@@ -9,12 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PermissionHolderReader lists the active memberships of a company that hold a
@@ -39,14 +39,14 @@ type RankedHolder = query.RankedHolder
 // one of permissions, each with their rank, ordered by id. One read. "Effectively" is the token's
 // rule (Membership.EffectivePermissions): a live role or an unexpired granted override, less a
 // revoked override of the same permission; a super-admin role holds everything.
-func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error) {
+func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]RankedHolder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("ranked holders: tenant id: %w", err)
 	}
 	now := pgconv.PgRequiredTimestamp(time.Now().UTC())
 	var out []RankedHolder
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListActiveHoldersWithRank(ctx, db.ListActiveHoldersWithRankParams{
 			TenantID: pgconv.PgUUID(tid), Permissions: permissions, Now: now,
 		})
@@ -54,7 +54,7 @@ func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tena
 			return qerr
 		}
 		for _, row := range rows {
-			out = append(out, RankedHolder{ID: membership.ID(pgconv.UUIDFromPg(row.ID).String()), Rank: int(row.Rank)})
+			out = append(out, RankedHolder{ID: memberid.ID(pgconv.UUIDFromPg(row.ID).String()), Rank: int(row.Rank)})
 		}
 		return nil
 	})
@@ -66,19 +66,19 @@ func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tena
 
 // ActiveSuperUsers returns the active memberships of the tenant holding a live super-admin
 // role (the token's is_super_user), ordered by id. One read.
-func (r *PermissionHolderReader) ActiveSuperUsers(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+func (r *PermissionHolderReader) ActiveSuperUsers(ctx context.Context, tenantID tenancy.ID) ([]memberid.ID, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("super users: tenant id: %w", err)
 	}
-	var out []membership.ID
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	var out []memberid.ID
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListActiveSuperUsers(ctx, pgconv.PgUUID(tid))
 		if qerr != nil {
 			return qerr
 		}
 		for _, id := range rows {
-			out = append(out, membership.ID(pgconv.UUIDFromPg(id).String()))
+			out = append(out, memberid.ID(pgconv.UUIDFromPg(id).String()))
 		}
 		return nil
 	})
@@ -90,13 +90,13 @@ func (r *PermissionHolderReader) ActiveSuperUsers(ctx context.Context, tenantID 
 
 // ActiveMembershipsHoldingAny returns the active memberships of the tenant whose
 // roles grant at least one of permissions (or are super-admin roles).
-func (r *PermissionHolderReader) ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenant.ID, permissions []string) ([]membership.ID, error) {
+func (r *PermissionHolderReader) ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]memberid.ID, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("permission holders: tenant id: %w", err)
 	}
-	var out []membership.ID
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	var out []memberid.ID
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListActiveMembershipsHoldingAnyPermission(ctx, db.ListActiveMembershipsHoldingAnyPermissionParams{
 			TenantID: pgconv.PgUUID(tid), Permissions: permissions,
 		})
@@ -104,7 +104,7 @@ func (r *PermissionHolderReader) ActiveMembershipsHoldingAny(ctx context.Context
 			return qerr
 		}
 		for _, id := range rows {
-			out = append(out, membership.ID(pgconv.UUIDFromPg(id).String()))
+			out = append(out, memberid.ID(pgconv.UUIDFromPg(id).String()))
 		}
 		return nil
 	})

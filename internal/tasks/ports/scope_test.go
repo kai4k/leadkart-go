@@ -16,12 +16,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
@@ -59,7 +58,7 @@ func (tm team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.
 
 type activeMembers struct{ team }
 
-func (a activeMembers) ExistsCurrentInTenant(_ context.Context, _ tenant.ID, id string) (bool, error) {
+func (a activeMembers) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, id string) (bool, error) {
 	return a.active[id], nil
 }
 
@@ -83,7 +82,7 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 	add := func(to, by string) workitem.ID {
 		id := workitem.ID(uuid.NewString())
 		wi, err := workitem.NewManual(workitem.NewParams{
-			ID: id, TenantID: tenant.ID(w.tid), Type: workitem.TypeFollowUp, Priority: workitem.PriorityMedium, Title: "Call",
+			ID: id, TenantID: tenancy.ID(w.tid), Type: workitem.TypeFollowUp, Priority: workitem.PriorityMedium, Title: "Call",
 			AssignedToMembershipID: to, AssignedByMembershipID: by, CreatedByMembershipID: by,
 			DueAt: now().Add(48 * time.Hour), Now: now(),
 		})
@@ -130,7 +129,7 @@ func (w *scopeWorld) do(t *testing.T, h http.Handler, c *jwt.Claims, id workitem
 
 func (w *scopeWorld) state(t *testing.T, id workitem.ID) workitem.State {
 	t.Helper()
-	wi, err := w.repo.GetByID(t.Context(), tenant.ID(w.tid), id)
+	wi, err := w.repo.GetByID(t.Context(), tenancy.ID(w.tid), id)
 	if err != nil {
 		t.Fatal(err)
 	}

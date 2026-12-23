@@ -1,0 +1,2 @@
+migrations/20260101000002_ok.sql:-- +goose Down
+migrations/20260101000002_ok.sql:-- +goose Up

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 
 package adapters_test
@@ -12,23 +12,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A note dispatching for 6 minutes is stalled; 4 minutes is not yet; a dispatched one never is, however old.
 func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
+	t.Parallel()
 	// this run's own clock: no other test or run counts these rows, nor this one theirs (round 3, N-4); an earlier
 	// run's rows stay, so the count is still read as a delta
 	stallNow := stallEra()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewConsignmentNoteRepository(pool, tx)
-	tenantID, actor := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tenantID, actor := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	note := func(requestedAt time.Time, answered bool) {
 		t.Helper()
 		cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))

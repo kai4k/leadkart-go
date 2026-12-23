@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — probes pg_catalog privileges of the application role; there is no typed helper for catalog introspection.
-
 package jobs_test
 
 import (
@@ -19,13 +17,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
 var sharedPG *pgtest.Container
 
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{TruncateSchemas: []string{"common"}}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil {
@@ -55,18 +54,19 @@ func (w *pingWorker) Work(context.Context, *river.Job[pingArgs]) error {
 // must therefore be created and granted by the owner (what cmd/migrate does) and
 // the application role's client must then work on exactly those grants.
 func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 
-	appPool := sharedPG.Pool()
-	ownerPool, err := pgxpool.New(ctx, sharedPG.OwnerDSN())
+	appPool := sharedPG.Pool(t)
+	ownerPool, err := pgxpool.New(ctx, sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("owner pool: %v", err)
 	}
 	defer ownerPool.Close()
 
-	var canCreate bool
-	if err := appPool.QueryRow(ctx, `SELECT has_schema_privilege(current_user, 'public', 'CREATE')`).Scan(&canCreate); err != nil {
+	canCreate, err := tsdb.New(appPool).HasSchemaPrivilege(ctx, tsdb.HasSchemaPrivilegeParams{Schema: "public", Privilege: "CREATE"})
+	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if canCreate {
@@ -79,7 +79,7 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 	}
 	// The application role cannot run River's migration (the reason it moved to cmd/migrate).
 	if err := jobs.Migrate(ctx, appPool); err == nil {
-		t.Fatal("River migration succeeded as the application role: it must not be able to create tables")
+		t.Fatal("River migration succeeded as the application role: it must not be able to make tables")
 	}
 
 	if err := jobs.Migrate(ctx, ownerPool); err != nil {
@@ -134,7 +134,11 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 	}
 
 	// And only DML: no DDL, no TRUNCATE.
-	if _, err := appPool.Exec(ctx, `TRUNCATE public.river_job`); err == nil {
-		t.Fatal("application role can TRUNCATE river_job")
+	canTruncate, err := tsdb.New(appPool).HasTablePrivilege(ctx, tsdb.HasTablePrivilegeParams{Relation: "public.river_job", Privilege: "TRUNCATE"})
+	if err != nil {
+		t.Fatalf("probe the truncation privilege: %v", err)
+	}
+	if canTruncate {
+		t.Fatal("application role holds the truncation privilege on river_job")
 	}
 }

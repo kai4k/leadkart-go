@@ -6,15 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ADR 0079: one person, one login, Active in several companies. A right password of a person who
@@ -43,7 +43,7 @@ func writeCompanyChoiceRequired(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-func companyOption(membershipID membership.ID, tenantID tenant.ID, name string) CompanyOptionDto {
+func companyOption(membershipID memberid.ID, tenantID tenancy.ID, name string) CompanyOptionDto {
 	return CompanyOptionDto{MembershipID: membershipID.String(), TenantID: tenantID.String(), CompanyName: name}
 }
 
@@ -131,7 +131,7 @@ func handleLoginCompany(log *slog.Logger, a app.Application) http.Handler {
 func chooseCompanyCommandOf(r *http.Request, req CompanyChoiceRequest) command.ChooseCompanyCommand {
 	return command.ChooseCompanyCommand{
 		Token:        req.CompanyChoiceToken,
-		MembershipID: membership.ID(req.MembershipID),
+		MembershipID: memberid.ID(req.MembershipID),
 		DeviceLabel:  resolveDeviceLabel(req.DeviceLabel, r),
 		DeviceToken:  deviceTokenOf(r),
 	}
@@ -173,8 +173,8 @@ func handleSwitchCompany(log *slog.Logger, a app.Application) http.Handler {
 			PersonID:          person.ID(c.Subject),
 			Stamp:             c.SecurityStamp,
 			CurrentFamily:     refreshtoken.FamilyID(c.FamilyID),
-			CurrentMembership: membership.ID(c.MembershipID),
-			MembershipID:      membership.ID(req.MembershipID),
+			CurrentMembership: memberid.ID(c.MembershipID),
+			MembershipID:      memberid.ID(req.MembershipID),
 		})
 		if writeSwitchCompanyRefusal(w, log, r, err) {
 			return

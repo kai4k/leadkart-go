@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Repository persists [Request] aggregates. Add translates the partial unique index (one pending
@@ -13,18 +13,18 @@ import (
 type Repository interface {
 	Add(ctx context.Context, r *Request) error
 	// GetByID returns the request or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Request, error)
 	// UpdateByID locks, loads and runs mutator; (true, nil) persists the state and the events.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Request) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*Request) (bool, error)) error
 	// ListOpenByQuotation returns the ids of the quotation's pending and approved discount requests.
-	ListOpenByQuotation(ctx context.Context, tenantID tenant.ID, quotationID string) ([]ID, error)
+	ListOpenByQuotation(ctx context.Context, tenantID tenancy.ID, quotationID string) ([]ID, error)
 	// ExistsApprovedForRevision reports whether the quotation revision has an approved discount request.
-	ExistsApprovedForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (bool, error)
+	ExistsApprovedForRevision(ctx context.Context, tenantID tenancy.ID, quotationID string, revision int64) (bool, error)
 	// GetLatestForRevision returns the newest discount request on the quotation revision, any state,
 	// or nil when there is none.
-	GetLatestForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (*Request, error)
+	GetLatestForRevision(ctx context.Context, tenantID tenancy.ID, quotationID string, revision int64) (*Request, error)
 	// ListByFilter returns one keyset page of requests, in the filter's order.
-	ListByFilter(ctx context.Context, tenantID tenant.ID, f ListFilter) ([]*Request, error)
+	ListByFilter(ctx context.Context, tenantID tenancy.ID, f ListFilter) ([]*Request, error)
 }
 
 // ListFilter selects a page. Mine lists the requester's own requests (any state). Otherwise it is
@@ -35,9 +35,9 @@ type ListFilter struct {
 	Kind Kind // "" = every kind (Mine only)
 	Mine bool
 	// Caller is the member listing.
-	Caller membership.ID
+	Caller memberid.ID
 	// Requesters bounds the decide box to the caller's subtree; nil = no bound.
-	Requesters []membership.ID
+	Requesters []memberid.ID
 	// CallerRank: requests whose requester_rank is greater (more junior) only.
 	CallerRank int
 	// MaxValue: requested value at most this (the caller's limit for Kind); nil = no limit.

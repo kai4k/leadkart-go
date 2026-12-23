@@ -21,8 +21,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is the sentinel returned (wrapped via %w) by factories +
@@ -89,7 +89,7 @@ func (s Source) validate() error {
 //     return [ErrConflict] / [ErrInvalid] on rejection.
 type WorkItem struct {
 	id       ID
-	tenantID tenant.ID
+	tenantID tenancy.ID
 
 	itype       Type
 	priority    Priority
@@ -122,7 +122,7 @@ type WorkItem struct {
 // factory signature stable as new fields land.
 type NewParams struct {
 	ID                     ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	Type                   Type
 	Priority               Priority
 	Title                  string
@@ -150,7 +150,7 @@ func NewManual(p NewParams) (*WorkItem, error) {
 // shape as [NewParams] plus a populated [Source].
 type AutoCreateParams struct {
 	ID                     ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	Type                   Type
 	Priority               Priority
 	Title                  string
@@ -290,7 +290,7 @@ func newCommon(p NewParams, src Source) (*WorkItem, error) {
 // knowledge.
 type Snapshot struct {
 	ID                     ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	Type                   Type
 	Priority               Priority
 	State                  State
@@ -341,7 +341,7 @@ func UnmarshalFromDB(s Snapshot) *WorkItem {
 func (w *WorkItem) ID() ID { return w.id }
 
 // TenantID returns the owning tenant ID.
-func (w *WorkItem) TenantID() tenant.ID { return w.tenantID }
+func (w *WorkItem) TenantID() tenancy.ID { return w.tenantID }
 
 // Type returns the workflow category.
 func (w *WorkItem) Type() Type { return w.itype }

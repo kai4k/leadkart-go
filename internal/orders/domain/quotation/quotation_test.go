@@ -2,16 +2,15 @@ package quotation_test
 
 import (
 	"errors"
-	"testing"
-	"time"
-
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/stretchr/testify/require"
+	"testing"
+	"time"
 )
 
 func fixedNow() time.Time {
@@ -36,11 +35,11 @@ func sampleNewInput(t *testing.T) quotation.NewInput {
 	return quotation.NewInput{
 		NumberSeq:             1,
 		ID:                    quotation.ID(ids.NewV7().String()),
-		TenantID:              tenant.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
 		CustomerLeadID:        quotation.CustomerLeadID(ids.NewV7().String()),
 		InitialItems:          []quotation.LineItem{sampleItem()},
 		InitialNote:           "First quote draft",
-		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
+		CreatedByMembershipID: memberid.ID(ids.NewV7().String()),
 		Now:                   fixedNow(),
 		TaxBasis:              quotationtest.Within,
 	}
@@ -132,7 +131,7 @@ func TestQuotation_Revise_AppendsRevisionAndEmitsEvent(t *testing.T) {
 	revInput := quotation.ReviseInput{
 		Items:               []quotation.LineItem{sampleItem(), sampleItem()},
 		Note:                "Added second line",
-		RevisedByMembership: membership.ID(ids.NewV7().String()),
+		RevisedByMembership: memberid.ID(ids.NewV7().String()),
 		Now:                 fixedNow().Add(time.Hour),
 		TaxBasis:            quotationtest.Within,
 	}
@@ -162,7 +161,7 @@ func TestQuotation_Approve_FreezesTipAndIsIdempotent(t *testing.T) {
 	q, _ := quotation.New(sampleNewInput(t))
 	q.PullEvents()
 
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	if err := q.Approve(approver, fixedNow().Add(time.Hour)); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -191,7 +190,7 @@ func TestQuotation_Reject_TerminalAndIdempotent(t *testing.T) {
 	q, _ := quotation.New(sampleNewInput(t))
 	q.PullEvents()
 
-	rejector := membership.ID(ids.NewV7().String())
+	rejector := memberid.ID(ids.NewV7().String())
 	if err := q.Reject(rejector, "customer chose competitor", fixedNow().Add(time.Hour)); err != nil {
 		t.Fatalf("Reject: %v", err)
 	}
@@ -218,19 +217,19 @@ func TestQuotation_TerminalGuards(t *testing.T) {
 	// Approved → cannot revise, cannot reject.
 	{
 		q, _ := quotation.New(sampleNewInput(t))
-		require.NoError(t, q.Approve(membership.ID(ids.NewV7().String()), fixedNow()))
+		require.NoError(t, q.Approve(memberid.ID(ids.NewV7().String()), fixedNow()))
 		q.PullEvents()
 
 		err := q.Revise(quotation.ReviseInput{
 			Items:               []quotation.LineItem{sampleItem()},
-			RevisedByMembership: membership.ID(ids.NewV7().String()),
+			RevisedByMembership: memberid.ID(ids.NewV7().String()),
 			Now:                 fixedNow().Add(time.Hour),
 		})
 		if !errors.Is(err, quotation.ErrInvalidTransition) {
 			t.Errorf("Revise after Approve: got %v want ErrInvalidTransition", err)
 		}
 
-		err = q.Reject(membership.ID(ids.NewV7().String()), "x", fixedNow().Add(time.Hour))
+		err = q.Reject(memberid.ID(ids.NewV7().String()), "x", fixedNow().Add(time.Hour))
 		if !errors.Is(err, quotation.ErrInvalidTransition) {
 			t.Errorf("Reject after Approve: got %v want ErrInvalidTransition", err)
 		}
@@ -239,19 +238,19 @@ func TestQuotation_TerminalGuards(t *testing.T) {
 	// Rejected → cannot revise, cannot approve.
 	{
 		q, _ := quotation.New(sampleNewInput(t))
-		require.NoError(t, q.Reject(membership.ID(ids.NewV7().String()), "x", fixedNow()))
+		require.NoError(t, q.Reject(memberid.ID(ids.NewV7().String()), "x", fixedNow()))
 		q.PullEvents()
 
 		err := q.Revise(quotation.ReviseInput{
 			Items:               []quotation.LineItem{sampleItem()},
-			RevisedByMembership: membership.ID(ids.NewV7().String()),
+			RevisedByMembership: memberid.ID(ids.NewV7().String()),
 			Now:                 fixedNow().Add(time.Hour),
 		})
 		if !errors.Is(err, quotation.ErrInvalidTransition) {
 			t.Errorf("Revise after Reject: got %v want ErrInvalidTransition", err)
 		}
 
-		err = q.Approve(membership.ID(ids.NewV7().String()), fixedNow().Add(time.Hour))
+		err = q.Approve(memberid.ID(ids.NewV7().String()), fixedNow().Add(time.Hour))
 		if !errors.Is(err, quotation.ErrInvalidTransition) {
 			t.Errorf("Approve after Reject: got %v want ErrInvalidTransition", err)
 		}
@@ -268,10 +267,10 @@ func TestQuotation_UnmarshalFromDB_Roundtrip(t *testing.T) {
 		Items:               []quotation.LineItem{sampleItem()},
 		Note:                "rev 2",
 		RevisedAt:           fixedNow().Add(time.Hour),
-		RevisedByMembership: membership.ID(ids.NewV7().String()),
+		RevisedByMembership: memberid.ID(ids.NewV7().String()),
 	}
 	approvedAt := fixedNow().Add(2 * time.Hour)
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 
 	snap := quotation.Snapshot{
 		ID:                     original.ID(),
@@ -305,5 +304,80 @@ func TestParseState(t *testing.T) {
 	}
 	if _, err := quotation.ParseState("nonsense"); !errors.Is(err, quotation.ErrInvalid) {
 		t.Errorf("ParseState bad: got %v want ErrInvalid", err)
+	}
+}
+
+// M1: a quotation's free text (note, rejection reason, an item's SKU and
+// description) is stored in jsonb / text, which cannot hold U+0000. Each is
+// refused with the field's code instead of failing the insert (a 500).
+func TestQuotation_NULInTextIsRefusedWithTheFieldsCode(t *testing.T) {
+	t.Parallel()
+	const nul = "bad\x00value"
+	wantCode := func(t *testing.T, err error, code string) {
+		t.Helper()
+		te, ok := textlimit.Of(err)
+		if !errors.Is(err, quotation.ErrInvalid) || !ok || te.Code() != code {
+			t.Fatalf("want ErrInvalid + %s, got %v", code, err)
+		}
+	}
+
+	in := sampleNewInput(t)
+	in.InitialNote = nul
+	_, err := quotation.New(in)
+	wantCode(t, err, "note_invalid_characters")
+
+	for field, edit := range map[string]func(*quotation.LineItem){
+		"sku":         func(li *quotation.LineItem) { li.SKU = nul },
+		"description": func(li *quotation.LineItem) { li.Description = nul },
+	} {
+		in := sampleNewInput(t)
+		edit(&in.InitialItems[0])
+		_, err := quotation.New(in)
+		wantCode(t, err, field+"_invalid_characters")
+	}
+
+	q, err := quotation.New(sampleNewInput(t))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	actor := memberid.ID(ids.NewV7().String())
+	err = q.Revise(quotation.ReviseInput{Items: []quotation.LineItem{sampleItem()}, Note: nul, RevisedByMembership: actor, Now: fixedNow(), TaxBasis: quotationtest.Within})
+	wantCode(t, err, "note_invalid_characters")
+	if got := len(q.Revisions()); got != 1 {
+		t.Fatalf("a refused revise added a revision: %d", got)
+	}
+	err = q.Reject(actor, nul, fixedNow())
+	wantCode(t, err, "reason_invalid_characters")
+	if q.State() == quotation.StateRejected {
+		t.Fatal("a refused reject changed the state")
+	}
+}
+
+// TestQuotation_Revise_CapsHistory pins MaxRevisions: the JSONB history is
+// rewritten wholesale per revise, so the domain bounds it. Revision 1 is the
+// creation snapshot → MaxRevisions-1 further revises succeed, the next fails.
+func TestQuotation_Revise_CapsHistory(t *testing.T) {
+	t.Parallel()
+	q, err := quotation.New(sampleNewInput(t))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	actor := memberid.ID(ids.NewV7().String())
+	in := quotation.ReviseInput{
+		Items:               []quotation.LineItem{sampleItem()},
+		RevisedByMembership: actor,
+		Now:                 fixedNow(),
+		TaxBasis:            quotationtest.Within,
+	}
+	for i := 0; i < quotation.MaxRevisions-1; i++ {
+		if err := q.Revise(in); err != nil {
+			t.Fatalf("revise %d: %v", i+2, err)
+		}
+	}
+	if got := q.CurrentRevision().Number; got != quotation.MaxRevisions {
+		t.Fatalf("revision count = %d, want %d", got, quotation.MaxRevisions)
+	}
+	if err := q.Revise(in); !errors.Is(err, quotation.ErrInvalid) {
+		t.Fatalf("revise beyond cap: err=%v want ErrInvalid", err)
 	}
 }

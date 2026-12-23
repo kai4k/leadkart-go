@@ -9,7 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
@@ -30,7 +30,7 @@ var _ documentnumber.Allocator = (*DocumentNumberAllocator)(nil)
 
 // Allocate returns the next number of (tenant, kind): one upsert that creates the counter at 1 or
 // increments it, holding the row lock until the surrounding transaction ends.
-func (a *DocumentNumberAllocator) Allocate(ctx context.Context, tenantID tenant.ID, kind documentnumber.Kind) (int64, error) {
+func (a *DocumentNumberAllocator) Allocate(ctx context.Context, tenantID tenancy.ID, kind documentnumber.Kind) (int64, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return 0, ErrNoTx

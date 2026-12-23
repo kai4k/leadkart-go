@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
 //
-// arch-test:parallel-safe — every test registers its own tenant and person with
-//   a unique email, and the phantom counter is keyed per address.
 
 package command_test
 

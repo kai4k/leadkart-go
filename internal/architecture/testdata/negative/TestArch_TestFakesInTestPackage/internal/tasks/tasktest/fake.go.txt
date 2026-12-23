@@ -1,0 +1,3 @@
+package tasktest
+
+type FakeClock struct{}

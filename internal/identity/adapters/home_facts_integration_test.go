@@ -1,32 +1,30 @@
 //go:build integration
 
-// arch-test:parallel-safe — the names test uses fresh tenants and persons on the shared pgtest
-//   container (RLS isolation) and asserts no plan; the plan gate is serial (it changes the shared
-//   statistics) and so runs before it.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 // arch-test:sql-contract — the Home reads of identity (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
-//   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test
 
 import (
-	"context"
+	"crypto/md5"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestHomeFacts_MembersAndNames(t *testing.T) {
@@ -38,13 +36,13 @@ func TestHomeFacts_MembersAndNames(t *testing.T) {
 	facts := adapters.NewHomeFacts(pool, tx)
 	tn, other := seedTenant(t, tenants).ID(), seedTenant(t, tenants).ID()
 
-	seed := func(tid tenant.ID, first, last string, active bool) (membership.ID, string) {
+	seed := func(tid tenancy.ID, first, last string, active bool) (memberid.ID, string) {
 		t.Helper()
 		base := newPerson(t, "hf-"+ids.NewV7().String()+"@example.test")
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: first, LastName: last,
 			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		if !active {
 			require.NoError(t, m.MarkLeft("left", membership.HandoverPlan{}, testNow))
@@ -77,43 +75,16 @@ func TestHomeFacts_MembersAndNames(t *testing.T) {
 func seedRealisticPeople(t *testing.T, tid string) []string {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	for _, stmt := range []string{
-		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
-		`INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
-		 SELECT md5('hp' || c.k || '-' || g)::uuid, 'hp' || c.k || '-' || g || '@home.test', 'First' || g, 'Last', now()
-		 FROM (SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g`,
-		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
-		 SELECT md5('hm' || c.k || '-' || g)::uuid, md5('hp' || c.k || '-' || g)::uuid, c.tid,
-		        CASE WHEN g % 10 = 0 THEN 'inactive' ELSE 'active' END, now() - (g || ' minutes')::interval
-		 FROM (SELECT 0 AS k, 3000 AS n, $1::uuid AS tid UNION ALL SELECT k, 200, md5('ht' || k)::uuid FROM generate_series(1, 20) k) c
-		 CROSS JOIN LATERAL generate_series(1, c.n) g`,
-	} {
-		var args []any
-		if strings.Contains(stmt, "$1") {
-			args = append(args, tid)
-		}
-		_, err = owner.Exec(ctx, stmt, args...)
-		require.NoError(t, err, stmt)
-	}
+	owner := replicaOwner(t) // no foreign keys: the rows are the statistics, not the graph
+	seedtest.HomePeople(ctx, t, owner, tid)
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
 	tail := pgtest.Tail{Seed: "htx", From: 1, To: 5000, Each: 1, Like: tid}
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
-			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`},
-		pgtest.Rows{Table: "identity.persons", Where: "email LIKE 'hp%@home.test'"},
-		tail.Rows("identity.tenant_memberships"))
-	_, err = owner.Exec(ctx, "ANALYZE identity.persons")
-	require.NoError(t, err)
+	sharedPG.Analyze(t, "identity.persons")
 	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships") // and analysed
 	memberIDs := make([]string, 0, 5)
 	for g := 1; g <= 5; g++ {
-		var id string
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hm0-' || $1::int)::uuid::text`, g).Scan(&id))
-		memberIDs = append(memberIDs, id)
+		memberIDs = append(memberIDs, uuid.UUID(md5.Sum(fmt.Appendf(nil, "hm0-%d", g))).String()) // md5(text)::uuid
 	}
 	return memberIDs
 }
@@ -126,6 +97,7 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 // members through idx_memberships_tenant (bounded by the company, never another company's) and
 // leaves the leavers out.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
 	members := seedRealisticPeople(t, tid)
@@ -146,7 +118,7 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		} {
 			tx, berr := pool.Begin(t.Context())
 			require.NoError(t, berr)
-			rlstest.SetSessionTenant(t, t.Context(), tx, tid)
+			rlstest.SetSessionTenant(t, t.Context(), tx, tenancy.ID(tid))
 			got, perr := plan(tx)
 			require.NoError(t, tx.Rollback(t.Context()))
 			require.NoError(t, perr)

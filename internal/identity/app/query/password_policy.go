@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -52,7 +53,7 @@ func NewGetOwnPasswordPolicyHandler(tenants CompanyReader) GetOwnPasswordPolicyH
 // Handle returns the policy of tenant id, or the default policy when id is zero or
 // the tenant row is gone (the same fallback change-password uses). Any other read
 // failure is an error, never a silent fallback to a different rule.
-func (h GetOwnPasswordPolicyHandler) Handle(ctx context.Context, id tenant.ID) (PasswordRulesView, error) {
+func (h GetOwnPasswordPolicyHandler) Handle(ctx context.Context, id tenancy.ID) (PasswordRulesView, error) {
 	if h.tenants == nil || id.IsZero() {
 		return rulesOf(tenant.DefaultPasswordPolicy()), nil
 	}

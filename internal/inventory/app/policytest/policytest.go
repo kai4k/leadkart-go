@@ -5,14 +5,14 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Reader reads one fixed policy, whatever the company.
 type Reader struct{ Value commercepolicy.Versioned }
 
 // ReadPolicy returns the fixed policy.
-func (r Reader) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (r Reader) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	return r.Value, nil
 }
 

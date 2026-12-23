@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // CompanyIdentityQuery asks for one company's name and slug.
-type CompanyIdentityQuery struct{ TenantID tenant.ID }
+type CompanyIdentityQuery struct{ TenantID tenancy.ID }
 
 // CompanyIdentityHandler serves other modules the company's display name and slug (Platform names a lead account with
 // them when staff set an entitlement for a company that has none); Identity owns both. An unknown company is

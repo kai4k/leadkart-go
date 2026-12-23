@@ -15,13 +15,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command/commandtest"
@@ -41,17 +40,17 @@ import (
 // inlineUoW runs fn directly: no real transaction (the integration tests prove atomicity).
 type inlineUoW struct{}
 
-func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (inlineUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
 // LockMoney is the supplier's money lock of a write with no real transaction: nothing to wait for.
-func (inlineUoW) LockMoney(context.Context, tenant.ID, string) error { return nil }
+func (inlineUoW) LockMoney(context.Context, tenancy.ID, string) error { return nil }
 
 // oneNumber allocates sequence 1 of every kind.
 type oneNumber struct{}
 
-func (oneNumber) Allocate(context.Context, tenant.ID, membership.ID, docnumber.Kind) (int64, error) {
+func (oneNumber) Allocate(context.Context, tenancy.ID, memberid.ID, docnumber.Kind) (int64, error) {
 	return 1, nil
 }
 
@@ -61,8 +60,8 @@ type paymentRig struct {
 	s        server
 	ctx      context.Context
 	now      time.Time
-	tid      tenant.ID
-	actor    membership.ID
+	tid      tenancy.ID
+	actor    memberid.ID
 	supplier string
 	payments *paymenttest.FakeRepository
 	bills    *billtest.FakeRepository
@@ -79,7 +78,7 @@ func newPaymentRig(t *testing.T) *paymentRig {
 // (the token's membership is the session's, not a member's), or to the member when operator is empty.
 func newPaymentRigAs(t *testing.T, operator string) *paymentRig {
 	t.Helper()
-	r := &paymentRig{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC), tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()),
+	r := &paymentRig{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC), tid: tenancy.ID(uuid.NewString()), actor: memberid.ID(uuid.NewString()),
 		payments: paymenttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), openings: openingpayabletest.NewFakeRepository(),
 		apps: creditapplicationtest.NewFakeRepository()}
 	clock := func() time.Time { return r.now }

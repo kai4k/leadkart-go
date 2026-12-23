@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — seeds thousands of rows per table in one statement as the schema owner (FK
-// triggers off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -23,7 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -67,17 +65,13 @@ import (
 // index's own predicate, never a Filter, so no read passes rows the page skips (fix rounds 1b, 1c). The
 // master data lists (masterData) are exempt by the controller's ruling of round 1c.
 func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tables := []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "opening_payables", "suppliers", "materials"}
 	tail := pgtest.Tail{Seed: "pk", From: 5, To: 5004, Each: 1, Like: pgtest.Company("pk", 0)}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`}, tail.Rows("purchase."+table))
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 
@@ -280,7 +274,7 @@ func planOf(t *testing.T, tc listCase, tid string, generic bool) string {
 	}
 	dbtx, err := purchasePool(t).Begin(ctx)
 	require.NoError(t, err)
-	rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+	rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid))
 	plan := st.Plan
 	if generic {
 		plan = st.GenericPlan
@@ -430,10 +424,11 @@ func sortsTheWalk(n pgtest.PlanNode) bool {
 // (TestPurchaseListPages_ReadTheirPageInOrder) plans the custom plan only; this is what makes that the
 // plan production runs. Each read runs inside a tenant transaction, so the mode it set is still visible.
 func TestPurchaseListReaders_PlanCustom(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tr := pg.NewTransactor(pool)
 	base := adapters.NewReader(pool, tr)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	page := query.Page{PageSize: 50}
 	// a search that named two suppliers reads the lists' OfSuppliers statements
 	searched := query.Page{PageSize: 50, Search: query.Search{Restricted: true, SupplierIDs: []string{uuid.NewString(), uuid.NewString()}}}
@@ -514,7 +509,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) { // arch-test:serial — one shared pool, a read each
 			var mode string
-			if err := tr.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			if err := tr.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 				if err := read(ctx); err != nil {
 					return err
 				}
@@ -541,16 +536,12 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 // and of the company; orders in a state and awaiting goods, of one supplier and of the company; one job
 // worker's open challans.
 func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := purchasePool(t)
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	var seeded []pgtest.Rows
-	for _, table := range []string{"bills", "supplier_payments", "debit_notes", "goods_receipts", "purchase_orders", "opening_payables", "jobwork_challans", "suppliers"} {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id = md5('pw0')::uuid`})
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// three suppliers; document g of every kind is supplier g % 3's, created two a minute from one fixed time
@@ -617,7 +608,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	}
 	var tidS, a, b, c string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pw0')::uuid::text, md5('pw0')::uuid::text, md5('pw1')::uuid::text, md5('pw2')::uuid::text`).Scan(&tidS, &a, &b, &c))
-	tid := tenant.ID(tidS)
+	tid := tenancy.ID(tidS)
 	want := func(q string, args ...any) []string {
 		t.Helper()
 		rows, qerr := owner.Query(ctx, q, args...)
@@ -742,16 +733,12 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 // supplier, planned at the average supplier's per-seek estimate; a higher estimate favours the walk (the
 // LIMIT discounts it), so the walk holds at the gate's estimate and at these.
 func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tables := []string{"bills", "supplier_payments", "debit_notes", "goods_receipts", "purchase_orders", "opening_payables", "jobwork_challans", "suppliers"}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id = md5('pd0')::uuid OR tenant_id IN (SELECT md5('pdt' || g)::uuid FROM generate_series(0, 49) g)`})
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// the suppliers of a SaaS table: pd0's and 20,000 of 50 other companies (the page's names are probed by key)

@@ -37,15 +37,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
@@ -145,7 +146,7 @@ func publishLeadPurchased(t *testing.T, pubsub *gochannel.GoChannel, tenantID, p
 		LeadSnapshot: platformevents.LeadSnapshot{
 			ContactName:    "Tenancy Pharma",
 			MobileE164:     "+919812345678",
-			Email:          "x@example.com",
+			Email:          faketest.New(t).Email("x"),
 			PinCode:        "411001",
 			City:           "Pune",
 			District:       "Pune",
@@ -188,6 +189,7 @@ func publishLeadPurchased(t *testing.T, pubsub *gochannel.GoChannel, tenantID, p
 // for tenant A; asserts the row lands with tenant_id=A AND is
 // invisible to a tenant=B RLS context.
 func TestH4_SubscriberTenantScoping_LandsUnderCorrectTenant_RLSIsolated(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -206,7 +208,7 @@ func TestH4_SubscriberTenantScoping_LandsUnderCorrectTenant_RLSIsolated(t *testi
 	// Wait for the subscriber to land the row under tenant A.
 	waitFor(t, func() bool {
 		tctx := withTenantCtxFromString(ctx, tenantA)
-		got, err := leads.GetBySourcePurchaseID(tctx, tenant.ID(tenantA), purchaseID)
+		got, err := leads.GetBySourcePurchaseID(tctx, tenancy.ID(tenantA), purchaseID)
 		return err == nil && got != nil && got.TenantID().String() == tenantA
 	}, 5*time.Second, "row never appeared under tenant A")
 
@@ -215,7 +217,7 @@ func TestH4_SubscriberTenantScoping_LandsUnderCorrectTenant_RLSIsolated(t *testi
 	// session GUC. The explicit tenantID parameter (ADR 0062) is what
 	// binds the GUC; ctxB is preserved for cancellation/deadline only.
 	ctxB := withTenantCtxFromString(ctx, tenantB)
-	if _, err := leads.GetBySourcePurchaseID(ctxB, tenant.ID(tenantB), purchaseID); err == nil {
+	if _, err := leads.GetBySourcePurchaseID(ctxB, tenancy.ID(tenantB), purchaseID); err == nil {
 		t.Fatal("RLS leak: tenant B saw tenant A's lead")
 	}
 }
@@ -224,6 +226,7 @@ func TestH4_SubscriberTenantScoping_LandsUnderCorrectTenant_RLSIsolated(t *testi
 // EXACT SAME envelope twice. The inbox dedup MUST short-circuit the
 // second delivery; ListPage MUST show exactly ONE lead.
 func TestH9_DoubleDeliveryIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -240,7 +243,7 @@ func TestH9_DoubleDeliveryIdempotent(t *testing.T) {
 		tctx := withTenantCtxFromString(ctx, tenantID)
 		tx := pg.NewTransactor(pool)
 		leads := adapters.NewCrmLeadRepository(pool, tx)
-		got, err := leads.GetBySourcePurchaseID(tctx, tenant.ID(tenantID), purchaseID)
+		got, err := leads.GetBySourcePurchaseID(tctx, tenancy.ID(tenantID), purchaseID)
 		return err == nil && got != nil
 	}, 5*time.Second, "first delivery never landed")
 
@@ -261,7 +264,7 @@ func TestH9_DoubleDeliveryIdempotent(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	tctx := withTenantCtxFromString(ctx, tenantID)
-	page, err := leads.ListPage(tctx, tenant.ID(tenantID), crmlead.ListFilter{}, pagination.Cursor{}, 50)
+	page, err := leads.ListPage(tctx, tenancy.ID(tenantID), crmlead.ListFilter{}, pagination.Cursor{}, 50)
 	if err != nil {
 		t.Fatalf("ListPage: %v", err)
 	}

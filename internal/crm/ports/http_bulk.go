@@ -6,20 +6,20 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // bulkCommand turns the request body into the command, or the 400 that names what is malformed.
 // The shape rules (target, ids, source member, exactly-one-of selection) are the shared
 // bulktransfer parse; the stages are CRM's own.
-func bulkCommand(req BulkAssignLeadsRequest, tid tenant.ID, actedBy string) (command.BulkAssignLeadsCommand, bulktransfer.Request, *bulktransfer.Problem) {
+func bulkCommand(req BulkAssignLeadsRequest, tid tenancy.ID, actedBy string) (command.BulkAssignLeadsCommand, bulktransfer.Request, *bulktransfer.Problem) {
 	parsed, bad := bulktransfer.Parse(
 		bulktransfer.Request{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.LeadIDs, From: req.FromAssigneeMembershipID, Batch: req.FromBatchID},
 		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidLeadID, TooMany: errCodeTooManyLeads})
@@ -65,7 +65,7 @@ func handleHandoverSummary(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "assignee is outside your scope")
 			return
 		}
-		h, err := a.Holdings.HoldingsOf(r.Context(), tenant.ID(effTenant), member)
+		h, err := a.Holdings.HoldingsOf(r.Context(), tenancy.ID(effTenant), member)
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: handover summary", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
@@ -86,7 +86,7 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		c, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")

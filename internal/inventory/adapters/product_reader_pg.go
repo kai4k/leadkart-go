@@ -17,7 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -47,7 +47,7 @@ var (
 )
 
 // ProductPrices satisfies [query.ProductPriceReader]: one statement for every product of a quote.
-func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string, minSellable time.Time) ([]query.ProductPrice, error) {
+func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenancy.ID, ids []string, minSellable time.Time) ([]query.ProductPrice, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -61,7 +61,7 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 		pids = append(pids, p)
 	}
 	var out []query.ProductPrice
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductPrices(ctx, db.ListProductPricesParams{TenantID: tid, Ids: pids, MinSellable: pgconv.PgDate(minSellable)})
 		if qerr != nil {
 			return fmt.Errorf("product reader: prices: %w", qerr)
@@ -83,13 +83,13 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 }
 
 // GetProduct satisfies [query.ProductReader].
-func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (query.ProductView, error) {
+func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenancy.ID, id product.ID, w batch.SaleWindow) (query.ProductView, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return query.ProductView{}, fmt.Errorf("product reader: parse id %q: %w", id, err)
 	}
 	var out query.ProductView
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetProductStockByID(ctx, db.GetProductStockByIDParams{
 			ID:          pgconv.PgUUID(uid),
 			MinSellable: pgconv.PgDate(w.MinSellable),
@@ -112,7 +112,7 @@ func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id p
 
 // ListProducts satisfies [query.ProductReader]. An empty cursor maps to the
 // sentinel MAX values so the keyset predicate matches every row.
-func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, filter query.ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]query.ProductView, error) {
+func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenancy.ID, filter query.ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]query.ProductView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("product reader: parse tenant id: %w", err)
@@ -134,7 +134,7 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 	params.CursorID = pgconv.PgUUID(cursorID)
 	params.Limit = int32(limit) //nolint:gosec // limit is a clamped page size + 1 (at most 201)
 	out := []query.ProductView{}
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductStockPage(ctx, params)
 		if qerr != nil {
 			return fmt.Errorf("product reader: list: %w", qerr)
@@ -196,13 +196,13 @@ func productStockRowToView(row db.ListProductStockPageRow) query.ProductView {
 }
 
 // CountByStatus satisfies [query.ProductReader]: the product list's status chips, one grouped read.
-func (r *ProductReader) CountByStatus(ctx context.Context, tenantID tenant.ID) (lifecycle.Counts, error) {
+func (r *ProductReader) CountByStatus(ctx context.Context, tenantID tenancy.ID) (lifecycle.Counts, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return lifecycle.Counts{}, fmt.Errorf("product reader: parse tenant id: %w", err)
 	}
 	var out lifecycle.Counts
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).CountProductsByStatus(ctx, pgconv.PgUUID(tid))
 		if qerr != nil {
 			return fmt.Errorf("product reader: count by status: %w", qerr)

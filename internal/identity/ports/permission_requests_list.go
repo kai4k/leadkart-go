@@ -4,10 +4,10 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // parseApproverQueue reads the approver queue's sort, cursor, page size and filters. It answers the 400 itself
@@ -38,11 +38,11 @@ func parseApproverQueue(w http.ResponseWriter, r *http.Request, tid string) (com
 		return none, "", false
 	}
 	out := command.ListDecidablePermissionRequestsQuery{
-		TenantID: tenant.ID(tid), Cursor: cursor, PageSize: pageSize,
+		TenantID: tenancy.ID(tid), Cursor: cursor, PageSize: pageSize,
 		Created: created, NewestFirst: opt.Sort.Desc(),
 	}
 	for _, m := range requesters {
-		out.Requesters = append(out.Requesters, membership.ID(m))
+		out.Requesters = append(out.Requesters, memberid.ID(m))
 	}
 	return out, opt.Sort.String(), true
 }

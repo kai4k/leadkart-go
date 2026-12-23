@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — seeds 40,000 approval requests in one statement as the schema owner (FK
-// triggers off: the plan, not the quotation graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -18,20 +16,20 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The keyset page of an order's write-offs reads (tenant_id, order_id, issued_at, id) under a custom
 // and a generic plan, with realistic statistics (5 companies, 40,000 write-offs over 8,000 orders):
 // the cursor predicate (issued_at, id) > (…) and the ORDER BY are the index's own order.
 func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one write-off
 	tail := pgtest.Tail{Seed: "wo", From: 5, To: 5004, Each: 1, Like: pgtest.Company("wo", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.write_offs", Where: "tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.write_offs"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.write_offs (id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
@@ -55,7 +53,7 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 	} {
 		dbtx, err := ordersPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
@@ -74,14 +72,13 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 // the conversion gate, the supersede on revise, reject and convert) through (tenant, quotation,
 // revision, created_at, id) WHERE discount.
 func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one request
 	tail := pgtest.Tail{Seed: "ap", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ap", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.approval_requests", Where: "tenant_id IN (SELECT md5('ap' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.approval_requests"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, quotation_id, revision_number,
@@ -170,7 +167,7 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		} {
 			dbtx, err := ordersPool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)

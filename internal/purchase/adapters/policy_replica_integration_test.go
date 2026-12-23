@@ -3,13 +3,12 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the version-guarded upsert and the read of
 // purchase.policy_replica against real Postgres under RLS (GOR-I4: Purchase's own replica).
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:no-synctest — the deadlock guard waits on a real pgx pool against a real
 // Postgres; virtual time cannot model a connection wait.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant_id and the table is
 // RLS-scoped, so tests are isolated by tenant.
 
 package adapters_test
@@ -25,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
@@ -40,7 +39,7 @@ func TestPolicyReplica_NoRowReadsTheDefaults(t *testing.T) {
 	t.Parallel()
 	p := purchasePool(t)
 	repo := adapters.NewPolicyReplicaRepository(p, pg.NewTransactor(p))
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	got, err := repo.ReadPolicy(t.Context(), tid)
 	require.NoError(t, err)
 	require.Equal(t, commercepolicy.Initial(), got)
@@ -55,7 +54,7 @@ func TestPolicyReplica_StoresOnlyNewerVersionsAndAnswersTheTolerances(t *testing
 	t.Parallel()
 	p := purchasePool(t)
 	repo := adapters.NewPolicyReplicaRepository(p, pg.NewTransactor(p))
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	store := func(version int64, bps int) bool {
 		t.Helper()
 		ok, err := repo.StoreIfNewer(t.Context(), tid, commercepolicy.Versioned{Version: version, Policy: tolerancesAt(bps)})
@@ -79,13 +78,13 @@ func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 	p := purchasePool(t)
 	tx := pg.NewTransactor(p)
 	repo := adapters.NewPolicyReplicaRepository(p, tx)
-	a, b := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	a, b := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	_, err := repo.StoreIfNewer(t.Context(), a, commercepolicy.Versioned{Version: 1, Policy: tolerancesAt(400)})
 	require.NoError(t, err)
 	got, err := repo.ReadPolicy(t.Context(), b)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), got.Version, "tenant B does not read tenant A's replica")
-	err = tx.WithinTenantTx(t.Context(), b.String(), func(ctx context.Context) error {
+	err = tx.WithinTenantTx(t.Context(), tenancy.ID(b), func(ctx context.Context) error {
 		_, serr := repo.StoreIfNewer(ctx, a, commercepolicy.Versioned{Version: 9, Policy: tolerancesAt(1)})
 		return serr
 	})
@@ -99,7 +98,7 @@ func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 // second pooled connection would deadlock, and the read sees the caller's uncommitted write.
 func TestPolicyReplica_ReadsInsideTheCallersTransactionWithoutASecondConnection(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.MaxConns = 1
 	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -107,10 +106,10 @@ func TestPolicyReplica_ReadsInsideTheCallersTransactionWithoutASecondConnection(
 	t.Cleanup(one.Close)
 	tx := pg.NewTransactor(one)
 	repo := adapters.NewPolicyReplicaRepository(one, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	done := make(chan error, 1)
 	go func() {
-		done <- tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		done <- tx.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 			if _, err := repo.StoreIfNewer(ctx, tid, commercepolicy.Versioned{Version: 3, Policy: tolerancesAt(800)}); err != nil {
 				return err
 			}

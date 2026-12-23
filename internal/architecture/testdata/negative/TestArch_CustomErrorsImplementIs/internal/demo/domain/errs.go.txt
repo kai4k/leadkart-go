@@ -1,0 +1,10 @@
+package domain
+
+type BadErr struct{ Inner error }
+
+func (e *BadErr) Error() string { return "bad" }
+
+type GoodErr struct{ Inner error }
+
+func (e *GoodErr) Error() string        { return "good" }
+func (e *GoodErr) Is(target error) bool { return false }

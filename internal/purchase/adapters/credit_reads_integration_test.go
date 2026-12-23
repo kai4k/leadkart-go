@@ -16,7 +16,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -73,6 +73,7 @@ func appIDs(rows []query.CreditApplicationRow) []string {
 // carries the numbers of its source and target (PAY's and DN's series numbers, the bill's invoice number, the
 // opening's own), its reversal or what it reverses, and its author. Another company reads none of it.
 func TestCreditApplicationLists_ReadEachEntryWithItsNumbersAndReversal(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	pay := b.paid(b.supplier, 4, 10_000, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
@@ -140,7 +141,7 @@ func TestCreditApplicationLists_ReadEachEntryWithItsNumbersAndReversal(t *testin
 	require.Equal(t, appIDs(all[:1]), appIDs(first.Items))
 	require.Equal(t, appIDs(all[1:3]), appIDs(next.Items))
 
-	other, err := adapters.CreditReader{Reader: b.reader}.ListPage(ctx, tenant.ID(ids.NewV7().String()),
+	other, err := adapters.CreditReader{Reader: b.reader}.ListPage(ctx, tenancy.ID(ids.NewV7().String()),
 		query.CreditApplicationFilter{PartyID: b.supplier.String()}, query.Page{PageSize: 50})
 	require.NoError(t, err)
 	require.NotNil(t, other.Items)
@@ -152,6 +153,7 @@ func TestCreditApplicationLists_ReadEachEntryWithItsNumbersAndReversal(t *testin
 // yet applied. A cancelled payment, a payment wholly applied and another supplier's advance are none of it. Their sum
 // is purchase.supplier_on_account_paise, which the supplier's balance reads.
 func TestSupplierCredits_SumsEveryKindOfCredit(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
@@ -197,6 +199,7 @@ func TestSupplierCredits_SumsEveryKindOfCredit(t *testing.T) {
 // a supplier's credits show for it is the date the apply command holds an application against. Applied the day
 // before, it is refused applied_before_document; applied on the date shown, it lands.
 func TestSupplierCredits_ANotesDateIsTheDateTheApplyChecks(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	note := b.shortNote(1, time.Date(2026, 11, 30, 20, 0, 0, 0, time.UTC))
@@ -221,6 +224,7 @@ func TestSupplierCredits_ANotesDateIsTheDateTheApplyChecks(t *testing.T) {
 // An opening credit applied to a bill reads its own number as the source's (an on-account payment of the old
 // books, "PMT-3"), no series number, in each of the three lists.
 func TestCreditApplicationLists_AnOpeningCreditNamesItsNumber(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	opening, err := b.onAccount(b.supplier, "PMT-3", "2026-03-05", -2_000)

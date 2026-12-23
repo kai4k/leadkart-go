@@ -19,20 +19,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AC3b fix wave 3 (N4): the reminders of a search that found more than adapters.MaxLeadSeeks leads (one read over them) are the same reminders,
 // in the same order, as the seek per lead answers: both sides of the cap, with owners named and with "mine", both sorts, paged to the end.
 func TestFollowUps_ALeadSearchOfManyLeadsAnswersWhatSeeksPerLeadAnswer(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	reminders := adapters.NewReminderRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(t.Context(), tid.String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, ann, bob, cy := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()

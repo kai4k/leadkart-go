@@ -1,10 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every test uses the shared pgtest container; the package-level test
+// arch-test:no-timeout-needed — every test uses the per-test clone database; the package-level test
 // timeout bounds execution and every statement carries the test's context.
-//
-// arch-test:raw-sql-justified — sets a member's reports_to and status, and seeds views in bulk for the
-// plan gate, as the schema owner.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062): the saved view repositories and their handlers against a real
 // database: own and team views up the reporting chain, a creator who left, one default per list and
@@ -21,15 +18,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const savedViewList = "identity.permission_requests"
@@ -37,7 +34,7 @@ const savedViewList = "identity.permission_requests"
 type viewWorld struct {
 	treeWorld
 	ctx      context.Context
-	company  tenant.ID
+	company  tenancy.ID
 	commands command.SavedViewCommands
 	list     query.SavedViewsHandler
 }
@@ -55,7 +52,7 @@ func newViewWorld(t *testing.T) viewWorld {
 	return viewWorld{
 		treeWorld: w,
 		ctx:       tenancy.WithID(t.Context(), tenancy.ID(w.owner.TenantID)),
-		company:   tenant.ID(w.owner.TenantID),
+		company:   tenancy.ID(w.owner.TenantID),
 		commands:  command.NewSavedViewCommands(tx, views, views, views.Defaults(), w.reader, lists, newID, now),
 		list:      query.NewSavedViewsHandler(views, views.Defaults(), w.reader, lists),
 	}
@@ -64,7 +61,7 @@ func newViewWorld(t *testing.T) viewWorld {
 func (w viewWorld) save(t *testing.T, by, name, visibility string) savedview.ID {
 	t.Helper()
 	id, err := w.commands.Create(w.ctx, command.CreateSavedViewCommand{
-		TenantID: w.company, Actor: membership.ID(by), ListKey: savedViewList, Name: name,
+		TenantID: w.company, Actor: memberid.ID(by), ListKey: savedViewList, Name: name,
 		Visibility: visibility, Payload: []byte(`{"v":1,"layout":"list"}`),
 	})
 	require.NoError(t, err)
@@ -74,7 +71,7 @@ func (w viewWorld) save(t *testing.T, by, name, visibility string) savedview.ID 
 // seen is the names by opens the list with, a "*" on the default one.
 func (w viewWorld) seen(t *testing.T, by string) []string {
 	t.Helper()
-	items, err := w.list.Handle(w.ctx, query.SavedViewsQuery{TenantID: w.company, Viewer: membership.ID(by), ListKey: savedViewList})
+	items, err := w.list.Handle(w.ctx, query.SavedViewsQuery{TenantID: w.company, Viewer: memberid.ID(by), ListKey: savedViewList})
 	require.NoError(t, err)
 	names := []string{}
 	for _, it := range items {
@@ -89,11 +86,12 @@ func (w viewWorld) seen(t *testing.T, by string) []string {
 
 func (w viewWorld) choose(by string, view savedview.ID) error {
 	return w.commands.SetDefault(w.ctx, command.SetDefaultSavedViewCommand{
-		TenantID: w.company, Actor: membership.ID(by), ListKey: savedViewList, ViewID: view,
+		TenantID: w.company, Actor: memberid.ID(by), ListKey: savedViewList, ViewID: view,
 	})
 }
 
 func TestSavedViews_MineAndTeam(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	head, rep, peer := w.member(t, "head"), w.member(t, "rep"), w.member(t, "peer")
 	w.reportsTo(t, head, w.owner.MembershipID)
@@ -113,23 +111,24 @@ func TestSavedViews_MineAndTeam(t *testing.T) {
 
 	// only the owner changes a view; a company admin may archive it
 	name := "renamed"
-	err := w.commands.Update(w.ctx, command.UpdateSavedViewCommand{TenantID: w.company, Actor: membership.ID(rep), ViewID: headTeam, Name: &name})
+	err := w.commands.Update(w.ctx, command.UpdateSavedViewCommand{TenantID: w.company, Actor: memberid.ID(rep), ViewID: headTeam, Name: &name})
 	require.ErrorIs(t, err, savedview.ErrNotFound)
-	err = w.commands.Archive(w.ctx, command.ArchiveSavedViewCommand{TenantID: w.company, Actor: membership.ID(rep), ViewID: headTeam})
+	err = w.commands.Archive(w.ctx, command.ArchiveSavedViewCommand{TenantID: w.company, Actor: memberid.ID(rep), ViewID: headTeam})
 	require.ErrorIs(t, err, savedview.ErrNotFound)
 
 	hidden := "private"
 	require.NoError(t, w.commands.Update(w.ctx, command.UpdateSavedViewCommand{
-		TenantID: w.company, Actor: membership.ID(head), ViewID: headTeam, Name: &name, Visibility: &hidden}))
+		TenantID: w.company, Actor: memberid.ID(head), ViewID: headTeam, Name: &name, Visibility: &hidden}))
 	require.Equal(t, []string{"a mine", "Owner team"}, w.seen(t, rep))
 
-	admin := command.ArchiveSavedViewCommand{TenantID: w.company, Actor: membership.ID(w.owner.MembershipID), ViewID: headTeam, ActorIsAdmin: true}
+	admin := command.ArchiveSavedViewCommand{TenantID: w.company, Actor: memberid.ID(w.owner.MembershipID), ViewID: headTeam, ActorIsAdmin: true}
 	require.NoError(t, w.commands.Archive(w.ctx, admin))
 	require.NoError(t, w.commands.Archive(w.ctx, admin), "archiving twice succeeds")
 	require.Equal(t, []string{"Owner team"}, w.seen(t, head))
 }
 
 func TestSavedViews_TeamViewOutlivesTheCreator(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	head, rep := w.member(t, "head"), w.member(t, "rep")
 	w.reportsTo(t, head, w.owner.MembershipID)
@@ -142,6 +141,7 @@ func TestSavedViews_TeamViewOutlivesTheCreator(t *testing.T) {
 }
 
 func TestSavedViews_OneDefaultPerList(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	rep := w.member(t, "rep")
 	w.reportsTo(t, rep, w.owner.MembershipID)
@@ -160,26 +160,25 @@ func TestSavedViews_OneDefaultPerList(t *testing.T) {
 		w.save(t, rep, "more "+ids.NewV7().String(), "private")
 	}
 	_, err := w.commands.Create(w.ctx, command.CreateSavedViewCommand{
-		TenantID: w.company, Actor: membership.ID(rep), ListKey: savedViewList, Name: "over",
+		TenantID: w.company, Actor: memberid.ID(rep), ListKey: savedViewList, Name: "over",
 		Visibility: "private", Payload: []byte(`{"v":1,"layout":"list"}`),
 	})
 	require.True(t, errors.Is(err, savedview.ErrTooManyViews), "got %v", err)
 }
 
 func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
+	// the rows, their pages and their statistics go back: 20,000 views of one company would price every
+	// later read of this table, and the gate plans on the compact table it seeded
 	mine := w.owner.MembershipID
-	w.mustOwnerExec(t, `INSERT INTO identity.saved_views
-		(id, tenant_id, created_by_membership_id, list_key, name, visibility, payload, created_at, updated_at)
-		SELECT gen_random_uuid(), $1::uuid, CASE WHEN g <= 40 THEN $2::uuid ELSE gen_random_uuid() END,
-		       $3, 'v' || g, 'private', '{}', now(), now()
-		FROM generate_series(1, 20000) g`, w.owner.TenantID, mine, savedViewList)
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	seedtest.SavedViewsBulk(t.Context(), t, owner, w.owner.TenantID, mine, savedViewList)
 	pgtest.Analyze(t, owner, "identity.saved_views")
 
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{
 		Name: "visible", Statement: pgtest.ShippedStatement(t, "sql/saved_views.sql", "ListVisibleSavedViews"),
 		Named:  map[string]any{"tenant_id": w.owner.TenantID, "owner_ids": []string{mine}, "list_key": savedViewList, "owner_id": mine},
 		Tenant: w.owner.TenantID, Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
@@ -188,28 +187,27 @@ func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
 }
 
 func TestSavedViews_StorageHoldsOneNamePerListAndTheDefaultInItsCompany(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	rep := w.member(t, "rep")
 	one := w.save(t, rep, "Hot leads", "private")
 	two := w.save(t, rep, "Other", "private")
 
 	_, err := w.commands.Create(w.ctx, command.CreateSavedViewCommand{
-		TenantID: w.company, Actor: membership.ID(rep), ListKey: savedViewList, Name: "hot LEADS",
+		TenantID: w.company, Actor: memberid.ID(rep), ListKey: savedViewList, Name: "hot LEADS",
 		Visibility: "private", Payload: []byte(`{"v":1,"layout":"list"}`),
 	})
 	require.ErrorIs(t, err, savedview.ErrNameTaken)
 	name := "HOT LEADS"
-	rename := command.UpdateSavedViewCommand{TenantID: w.company, Actor: membership.ID(rep), ViewID: two, Name: &name}
+	rename := command.UpdateSavedViewCommand{TenantID: w.company, Actor: memberid.ID(rep), ViewID: two, Name: &name}
 	require.ErrorIs(t, w.commands.Update(w.ctx, rename), savedview.ErrNameTaken)
-	require.NoError(t, w.commands.Archive(w.ctx, command.ArchiveSavedViewCommand{TenantID: w.company, Actor: membership.ID(rep), ViewID: one}))
+	require.NoError(t, w.commands.Archive(w.ctx, command.ArchiveSavedViewCommand{TenantID: w.company, Actor: memberid.ID(rep), ViewID: one}))
 	require.NoError(t, w.commands.Update(w.ctx, rename), "an archived view's name is free")
 
 	// a default names a view of its own company
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	_, err = owner.Exec(t.Context(), `INSERT INTO identity.saved_view_defaults
-		(tenant_id, created_by_membership_id, list_key, view_id, updated_at)
-		VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, now())`, savedViewList, two.String())
+	err = seedtest.ForeignSavedViewDefault(t.Context(), t, owner, savedViewList, two.String())
 	require.ErrorContains(t, err, "foreign key")
 }

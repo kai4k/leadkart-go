@@ -11,9 +11,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AddMany satisfies [crmlead.Repository]: the customers of one workbook import chunk, all of tenantID,
@@ -21,7 +21,7 @@ import (
 // chunk's transaction when ctx carries one, else its own under [pg.TxScopeTenant] (the GUC bound from
 // the explicit tenantID, ADR 0062). A present phone the company already holds is [crmlead.ErrPhoneTaken].
 // The leads' Registered events reach the outbox in the same transaction, as one batched event.
-func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ls []*crmlead.CrmLead) error {
 	if len(ls) == 0 {
 		return nil
 	}
@@ -44,13 +44,13 @@ func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls 
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // insertLeadsParams is the column arrays of [CrmLeadRepository.AddMany], one element per lead; a
 // missing optional value is the array's neutral element ("" for a text, NULL for a uuid or an
 // instant), stored NULL by the statement.
-func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmLeadsParams, error) {
+func insertLeadsParams(tenantID tenancy.ID, ls []*crmlead.CrmLead) (db.InsertCrmLeadsParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: %w", err)
@@ -135,7 +135,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 // importableLead refuses a lead the chunk statement would not store whole: of another tenant, or with a
 // purchase. A customer its import gave to its owner (lane OW) carries an
 // assignee, stored with it.
-func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
+func importableLead(tenantID tenancy.ID, l *crmlead.CrmLead) error {
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
@@ -148,7 +148,7 @@ func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 // ListByPhones satisfies [crmlead.PhoneFinder]: for each of phones some lead of the company holds, the
 // oldest such lead, purchased leads included, in one statement (ListLeadsHoldingPhones), joining the
 // transaction on ctx when there is one (the import chunk's pre-check sees its own transaction).
-func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenant.ID, phones []string) (map[string]crmlead.ID, error) {
+func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenancy.ID, phones []string) (map[string]crmlead.ID, error) {
 	out := map[string]crmlead.ID{}
 	wanted := make([]string, 0, len(phones))
 	for _, p := range phones {
@@ -176,13 +176,13 @@ func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenant.ID
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return out, run(ctx, tx)
 	}
-	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return out, r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // ListIDsBySourceKeys satisfies [crmlead.Repository]: the keys among keys that a customer of tenantID
 // carries as the key an import landed it under, each with its lead id and import; it joins the
 // transaction on ctx when there is one.
-func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
+func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
 	out := map[string]crmlead.Keyed{}
 	if len(keys) == 0 {
 		return out, nil
@@ -204,7 +204,7 @@ func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return out, run(ctx, tx)
 	}
-	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return out, r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // nonNil is s, or an empty slice for none: a JSON array, never null.
@@ -216,7 +216,7 @@ func nonNil(s []string) []string {
 }
 
 // FilersOf satisfies [crmlead.FilerFinder]; it joins the transaction on ctx when there is one.
-func (r *CrmLeadRepository) FilersOf(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
+func (r *CrmLeadRepository) FilersOf(ctx context.Context, tenantID tenancy.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
 	out := map[crmlead.ID]crmlead.Filer{}
 	if len(ids) == 0 {
 		return out, nil
@@ -247,5 +247,5 @@ func (r *CrmLeadRepository) FilersOf(ctx context.Context, tenantID tenant.ID, id
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return out, run(ctx, tx)
 	}
-	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return out, r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }

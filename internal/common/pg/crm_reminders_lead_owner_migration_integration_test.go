@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: seeds leads and reminders and reads the migrated column around a
+// arch-test:raw-sql-reason — goose migration test: seeds leads and reminders and reads the migrated column around a
 // migration, which no typed helper does.
 // arch-test:no-synctest — the migration runs against a real Postgres container, which synctest cannot virtualise.
 package pg_test
@@ -22,8 +22,8 @@ const crmRemindersLeadOwnerMigration = 20261221010009
 // lead-owner projection initialises it, so a pending reminder written before it reads as its lead's owner, not as a
 // pool reminder. A reminder of an unowned lead stays NULL, and so does one that is no longer pending (the projector
 // maintains pending rows only). Down then Up works.
-// arch-test:parallel-safe — own testcontainer (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
+	t.Parallel()
 	t.Run("as the container superuser", func(t *testing.T) {
 		t.Parallel()
 		remindersLeadOwnerFills(t, false)
@@ -38,7 +38,11 @@ func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
 // NOBYPASSRLS role that owns the tables: both tables are FORCE ROW LEVEL SECURITY, so the fill only reaches rows when
 // the migration declares itself platform-wide (review F1: it filled 0 rows without that).
 func remindersLeadOwnerFills(t *testing.T, ownerRole bool) {
-	dsn := startPostgres(t)
+	var roles []string
+	if ownerRole {
+		roles = []string{"mig"}
+	}
+	dsn := startPostgres(t, roles...)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

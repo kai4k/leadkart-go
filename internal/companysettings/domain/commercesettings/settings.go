@@ -21,9 +21,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxGSTRates caps a company's GST rate list. A company confirms a handful of
@@ -93,25 +93,25 @@ func (e *ManageRequiredError) Error() string {
 // impersonation session, the operator behind it. The zero Actor is the system
 // (the seeded first version).
 type Actor struct {
-	MembershipID           membership.ID
+	MembershipID           memberid.ID
 	ImpersonatorOperatorID string
 }
 
 // Settings is the aggregate root: one row per tenant in
 // companysettings.commerce_policy.
 type Settings struct {
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	version   int64
 	policy    commercepolicy.Policy
 	updatedAt time.Time
-	updatedBy membership.ID
+	updatedBy memberid.ID
 
 	events []Event
 }
 
 // New returns the tenant's settings as a company with NO stored policy reads
 // them: the defaults at version 0. It records no event.
-func New(tenantID tenant.ID) (*Settings, error) {
+func New(tenantID tenancy.ID) (*Settings, error) {
 	if _, err := uuid.Parse(tenantID.String()); err != nil {
 		return nil, fmt.Errorf("%w: tenant_id not a valid uuid", ErrInvalid)
 	}
@@ -121,11 +121,11 @@ func New(tenantID tenant.ID) (*Settings, error) {
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Version   int64
 	Policy    commercepolicy.Policy
 	UpdatedAt time.Time
-	UpdatedBy membership.ID
+	UpdatedBy memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -134,7 +134,7 @@ func UnmarshalFromDB(s Snapshot) *Settings {
 }
 
 // TenantID returns the owning tenant.
-func (s *Settings) TenantID() tenant.ID { return s.tenantID }
+func (s *Settings) TenantID() tenancy.ID { return s.tenantID }
 
 // Version returns the stored version (0 when nothing is stored).
 func (s *Settings) Version() int64 { return s.version }
@@ -147,7 +147,7 @@ func (s *Settings) UpdatedAt() time.Time { return s.updatedAt }
 
 // UpdatedBy returns the membership that wrote the stored version (empty for
 // the system or at version 0).
-func (s *Settings) UpdatedBy() membership.ID { return s.updatedBy }
+func (s *Settings) UpdatedBy() memberid.ID { return s.updatedBy }
 
 // PullEvents returns and clears the recorded domain events.
 func (s *Settings) PullEvents() []Event {

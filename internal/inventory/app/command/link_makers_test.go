@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -50,7 +50,7 @@ func TestLinkMakers_AMakerSetByHandIsKept(t *testing.T) {
 	res := w.commit(t, productRow("1001", "WAITS", gst("5"), maker("", "S1")))
 	hand := "By Hand"
 	require.NoError(t, w.products.UpdateByID(t.Context(), w.tid, w.stored(t, res.Rows[0].ID).ID(), func(p *product.Product) (bool, error) {
-		return true, p.Update(membership.ID(w.actor.MembershipID.String()), product.UpdateSpec{Manufacturer: &hand}, fixedNow)
+		return true, p.Update(memberid.ID(w.actor.MembershipID.String()), product.UpdateSpec{Manufacturer: &hand}, fixedNow)
 	}))
 	w.suppliers.keys["S1"] = acme.ID
 
@@ -118,7 +118,7 @@ func TestLinkMakers_ABatchMakerNamedByHandIsKept(t *testing.T) {
 	res := w.commit(t, batchRow("B1", "1001", "NB1", batchMaker("", "S1", "")))
 	hand := "By Hand Pharma"
 	require.NoError(t, w.batches.UpdateByID(t.Context(), w.tid, w.stored(t, res.Rows[0].ID).ID(), func(b *batch.Batch) (bool, error) {
-		return true, b.Fill(membership.ID(w.actor.MembershipID.String()), batch.Fill{ManufacturerName: &hand}, fixedNow)
+		return true, b.Fill(memberid.ID(w.actor.MembershipID.String()), batch.Fill{ManufacturerName: &hand}, fixedNow)
 	}))
 	w.suppliers.keys["S1"] = acme.ID
 	out, err := h.Handle(t.Context(), command.LinkMakersCommand{TenantID: w.tid, Actor: w.actor, SupplierKeys: []string{"S1"}})

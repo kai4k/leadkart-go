@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // PlanMode is the plan a statement is gated under: the custom plan a parameterised pgx query gets on
@@ -30,7 +31,8 @@ const (
 
 // SortGateRow is one offered sort (or one null segment) of a list: the shipped statement and its
 // arguments, the company it is planned under, the plan modes its reader runs, the exact indexes the
-// plan reads and the exact number of Sort nodes it holds. A row with WantSorts above 0 states
+// plan reads (or, for a want that states AltIndexes, one index of its group) and the exact number of
+// Sort nodes it holds. A row with WantSorts above 0 states
 // SortBound, the rows the sort can see ("one page per member"); there is no boolean bypass, and the gate proves the bound: every
 // table read beneath a Sort must sit under a Limit, so a label cannot bound a sort of rows that grow with the data.
 type SortGateRow struct {
@@ -41,7 +43,12 @@ type SortGateRow struct {
 	Tenant      string
 	Modes       []PlanMode
 	WantIndexes []string
-	WantSorts   int
+	// AltIndexes names, for a want of WantIndexes, indexes the plan may read in that want's place: two partial indexes
+	// answer the same predicate (a semi-join on one quotation probes either the pending-quotation key or the ordered
+	// pending index) and the planner chooses between them by cost, so which one is not a contract. A plan reads exactly
+	// one index of each want's group, and an index outside the groups still fails the row.
+	AltIndexes map[string][]string
+	WantSorts  int
 	// SortBound says in words what the sort sees; SortRows is the number: the most rows the scans under any Sort read (rows
 	// answered plus rows removed by filter or index recheck), measured by EXPLAIN (ANALYZE) on the row's seed. It is at most
 	// [SortRowsCeiling] (one page and its look-ahead row). A row states one bound: SortRows or Merged; the LIMIT rule (no
@@ -213,12 +220,15 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		return
 	}
 	want := slices.Sorted(slices.Values(row.WantIndexes))
-	if want == nil {
-		want = []string{}
-	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {
 			t.Errorf("SortGate %s: WantIndexes names %s twice (a plan reads each index once in this list)", row.Name, want[i])
+			return
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(row.AltIndexes)) {
+		if !slices.Contains(row.WantIndexes, name) {
+			t.Errorf("SortGate %s: AltIndexes names %s, which WantIndexes does not", row.Name, name)
 			return
 		}
 	}
@@ -237,8 +247,8 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		for _, f := range stale {
 			t.Errorf("SortGate %s: %s plan: %s", row.Name, mode, f)
 		}
-		if got := IndexNames(plan); !slices.Equal(got, want) {
-			t.Errorf("SortGate %s: %s plan reads %v, want %v:\n%s", row.Name, mode, got, want, plan)
+		if f := row.indexFindings(IndexNames(plan)); f != "" {
+			t.Errorf("SortGate %s: %s plan %s:\n%s", row.Name, mode, f, plan)
 		}
 		for _, index := range slices.Sorted(maps.Keys(row.WantIndexCond)) {
 			if !slices.Contains(row.WantIndexes, index) {
@@ -302,6 +312,44 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 	}
 }
 
+// indexFindings reports how a plan's index reads fall short of row.WantIndexes: an index read that names no want
+// and no alternative, or a want whose group (itself and its AltIndexes) the plan read other than exactly once.
+func (row SortGateRow) indexFindings(got []string) string {
+	known := func(name string) bool {
+		if slices.Contains(row.WantIndexes, name) {
+			return true
+		}
+		for _, alts := range row.AltIndexes {
+			if slices.Contains(alts, name) {
+				return true
+			}
+		}
+		return false
+	}
+	var findings []string
+	for _, name := range got {
+		if !known(name) {
+			findings = append(findings, "reads "+name+", which no want names")
+		}
+	}
+	for _, want := range row.WantIndexes {
+		group := append([]string{want}, row.AltIndexes[want]...)
+		read := 0
+		for _, name := range got {
+			if slices.Contains(group, name) {
+				read++
+			}
+		}
+		switch {
+		case read == 0:
+			findings = append(findings, "reads none of ["+strings.Join(group, ", ")+"]")
+		case read > 1:
+			findings = append(findings, "reads "+strconv.Itoa(read)+" indexes of ["+strings.Join(group, ", ")+"]")
+		}
+	}
+	return strings.Join(findings, "; ")
+}
+
 // planUnder plans s in mode in its own transaction of db scoped to tenantID, rolled back.
 func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
 	t.Helper()
@@ -323,7 +371,7 @@ func planWith(t testing.TB, db Beginner, tenantID string, mode PlanMode, args []
 		t.Fatalf("pgtest: plan: begin: %v", err)
 		return ""
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
 	plan := custom
 	if mode == Generic {
 		plan = generic
@@ -375,20 +423,24 @@ func unboundedReads(root, s PlanNode) []string {
 // rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns. A failure
 // comes back as an error (the transaction is rolled back on every path, with no deferred Fatalf), so the row that asked for
 // the count reports it and the plan checks still run.
-func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any, where string) (int, error) {
+func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any, matched bool) (int, error) {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin: %w", err)
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
-	var n int
-	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted"+where, args...).Scan(&n)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
+	q := typedOver(tx, args, "lk_statement", "("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+")")
+	count := q.CountStatementRows
+	if matched {
+		count = q.CountStatementMatchedRows
+	}
+	n, qerr := count(ctx)
 	if rerr := tx.Rollback(ctx); rerr != nil && qerr == nil {
 		qerr = fmt.Errorf("rollback: %w", rerr)
 	}
-	return n, qerr
+	return int(n), qerr
 }
 
 // checkMinRows reports a row whose statement returns fewer rows (or fewer rows flagged matched) than the row asks for, or fails when run (none
@@ -396,14 +448,14 @@ func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []a
 func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	t.Helper()
 	for _, c := range []struct {
-		want  int
-		where string
-		what  string
-	}{{row.MinRows, "", "row(s)"}, {row.MinMatched, " WHERE matched", "matched row(s)"}} {
+		want    int
+		matched bool
+		what    string
+	}{{row.MinRows, false, "row(s)"}, {row.MinMatched, true, "matched row(s)"}} {
 		if c.want == 0 {
 			continue
 		}
-		got, err := rowsUnder(t, db, row.Tenant, row.Statement, args, c.where)
+		got, err := rowsUnder(t, db, row.Tenant, row.Statement, args, c.matched)
 		if err != nil {
 			t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
 			return
@@ -424,7 +476,7 @@ func AnalyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s S
 		t.Fatalf("pgtest: analyze: begin: %v", err)
 		return ""
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
 	analyze := s.Analyze
 	if mode == Generic {
 		analyze = s.GenericAnalyze

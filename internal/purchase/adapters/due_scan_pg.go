@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -54,7 +55,7 @@ func (r *DueScanRepository) ListTenants(ctx context.Context) ([]uuid.UUID, error
 // ListLateOrders lists the company's open orders past their expected date.
 func (r *DueScanRepository) ListLateOrders(ctx context.Context, tenantID uuid.UUID, today time.Time) ([]jobs.LateOrder, error) {
 	var out []jobs.LateOrder
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).LateOrderAlertRows(ctx, db.LateOrderAlertRowsParams{TenantID: pgconv.PgUUID(tenantID), Today: pgconv.PgDate(today)})
 		for _, x := range rows {
 			out = append(out, jobs.LateOrder{OrderID: uuid.UUID(x.ID.Bytes), SupplierID: uuid.UUID(x.SupplierID.Bytes), SupplierName: x.SupplierName,
@@ -73,7 +74,7 @@ func (r *DueScanRepository) ListLateOrders(ctx context.Context, tenantID uuid.UU
 // applied; a numberless opening with its kind (lane OA round 1).
 func (r *DueScanRepository) ListDueBills(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]jobs.DueBill, error) {
 	var out []jobs.DueBill
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).DueBillAlertRows(ctx, db.DueBillAlertRowsParams{TenantID: pgconv.PgUUID(tenantID), Until: pgconv.PgDate(until)})
 		for _, x := range rows {
 			b := jobs.DueBill{SupplierID: uuid.UUID(x.SupplierID.Bytes), SupplierName: x.SupplierName, InvoiceNo: x.InvoiceNo,
@@ -97,7 +98,7 @@ func (r *DueScanRepository) ListDueBills(ctx context.Context, tenantID uuid.UUID
 // ListChallansDueBack lists the company's open challans whose inputs are due back by until, overdue included.
 func (r *DueScanRepository) ListChallansDueBack(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]jobs.DueChallan, error) {
 	var out []jobs.DueChallan
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ChallanReturnAlertRows(ctx, db.ChallanReturnAlertRowsParams{TenantID: pgconv.PgUUID(tenantID),
 			SentBy: pgconv.PgDate(until.AddDate(0, 0, -jobwork.ReturnWindowDays))})
 		for _, x := range rows {
@@ -117,7 +118,7 @@ func (r *DueScanRepository) ListChallansDueBack(ctx context.Context, tenantID uu
 // already emitted for (kind, subject, key).
 func (r *DueScanRepository) EmitIfNew(ctx context.Context, tenantID uuid.UUID, kind string, subjectID uuid.UUID, key string, evt integrationevents.Event) (bool, error) {
 	var inserted bool
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		n, err := r.q.WithTx(tx).InsertPurchaseAlertEmission(ctx, db.InsertPurchaseAlertEmissionParams{TenantID: pgconv.PgUUID(tenantID),
 			Kind: kind, SubjectID: pgconv.PgUUID(subjectID), EmissionKey: key, EmittedOn: pgconv.PgDate(evt.OccurredAt())})
 		if err != nil || n == 0 {

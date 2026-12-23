@@ -9,7 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
@@ -19,10 +19,10 @@ var ErrInboxRowNotFound = errors.New("imports: inbox row not found")
 
 // InboxRows is the read side of the Import inbox the queries need (the pg repository implements it).
 type InboxRows interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id inbox.ID) (*inbox.Row, error)
-	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error)
-	CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error)
-	ListByFilter(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id inbox.ID) (*inbox.Row, error)
+	ListWaitingOn(ctx context.Context, tenantID tenancy.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error)
+	CountWaitingOn(ctx context.Context, tenantID tenancy.ID, parent inbox.Ref, kinds []string) (int, error)
+	ListByFilter(ctx context.Context, tenantID tenancy.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error)
 }
 
 // InboxRowView is one row of the Import inbox as a reader sees it: the row as it was held or last
@@ -69,7 +69,7 @@ type ChildView struct {
 // GetInboxRowQuery asks for one row of the company's inbox. May reports whether the caller may import
 // a kind: a row of any other kind is not theirs to see.
 type GetInboxRowQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       inbox.ID
 	May      func(bulkimport.Kind) bool
 }

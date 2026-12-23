@@ -8,15 +8,15 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // DepositSlipReader reads one bank deposit slip ([query.ErrFactsNotFound]).
 type DepositSlipReader interface {
-	DepositSlip(ctx context.Context, tenantID tenant.ID, id string) (query.DepositSlipFacts, error)
+	DepositSlip(ctx context.Context, tenantID tenancy.ID, id string) (query.DepositSlipFacts, error)
 }
 
 // DepositSlipData is what the deposit slip template reads.

@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -50,7 +50,7 @@ func TestChequeBounced_AsksTheRecorderForTheDemandNoticeWithinThirtyDays(t *test
 	require.Equal(t, recorder, w.AssignedToMembershipID())
 	require.Equal(t, time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC), w.DueAt(), "30 days after the memo")
 	require.Equal(t, lead, w.LeadID(), "the task follows the customer lead on reassignment")
-	require.Equal(t, tenant.ID(tid), w.TenantID())
+	require.Equal(t, tenancy.ID(tid), w.TenantID())
 	require.Len(t, repo.ByID, 1)
 }
 

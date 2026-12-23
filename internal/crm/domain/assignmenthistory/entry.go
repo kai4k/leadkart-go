@@ -23,9 +23,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is the sentinel returned (wrapped via %w) by [New] on
@@ -54,7 +54,7 @@ const reasonMaxLen = 1000
 // PreviousAssignee is empty on the FIRST assignment for a lead.
 type Entry struct {
 	id                     ID
-	tenantID               tenant.ID
+	tenantID               tenancy.ID
 	leadID                 crmlead.ID
 	previousAssignee       string // empty for first assignment
 	assigneeMembershipID   string
@@ -92,13 +92,13 @@ func (e *Entry) BatchID() string { return e.batchID }
 // `now` is the injected clock (Pure Domain canon — ADR 0047). Caller
 // (handler) passes the same wall-clock used for the lead-aggregate
 // mutator so the audit row's CreatedAt aligns with AssignedAt.
-func New(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assignee, assignedBy, reason string, assignedAt time.Time, now time.Time) (*Entry, error) {
+func New(id ID, tenantID tenancy.ID, leadID crmlead.ID, previousAssignee, assignee, assignedBy, reason string, assignedAt time.Time, now time.Time) (*Entry, error) {
 	return NewAs(id, tenantID, leadID, previousAssignee, assignee, assignedBy, "", reason, assignedAt, now)
 }
 
 // NewAs is [New] for a move made by a member of the company (assignedBy) or by platform staff acting
 // for it (actOperatorID, the operator's person, assignedBy empty): exactly one (ADR 0077).
-func NewAs(id ID, tenantID tenant.ID, leadID crmlead.ID, previousAssignee, assignee, assignedBy, actOperatorID, reason string, assignedAt time.Time, now time.Time) (*Entry, error) {
+func NewAs(id ID, tenantID tenancy.ID, leadID crmlead.ID, previousAssignee, assignee, assignedBy, actOperatorID, reason string, assignedAt time.Time, now time.Time) (*Entry, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -175,7 +175,7 @@ func validateOptionalUUID(name, val string) error {
 // Snapshot is the persistence-layer DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                     ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	LeadID                 crmlead.ID
 	PreviousAssignee       string
 	AssigneeMembershipID   string
@@ -210,7 +210,7 @@ func UnmarshalFromDB(s Snapshot) *Entry {
 func (e *Entry) ID() ID { return e.id }
 
 // TenantID returns the owning tenant.
-func (e *Entry) TenantID() tenant.ID { return e.tenantID }
+func (e *Entry) TenantID() tenancy.ID { return e.tenantID }
 
 // LeadID returns the parent lead.
 func (e *Entry) LeadID() crmlead.ID { return e.leadID }

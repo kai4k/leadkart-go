@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // objectPutter writes one object under a key that holds nothing yet.
@@ -17,7 +17,7 @@ type objectPutter interface {
 
 // UploadFileCommand keeps one uploaded letterhead image.
 type UploadFileCommand struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Purpose      file.Purpose
 	Raw          []byte
 	OriginalName string

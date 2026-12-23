@@ -7,15 +7,15 @@ Builds on ADR 0051 (the `common/` kernel), ADR 0072 (superseded by ADR 0086: dis
 
 ## Context
 
-`cmd/internal/bridges` was meant to be type-converting glue. It had become a second application layer: raw SQL against other modules' schemas, a copied rank rule, repositories and `app/permissions` imported from other modules, and the importer's ledger and landers writing across modules in one transaction. No gate saw `cmd/` or `common/`, and the repository gate looked only at files named `repository.go`.
+`internal/host/bridges` was meant to be type-converting glue. It had become a second application layer: raw SQL against other modules' schemas, a copied rank rule, repositories and `app/permissions` imported from other modules, and the importer's ledger and landers writing across modules in one transaction. No gate saw `cmd/` or `common/`, and the repository gate looked only at files named `repository.go`.
 
 ## Decision
 
 **Reads.** A module reads another only through the owner's query handlers. The owner serves each read from its own adapters; the consumer declares the port it needs (`app/command` or `app/query`); a bridge binds the two by converting types and does nothing else. Event-carried replicas stay where they exist (the companysettings policy replicas, ADR 0070); they are not the general rule, because the callers here need the read now (the quote's GST state, a dispatch gate, the approver queue).
 
-**Bridges** live only in `cmd/internal/bridges` (one package, one gate), in files not named `*_wiring.go`. A bridge may import another module's `app/query`, the consumer's `app/command` or `app/query` (the port it satisfies), other modules' `integrationevents`, the Identity shared kernel (`identity/domain/{tenant,membership,permission}`, `identity/ports/authn`) and packages on the closed `common` list (ADR 0051). A `domain` package may be named only for types and `Err*` sentinels used in error translation; a bridge never calls a domain function, never imports `adapters`, `ports` (except `authn`), an `app` root, `app/permissions`, pgx or `database/sql`, and holds no SQL literal.
+**Bridges** live only in `internal/host/bridges` (one package, one gate), in files not named `*_wiring.go`. A bridge may import another module's `app/query`, the consumer's `app/command` or `app/query` (the port it satisfies), other modules' `integrationevents`, the Identity shared kernel (`identity/domain/{tenant,membership,permission}`, `identity/ports/authn`) and packages on the closed `common` list (ADR 0051). A `domain` package may be named only for types and `Err*` sentinels used in error translation; a bridge never calls a domain function, never imports `adapters`, `ports` (except `authn`), an `app` root, `app/permissions`, pgx or `database/sql`, and holds no SQL literal.
 
-**Wiring** (`cmd/api/*.go`, `cmd/worker/*.go`, `bridges/*_wiring.go`) constructs adapters and handlers and passes them in. It holds no SQL, declares no type that satisfies another module's port, and has no methods beyond builders.
+**Wiring** (`internal/host/*.go`, `cmd/worker/*.go`, `bridges/*_wiring.go`) constructs adapters and handlers and passes them in. It holds no SQL, declares no type that satisfies another module's port, and has no methods beyond builders.
 
 **`cmd/` holds no SQL.** No production file under `cmd/` holds a SQL literal, and none imports `jackc/pgx` or `database/sql`, except `cmd/bootstrap` (the seed is the database's own tool; exempt wholesale), `cmd/migrate` (the migration runner names the driver; its SQL lives in the migrations) and the listed pool-construction files, for `pgxpool` only (`cmd/api/wire_host.go`, `cmd/worker/main.go`, `cmd/worker/wire_host.go`).
 

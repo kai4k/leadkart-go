@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -39,7 +39,7 @@ func NewReceiptCancelOfferHandler(apps ApplicationLoader, balances creditapplica
 
 // ReceiptCancelOfferQuery is receipt R and its order O (nil for none), both already read under the caller's scope.
 type ReceiptCancelOfferQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Receipt  *receipt.Receipt
 	Order    *order.Order
 }
@@ -90,7 +90,7 @@ func (h ReceiptCancelOfferHandler) Handle(ctx context.Context, q ReceiptCancelOf
 }
 
 // orderMoney is the money cancelling the receipt's order frees besides the receipt, as the receipt cancel measures it.
-func (h ReceiptCancelOfferHandler) orderMoney(ctx context.Context, tid tenant.ID, r *receipt.Receipt) (*HeldMoneyView, error) {
+func (h ReceiptCancelOfferHandler) orderMoney(ctx context.Context, tid tenancy.ID, r *receipt.Receipt) (*HeldMoneyView, error) {
 	facts, err := h.money.GetOrderMoneyFacts(ctx, tid, r.OrderID(), r.ID().String())
 	if err != nil {
 		return nil, fmt.Errorf("orders receipt cancel offer: the order's money: %w", err)

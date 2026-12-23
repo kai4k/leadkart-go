@@ -20,7 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // lockHangGuard bounds a lock attempt that must not block. It is not a speed requirement: a
@@ -34,14 +33,15 @@ const lockHangGuard = 30 * time.Second
 // the holder's lock (by the holder's pid), the other tenant's transaction commits while the holder
 // is open, and the queued one gets the lock once the holder commits.
 func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	uow := pg.NewTransactor(pool)
 	lock := adapters.NewAuthorityLockPG()
-	tA := tenant.ID(ids.NewV7().String())
-	tB := tenant.ID(ids.NewV7().String())
+	tA := tenancy.ID(ids.NewV7().String())
+	tB := tenancy.ID(ids.NewV7().String())
 
 	// attempt takes tenantID's lock in a NEW transaction and commits it.
-	attempt := func(tenantID tenant.ID) error {
+	attempt := func(tenantID tenancy.ID) error {
 		ctx, cancel := context.WithTimeout(t.Context(), lockHangGuard)
 		defer cancel()
 		return uow.WithinTx(tenancy.WithID(ctx, tenancy.ID(tenantID.String())), pg.TxScopeTenant, func(ctx context.Context) error {
@@ -60,7 +60,7 @@ func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
 			defer close(queuedDone)
 			queued <- attempt(tA)
 		}()
-		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%identity.authority:%", holder.Conn().PgConn().PID(), queuedDone); err != nil {
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%identity.authority:%", holder.Conn().PgConn().PID(), queuedDone); err != nil {
 			return fmt.Errorf("a second transaction of tenant A must queue behind the first's lock: %w", err)
 		}
 		if err := attempt(tB); err != nil {
@@ -80,8 +80,9 @@ func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
 }
 
 func TestAuthorityLockPG_RefusesToRunOutsideATransaction(t *testing.T) {
+	t.Parallel()
 	lock := adapters.NewAuthorityLockPG()
-	if err := lock.LockTenantAuthority(t.Context(), tenant.ID(ids.NewV7().String())); err == nil {
+	if err := lock.LockTenantAuthority(t.Context(), tenancy.ID(ids.NewV7().String())); err == nil {
 		t.Fatal("LockTenantAuthority outside a UnitOfWork transaction returned nil: the lock would release immediately and protect nothing")
 	}
 }

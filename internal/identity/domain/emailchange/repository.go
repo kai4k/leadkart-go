@@ -3,10 +3,10 @@ package emailchange
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Repository persists [Request] aggregates. identity.email_change_requests is RLS+FORCE
@@ -20,21 +20,21 @@ type Repository interface {
 
 	// UpdateByID loads the request under its row lock, lets fn change it, persists it and
 	// drains its events when fn answers true. [ErrNotFound] when the scope has no such row.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, fn func(*Request) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Request) (bool, error)) error
 
 	// GetByID returns the request, or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Request, error)
 
 	// GetPendingForPerson returns the person's pending request in the scope, or
 	// [ErrNotFound] when there is none.
-	GetPendingForPerson(ctx context.Context, tenantID tenant.ID, personID person.ID) (*Request, error)
+	GetPendingForPerson(ctx context.Context, tenantID tenancy.ID, personID person.ID) (*Request, error)
 
 	// ListPending is the keyset-paginated queue of pending requests that approver decides,
 	// oldest first (created_at ASC, id ASC): one company's queue, or with the zero tenant
 	// every company's (the staff queue; there the zero approver lists every pending request).
-	ListPending(ctx context.Context, tenantID tenant.ID, approver Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*Request], error)
+	ListPending(ctx context.Context, tenantID tenancy.ID, approver Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*Request], error)
 
 	// ListByRequester is the requester's history, every state, newest first
 	// (created_at DESC, id DESC).
-	ListByRequester(ctx context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*Request], error)
+	ListByRequester(ctx context.Context, tenantID tenancy.ID, requester memberid.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*Request], error)
 }

@@ -1,0 +1,9 @@
+package widgettest
+
+type Fake struct{}
+
+func (f *Fake) UpdateByID(id string, fn func() (bool, error)) error {
+	commit, err := fn()
+	_ = commit
+	return err
+}

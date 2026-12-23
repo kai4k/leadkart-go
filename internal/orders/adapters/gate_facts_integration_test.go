@@ -60,6 +60,7 @@ func (b moneyBooks) gateFacts(o *order.Order) query.GateFacts {
 
 // Before confirm the read judges the live policy; after it, the amount the confirm kept.
 func TestOrderRead_AdvanceBeforeAndAfterConfirm(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -86,6 +87,7 @@ func TestOrderRead_AdvanceBeforeAndAfterConfirm(t *testing.T) {
 }
 
 func TestOrderRead_DispatchGateFullPayment(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -115,6 +117,7 @@ func TestOrderRead_DispatchGateFullPayment(t *testing.T) {
 
 // A cheque that pays several orders counts for each at that order's share only, and not at all once returned.
 func TestGateFacts_CountsOnlyTheOrdersShareOfACheque(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -129,6 +132,7 @@ func TestGateFacts_CountsOnlyTheOrdersShareOfACheque(t *testing.T) {
 }
 
 func TestOrderRead_BouncedChequeTokenIsNotPaid(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -144,6 +148,7 @@ func TestOrderRead_BouncedChequeTokenIsNotPaid(t *testing.T) {
 
 // The advance rule counts money paid on the invoice by any route: a bill with no token on it, paid by an ordinary receipt.
 func TestGateFacts_AdvanceCountsMoneyPaidOnTheInvoice(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -177,6 +182,7 @@ func TestGateFacts_AdvanceCountsMoneyPaidOnTheInvoice(t *testing.T) {
 // The gate is judged under the customer's money lock (order lock, then money lock, as the confirm): a dispatch racing a
 // receipt cancel waits for it and reads the money it left.
 func TestStartDispatch_QueuesOnTheMoneyLockBehindAReceiptCancel(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)

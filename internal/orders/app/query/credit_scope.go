@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -20,12 +19,12 @@ import (
 
 // CreditApplicationLoader loads one credit application or reversal.
 type CreditApplicationLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id creditapplication.ID) (*creditapplication.Application, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id creditapplication.ID) (*creditapplication.Application, error)
 }
 
 // AdvanceRefundLoader loads one advance refund or reversal.
 type AdvanceRefundLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id advancerefund.ID) (*advancerefund.Refund, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id advancerefund.ID) (*advancerefund.Refund, error)
 }
 
 // CreditRecordScopeHandler is the scope probe a reversal runs first (F14): the application's party, or the advance
@@ -48,7 +47,7 @@ func NewCreditRecordScopeHandler(apps CreditApplicationLoader, refunds AdvanceRe
 // CreditRecordScopeQuery names the record a reversal undoes: a credit application (ApplicationID) or an advance refund
 // (AdvanceRefundID), exactly one.
 type CreditRecordScopeQuery struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	ApplicationID   creditapplication.ID
 	AdvanceRefundID advancerefund.ID
 	Scope           leadscope.Scope
@@ -74,7 +73,7 @@ func (h CreditRecordScopeHandler) Handle(ctx context.Context, q CreditRecordScop
 	return errors.New("orders credit scope: name exactly one of the application and the advance refund")
 }
 
-func (h CreditRecordScopeHandler) inScope(ctx context.Context, tid tenant.ID, scope leadscope.Scope, lead string, notFound error) error {
+func (h CreditRecordScopeHandler) inScope(ctx context.Context, tid tenancy.ID, scope leadscope.Scope, lead string, notFound error) error {
 	ok, err := leadVisible(ctx, scope, h.leads, tenancy.ID(tid), lead)
 	if err != nil {
 		return fmt.Errorf("orders credit scope: %w", err)
@@ -107,7 +106,7 @@ func NewCreditDocumentsScopeHandler(receipts ReceiptLoader, balances creditappli
 // CreditDocumentsScopeQuery names the documents of a credit write: its source (SourceKind and SourceID; none for a
 // receipt applied as it is entered) and its lines' targets.
 type CreditDocumentsScopeQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SourceKind creditapplication.SourceKind
 	SourceID   string
 	Lines      []creditapplication.Line

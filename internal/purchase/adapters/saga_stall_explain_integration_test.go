@@ -5,8 +5,6 @@
 //
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — seeds thousands of documents per table in one statement as the schema owner (FK
-// triggers off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -20,10 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
@@ -32,18 +30,14 @@ import (
 // Index Only Scan, never a scan of the history (5 companies of 5,000 settled documents each, a few pending
 // among them, beside 5,000 companies of one document).
 func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	lines := reachableLines(t)
 	tables := []string{"goods_receipts", "debit_notes"}
 	tail := pgtest.Tail{Seed: "st", From: 5, To: 5004, Each: 1, Like: pgtest.Company("st", 0)}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('st' || g)::uuid FROM generate_series(0, 4) g)`}, tail.Rows("purchase."+table))
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// one document in 500 still pending, half of those past the stall bound; each carries the lines the product
@@ -100,7 +94,7 @@ func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
 		} {
-			dbtx, err := sharedPG.Pool().Begin(ctx)
+			dbtx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
 			got, err := plan(dbtx)
@@ -123,7 +117,7 @@ type seededLines struct {
 // receipt's medicine line before and after Inventory took it into a batch, and the expiry return of that batch.
 func reachableLines(t *testing.T) seededLines {
 	t.Helper()
-	tid, actor, supplier := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	tid, actor, supplier := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()), ids.NewV7().String()
 	now := time.Now().UTC()
 	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: tid, NumberSeq: 1, Actor: actor,
 		SupplierID: supplier, SupplierRef: "CH-1", ReceivedOn: now, Now: now,

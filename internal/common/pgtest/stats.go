@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 // The planner prices a plan from the statistics of the tables it reads, so a gate over a table those statistics do not describe proves nothing
@@ -24,6 +26,7 @@ import (
 type OwnerDB interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // ownedStat is what the planner knew of a table when its test finished seeding it.
@@ -39,30 +42,19 @@ var (
 	began   = map[string]int64{}                // test name -> the transaction id the shared database had reached when the test began (see [RecordStart])
 )
 
-// RecordStart notes the transaction id the database has reached now, as the start of the test: [Seeded] then accepts only statistics written after it
-// (ANALYZE rewrites a table's pg_statistic rows, so their xmin is the analysing transaction), which makes "this test analysed it" something the
-// database proves instead of something the caller says. [Container.GiveBack] calls it, as every seeding test does before it seeds.
-func RecordStart(t testing.TB, owner OwnerDB) {
+// recordStartAs notes the transaction id the test's database has reached now, as the start of the test named name: [Seeded] then accepts only
+// statistics written after it (ANALYZE rewrites a table's pg_statistic rows, so their xmin is the analysing transaction), which makes "this test
+// analysed it" something the database proves instead of something the caller says. The [Container] calls it when it clones the test's database.
+func recordStartAs(t testing.TB, name string, owner OwnerDB) {
 	t.Helper()
-	rows, err := owner.Query(t.Context(), `SELECT (txid_current() % 4294967296)::bigint`)
+	xid, err := queries(owner).CurrentTransactionID(t.Context())
 	if err != nil {
-		t.Fatalf("pgtest.RecordStart: %v", err)
-		return
-	}
-	xid, err := pgx.CollectOneRow(rows, pgx.RowTo[int64])
-	if err != nil {
-		t.Fatalf("pgtest.RecordStart: %v", err)
+		t.Fatalf("pgtest: record start: %v", err)
 		return
 	}
 	ownedMu.Lock()
-	began[t.Name()] = xid
+	began[name] = xid
 	ownedMu.Unlock()
-	name := t.Name()
-	t.Cleanup(func() {
-		ownedMu.Lock()
-		delete(began, name)
-		ownedMu.Unlock()
-	})
 }
 
 // startOf is the recorded start of the test named name or of the nearest test above it, and whether there is one.
@@ -89,11 +81,7 @@ func claimFinding(ctx context.Context, owner OwnerDB, name string, table string)
 	if !ok {
 		return "", nil
 	}
-	rows, err := owner.Query(ctx, `SELECT COALESCE(max(xmin::text::bigint), 0) FROM pg_statistic WHERE starelid = $1::regclass`, table)
-	if err != nil {
-		return "", err
-	}
-	xmin, err := pgx.CollectOneRow(rows, pgx.RowTo[int64])
+	xmin, err := queries(owner).MaxStatisticXmin(ctx, table)
 	if err != nil {
 		return "", err
 	}
@@ -107,7 +95,7 @@ func claimFinding(ctx context.Context, owner OwnerDB, name string, table string)
 func Analyze(t testing.TB, owner OwnerDB, tables ...string) {
 	t.Helper()
 	for _, table := range tables {
-		if _, err := owner.Exec(t.Context(), "ANALYZE "+table); err != nil {
+		if err := typed(owner, phName, quoteName(table)).AnalyzeTable(t.Context()); err != nil {
 			t.Fatalf("pgtest.Analyze %s: %v", table, err)
 			return
 		}
@@ -122,23 +110,7 @@ func Seeded(t testing.TB, owner OwnerDB, tables ...string) {
 	t.Helper()
 	ctx := t.Context()
 	for _, table := range tables {
-		rows, err := owner.Query(ctx, `
-			SELECT format('%I.%I', n.nspname, c.relname), c.relpages::bigint, c.reltuples,
-			       (SELECT count(*) FROM pg_stats s WHERE s.schemaname = n.nspname AND s.tablename = c.relname)
-			FROM   pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE  c.oid = $1::regclass`, table)
-		if err != nil {
-			t.Fatalf("pgtest.Seeded %s: %v", table, err)
-			return
-		}
-		type rec struct {
-			name string
-			ownedStat
-		}
-		got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (rec, error) {
-			var x rec
-			return x, r.Scan(&x.name, &x.pages, &x.tuples, &x.statsRows)
-		})
+		got, err := queries(owner).TableStatistics(ctx, table)
 		if err != nil || len(got) != 1 {
 			t.Fatalf("pgtest.Seeded %s: not one table (%d rows, %v)", table, len(got), err)
 			return
@@ -160,7 +132,7 @@ func Seeded(t testing.TB, owner OwnerDB, tables ...string) {
 				ownedMu.Unlock()
 			})
 		}
-		owned[t.Name()][got[0].name] = got[0].ownedStat
+		owned[t.Name()][got[0].Name] = ownedStat{pages: got[0].Pages, tuples: got[0].Tuples, statsRows: got[0].StatsRows}
 		ownedMu.Unlock()
 	}
 }
@@ -180,24 +152,6 @@ func ownedBy(name string) map[string]ownedStat {
 		name = name[:i]
 	}
 }
-
-// relationNamesSQL resolves what a plan read to "schema.table" names. A node of a verbose plan names its schema; an index with no table node
-// of its own (a Bitmap Index Scan) is resolved through the table it indexes, in every schema that holds an index of that name.
-const relationNamesSQL = `
-SELECT format('%I.%I', n.nspname, t.relname)
-FROM   pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
-WHERE  t.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') AND (
-         (n.nspname, t.relname) IN (SELECT * FROM unnest($1::text[], $2::text[]))
-      OR t.relname = ANY($3)
-      OR t.oid IN (SELECT i.indrelid FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid WHERE ic.relname = ANY($4)))`
-
-// currentStatsSQL is what the planner knows of the tables now: the tuple count the last ANALYZE or VACUUM recorded (reltuples, -1 when none
-// ever ran), the pages that count was taken over (relpages) and the pages the table holds (the physical size: exact and immediate, no
-// statistics collector, no privilege, no lag).
-const currentStatsSQL = `
-SELECT format('%I.%I', n.nspname, c.relname), c.reltuples, c.relpages::bigint, (pg_relation_size(c.oid) / current_setting('block_size')::bigint)::bigint
-FROM   pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE  format('%I.%I', n.nspname, c.relname) = ANY($1)`
 
 // StaleStatistics answers what is wrong with the statistics under a verbose plan, one finding per table the plan reads. A table is refused when
 //   - it is not one the test seeded and analysed ([Analyze], [Seeded]): its statistics describe another test's data, or none;
@@ -231,31 +185,15 @@ func StaleStatistics(t testing.TB, db Beginner, plan string) []string {
 		return nil
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var tables []string
-	rows, err := tx.Query(ctx, relationNamesSQL, schemas, names, bare, indexes)
-	if err == nil {
-		tables, err = pgx.CollectRows(rows, pgx.RowTo[string])
-	}
+	q := queries(tx)
+	tables, err := q.ListRelationNames(ctx, pgtestdb.ListRelationNamesParams{Schemas: schemas, Names: names, Bare: bare, Indexes: indexes})
 	if err != nil {
 		t.Fatalf("pgtest: statistics: %v", err)
 		return nil
 	}
 	slices.Sort(tables)
 	tables = slices.Compact(tables)
-	rows, err = tx.Query(ctx, currentStatsSQL, tables)
-	if err != nil {
-		t.Fatalf("pgtest: statistics: %v", err)
-		return nil
-	}
-	type stat struct {
-		table             string
-		tuples            float32
-		recorded, current int64
-	}
-	now, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (stat, error) {
-		var s stat
-		return s, r.Scan(&s.table, &s.tuples, &s.recorded, &s.current)
-	})
+	now, err := q.ListCurrentStats(ctx, tables)
 	if err != nil {
 		t.Fatalf("pgtest: statistics: %v", err)
 		return nil
@@ -263,18 +201,18 @@ func StaleStatistics(t testing.TB, db Beginner, plan string) []string {
 	seeded := ownedBy(t.Name())
 	var out []string
 	for _, s := range now {
-		mine, ok := seeded[s.table]
+		mine, ok := seeded[s.Name]
 		switch {
 		case !ok:
-			out = append(out, fmt.Sprintf("%s is read by the plan but this test never seeded and analysed it (pgtest.Analyze, or pgtest.Seeded after the seed's own ANALYZE): its statistics describe another test's data or none", s.table))
+			out = append(out, fmt.Sprintf("%s is read by the plan but this test never seeded and analysed it (pgtest.Analyze, or pgtest.Seeded after the seed's own ANALYZE): its statistics describe another test's data or none", s.Name))
 		case mine.tuples < 0:
-			out = append(out, fmt.Sprintf("%s was never analysed: its statistics are the planner's defaults, not the seed's (ANALYZE it after seeding)", s.table))
+			out = append(out, fmt.Sprintf("%s was never analysed: its statistics are the planner's defaults, not the seed's (ANALYZE it after seeding)", s.Name))
 		case mine.tuples > 0 && mine.statsRows == 0:
-			out = append(out, fmt.Sprintf("%s was vacuumed but never analysed: it has a tuple count and no column statistics (ANALYZE it after seeding)", s.table))
-		case s.tuples != mine.tuples || s.recorded != mine.pages:
-			out = append(out, fmt.Sprintf("%s statistics changed since this test recorded them (%v tuples over %d pages, now %v over %d): another ANALYZE or VACUUM ran on it", s.table, mine.tuples, mine.pages, s.tuples, s.recorded))
-		case s.current > s.recorded:
-			out = append(out, fmt.Sprintf("%s holds %d pages, the last ANALYZE saw %d: it was written after its statistics were taken (ANALYZE it after the seed; a row the row's seed does not own is a write from another test)", s.table, s.current, s.recorded))
+			out = append(out, fmt.Sprintf("%s was vacuumed but never analysed: it has a tuple count and no column statistics (ANALYZE it after seeding)", s.Name))
+		case s.Tuples != mine.tuples || s.Recorded != mine.pages:
+			out = append(out, fmt.Sprintf("%s statistics changed since this test recorded them (%v tuples over %d pages, now %v over %d): another ANALYZE or VACUUM ran on it", s.Name, mine.tuples, mine.pages, s.Tuples, s.Recorded))
+		case s.Current > s.Recorded:
+			out = append(out, fmt.Sprintf("%s holds %d pages, the last ANALYZE saw %d: it was written after its statistics were taken (ANALYZE it after the seed; a row the row's seed does not own is a write from another test)", s.Name, s.Current, s.Recorded))
 		}
 	}
 	return out

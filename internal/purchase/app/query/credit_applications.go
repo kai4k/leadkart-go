@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
@@ -55,12 +55,12 @@ type CreditApplicationRow struct {
 
 // CreditApplicationReader is the read port behind the credit-application list.
 type CreditApplicationReader interface {
-	ListPage(ctx context.Context, tenantID tenant.ID, f CreditApplicationFilter, p Page) (pagination.Page[CreditApplicationRow], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, f CreditApplicationFilter, p Page) (pagination.Page[CreditApplicationRow], error)
 }
 
 // ListCreditApplicationsQuery is the input of GET /purchase/credit-applications.
 type ListCreditApplicationsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   CreditApplicationFilter
 	Page     Page
 }

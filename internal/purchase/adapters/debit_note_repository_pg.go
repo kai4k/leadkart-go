@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 )
@@ -84,7 +84,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 }
 
 // GetByID returns the note or [debitnote.ErrNotFound].
-func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID) (*debitnote.DebitNote, error) {
+func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id debitnote.ID) (*debitnote.DebitNote, error) {
 	var out *debitnote.DebitNote
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("debit note id", id.String())
@@ -102,7 +102,7 @@ func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 }
 
 // ListLiveOfBill returns the bill's notes that have not failed, oldest first.
-func (r *DebitNoteRepository) ListLiveOfBill(ctx context.Context, tenantID tenant.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
+func (r *DebitNoteRepository) ListLiveOfBill(ctx context.Context, tenantID tenancy.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
 	var out []*debitnote.DebitNote
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -138,7 +138,7 @@ func (r *DebitNoteRepository) ListLiveOfBill(ctx context.Context, tenantID tenan
 // saga's status, the credit not yet applied) with its events. The row lock keeps a write of the note's reference or
 // status and a write of its money from losing each other's change; a change of its credit not yet applied is refused
 // unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
-func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
+func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
 	uid, err := parseID("debit note id", id.String())
 	if err != nil {
 		return err
@@ -188,11 +188,11 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		billID = pgconv.UUIDFromPg(row.BillID).String()
 	}
 	return debitnote.UnmarshalFromDB(debitnote.Snapshot{
-		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),
 		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
 		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, RoundOffPaise: row.RoundOffPaise, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

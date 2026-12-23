@@ -10,16 +10,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query/querytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
-	testTenantID = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	testTenantID = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0002")
 	leadIDA      = crmlead.ID("01923400-0000-7000-8000-aaaaaaaa0010")
 	assigneeA    = "01923400-0000-7000-8000-aaaaaaaa0011"
 	assigneeB    = "01923400-0000-7000-8000-aaaaaaaa0012"
@@ -189,14 +189,14 @@ func TestListFollowUps_FilterByType(t *testing.T) {
 
 func TestListFollowUps_RejectsZeroTenant(t *testing.T) {
 	t.Parallel()
-	if _, err := followUps(remindertest.NewFakeRepository()).Handle(t.Context(), query.ListFollowUpsQuery{TenantID: tenant.ID(""), Sort: asc()}); err == nil {
+	if _, err := followUps(remindertest.NewFakeRepository()).Handle(t.Context(), query.ListFollowUpsQuery{TenantID: tenancy.ID(""), Sort: asc()}); err == nil {
 		t.Fatal("want input-validation error on zero TenantID")
 	}
 }
 
 type fakeAssignee map[crmlead.ID]string
 
-func (f fakeAssignee) AssigneeOf(_ context.Context, _ tenant.ID, id crmlead.ID) (string, error) {
+func (f fakeAssignee) AssigneeOf(_ context.Context, _ tenancy.ID, id crmlead.ID) (string, error) {
 	a, ok := f[id]
 	if !ok {
 		return "", query.ErrLeadNotFound

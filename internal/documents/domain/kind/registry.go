@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 )
 
 // ErrUnknown means no document of that kind exists.

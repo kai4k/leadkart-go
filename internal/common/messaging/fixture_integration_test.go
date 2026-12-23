@@ -29,9 +29,7 @@ var sharedPG *pgtest.Container
 // TestMain bootstrap. messaging.inbox lives in the `app` schema; no
 // tenant-scoped tables touched by these tests.
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		TruncateSchemas: []string{"identity", "common", "app"},
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 
@@ -48,5 +46,5 @@ func TestMain(m *testing.M) {
 // Signature preserved so existing test bodies don't change.
 func inboxFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }

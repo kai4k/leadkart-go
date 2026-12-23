@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ImportCustomersCommand is one chunk of a customers import into TenantID by Actor (exactly one of a member
@@ -23,7 +22,7 @@ import (
 // chunk (zero: a fresh one; the released-rows subscriber derives one, so a redelivery is the same chunk to
 // the import log).
 type ImportCustomersCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportCustomerRow]
 	CommandID uuid.UUID
@@ -77,7 +76,7 @@ func (h ImportCustomersHandler) Handle(ctx context.Context, cmd ImportCustomersC
 		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportCustomerRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		bulkimport.ChunkIn[ImportCustomerRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportCustomerRow]{TenantID: tenancy.ID(cmd.TenantID), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released})
 }
 
@@ -145,7 +144,7 @@ func landMode(retry bool) decideMode {
 
 // decide judges every row of the chunk and builds the leads of the rows that land, in row order, and the
 // to-fix rows as the inbox would hold them (none on a retry: they are held already). It reads only.
-func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportCustomerRow], mode decideMode, now time.Time) ([]bulkimport.Landed, []*crmlead.CrmLead, []bulkimport.Held, error) {
+func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportCustomerRow], mode decideMode, now time.Time) ([]bulkimport.Landed, []*crmlead.CrmLead, []bulkimport.Held, error) {
 	retry := mode == decideRetry
 	rows := req.Rows
 	keys := make([]string, 0, len(rows))
@@ -222,7 +221,7 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 
 // known is the leads that carry keys, and the import that landed each: rule 3's lookup, and a commit's
 // check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
-func (h ImportCustomersHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (h ImportCustomersHandler) known(ctx context.Context, tid tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindCustomers, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import customers: known keys: %w", err)
@@ -239,7 +238,7 @@ func (h ImportCustomersHandler) known(ctx context.Context, tid tenant.ID, keys [
 // first row of the workbook that carries it, and a later row lands without it (a gap) with a
 // phone_shared_blanked note naming who kept it: the workbook row where there is one (an earlier chunk's row
 // from taken, else an earlier row of the chunk), else the lead. A dry run and a commit name the same.
-func (h ImportCustomersHandler) blankSharedPhones(ctx context.Context, tid tenant.ID, rows []ImportCustomerRow, out []bulkimport.Landed,
+func (h ImportCustomersHandler) blankSharedPhones(ctx context.Context, tid tenancy.ID, rows []ImportCustomerRow, out []bulkimport.Landed,
 	customers map[int]customerRow, taken bulkimport.Taken,
 ) error {
 	var phones []string

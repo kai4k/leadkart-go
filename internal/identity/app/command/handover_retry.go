@@ -10,12 +10,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/handover"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -33,14 +34,14 @@ type HandoverToRetry struct {
 
 // HandoverRetryReader reads a member's latest hand-over for a retry; (nil, nil) when there is none.
 type HandoverRetryReader interface {
-	LatestForRetry(ctx context.Context, tenantID tenant.ID, id membership.ID) (*HandoverToRetry, error)
+	LatestForRetry(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*HandoverToRetry, error)
 }
 
 // RetryHandoverCommand asks to re-send a leaver's hand-over that needed attention (LVR-I4).
 type RetryHandoverCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 

@@ -9,16 +9,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Who may SEE a permission request and which requests are in an approver's
@@ -38,9 +38,9 @@ const approverQueueWindow = permissionrequest.ApproverQueueWindow
 
 // AuthorizePermissionRequestViewCommand asks whether Actor may read one request.
 type AuthorizePermissionRequestViewCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RequestID permissionrequest.ID
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value sees nothing.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value sees nothing.
 	Actor authority.Actor
 }
 
@@ -111,7 +111,7 @@ func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd A
 }
 
 // queueFilter is the store filter of q: the civil dates become instants of the business day.
-func queueFilter(q ListDecidablePermissionRequestsQuery, reportsTo membership.ID) permissionrequest.QueueFilter {
+func queueFilter(q ListDecidablePermissionRequestsQuery, reportsTo memberid.ID) permissionrequest.QueueFilter {
 	offset := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
 	f := permissionrequest.QueueFilter{ReportsTo: reportsTo, Requesters: q.Requesters, NewestFirst: q.NewestFirst}
 	if from := q.Created.From; from != nil {
@@ -127,15 +127,15 @@ func queueFilter(q ListDecidablePermissionRequestsQuery, reportsTo membership.ID
 
 // ListDecidablePermissionRequestsQuery asks for one window of the approver queue.
 type ListDecidablePermissionRequestsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	// Requesters and Created narrow the queue (none and the zero range: everything); Created is civil business
 	// dates, both inclusive. NewestFirst reverses the default oldest-first order.
-	Requesters  []membership.ID
+	Requesters  []memberid.ID
 	Created     listquery.DateRange
 	NewestFirst bool
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value is refused.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value is refused.
 	Actor authority.Actor
 }
 
@@ -238,7 +238,7 @@ func (h ListDecidablePermissionRequestsHandler) Handle(ctx context.Context, q Li
 
 // queueScope is whose requests the SQL keeps for actor: the whole tenant (the zero id) for the
 // Admin tier, otherwise only the members who report to the actor.
-func queueScope(actor authority.Actor, tenantID tenant.ID) membership.ID {
+func queueScope(actor authority.Actor, tenantID tenancy.ID) memberid.ID {
 	if actor.DecidesWholeTenant(tenantID) {
 		return ""
 	}
@@ -260,7 +260,7 @@ func queueScope(actor authority.Actor, tenantID tenant.ID) membership.ID {
 // decider below the Admin tier) are [authority.Actor.MayDecideAny], checked on the fresh actor before
 // the store is asked. A requester who has left stays decidable (they may still be denied; approving
 // answers 409), so they stay in the count as they stay in the queue.
-func decidableFilter(actor authority.Actor, tenantID tenant.ID) permissionrequest.PendingFilter {
+func decidableFilter(actor authority.Actor, tenantID tenancy.ID) permissionrequest.PendingFilter {
 	floor, bound := actor.RequesterRankFloor(tenantID)
 	return permissionrequest.PendingFilter{
 		ReportsTo: queueScope(actor, tenantID), Excluding: actor.MembershipID(),
@@ -271,9 +271,9 @@ func decidableFilter(actor authority.Actor, tenantID tenant.ID) permissionreques
 // requesters projects each DISTINCT requester of reqs once (the caller's own
 // requests excluded); a requester who is gone or whose roles do not load is
 // absent from the result.
-func (f authorityFacts) requesters(ctx context.Context, tenantID tenant.ID, actor authority.Actor, reqs []*permissionrequest.Request, now time.Time) (map[membership.ID]authority.Member, error) {
-	var ids []membership.ID
-	seen := make(map[membership.ID]struct{}, len(reqs))
+func (f authorityFacts) requesters(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, reqs []*permissionrequest.Request, now time.Time) (map[memberid.ID]authority.Member, error) {
+	var ids []memberid.ID
+	seen := make(map[memberid.ID]struct{}, len(reqs))
 	for _, req := range reqs {
 		rid := req.RequesterMembershipID()
 		if _, dup := seen[rid]; dup || rid == actor.MembershipID() {
@@ -290,7 +290,7 @@ func (f authorityFacts) requesters(ctx context.Context, tenantID tenant.ID, acto
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[membership.ID]authority.Member, len(results))
+	out := make(map[memberid.ID]authority.Member, len(results))
 	for i, r := range results {
 		if r.err != nil {
 			continue

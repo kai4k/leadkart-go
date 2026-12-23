@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — the test bounds its own run with context.WithTimeout; the
 //   package-level `task ci:test:int -timeout=15m` bounds the rest.
 //
-// arch-test:parallel-safe — its own one-connection pool on the shared pgtest container, a fresh
-//   person and a fresh company slug; no cross-test rows are read.
 //
 // arch-test:no-synctest — real Postgres transactions; the pool limit is the proof, which a
 //   virtual clock cannot model.
@@ -26,14 +24,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A company registered for an existing person, active in no company, on a pool of ONE
@@ -42,7 +40,7 @@ import (
 // active-membership re-check) runs on the join's transaction.
 func TestRegisterTenant_ReturningOwnerIsReadAgainOnTheJoinsOwnConnection(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}
@@ -74,10 +72,10 @@ func TestRegisterTenant_ReturningOwnerIsReadAgainOnTheJoinsOwnConnection(t *test
 	}
 	register := command.NewRegisterTenantHandler(
 		tx, adapters.NewTenantRepository(pool, tx), persons, adapters.NewMembershipRepository(pool, tx),
-		adapters.NewRoleRepository(pool, tx), adapters.NewRefreshTokenFamilyRepository(pool, tx), adapters.NewLoginRepository(pool, tx), now,
-		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
+		adapters.NewRoleRepository(pool, tx), adapters.NewRefreshTokenFamilyRepository(pool, tx), adapters.NewLoginRepository(pool, tx), testNewStamp, now,
+		func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
-		func() membership.ID { return membership.ID(ids.NewV7().String()) },
+		func() memberid.ID { return memberid.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{})
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

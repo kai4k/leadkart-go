@@ -10,10 +10,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -24,7 +23,7 @@ import (
 // the Import inbox holds (the retry route, or the released-rows subscriber): the rows are then the held
 // rows' payloads and the import is the one that held them, so Request carries neither.
 type ImportOpeningReceivablesCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportOpeningReceivableRow]
 	CommandID uuid.UUID
@@ -68,7 +67,7 @@ func NewImportOpeningReceivablesHandler(uow pg.TenantUnitOfWork, receivables ope
 
 // receivableChunk is a chunk as the handler lands it, a retry's rows read from the inbox included.
 type receivableChunk struct {
-	tenant    tenant.ID
+	tenant    tenancy.ID
 	actor     bulkimport.Actor
 	importID  uuid.UUID
 	rows      []ImportOpeningReceivableRow
@@ -112,7 +111,7 @@ func (h ImportOpeningReceivablesHandler) Handle(ctx context.Context, cmd ImportO
 		return h.land(ctx, c)
 	}
 	var res bulkimport.LandingResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		var err error
 		res, err = h.land(ctx, c)
 		return err
@@ -307,9 +306,9 @@ func (h ImportOpeningReceivablesHandler) write(ctx context.Context, c receivable
 	if err != nil {
 		return err
 	}
-	by, operator := membership.ID(""), ""
+	by, operator := memberid.ID(""), ""
 	if c.actor.MembershipID != uuid.Nil {
-		by = membership.ID(c.actor.MembershipID.String())
+		by = memberid.ID(c.actor.MembershipID.String())
 	}
 	if c.actor.OperatorPersonID != uuid.Nil {
 		operator = c.actor.OperatorPersonID.String()
@@ -393,7 +392,7 @@ func nameClashRecords(rows []bulkimport.Landed, clashes map[int]int) {
 // terms reads what a missing due date is worked out from: a customer's account terms, else the company
 // default (credit.default_terms_days), as the function answers per lead. rules are the company's, read
 // once per chunk.
-func (h ImportOpeningReceivablesHandler) terms(ctx context.Context, tid tenant.ID, rules CreditRules, bills map[int]billRow,
+func (h ImportOpeningReceivablesHandler) terms(ctx context.Context, tid tenancy.ID, rules CreditRules, bills map[int]billRow,
 ) (func(leadID string) int, error) {
 	leads := make([]string, 0, len(bills))
 	for _, b := range bills {

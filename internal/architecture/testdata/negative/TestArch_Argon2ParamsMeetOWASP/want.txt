@@ -1,0 +1,3 @@
+internal/identity/app/argon2/argon2.go:Memory
+internal/identity/app/argon2/argon2.go:Iterations
+internal/identity/app/argon2/argon2.go:Parallel

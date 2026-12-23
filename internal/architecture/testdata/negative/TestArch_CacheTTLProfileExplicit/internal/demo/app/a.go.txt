@@ -1,0 +1,3 @@
+package app
+
+var ttl = cache.TTL{L1: 1}

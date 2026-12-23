@@ -12,15 +12,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ADR 0076 N-9, W11: a consignment note follows its order's lead scope.
@@ -55,7 +54,7 @@ func TestNotes_OutsideTheOrdersScopeAreNotFoundAndNoCommandRuns(t *testing.T) {
 	tid, noteID, orderID, lead, caller := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	repo := consignmentnotetest.NewFakeRepository()
 	note, err := consignmentnote.New(consignmentnote.NewInput{
-		ID: consignmentnote.ID(noteID), TenantID: tenant.ID(tid), OrderID: consignmentnote.OrderID(orderID), CustomerLeadID: consignmentnote.LeadID(lead),
+		ID: consignmentnote.ID(noteID), TenantID: tenancy.ID(tid), OrderID: consignmentnote.OrderID(orderID), CustomerLeadID: consignmentnote.LeadID(lead),
 		CarrierName: "c", BoxCount: 1, WeightGrams: 1, CreatedByMembershipID: "0190a000-0000-7000-8000-0000000000aa",
 		Now: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC),
 	})

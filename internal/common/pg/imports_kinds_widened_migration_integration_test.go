@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: writes source keys straight into the table to prove its kind CHECK, which no typed helper can do across the migration's Down.
+// arch-test:raw-sql-reason — goose migration test: writes source keys straight into the table to prove its kind CHECK, which no typed helper can do across the migration's Down.
 package pg_test
 
 import (
@@ -22,6 +22,7 @@ const importsKindsWidenedMigration = 20261212000001
 // allowed before; the Down refuses while a row of a widened kind exists, and Down then Up is clean
 // once there is none.
 func TestMigration_ImportsKindsWidened(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

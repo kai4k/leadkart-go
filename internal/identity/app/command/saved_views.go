@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SavedViewLists answers every list a view may be saved for. It is a function because the list
@@ -48,8 +47,8 @@ func NewSavedViewCommands(
 
 // CreateSavedViewCommand saves a new view.
 type CreateSavedViewCommand struct {
-	TenantID   tenant.ID
-	Actor      membership.ID
+	TenantID   tenancy.ID
+	Actor      memberid.ID
 	ListKey    string
 	Name       string
 	Visibility string
@@ -92,8 +91,8 @@ func (h SavedViewCommands) Create(ctx context.Context, c CreateSavedViewCommand)
 
 // UpdateSavedViewCommand changes what is set: a nil field is left as it is.
 type UpdateSavedViewCommand struct {
-	TenantID   tenant.ID
-	Actor      membership.ID
+	TenantID   tenancy.ID
+	Actor      memberid.ID
 	ViewID     savedview.ID
 	Name       *string
 	Visibility *string
@@ -149,8 +148,8 @@ func applySavedViewChanges(
 
 // ArchiveSavedViewCommand retires a view.
 type ArchiveSavedViewCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	ViewID   savedview.ID
 	// ActorIsAdmin lets a company admin archive a view someone else saved.
 	ActorIsAdmin bool
@@ -168,8 +167,8 @@ func (h SavedViewCommands) Archive(ctx context.Context, c ArchiveSavedViewComman
 
 // SetDefaultSavedViewCommand chooses the view a list opens with; an empty ViewID clears it.
 type SetDefaultSavedViewCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	ListKey  string
 	ViewID   savedview.ID
 }
@@ -218,9 +217,9 @@ func (h SavedViewCommands) mustSee(ctx context.Context, c SetDefaultSavedViewCom
 	if err != nil {
 		return err
 	}
-	managers := make([]membership.ID, len(nodes))
+	managers := make([]memberid.ID, len(nodes))
 	for i, n := range nodes {
-		managers[i] = membership.ID(n.ID)
+		managers[i] = memberid.ID(n.ID)
 	}
 	if v.ListKey() != c.ListKey || !v.VisibleTo(c.Actor, managers) {
 		return savedview.ErrNotFound

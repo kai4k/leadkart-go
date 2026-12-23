@@ -1,7 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; two short seeded reads.
-// arch-test:parallel-safe — fresh tenant ids, RLS isolation.
+// arch-test:no-timeout-needed — per-test clone database; two short seeded reads.
 
 package adapters_test
 
@@ -18,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -55,7 +55,7 @@ func TestListProductFacts_NamingAnotherTenantFindsNothing(t *testing.T) {
 	foreign := theirs.product(t, product.Spec{DosageForm: "Tablet"})
 	pool := repoFixture(t)
 	foreignID, other := uuid.MustParse(foreign.String()), uuid.MustParse(theirs.tid.String())
-	err := pg.NewTransactor(pool).JoinTxPgxTenant(mine.ctx, mine.tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := pg.NewTransactor(pool).JoinTxPgxTenant(mine.ctx, tenancy.ID(mine.tid), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := db.New(pool).WithTx(tx).ListProductFacts(ctx, db.ListProductFactsParams{TenantID: pgconv.PgUUID(other), Ids: []pgtype.UUID{pgconv.PgUUID(foreignID)}})
 		require.NoError(t, qerr)
 		require.Empty(t, rows, "the owner's transaction cannot see the other company's product")

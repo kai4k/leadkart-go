@@ -8,20 +8,20 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // parseFollowUps reads a GET /api/v1/crm/reminders query through the sealed follow-ups spec. The caller's own
 // lead scope, `responsible=me` and the paging are the handler's. Every refusal is a *listquery.Error, a
 // pagination.ErrInvalidCursor or a *filterRefusal (answered like the leads list's).
-func parseFollowUps(q url.Values, tid tenant.ID) (query.ListFollowUpsQuery, error) {
+func parseFollowUps(q url.Values, tid tenancy.ID) (query.ListFollowUpsQuery, error) {
 	var out query.ListFollowUpsQuery
 	if _, ok := q["assignee"]; ok {
 		return out, refusal(listquery.CodeInvalidFilter, "assignee is not a filter any more: use owner and team")
@@ -91,7 +91,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		req, err := parseFollowUps(params, tenant.ID(effTenant))
+		req, err := parseFollowUps(params, tenancy.ID(effTenant))
 		if err != nil {
 			if fr, ok := errors.AsType[*filterRefusal](err); ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)
@@ -119,7 +119,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if req.LeadScope, ok = scopeOr500(w, r, log, a); !ok {
 			return
 		}
-		req.TenantID, req.PageSize = tenant.ID(effTenant), pageSize
+		req.TenantID, req.PageSize = tenancy.ID(effTenant), pageSize
 		page, err := a.Queries.ListFollowUps.Handle(r.Context(), req)
 		switch {
 		case errors.Is(err, query.ErrSearchTooBroad):

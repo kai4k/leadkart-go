@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -55,9 +56,9 @@ type RegisterTenantCommand struct {
 // during onboarding: Tenant, the admin Person, and the admin
 // Membership that wires them together.
 type RegisterTenantResult struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	PersonID     person.ID
-	MembershipID membership.ID
+	MembershipID memberid.ID
 }
 
 // RegisterTenantHandler orchestrates the three-aggregate registration
@@ -83,9 +84,9 @@ type RegisterTenantHandler struct {
 	memberships     membership.Repository
 	roles           role.Repository
 	now             func() time.Time
-	newTenantID     func() tenant.ID
+	newTenantID     func() tenancy.ID
 	newPersonID     func() person.ID
-	newMembershipID func() membership.ID
+	newMembershipID func() memberid.ID
 	gate            *argon2.Gate
 	breachChecker   passwordpolicy.Checker
 	joining         joiningCredentials
@@ -131,14 +132,14 @@ func NewRegisterTenantHandler(
 	memberships membership.Repository,
 	roles role.Repository,
 	families refreshtoken.Repository,
-	logins login.Repository,
+	logins login.Repository, newStamp func() person.SecurityStamp,
 	now func() time.Time,
-	newTenantID func() tenant.ID,
+	newTenantID func() tenancy.ID,
 	newPersonID func() person.ID,
-	newMembershipID func() membership.ID,
+	newMembershipID func() memberid.ID,
 ) RegisterTenantHandler {
-	if families == nil || logins == nil {
-		panic("command: NewRegisterTenantHandler families and logins required")
+	if families == nil || logins == nil || newStamp == nil {
+		panic("command: NewRegisterTenantHandler families, logins and newStamp required")
 	}
 	if newTenantID == nil {
 		panic("command: NewRegisterTenantHandler newTenantID required")
@@ -162,7 +163,7 @@ func NewRegisterTenantHandler(
 		newTenantID:     newTenantID,
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
-		joining:         joiningCredentials{logins: logins, families: families},
+		joining:         joiningCredentials{logins: logins, families: families, newStamp: newStamp},
 	}
 }
 
@@ -229,7 +230,7 @@ func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantC
 		return RegisterTenantResult{}, fmt.Errorf("register tenant: lookup person: %w", err)
 	}
 
-	var staff tenant.ID
+	var staff tenancy.ID
 	if existing != nil {
 		if staff, err = staffTenantFor(ctx, h.tenants, authority.Actor{}); err != nil {
 			return RegisterTenantResult{}, fmt.Errorf("register tenant: %w", err)
@@ -263,7 +264,7 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 	ctx context.Context,
 	cmd RegisterTenantCommand,
 	existing *person.Person,
-	staff tenant.ID,
+	staff tenancy.ID,
 	pwd person.PasswordHash,
 	now time.Time,
 ) (RegisterTenantResult, error) {
@@ -366,13 +367,13 @@ func (h RegisterTenantHandler) findOrCreatePerson(
 func (h RegisterTenantHandler) createMembership(
 	ctx context.Context,
 	personID person.ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	now time.Time,
 ) (*membership.Membership, error) {
 	// createdBy = zero — RegisterTenant's first admin is self-bootstrapped
 	// (no pre-existing Membership invited them). Distinguishes
 	// onboarding-time admin from later-invited users in audit queries.
-	m, err := membership.New(h.newMembershipID(), personID, tenantID, membership.ID(""), now)
+	m, err := membership.New(h.newMembershipID(), personID, tenantID, memberid.ID(""), now)
 	if err != nil {
 		return nil, fmt.Errorf("construct membership: %w", err)
 	}

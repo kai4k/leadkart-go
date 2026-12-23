@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful
 // of short tenant-scoped txs (reserve/release/consume on one batch).
 
 package adapters_test
@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
@@ -29,8 +29,8 @@ import (
 // reservationRig bundles the wired handlers + repos for a reservation test.
 type reservationRig struct {
 	ctx       context.Context
-	tid       tenant.ID
-	actor     membership.ID
+	tid       tenancy.ID
+	actor     memberid.ID
 	batches   *adapters.BatchRepository
 	reserve   command.ReserveOrderStockHandler
 	release   command.ReleaseOrderStockHandler
@@ -60,7 +60,7 @@ func newReservationRig(t *testing.T) reservationRig {
 	return reservationRig{
 		ctx:     ctx,
 		tid:     tid,
-		actor:   membership.ID(ids.NewV7().String()),
+		actor:   memberid.ID(ids.NewV7().String()),
 		batches: batches,
 		// movements satisfies both stockmovement.Repository (writer) and
 		// command.ReservationLedger (the outstanding-by-batch reads).
@@ -127,6 +127,7 @@ func (r reservationRig) seedStockedBatch(t *testing.T, onHand int64) (*product.P
 // holds available stock (oversell guard), a redelivery is idempotent, and
 // release returns the hold without touching on-hand. A second release no-ops.
 func TestReservationLifecycle_ReserveReleaseRoundTrip(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 100)
 	orderID, requestID := uuid.NewString(), uuid.New()
@@ -183,6 +184,7 @@ func TestReservationLifecycle_ReserveReleaseRoundTrip(t *testing.T) {
 // realises the hold (reserved−q AND on-hand−q). A second shipment of the same order is
 // refused, never a second deduction.
 func TestReservationLifecycle_ReserveShipShipsStock(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 100)
 	orderID := uuid.NewString()
@@ -213,6 +215,7 @@ func TestReservationLifecycle_ReserveShipShipsStock(t *testing.T) {
 // reserves stock, a second order cannot reserve the held units — the second
 // reservation reports a shortfall and reserves nothing.
 func TestReservation_OversellGuard(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 50)
 
@@ -245,6 +248,7 @@ func TestReservation_OversellGuard(t *testing.T) {
 // question Orders asks: an order that holds units on a batch whose printed month
 // is over is flagged; once the hold is released or consumed it is not.
 func TestReservationLifecycle_HeldStockExpiryIsAskedOnTheBusinessDay(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	movements := adapters.NewStockMovementRepository(repoFixture(t), pg.NewTransactor(repoFixture(t)))
 	p, b := rig.seedStockedBatch(t, 20) // expires 31 Jan 2028
@@ -283,6 +287,7 @@ func TestReservationLifecycle_HeldStockExpiryIsAskedOnTheBusinessDay(t *testing.
 // reserve of that request holds nothing; the reconfirm's request reserves once; a redelivered reopen releases nothing
 // again. The ledger takes both new kinds and the empty answer of a reservation.
 func TestReleaseOnReopen_BeforeTheReserveVoidsItOnTheLedger(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 100)
 	orderID, r1, l1, r2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()

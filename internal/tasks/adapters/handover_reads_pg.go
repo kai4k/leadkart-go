@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -34,7 +33,7 @@ func NewHandoverReadsPG(pool *pgxpool.Pool, tx *pg.Transactor) *HandoverReadsPG 
 	return &HandoverReadsPG{tx: tx, q: db.New(pool)}
 }
 
-func (r *HandoverReadsPG) run(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
+func (r *HandoverReadsPG) run(ctx context.Context, tenantID tenancy.ID, fn func(q *db.Queries) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(r.q.WithTx(tx))
 	}
@@ -63,7 +62,7 @@ func handoverIDString(id pgtype.UUID) string {
 }
 
 // TaskLoads satisfies [command.HandoverTaskReads].
-func (r *HandoverReadsPG) TaskLoads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]handover.Load, error) {
+func (r *HandoverReadsPG) TaskLoads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]handover.Load, error) {
 	ids, err := handoverIDs(append([]string{tenantID.String()}, members...)...)
 	if err != nil {
 		return nil, err
@@ -83,7 +82,7 @@ func (r *HandoverReadsPG) TaskLoads(ctx context.Context, tenantID tenant.ID, mem
 }
 
 // TaskBatch satisfies [command.HandoverTaskReads].
-func (r *HandoverReadsPG) TaskBatch(ctx context.Context, tenantID tenant.ID, batchID, from string, receivers []string) (handover.Batch, error) {
+func (r *HandoverReadsPG) TaskBatch(ctx context.Context, tenantID tenancy.ID, batchID, from string, receivers []string) (handover.Batch, error) {
 	ids, err := handoverIDs(tenantID.String(), batchID, from)
 	if err != nil {
 		return handover.Batch{}, err
@@ -105,7 +104,7 @@ func (r *HandoverReadsPG) TaskBatch(ctx context.Context, tenantID tenant.ID, bat
 }
 
 // TasksLeftWith satisfies [command.HandoverTaskReads].
-func (r *HandoverReadsPG) TasksLeftWith(ctx context.Context, tenantID tenant.ID, member string) (int, error) {
+func (r *HandoverReadsPG) TasksLeftWith(ctx context.Context, tenantID tenancy.ID, member string) (int, error) {
 	ids, err := handoverIDs(tenantID.String(), member)
 	if err != nil {
 		return 0, err
@@ -122,7 +121,7 @@ func (r *HandoverReadsPG) TasksLeftWith(ctx context.Context, tenantID tenant.ID,
 }
 
 // TasksOnOthersLeads satisfies [command.HandoverTaskReads].
-func (r *HandoverReadsPG) TasksOnOthersLeads(ctx context.Context, tenantID tenant.ID, member string, limit int) ([]command.HeldTask, error) {
+func (r *HandoverReadsPG) TasksOnOthersLeads(ctx context.Context, tenantID tenancy.ID, member string, limit int) ([]command.HeldTask, error) {
 	ids, err := handoverIDs(tenantID.String(), member)
 	if err != nil {
 		return nil, err

@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -16,7 +16,7 @@ func ptr[T any](v T) *T { return &v }
 func handLead(t *testing.T) (*crmlead.CrmLead, time.Time) {
 	t.Helper()
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
-	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{
+	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{
 		ContactName: "Mahesh Agarwal", PhoneE164: "+919876543210", City: "Indore", Pincode: "452001",
 	}, ids.NewV7().String(), now)
 	require.NoError(t, err)
@@ -26,7 +26,7 @@ func handLead(t *testing.T) (*crmlead.CrmLead, time.Time) {
 func TestNewManual_NeedsAValidPincode(t *testing.T) {
 	t.Parallel()
 	for _, pin := range []string{"", "000000", "4520"} {
-		_, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+		_, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 			crmlead.Profile{ContactName: "X", PhoneE164: "+919876543210", Pincode: pin}, ids.NewV7().String(), time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
 		require.ErrorIs(t, err, crmlead.ErrPincodeInvalid, "pincode %q", pin)
 		require.ErrorIs(t, err, crmlead.ErrInvalid)
@@ -37,7 +37,7 @@ func TestNewManual_NeedsAValidPincode(t *testing.T) {
 // name key is the stored name) and shows without a stray space.
 func TestNewManual_StoresTheNameAndPlaceTrimmed(t *testing.T) {
 	t.Parallel()
-	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{
+	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{
 		ContactName: "  Mahesh Agarwal ", PhoneE164: "+919876543210", City: " Indore ", District: "Indore\t", StateCode: " 23", Pincode: "452001",
 	}, ids.NewV7().String(), time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
@@ -53,7 +53,7 @@ func TestNewManual_StoresTheNameAndPlaceTrimmed(t *testing.T) {
 func TestProfile_StateIsACurrentGSTStateCode(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []string{"Maharashtra", "Maharastra", "MH", "7", "28", "25", "99"} {
-		_, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{
+		_, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{
 			ContactName: "Pune Medicos", PhoneE164: "+919876543210", StateCode: bad, Pincode: "411001",
 		}, ids.NewV7().String(), time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC))
 		require.ErrorIs(t, err, crmlead.ErrStateCodeInvalid, "state %q", bad)

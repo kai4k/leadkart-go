@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0038): the keyset list of the company's bank accounts
 // is planned under RLS with realistic statistics.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-justified — seeds 50,000 accounts as the schema owner (FK triggers off: the plan, not the tenant
-//   graph, is under test) and plans the SHIPPED list statement.
 
 package adapters_test
 
@@ -22,20 +20,20 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The list walks idx_companysettings_bank_accounts_tenant in order (no sort, no scan) under a custom and a
 // generic plan, with realistic statistics (5 companies, 10,000 accounts each: far more than any real company,
 // beside 5,000 companies of one account).
 func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one account
 	tail := pgtest.Tail{Seed: "ba", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ba", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "companysettings.bank_accounts", Where: `tenant_id IN (SELECT md5('ba' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("companysettings.bank_accounts"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO companysettings.bank_accounts (id, tenant_id, name, bank, branch, ifsc, account_number, active, created_at, updated_at, created_by_membership_id)
@@ -58,7 +56,7 @@ func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) 
 	} {
 		dbtx, err := pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

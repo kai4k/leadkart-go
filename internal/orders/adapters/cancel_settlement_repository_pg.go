@@ -12,10 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -69,13 +69,13 @@ func (r *CancelSettlementRepository) Add(ctx context.Context, s *cancelsettlemen
 
 // GetByID satisfies [cancelsettlement.Repository]: the settlement of the order's cancel, or
 // [cancelsettlement.ErrNotFound]. Joins a surrounding transaction.
-func (r *CancelSettlementRepository) GetByID(ctx context.Context, tenantID tenant.ID, orderID cancelsettlement.ID) (*cancelsettlement.Settlement, error) {
+func (r *CancelSettlementRepository) GetByID(ctx context.Context, tenantID tenancy.ID, orderID cancelsettlement.ID) (*cancelsettlement.Settlement, error) {
 	tid, oid, err := tenantAndID(tenantID, orderID.String())
 	if err != nil {
 		return nil, cancelsettlement.ErrNotFound
 	}
 	var out *cancelsettlement.Settlement
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetOrderCancelSettlement(ctx, db.GetOrderCancelSettlementParams{TenantID: tid, OrderID: oid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return cancelsettlement.ErrNotFound
@@ -87,7 +87,7 @@ func (r *CancelSettlementRepository) GetByID(ctx context.Context, tenantID tenan
 			Money: cancelsettlement.Money(row.Money), KeptPaise: row.KeptPaise, RefundedPaise: row.RefundedPaise,
 			SettledAt: pgconv.TimeFromPg(row.SettledAt), Outcome: cancelsettlement.Outcome(row.Outcome),
 			FailureReason: cancelsettlement.FailureReason(row.FailureReason),
-			Author: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)),
+			Author: creditapplication.Author{MembershipID: memberid.ID(optionalID(row.CreatedByMembershipID)),
 				OperatorPersonID: optionalID(row.OperatorPersonID)}})
 		return nil
 	})

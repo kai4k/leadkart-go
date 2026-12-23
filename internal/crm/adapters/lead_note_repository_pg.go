@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadNoteRepository is the pgx/sqlc-backed [leadnote.Repository]: tenant-scoped, append-only. It
@@ -37,7 +36,7 @@ func (r *LeadNoteRepository) Add(ctx context.Context, n *leadnote.LeadNote) (boo
 		return r.addOnTx(ctx, tx, n)
 	}
 	var added bool
-	err := r.tx.WithinTxPgxTenant(ctx, n.TenantID().String(), func(ctx context.Context, tx pgx.Tx) (err error) {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(n.TenantID()), func(ctx context.Context, tx pgx.Tx) (err error) {
 		added, err = r.addOnTx(ctx, tx, n)
 		return err
 	})
@@ -87,7 +86,7 @@ func (r *LeadNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, n *leadnote
 }
 
 // ListPageByLead satisfies [leadnote.Repository]: one keyset page, newest first.
-func (r *LeadNoteRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*leadnote.LeadNote], error) {
+func (r *LeadNoteRepository) ListPageByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*leadnote.LeadNote], error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return pagination.Page[*leadnote.LeadNote]{}, fmt.Errorf("crm lead note repo: %w", err)
@@ -119,7 +118,7 @@ func rowToLeadNote(row db.CrmLeadNote) *leadnote.LeadNote {
 	}
 	return leadnote.UnmarshalFromDB(leadnote.Snapshot{
 		ID:                    leadnote.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:              tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		LeadID:                crmlead.ID(pgconv.UUIDFromPg(row.LeadID).String()),
 		Body:                  row.Body,
 		CreatedByMembershipID: pgconv.UUIDFromPg(row.CreatedByMembershipID).String(),

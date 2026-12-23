@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: writes leads straight into the table before and after the migration, to prove the conversion of the typed state and the new column's constraint, which no typed helper can do across the two shapes.
+// arch-test:raw-sql-reason — goose migration test: writes leads straight into the table before and after the migration, to prove the conversion of the typed state and the new column's constraint, which no typed helper can do across the two shapes.
 package pg_test
 
 import (
@@ -25,6 +25,7 @@ const crmLeadStateCodeMigration = 20261203010001
 // every current state's name converts to its code. Afterwards the column takes two digits or NULL, and
 // Down then Up is clean.
 func TestMigration_CrmLeadStateCode(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

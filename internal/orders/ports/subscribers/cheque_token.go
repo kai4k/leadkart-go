@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -38,16 +38,16 @@ func NewChequeTokenSubscriber(take command.TakeChequeTokenHandler, give command.
 // HandleTake is the typed cqrs handler for `orders.order_paid_by_cheque.v1`.
 func (s *ChequeTokenSubscriber) HandleTake(ctx context.Context, evt *integrationevents.OrderPaidByChequeV1) error {
 	return chequeTokenError("take", s.take.Handle(ctx, command.TakeChequeTokenCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), PaymentID: payment.ID(evt.PaymentID),
-		ChequeID: evt.ChequeID, Presentation: evt.Presentation, By: membership.ID(evt.ByMembershipID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), PaymentID: payment.ID(evt.PaymentID),
+		ChequeID: evt.ChequeID, Presentation: evt.Presentation, By: memberid.ID(evt.ByMembershipID),
 	}))
 }
 
 // HandleReturn is the typed cqrs handler for `orders.cheque_payment_returned.v1`.
 func (s *ChequeTokenSubscriber) HandleReturn(ctx context.Context, evt *integrationevents.ChequePaymentReturnedV1) error {
 	return chequeTokenError("return", s.give.Handle(ctx, command.ReturnChequeTokenCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), PaymentID: payment.ID(evt.PaymentID),
-		By: membership.ID(evt.ByMembershipID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), PaymentID: payment.ID(evt.PaymentID),
+		By: memberid.ID(evt.ByMembershipID),
 	}))
 }
 

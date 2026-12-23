@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a document number that cannot be issued (an unknown kind).
@@ -106,5 +106,5 @@ func Parse(k Kind, text string) (seq int64, ok bool) {
 // with the document; called outside a transaction it fails rather than leak a number.
 type Allocator interface {
 	// Allocate returns the next sequence value (1 for the first document of the kind).
-	Allocate(ctx context.Context, tenantID tenant.ID, kind Kind) (int64, error)
+	Allocate(ctx context.Context, tenantID tenancy.ID, kind Kind) (int64, error)
 }

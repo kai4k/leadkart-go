@@ -21,6 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
@@ -29,8 +31,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition/renditiontest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // orderPaper is one purchase order on its way to the archive.
@@ -48,12 +48,13 @@ func (o orderPaper) Data() printdoc.Picturer { return o.data }
 
 type noCopyLabels struct{}
 
-func (noCopyLabels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) {
+func (noCopyLabels) CopyLabels(context.Context, tenancy.ID, kind.Slug) ([]string, error) {
 	return nil, nil
 }
 
 // The shipped template is printed by the real renderer and kept by the real store under Object Lock.
 func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
+	t.Parallel()
 	renderer := startGotenberg(t)
 	s := startStore(t)
 	store := s.bucket(t, "archive", minio.Compliance, 8)
@@ -68,9 +69,9 @@ func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
 		Meter: noop.NewMeterProvider().Meter("test"),
 	})
 	cmd := command.RenderDocumentCommand{
-		TenantID: tenant.ID(uuid.NewString()), Kind: kind.PurchaseOrder, SourceID: uuid.NewString(),
+		TenantID: tenancy.ID(uuid.NewString()), Kind: kind.PurchaseOrder, SourceID: uuid.NewString(),
 		Variant: rendition.VariantShare, Trigger: rendition.TriggerRequested,
-		By: rendition.Author{MembershipID: membership.ID(uuid.NewString())},
+		By: rendition.Author{MembershipID: memberid.ID(uuid.NewString())},
 	}
 	read := func() (command.RenderResult, []byte) {
 		res, err := handler.Handle(s.ctx, cmd)

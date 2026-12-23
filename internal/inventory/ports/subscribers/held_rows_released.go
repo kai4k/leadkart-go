@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 )
@@ -54,7 +53,7 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 		refs[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
 	out, err := retrier.RetryReleased(ctx, command.RetryReleasedCommand{
-		TenantID:     tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:     tenancy.ID(evt.TenantIDClaim.String()),
 		Actor:        evt.Actor,
 		ImportID:     evt.ImportID,
 		ChunkID:      bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID),

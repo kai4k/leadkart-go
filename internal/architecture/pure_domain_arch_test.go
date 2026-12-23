@@ -15,6 +15,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"path/filepath"
@@ -36,7 +37,12 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoClockPackageReference(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoClockPackageReference", checkNoClockPackageReference)
+}
 
+func checkNoClockPackageReference(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	tokens := []string{"clock.Now", "clock.Set", "clock.Reset", "freezeClock", "activeFreezes"}
 
 	type violation struct {
@@ -46,7 +52,7 @@ func TestArch_NoClockPackageReference(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		stripped := stripGoComments(string(src))
 		for _, tok := range tokens {
 			idx := 0
@@ -63,15 +69,10 @@ func TestArch_NoClockPackageReference(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Logf("CLOCK-PACKAGE REVIVAL VIOLATIONS — %d", len(violations))
-		t.Logf("The internal/common/clock package was deleted in May 2026.")
-		t.Logf("Use the injected `now func() time.Time` on the handler or")
-		t.Logf("accept `now time.Time` as a parameter.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — references %s", v.file, v.line, v.token)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -85,42 +86,30 @@ func TestArch_NoClockPackageReference(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoTimeNowInDomain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTimeNowInDomain", checkNoTimeNowInDomain)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			fset, f := parseFile(t, path, src)
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				pkg, name := callPkgAndName(call.Fun)
-				if pkg == "time" && name == "Now" {
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(call.Pos()).Line,
-					})
-				}
-				return true
-			})
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("DOMAIN-LAYER time.Now() VIOLATIONS — %d", len(violations))
-		t.Logf("Per Khorikov §11: domain is time-pure. Take `now time.Time`")
-		t.Logf("as a method parameter and let handlers pass the wall-clock value.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — time.Now() inside domain", v.file, v.line)
+func checkNoTimeNowInDomain(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "domain", func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
 		}
-	}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			pkg, name := callPkgAndName(call.Fun)
+			if pkg == "time" && name == "Now" {
+				out = append(out, finding{key: rel + ":" + "time.Now", msg: "time.Now() inside domain (take now time.Time as a parameter)"})
+			}
+			return true
+		})
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -135,7 +124,12 @@ func TestArch_NoTimeNowInDomain(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_HandlersInjectNow(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_HandlersInjectNow", checkHandlersInjectNow)
+}
 
+func checkHandlersInjectNow(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -143,10 +137,10 @@ func TestArch_HandlersInjectNow(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
+	for _, mod := range fxaModules(root) {
 		for _, sub := range []string{"command", "query"} {
-			dir := filepath.Join(internalDir(t), mod, "app", sub)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
+			dir := filepath.Join(filepath.Join(root, "internal"), mod, "app", sub)
+			fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 				fset, f := parseFile(t, path, src)
 				for _, decl := range f.Decls {
 					fd, ok := decl.(*ast.FuncDecl)
@@ -176,13 +170,10 @@ func TestArch_HandlersInjectNow(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("HANDLER time.Now() VIOLATIONS — %d", len(violations))
-		t.Logf("Handlers acquire time via an injected `now func() time.Time`.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — handler method %s calls time.Now() directly", v.file, v.line, v.fn)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -200,38 +191,29 @@ func TestArch_HandlersInjectNow(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoRandInDomain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoRandInDomain", checkNoRandInDomain)
+}
 
+func checkNoRandInDomain(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	forbidden := map[string]bool{
 		"crypto/rand":  true,
 		"math/rand":    true,
 		"math/rand/v2": true,
 	}
-
-	type violation struct {
-		file string
-		imp  string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			for _, imp := range parseImports(t, path, src) {
-				if forbidden[imp] {
-					violations = append(violations, violation{file: path, imp: imp})
-				}
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("DOMAIN rand IMPORT VIOLATIONS — %d", len(violations))
-		t.Logf("Random is a hidden input. Pass an io.Reader or accept the")
-		t.Logf("already-generated value as a method/ctor parameter.")
-		for _, v := range violations {
-			t.Errorf("%s — imports %s", v.file, v.imp)
+	var out []finding
+	walkModuleSub(t, root, ext, "domain", func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
 		}
-	}
+		for _, imp := range f.Imports {
+			if p := strings.Trim(imp.Path.Value, `"`); forbidden[p] {
+				out = append(out, finding{key: rel + ":" + p, msg: "domain imports " + p + " (random is a hidden input)"})
+			}
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -250,65 +232,30 @@ func TestArch_NoRandInDomain(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoUUIDGenerationInDomain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoUUIDGenerationInDomain", checkNoUUIDGenerationInDomain)
+}
 
-	// Allow-list: aggregates whose internal child-entity mints are
-	// canonical patterns (per the original Wild Workouts refresh-token
-	// design + Vernon IDDD ch. 5 sub-entity composition). Each entry
-	// is cited in KNOWN_VIOLATIONS.md with the canon link.
-	//
-	// We MATCH on file path suffix (forward slashes) so the allow-list
-	// stays stable across OS-specific path separators.
-	// arch-relaxation: TestArch_NoUUIDGenerationInDomain | Sub-entity ids minted inside their own aggregate (Wild Workouts, Vernon IDDD ch. 5 sub-entity composition).
-	allowList := []string{
-		"internal/identity/domain/refreshtoken/family.go",   // Token children minted inside the Family aggregate (sub-entity composition)
-		"internal/identity/domain/person/credential.go",     // Reset-token + email-change-token (sub-VO mint inside credential rotation)
-		"internal/identity/domain/impersonation/session.go", // Session ID minted via factory inside the aggregate (ADR 0051)
-	}
-
-	type violation struct {
-		file string
-		line int
-		expr string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			for _, allowed := range allowList {
-				if strings.HasSuffix(slashPath, allowed) {
-					return
-				}
-			}
-			fset, f := parseFile(t, path, src)
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				pkg, name := callPkgAndName(call.Fun)
-				if (pkg == "ids" || pkg == "uuid") && strings.HasPrefix(name, "New") {
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(call.Pos()).Line,
-						expr: pkg + "." + name,
-					})
-				}
-				return true
-			})
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("DOMAIN UUID-GENERATION VIOLATIONS — %d", len(violations))
-		t.Logf("Per Vernon IDDD: identity is given at creation, never minted")
-		t.Logf("inside the domain. Take `id <T>.ID` as a ctor parameter and")
-		t.Logf("let the handler mint via the injected id-factory.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s() called from domain", v.file, v.line, v.expr)
+func checkNoUUIDGenerationInDomain(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "domain", func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
 		}
-	}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			pkg, name := callPkgAndName(call.Fun)
+			if (pkg == "ids" || pkg == "uuid") && strings.HasPrefix(name, "New") {
+				out = append(out, finding{key: rel + ":" + pkg + "." + name, msg: pkg + "." + name + "() called from domain"})
+			}
+			return true
+		})
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -332,14 +279,11 @@ func TestArch_NoUUIDGenerationInDomain(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoOsGetenvOutsideConfigAndMain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoOsGetenvOutsideConfigAndMain", checkNoOsGetenvOutsideConfigAndMain)
+}
 
-	type violation struct {
-		file string
-		line int
-		call string
-	}
-	var violations []violation
-
+func checkNoOsGetenvOutsideConfigAndMain(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	allowedPathSubstrings := []string{
 		"/internal/common/config/",
 		"/cmd/", // catches cmd/api/main.go + cmd/worker/main.go etc.
@@ -354,12 +298,15 @@ func TestArch_NoOsGetenvOutsideConfigAndMain(t *testing.T) {
 		return false
 	}
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slashPath := pathToSlash(path)
-		if isAllowed(slashPath) {
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if isAllowed("/" + rel) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -367,26 +314,12 @@ func TestArch_NoOsGetenvOutsideConfigAndMain(t *testing.T) {
 			}
 			pkg, name := callPkgAndName(call.Fun)
 			if pkg == "os" && (name == "Getenv" || name == "LookupEnv") {
-				violations = append(violations, violation{
-					file: path,
-					line: fset.Position(call.Pos()).Line,
-					call: pkg + "." + name,
-				})
+				out = append(out, finding{key: rel + ":" + name, msg: "os." + name + " outside config/ and cmd/ (config arrives through constructors)"})
 			}
 			return true
 		})
 	})
-
-	if len(violations) > 0 {
-		t.Logf("env-READ-OUTSIDE-CONFIG VIOLATIONS — %d", len(violations))
-		t.Logf("Per 12-factor §III + ADR 0017: env is read once, in the")
-		t.Logf("composition root (cmd/*/main.go) or the koanf loader")
-		t.Logf("(internal/common/config). Everywhere else takes config as a")
-		t.Logf("constructor parameter.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s outside cmd/ or common/config/", v.file, v.line, v.call)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -403,7 +336,12 @@ func TestArch_NoOsGetenvOutsideConfigAndMain(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoFilesystemInDomain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoFilesystemInDomain", checkNoFilesystemInDomain)
+}
 
+func checkNoFilesystemInDomain(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	forbidden := map[string]bool{
 		"os":            true,
 		"io/ioutil":     true,
@@ -416,9 +354,9 @@ func TestArch_NoFilesystemInDomain(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			for _, imp := range parseImports(t, path, src) {
 				if forbidden[imp] {
 					violations = append(violations, violation{file: path, imp: imp})
@@ -427,14 +365,10 @@ func TestArch_NoFilesystemInDomain(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("DOMAIN FILESYSTEM IMPORT VIOLATIONS — %d", len(violations))
-		t.Logf("Filesystem I/O belongs in adapters/. The domain operates on")
-		t.Logf("values; let the adapter load + persist bytes.")
-		for _, v := range violations {
-			t.Errorf("%s — imports %s", v.file, v.imp)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -455,17 +389,12 @@ func TestArch_NoFilesystemInDomain(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoGoroutinesInDomain(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoGoroutinesInDomain", checkNoGoroutinesInDomain)
+}
 
-	// Allow-list: the permission package is a Flyweight intern + closed-
-	// set catalog (Vernon IDDD ch. 6 + Gang-of-Four Flyweight). It uses
-	// sync.Once for one-shot intern-pool initialisation. No goroutines
-	// are spawned; no channels are used; the lock guards a startup-time
-	// memoisation. Documented in KNOWN_VIOLATIONS.md.
-	// arch-relaxation: TestArch_NoGoroutinesInDomain | The permission catalogue is a Flyweight intern guarded by sync.Once; it spawns no goroutine (Vernon IDDD ch. 6, Gang of Four Flyweight).
-	syncImportAllowList := []string{
-		"internal/identity/domain/permission/permission.go",
-	}
-
+func checkNoGoroutinesInDomain(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -473,20 +402,12 @@ func TestArch_NoGoroutinesInDomain(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			imports := parseImports(t, path, src)
-			allowsSync := false
-			for _, allowed := range syncImportAllowList {
-				if strings.HasSuffix(slashPath, allowed) {
-					allowsSync = true
-					break
-				}
-			}
 			for _, imp := range imports {
-				if imp == "sync" && !allowsSync {
+				if imp == "sync" {
 					violations = append(violations, violation{file: path, kind: "imports sync"})
 				}
 			}
@@ -511,15 +432,10 @@ func TestArch_NoGoroutinesInDomain(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("DOMAIN CONCURRENCY-PRIMITIVE VIOLATIONS — %d", len(violations))
-		t.Logf("Per Bryan Mills + Vernon IDDD ch. 10: keep concurrency at the")
-		t.Logf("edges. The aggregate is a single consistency boundary; cross-")
-		t.Logf("aggregate effects happen via integration events.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s (forbidden in domain)", v.file, v.line, v.kind)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -541,23 +457,20 @@ func TestArch_NoGoroutinesInDomain(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoSlogDefault(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSlogDefault", checkNoSlogDefault)
+}
 
+func checkNoSlogDefault(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	// No allow-list. Every production caller MUST inject `*slog.Logger`
 	// at construction; nil arrives → panic at NewX (Mat Ryer 2024 +
 	// Khorikov §6 — dependencies enter via parameters, not globals).
-	// The previous guarded-nil-fallback pattern was retired in the May
-	// 2026 slog-injection sweep — see feedback_test_failures_canon_only
-	// (memory) + the Apr 2026 Cheney post "constructors that mask their
-	// dependencies are technical debt".
-
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -565,24 +478,12 @@ func TestArch_NoSlogDefault(t *testing.T) {
 			}
 			pkg, name := callPkgAndName(call.Fun)
 			if pkg == "slog" && name == "Default" {
-				violations = append(violations, violation{
-					file: path,
-					line: fset.Position(call.Pos()).Line,
-				})
+				out = append(out, finding{key: rel, msg: "slog.Default() (inject *slog.Logger instead)"})
 			}
 			return true
 		})
 	})
-
-	if len(violations) > 0 {
-		t.Logf("slog.Default() VIOLATIONS — %d", len(violations))
-		t.Logf("Loggers are dependencies. Inject `*slog.Logger` as a ctor")
-		t.Logf("parameter (Mat Ryer 2024). cmd/*/main.go is the sole")
-		t.Logf("legitimate caller; everywhere else takes log as a param.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — slog.Default() (inject *slog.Logger instead)", v.file, v.line)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -606,7 +507,12 @@ func TestArch_NoSlogDefault(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_HandlersInjectIDFactory(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_HandlersInjectIDFactory", checkHandlersInjectIDFactory)
+}
 
+func checkHandlersInjectIDFactory(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -615,9 +521,9 @@ func TestArch_HandlersInjectIDFactory(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(internalDir(t), mod, "app", "command")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		dir := filepath.Join(filepath.Join(root, "internal"), mod, "app", "command")
+		fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 			fset, f := parseFile(t, path, src)
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
@@ -647,15 +553,10 @@ func TestArch_HandlersInjectIDFactory(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("HANDLER ID-MINT VIOLATIONS — %d", len(violations))
-		t.Logf("Handlers mint via an injected `idFactory func() <T>.ID` field")
-		t.Logf("(or accept ID from the command payload for idempotency replays).")
-		t.Logf("Direct ids.NewV7() / uuid.New() bakes randomness into the handler.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — handler %s calls %s() directly", v.file, v.line, v.fn, v.expr)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d", v.file, v.line)})
 	}
+	return out
 }
 
 // Sentinel so future maintainers see the canonical token constant

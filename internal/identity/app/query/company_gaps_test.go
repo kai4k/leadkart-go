@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
 func TestCompanyGaps_ARecordWithoutAGSTINHasGaps(t *testing.T) {
@@ -43,7 +43,7 @@ func TestCompanyGaps_DrugLicenceGapFollowsValidLicences(t *testing.T) {
 		t.Helper()
 		l, err := companylicence.New(companylicence.ID(uuid.NewString()), tn.ID(), companylicence.Fields{
 			Forms: []string{"20B"}, Number: number, IssuingStateCode: "27", ValidFrom: from, ValidTo: &to,
-		}, companylicence.Author{MembershipID: membership.ID("01890000-0000-7000-8000-000000000001")}, licenceClock())
+		}, companylicence.Author{MembershipID: memberid.ID("01890000-0000-7000-8000-000000000001")}, licenceClock())
 		if err != nil {
 			t.Fatal(err)
 		}

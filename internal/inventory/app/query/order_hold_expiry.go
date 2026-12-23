@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // HeldStockReader counts the batches an order still holds units on whose printed
 // expiry month is over on a given business day.
 type HeldStockReader interface {
-	CountExpiredBatchesHeldByOrder(ctx context.Context, tenantID tenant.ID, orderRef string, today time.Time) (int64, error)
+	CountExpiredBatchesHeldByOrder(ctx context.Context, tenantID tenancy.ID, orderRef string, today time.Time) (int64, error)
 }
 
 // OrderHoldExpiryHandler answers Orders' pre-pack question: does this order hold
@@ -34,7 +34,7 @@ func NewOrderHoldExpiryHandler(reader HeldStockReader, policy PolicyReader, now 
 
 // OrderHoldExpiryQuery names the order whose held stock is checked.
 type OrderHoldExpiryQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  string
 }
 
@@ -75,7 +75,7 @@ type HeldGap struct {
 // HeldInvoiceGapReader answers a batch an order still holds units on that misses a field the invoice
 // prints: its batch number first, else its printed MRP.
 type HeldInvoiceGapReader interface {
-	FirstHeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderRef string) (HeldGap, bool, error)
+	FirstHeldBatchMissingForInvoice(ctx context.Context, tenantID tenancy.ID, orderRef string) (HeldGap, bool, error)
 }
 
 // OrderHoldInvoiceGapHandler answers Orders' pre-invoice question: does this order hold a batch without a
@@ -97,7 +97,7 @@ func NewOrderHoldInvoiceGapHandler(reader HeldInvoiceGapReader) OrderHoldInvoice
 // OrderHoldInvoiceGapQuery is the input of [OrderHoldInvoiceGapHandler]: the company and the order (its id, the
 // movements' source reference).
 type OrderHoldInvoiceGapQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  string
 }
 

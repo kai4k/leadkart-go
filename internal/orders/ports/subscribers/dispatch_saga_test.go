@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
@@ -31,7 +31,7 @@ func (e *sagaEnqueuer) EnqueueInTx(_ context.Context, evs ...integrationevents.E
 	return nil
 }
 
-func invoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, actor membership.ID) *order.Order {
+func invoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenancy.ID, actor memberid.ID) *order.Order {
 	t.Helper()
 	o, err := order.New(order.NewInput{
 		NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
@@ -55,8 +55,8 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 	t.Parallel()
 	tid, actor := uuid.New(), uuid.New()
 	orders, ledger, enq := ordertest.NewFakeRepository(), dispatchrequesttest.NewFakeRepository(), &sagaEnqueuer{}
-	o1 := invoicedOrder(t, orders, tenant.ID(tid.String()), membership.ID(actor.String()))
-	o2 := invoicedOrder(t, orders, tenant.ID(tid.String()), membership.ID(actor.String()))
+	o1 := invoicedOrder(t, orders, tenancy.ID(tid.String()), memberid.ID(actor.String()))
+	o2 := invoicedOrder(t, orders, tenancy.ID(tid.String()), memberid.ID(actor.String()))
 	sub := subscribers.NewDispatchSagaSubscriber(
 		command.NewStartDispatchHandler(fakeUoW{}, orders, ledger, &fakeMoneyLock{}, noGate{}, enq, now),
 		command.NewConfirmDispatchHandler(fakeUoW{}, orders, ledger, enq, now),
@@ -72,7 +72,7 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 			RequestedByMembership: actor, TenantIDClaim: tid,
 		}))
 	}
-	tenantID := tenant.ID(tid.String())
+	tenantID := tenancy.ID(tid.String())
 	for _, e := range []struct {
 		attempt, note uuid.UUID
 		o             *order.Order
@@ -81,7 +81,7 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, e.o.ID(), row.OrderID())
 		require.Equal(t, e.note.String(), row.ConsignmentNoteID())
-		require.Equal(t, membership.ID(actor.String()), row.RequestedBy())
+		require.Equal(t, memberid.ID(actor.String()), row.RequestedBy())
 		require.Equal(t, dispatchrequest.StatusStarted, row.Status())
 	}
 
@@ -120,6 +120,6 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 // noGate is a company whose dispatch rule holds no goods.
 type noGate struct{}
 
-func (noGate) DispatchMet(context.Context, tenant.ID, *order.Order) (bool, error) {
+func (noGate) DispatchMet(context.Context, tenancy.ID, *order.Order) (bool, error) {
 	return true, nil
 }

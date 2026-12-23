@@ -16,7 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // recordReminderMove appends the history row of one reminder move, inside the transaction that
@@ -65,7 +64,7 @@ func NewReminderAssignmentHistoryPG(pool *pgxpool.Pool, tx *pg.Transactor) *Remi
 var _ reminder.AssignmentLister = (*ReminderAssignmentHistoryPG)(nil)
 
 // ListByLead satisfies [reminder.AssignmentLister]: newest first, keyset on (assigned_at, id).
-func (h *ReminderAssignmentHistoryPG) ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
+func (h *ReminderAssignmentHistoryPG) ListByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: %w", err)

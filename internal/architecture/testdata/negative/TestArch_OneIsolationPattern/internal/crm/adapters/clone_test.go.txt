@@ -1,0 +1,5 @@
+package adapters_test
+
+import "testing"
+
+func TestAsksPgtest(t *testing.T) {}

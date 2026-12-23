@@ -28,9 +28,7 @@ var sharedPG *pgtest.Container
 // leadkart_app role with grants on the orders schema, then wraps m.Run() with
 // goleak's leak check.
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		TruncateSchemas: []string{"orders"},
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 
@@ -47,7 +45,7 @@ func TestMain(m *testing.M) {
 // fresh tenant_ids + RLS, not per-test database state.
 func ordersPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // nowUTC is a deterministic pinned timestamp for tests.

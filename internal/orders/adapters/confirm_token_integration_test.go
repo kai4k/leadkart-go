@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is bounded by the test's context.
+// arch-test:no-timeout-needed — per-test clone database; every call is bounded by the test's context.
 // arch-test:sql-contract — a confirm checks its token money on real Postgres under the customer's money lock: a token
 // receipt cancelled, or a cheque line returned after clearance, whose order's step has not run yet, refuses the
 // confirm; live token money confirms.
@@ -54,6 +54,7 @@ func (b moneyBooks) chequeToken(lead string, o *order.Order) cheque.ID {
 // the order stays token_paid and no order_confirmed.v1 is written. A live held token, a token receipt the order took
 // whose hold is still on its way (pending), and a live cheque line confirm as before.
 func TestConfirmOrder_RefusesATokenWhoseMoneyIsGoneOnRealBooks(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		setup func(b moneyBooks, lead string) *order.Order

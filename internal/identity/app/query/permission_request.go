@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PermissionRequestView is the wire-shape of [permissionrequest.Request]
@@ -59,7 +59,7 @@ func projectPermissionRequest(r *permissionrequest.Request) PermissionRequestVie
 // GetPermissionRequestQuery returns the read shape by ID.
 // TenantID is the caller's JWT scope; passed explicitly per ADR 0062.
 type GetPermissionRequestQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RequestID permissionrequest.ID
 }
 
@@ -96,8 +96,8 @@ func (h GetPermissionRequestHandler) Handle(ctx context.Context, q GetPermission
 // ListMyPermissionRequestsQuery returns the requester's paginated history (all states).
 // TenantID is the caller's JWT scope; passed explicitly per ADR 0062.
 type ListMyPermissionRequestsQuery struct {
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	Cursor                pagination.Cursor
 	PageSize              int
 }

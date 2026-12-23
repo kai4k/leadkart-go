@@ -11,14 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MemberNamesPG implements [query.MemberNameReader] under the TENANT scope (RLS on
@@ -39,7 +38,7 @@ func NewMemberNamesPG(pool *pgxpool.Pool, tx *pg.Transactor) *MemberNamesPG {
 var _ query.MemberNameReader = (*MemberNamesPG)(nil)
 
 // NamesOf satisfies [query.MemberNameReader].
-func (n *MemberNamesPG) NamesOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) ([]query.MemberName, error) {
+func (n *MemberNamesPG) NamesOf(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID) ([]query.MemberName, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("member names: tenant id: %w", err)

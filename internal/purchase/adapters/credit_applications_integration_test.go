@@ -6,9 +6,6 @@
 // payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS; applying
 // credit in one locked transaction (a second money writer of one supplier queues on its money lock; a refused line
 // writes nothing).
-// arch-test:raw-sql-justified — the plan gate seeds thousands of applications in one statement as the schema owner
-// (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text; a
-// refused payment is proved unwritten by counting its rows directly.
 
 package adapters_test
 
@@ -24,16 +21,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -94,6 +94,7 @@ func liveIDs(t *testing.T, apps []*creditapplication.Application) []creditapplic
 // An application is read back whole; it stands until its reversal is written, which names it, and the source's
 // live list then leaves it out.
 func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
@@ -135,9 +136,9 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 
 	_, err = repo.GetByID(ctx, b.tid, newApplicationID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound)
-	_, err = repo.GetByID(ctx, tenant.ID(ids.NewV7().String()), written[1].ID())
+	_, err = repo.GetByID(ctx, tenancy.ID(ids.NewV7().String()), written[1].ID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound, "another company never reads it")
-	other, err := repo.ListLiveBySource(ctx, tenant.ID(ids.NewV7().String()), source)
+	other, err := repo.ListLiveBySource(ctx, tenancy.ID(ids.NewV7().String()), source)
 	require.NoError(t, err)
 	require.Empty(t, other)
 }
@@ -145,6 +146,7 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 // Two reversals of one application, both built while it stood: the unique key turns the second into
 // ErrAlreadyReversed, and nothing of it is written (no row, no event).
 func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
@@ -173,6 +175,7 @@ func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
 
 // One write of three applications is one purchase.credit_applied.v1, its items in the order the write named them.
 func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
 	source := ids.NewV7().String()
@@ -196,7 +199,7 @@ func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
 }
 
 // creditEventsOf decodes the outbox rows of E's topic that belong to tid.
-func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenant.ID) []E {
+func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenancy.ID) []E {
 	t.Helper()
 	var zero E
 	var out []E
@@ -216,6 +219,7 @@ func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenant.I
 // A cancelled payment is read back cancelled (when, why, by whom), with purchase.payment_cancelled.v1 written in
 // the same transaction; the money it had on account is unchanged.
 func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
@@ -228,7 +232,7 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, stored.CancelledAt())
 
-	by := creditapplication.Author{MembershipID: membership.ID(ids.NewV7().String())}
+	by := creditapplication.Author{MembershipID: memberid.ID(ids.NewV7().String())}
 	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
 		return payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) { return true, p.Cancel("keyed twice", by, now) })
 	}))
@@ -253,6 +257,7 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 // LeadKart staff cancel inside the company's operator scope with no membership there (ADR 0080): the payment is read
 // back cancelled by the operator person, no member named.
 func TestPaymentRepo_OperatorCancellationRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
@@ -271,6 +276,7 @@ func TestPaymentRepo_OperatorCancellationRoundTrips(t *testing.T) {
 // A debit note's credit not yet applied is written by its insert (a short note issued at once with no bill) and by
 // its updates (a goods return issued later, then part applied), and read back.
 func TestDebitNoteRepo_UnappliedRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
@@ -307,6 +313,7 @@ func TestDebitNoteRepo_UnappliedRoundTrips(t *testing.T) {
 // An opening credit's applied amount moves with its outstanding, under the guard that keeps the imported values
 // written once, and is read back.
 func TestOpeningPayableRepo_AppliedRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	advance := b.post(b.supplier, "", "2026-04-01", -12_000)
@@ -335,32 +342,19 @@ func TestOpeningPayableRepo_AppliedRoundTrips(t *testing.T) {
 // idx_purchase_credit_apps_source, and each reversal probed through uq_purchase_credit_applications_reverses.
 // Never a sequential scan.
 func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "purchase.credit_applications", Where: `tenant_id IN (SELECT md5('cpk' || g)::uuid FROM generate_series(0, 4) g)`})
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	seed := ownerseed.New(owner)
+	require.NoError(t, seed.SetSessionReplicaRole(ctx))
+	require.NoError(t, seed.SeedCreditApplications(ctx))
+	require.NoError(t, seed.SeedCreditApplicationReversals(ctx))
+	pgtest.Analyze(t, owner, "purchase.credit_applications")
+	keys, err := seed.CreditApplicationKeys(ctx)
 	require.NoError(t, err)
-	for _, s := range []string{
-		// source md5('src' || (g % 3000)) keeps g % 5, so each source is one company's, with ten applications
-		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
-		        created_at, created_by_membership_id)
-		   SELECT md5('ca' || g)::uuid, md5('cpk' || (g % 5))::uuid, md5('sup' || (1 + g % 200))::uuid, 'payment', md5('src' || (g % 3000))::uuid,
-		          'bill', md5('tgt' || g)::uuid, 100, current_date, now() - (g || ' minutes')::interval, gen_random_uuid()
-		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, reverses_id,
-		        reason, applied_on, created_at, created_by_membership_id)
-		   SELECT md5('rev' || g)::uuid, md5('cpk' || (g % 5))::uuid, md5('sup' || (1 + g % 200))::uuid, 'payment', md5('src' || (g % 3000))::uuid,
-		          'bill', md5('tgt' || g)::uuid, 100, md5('ca' || g)::uuid, 'undone', current_date, now() - (g || ' seconds')::interval, gen_random_uuid()
-		   FROM generate_series(10, 30000, 10) g`,
-		`ANALYZE purchase.credit_applications`,
-	} {
-		_, err = owner.Exec(ctx, s)
-		require.NoError(t, err)
-	}
-	var tid, app, source string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cpk0')::uuid::text, md5('ca10')::uuid::text, md5('src10')::uuid::text`).Scan(&tid, &app, &source))
+	tid, app, source := keys.TenantID, keys.ApplicationID, keys.SourceID
 	byID := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "id")
 	reversal := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "reverses_id")
 
@@ -472,7 +466,7 @@ type holdingUoW struct {
 	release <-chan struct{}
 }
 
-func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error {
 	return u.tx.WithinTenantTx(ctx, tenantID, func(ctx context.Context) error {
 		if err := fn(ctx); err != nil {
 			return err
@@ -495,6 +489,7 @@ func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func
 // on the supplier's money lock (it is queued behind the first, as Postgres reports it), then finds 4,000 left and is
 // refused exceeds_credit; the money on account never goes below zero and its bill is untouched.
 func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -521,7 +516,7 @@ func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
 		close(proceeded)
 		secondDone <- err
 	}()
-	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded); err != nil {
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded); err != nil {
 		close(release)
 		t.Fatalf("the second writer must queue behind the first's lock on the supplier's money: %v", err)
 	}
@@ -542,6 +537,7 @@ func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
 // bill, settled under its lock before the refusal, the payment's money on account, the applications and the outbox
 // all stay as they were (the transaction rolls back).
 func TestApplyCredit_RefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -574,6 +570,7 @@ func TestApplyCredit_RefusalWritesNothing(t *testing.T) {
 // An opening credit applied to an opening bill through the real adapters: the credit's applied amount and the
 // bill's payment persist (the opening guard trigger lets applied_paise move, F2), and one application is written.
 func TestApplyCredit_OpeningCreditPersists(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	credit := b.post(b.supplier, "", "2026-04-01", -12_000)
@@ -601,6 +598,7 @@ func TestApplyCredit_OpeningCreditPersists(t *testing.T) {
 // An issued debit note with no bill applied to a bill through the real adapters: the note's unapplied amount and the
 // bill's debit persist, and one application is written.
 func TestApplyCredit_DebitNotePersists(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
@@ -639,7 +637,7 @@ type pausingBills struct {
 	resume <-chan struct{}
 }
 
-func (r pausingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
+func (r pausingBills) UpdateByID(ctx context.Context, tid tenancy.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errors.New("pausingBills: no transaction on the context")
@@ -659,6 +657,7 @@ func (r pausingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID,
 // queued for O while B queued for X: 40P01). B settles X and commits; A then takes the lock, refuses O (a credit
 // opening is no target) and writes nothing.
 func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	pool := purchasePool(t)
@@ -692,7 +691,7 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 		close(aEnded)
 		aDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, holderB, aEnded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, holderB, aEnded)
 	close(resume)
 	errA, errB := <-aDone, <-bDone
 
@@ -712,6 +711,7 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 // M1 (final review): a payment entered with its applications reaches the outbox cause before effect: the payment
 // is recorded first, then each bill it pays in full, then its applications.
 func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 5_000)
@@ -737,6 +737,7 @@ func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
 // payment, written before its lines are settled, the first bill, settled before the refusal, the applications and
 // the outbox all stay as they were (the transaction rolls back).
 func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 3_000)
@@ -768,24 +769,20 @@ func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
 	require.Equal(t, 1, b.paymentRows(), "a recorded payment is one row")
 }
 
-// paymentRows counts the supplier's payment rows, cancelled or not, read in a transaction of the company.
+// paymentRows counts the supplier's payment rows, cancelled or not, as the shipped payments list read returns them.
 func (b openingBooks) paymentRows() int {
 	b.t.Helper()
-	ctx := b.t.Context()
-	dbtx, err := purchasePool(b.t).Begin(ctx)
+	scan, err := adapters.PaymentReader{Reader: b.reader}.ListPage(b.t.Context(), b.tid, query.PaymentFilter{SupplierID: b.supplier.String()},
+		listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 100)
 	require.NoError(b.t, err)
-	defer func() { _ = dbtx.Rollback(context.WithoutCancel(ctx)) }()
-	rlstest.SetSessionTenant(b.t, ctx, dbtx, b.tid.String())
-	var n int
-	require.NoError(b.t, dbtx.QueryRow(ctx, `SELECT count(*) FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2`,
-		b.tid.String(), b.supplier.String()).Scan(&n))
-	return n
+	return len(scan.Rows)
 }
 
 // The balances record payment checks its lines against (ListTargetBalances) are the targets' own, as their
 // repositories read them: a bill's review hold, date and outstanding, an opening payable's kind, open amount, date and
 // outstanding. Another company's row, an unknown id and an id that is no uuid answer nothing.
 func TestTargetBalances_AreTheTargetsOwn(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := newOpeningBooks(t)
 	pool := purchasePool(t)
@@ -821,6 +818,7 @@ func TestTargetBalances_AreTheTargetsOwn(t *testing.T) {
 // nothing (no payment row, no bill settled, no outbox row). An empty reference repeats freely, and so does a
 // reference another company recorded.
 func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := newOpeningBooks(t)
 	pool := purchasePool(t)
@@ -862,6 +860,7 @@ func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
 // O1 (controller ruling 2026-12-16): one live payment per reference. A payment keyed wrong is cancelled and recorded
 // again with the same UTR: the cancelled one's reference does not count. A second live one is refused.
 func TestRecordPayment_ACancelledPaymentsReferenceMayBeRecordedAgain(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),

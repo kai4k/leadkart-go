@@ -5,17 +5,17 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
 
 // Ranks as the token carries them: Owner 0, Administrator 10, Senior Manager 15, Manager 20,
 // Team Lead 30, a rep 50.
 const (
-	rep, lead, manager, senior, admin, owner = membership.ID("rep"), membership.ID("lead"), membership.ID("manager"), membership.ID("senior"), membership.ID("admin"), membership.ID("owner")
+	rep, lead, manager, senior, admin, owner = memberid.ID("rep"), memberid.ID("lead"), memberid.ID("manager"), memberid.ID("senior"), memberid.ID("admin"), memberid.ID("owner")
 )
 
-func requestBy(t *testing.T, by membership.ID) *approval.Request {
+func requestBy(t *testing.T, by memberid.ID) *approval.Request {
 	t.Helper()
 	r, err := approval.New(approval.NewInput{
 		ID: approval.ID("r-" + by.String()), TenantID: "t-1", Kind: approval.KindDiscount,
@@ -29,7 +29,7 @@ func requestBy(t *testing.T, by membership.ID) *approval.Request {
 	return r
 }
 
-func cand(id membership.ID, rank int) approval.Candidate {
+func cand(id memberid.ID, rank int) approval.Candidate {
 	return approval.Candidate{MembershipID: id, Rank: rank}
 }
 
@@ -43,7 +43,7 @@ func TestDecisionFacts_DeciderInSubtreeOnly(t *testing.T) {
 	thirty, ten := 30, 10
 	leadCaller := approval.Caller{MembershipID: lead, Rank: &thirty, MayApprove: allow}
 
-	f := approval.NewDecisionFacts(p, leadCaller, []membership.ID{rep})
+	f := approval.NewDecisionFacts(p, leadCaller, []memberid.ID{rep})
 	if f.Decider(requestBy(t, lead)).Above {
 		t.Error("nobody is above their own request")
 	}
@@ -87,7 +87,7 @@ func TestDecideBox_NeedsPermissionRankAndNoImpersonation(t *testing.T) {
 	t.Parallel()
 	p := commercepolicy.Default()
 	thirty := 30
-	f := approval.NewDecisionFacts(p, approval.Caller{MembershipID: lead, Rank: &thirty, MayApprove: allow}, []membership.ID{rep})
+	f := approval.NewDecisionFacts(p, approval.Caller{MembershipID: lead, Rank: &thirty, MayApprove: allow}, []memberid.ID{rep})
 	box, ok := f.DecideBox(approval.KindDiscount)
 	if !ok || box.CallerRank != 30 || len(box.Requesters) != 1 || box.MaxValue == nil || *box.MaxValue != 800 {
 		t.Errorf("DecideBox = %+v, %v", box, ok)
@@ -116,7 +116,7 @@ func TestNearestApprover_ChainBeforeAdmins(t *testing.T) {
 		value  int64
 		chain  []approval.Candidate
 		admins []approval.Candidate
-		want   membership.ID
+		want   memberid.ID
 	}{
 		"8% is the lead's":                         {approval.KindDiscount, 800, chain, admins, lead},
 		"10% passes the lead to the manager":       {approval.KindDiscount, 1000, chain, admins, manager},

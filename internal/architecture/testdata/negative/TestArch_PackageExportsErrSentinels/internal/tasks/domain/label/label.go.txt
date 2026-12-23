@@ -1,0 +1,3 @@
+package label
+
+var ErrNotFound = errors.New("not found")
