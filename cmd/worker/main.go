@@ -49,6 +49,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/selfprobe"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -56,7 +57,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/host"
 )
 
 // Tunings — same shape as cmd/api/main.go so the two binaries' admin
@@ -106,7 +106,7 @@ func main() {
 }
 
 // healthcheck probes the worker admin listener's /alive endpoint.
-func healthcheck() error { return host.HealthcheckAt("LEADKART_LISTEN__WORKER_ADMIN", ":9091") }
+func healthcheck() error { return selfprobe.Probe("LEADKART_LISTEN__WORKER_ADMIN", ":9091") }
 
 // run is the testable entrypoint per Mat Ryer 2024.
 //

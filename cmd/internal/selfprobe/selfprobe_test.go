@@ -1,4 +1,4 @@
-package host_test
+package selfprobe_test
 
 import (
 	"net/http"
@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/host"
+	"github.com/leadkart/leadkart-go/cmd/internal/selfprobe"
 )
 
 // arch-test:serial — t.Setenv: Healthcheck reads the admin address from the process environment.
@@ -29,7 +29,7 @@ func TestHealthcheck_ReportsTheAdminListenersAliveAnswer(t *testing.T) {
 			defer srv.Close()
 			u, _ := url.Parse(srv.URL)
 			t.Setenv("LEADKART_LISTEN__ADMIN", u.Port()) // the bare-port shorthand is accepted too
-			if err := host.Healthcheck(); (err != nil) != tc.wantErr {
+			if err := selfprobe.Healthcheck(); (err != nil) != tc.wantErr {
 				t.Errorf("Healthcheck() = %v, wantErr %v", err, tc.wantErr)
 			}
 			if path != "/alive" {
@@ -43,7 +43,7 @@ func TestHealthcheck_ReportsTheAdminListenersAliveAnswer(t *testing.T) {
 		u, _ := url.Parse(srv.URL)
 		srv.Close() // the port is now free: nothing answers
 		t.Setenv("LEADKART_LISTEN__ADMIN", ":"+u.Port())
-		if err := host.Healthcheck(); err == nil {
+		if err := selfprobe.Healthcheck(); err == nil {
 			t.Error("Healthcheck() = nil against a closed port, want an error")
 		}
 	})
