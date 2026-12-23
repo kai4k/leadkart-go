@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 )
 
-// impersonationJanitorInterval is how often the janitor ends the expired sessions.
+// ImpersonationJanitorInterval is how often the janitor ends the expired sessions.
 const ImpersonationJanitorInterval = 30 * time.Second
 
 // impersonationEnder ends a session and writes its end event in one transaction
@@ -21,7 +21,7 @@ type impersonationEnder interface {
 	End(ctx context.Context, id string, why impersonation.EndReason) (ended bool, err error)
 }
 
-// impersonationJanitor is one goroutine (serve), started with the API server and stopped with it.
+// ImpersonationJanitor is one goroutine (serve), started with the API server and stopped with it.
 type ImpersonationJanitor struct {
 	store    impersonation.Store
 	ender    impersonationEnder
@@ -29,7 +29,7 @@ type ImpersonationJanitor struct {
 	interval time.Duration
 }
 
-// newImpersonationJanitor wires the janitor.
+// NewImpersonationJanitor wires the janitor.
 func NewImpersonationJanitor(store impersonation.Store, ender impersonationEnder, log *slog.Logger) *ImpersonationJanitor {
 	if store == nil || ender == nil || log == nil {
 		panic("main: newImpersonationJanitor store, ender and log required")

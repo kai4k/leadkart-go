@@ -20,11 +20,11 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
-// wireDispatch wires the Dispatch module per ADR 0063 (BRD §6.6). It shares the pool + transactor. The
+// WireDispatch wires the Dispatch module per ADR 0063 (BRD §6.6). It shares the pool + transactor. The
 // dispatch is a saga with the note as its initiator (design X4E §2): the request command records the note
 // dispatching and nothing else (Orders and Inventory answer by event, wired in the worker), and the status
 // transitions use the repository's own UpdateByID tx. The stall rule is [messaging.SagaStalled].
-func WireDispatch(deps HostDeps) dispatchapp.Application {
+func WireDispatch(deps Deps) dispatchapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	repo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
 	newID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }

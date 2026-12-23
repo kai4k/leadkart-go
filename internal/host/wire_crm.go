@@ -20,10 +20,10 @@ import (
 
 // ----- CRM wiring ------------------------------------------------------------
 
-// wireCrm wires the CRM module per ADR 0060. Reuses the same
+// WireCrm wires the CRM module per ADR 0060. Reuses the same
 // pgxpool + transactor as Identity / Platform — single DB,
 // schema-per-module per ADR 0001.
-func WireCrm(deps HostDeps) crmapp.Application {
+func WireCrm(deps Deps) crmapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 
 	leads := crmadapters.NewCrmLeadRepository(pool, tx)

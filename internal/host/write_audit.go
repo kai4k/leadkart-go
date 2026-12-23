@@ -24,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 )
 
-// newWriteRecorder returns the [authn.WriteRecorder] the API installs around its mux. A failed
+// NewWriteRecorder returns the [authn.WriteRecorder] the API installs around its mux. A failed
 // or timed-out write increments leadkart.api.write_audit_write_failed (alert on it) and is logged at
 // ERROR; the answer it describes is unchanged (its status and body are already written).
 func NewWriteRecorder(w StrictAuditWriter, log *slog.Logger, meter metric.Meter) authn.WriteRecorder {
@@ -98,12 +98,12 @@ func summaryEntry(rec authn.WriteRecord) (audit.Entry, error) {
 	return e, nil
 }
 
-// summaryRowID names the summary row of one person's one window: the same inputs, the same id.
+// SummaryRowID names the summary row of one person's one window: the same inputs, the same id.
 func SummaryRowID(person string, window time.Time) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("urn:leadkart:audit:before-routing-summary:"+person+":"+window.UTC().Format(time.RFC3339Nano)))
 }
 
-// rowEntry is rec as its audit row, with the correlation it carries.
+// RowEntry is rec as its audit row, with the correlation it carries.
 func RowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (audit.Entry, error) {
 	body := writePayload{
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
@@ -218,7 +218,7 @@ func newSummaryRecorder(w refusalAuditWriter, log *slog.Logger) authn.SummaryRec
 	}
 }
 
-// newRefusalAudit returns the public chain's audit of the writes it refuses before the mux (review AUD
+// NewRefusalAudit returns the public chain's audit of the writes it refuses before the mux (review AUD
 // I-2, N-1 and N2-1..N2-3, ADR 0087 decision 5): a verified, current caller's refused write is one
 // api.write row (stage before_routing) through the same recorder as every other write, within a
 // per-person budget and a cap on concurrent inserts; past either it increments

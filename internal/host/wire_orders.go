@@ -50,7 +50,7 @@ import (
 // in cmd/worker.
 // wireOrdersApprovalReads is Orders' discount and write-off request reads: the Orders routes and
 // the Home's approvals window share them, so the queue the Home counts is the queue the box lists.
-func wireOrdersApprovalReads(deps HostDeps) ordersquery.ApprovalReads {
+func wireOrdersApprovalReads(deps Deps) ordersquery.ApprovalReads {
 	pool, tx := deps.Pool, deps.Tx
 	team, policy := NewProductionHierarchyReader(tx), ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	return ordersquery.NewApprovalReads(ordersadapters.NewApprovalRepository(pool, tx), team, policy,
@@ -58,8 +58,8 @@ func wireOrdersApprovalReads(deps HostDeps) ordersquery.ApprovalReads {
 		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
 }
 
-// wireOrders wires Orders, its workbook kinds included ([withOrdersImports]).
-func WireOrders(deps HostDeps) ordersapp.Application {
+// WireOrders wires Orders, its workbook kinds included ([withOrdersImports]).
+func WireOrders(deps Deps) ordersapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	quotations := ordersadapters.NewQuotationRepository(pool, tx)
 	orders := ordersadapters.NewOrderRepository(pool, tx)

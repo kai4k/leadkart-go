@@ -156,7 +156,7 @@ func NewE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 		RateLimit: config.RateLimitConfig{CreateUser: GenerousCreateUser},
 	}
 	hybrid := NewTestHybridCache(t)
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, hybrid, nil, now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}

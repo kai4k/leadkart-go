@@ -66,7 +66,7 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, NewTestHybridCache(t), nil, time.Now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, NewTestHybridCache(t), nil, time.Now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}

@@ -74,7 +74,7 @@ func TestArch_AuditLogIsAppendOnly(t *testing.T) {
 	runGate(t, "TestArch_AuditLogIsAppendOnly", checkAuditLogIsAppendOnly)
 }
 
-func checkAuditLogIsAppendOnly(t *testing.T, root, ext string) []finding {
+func checkAuditLogIsAppendOnly(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	mutPolRE := regexp.MustCompile(`(?is)CREATE\s+POLICY\s+\w+\s+ON\s+\w+\.audit_log_entry\s+FOR\s+(UPDATE|DELETE)`)

@@ -19,13 +19,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 )
 
-// strictAuditWriter writes one audit row and returns the database error ([audit.Writer.WriteStrict]),
+// StrictAuditWriter writes one audit row and returns the database error ([audit.Writer.WriteStrict]),
 // because this trail owns its failure policy: log at ERROR and count, never fail the request.
 type StrictAuditWriter interface {
 	WriteStrict(ctx context.Context, e audit.Entry) error
 }
 
-// newScopeAccessRecorder returns the [authn.ScopeAccessRecorder] the API installs on TenantScope.
+// NewScopeAccessRecorder returns the [authn.ScopeAccessRecorder] the API installs on TenantScope.
 // A failed write increments leadkart.platform.access_audit_write_failed (alert on it) and is logged
 // at ERROR; the request it describes has already been answered.
 func NewScopeAccessRecorder(w StrictAuditWriter, log *slog.Logger, meter metric.Meter) authn.ScopeAccessRecorder {

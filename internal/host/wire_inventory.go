@@ -23,7 +23,7 @@ import (
 
 // ----- Inventory wiring (ADR 0061 — Slice 1) -------------------------------
 
-// wireInventory wires the Inventory Application from a pgxpool.
+// WireInventory wires the Inventory Application from a pgxpool.
 // Mirror of buildIdentityApp at a smaller scale — single bounded context,
 // no JWT issuance / cache concerns.
 //
@@ -33,7 +33,7 @@ import (
 //
 // The catalogue import kinds (products, batches) land on their own keys, and hold their to-fix rows
 // through the imports module's events (their routes spend the per-company bulk budget at the port).
-func WireInventory(deps HostDeps) inventoryapp.Application {
+func WireInventory(deps Deps) inventoryapp.Application {
 	pool, tx := deps.Pool, deps.Tx
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	productReader := inventoryadapters.NewProductReader(pool, tx)

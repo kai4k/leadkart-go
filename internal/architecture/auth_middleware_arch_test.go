@@ -14,16 +14,6 @@ import (
 	"testing"
 )
 
-// publicAPIRoutes reads the unauthenticated API routes from the contract itself: an operation that
-// declares `security: []` in api/openapi.yaml is public (login, refresh, logout, the sign-in steps, a
-// shared document whose token is the credential). Anything else under /api/ must carry an auth gate.
-// Routes outside /api/ (root redirect, favicon, docs, the spec file) are the host's own surface, not the
-// product API, and are not examined.
-func publicAPIRoutes(t *testing.T) map[string]bool {
-	t.Helper()
-	return publicAPIRoutesIn(loadSpec(t))
-}
-
 func publicAPIRoutesIn(doc map[string]any) map[string]bool {
 	out := map[string]bool{}
 	paths, _ := doc["paths"].(map[string]any)

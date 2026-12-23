@@ -31,7 +31,7 @@ func checkNoNakedGoroutinesInHandlers(t *testing.T, root, ext string) []finding 
 	var out []finding
 	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		mod, rest, ok := internalModuleOf(goModule + rel)
-		if !ok || mod == "common" || mod == "architecture" || !(under(rest, "app/command") || under(rest, "app/query")) {
+		if !ok || mod == "common" || mod == "architecture" || !under(rest, "app/command") && !under(rest, "app/query") {
 			return
 		}
 		f := parseSource(t, rel, src)
@@ -201,7 +201,7 @@ func checkNoTimeSleepInRequestPath(t *testing.T, root, ext string) []finding {
 	var out []finding
 	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		mod, rest, ok := internalModuleOf(goModule + rel)
-		if !ok || mod == "common" || mod == "architecture" || !(under(rest, "app") || under(rest, "ports")) {
+		if !ok || mod == "common" || mod == "architecture" || !under(rest, "app") && !under(rest, "ports") {
 			return
 		}
 		f := parseSource(t, rel, src)

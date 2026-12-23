@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -75,7 +74,7 @@ func readUserDto(ctx context.Context, a app.Application, tid tenancy.ID, id memb
 	// gets the user without the field: no error, nothing to learn from.
 	if authn.Satisfies(ctx, permission.IdentityPermissions.Users.UpdatePermissions) {
 		ov, oerr := a.Queries.GetUserOverrides.Handle(ctx, query.GetUserOverridesQuery{
-			TenantID: tid, MembershipID: id, Actor: identityquery.AuthorityFrom(ctx)})
+			TenantID: tid, MembershipID: id, Actor: query.AuthorityFrom(ctx)})
 		if oerr != nil {
 			return UserDto{}, oerr
 		}
@@ -300,7 +299,7 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 			Department:    req.Department,
 			StatusMessage: req.StatusMessage,
 			Mobile:        req.Mobile,
-			Actor:         identityquery.AuthorityFrom(r.Context()),
+			Actor:         query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -330,7 +329,7 @@ func handleSwitchOffUser(log *slog.Logger, a app.Application) http.Handler {
 			TenantID:     tenancy.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -364,7 +363,7 @@ func handleMarkUserLeft(log *slog.Logger, a app.Application) http.Handler {
 			TenantID:     tenancy.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 			Handover:     ho,
 			LeadReach:    leads,
 			TaskReach:    tasks,
@@ -392,7 +391,7 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		res, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
 			TenantID:     tenancy.ID(tid),
 			MembershipID: id,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeCredentialError(w, log, r, err)
@@ -435,7 +434,7 @@ func handleActivateUsers(log *slog.Logger, a app.Application) http.Handler {
 			MembershipIDs: ids,
 			AllInactive:   req.AllInactive,
 			Reason:        req.Reason,
-			Actor:         identityquery.AuthorityFrom(r.Context()),
+			Actor:         query.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeActivationError(w, log, r, err)
@@ -497,7 +496,7 @@ func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {
 			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
 			RoleID:       roleID,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
@@ -524,7 +523,7 @@ func handleRevokeUserRole(log *slog.Logger, a app.Application) http.Handler {
 			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
 			RoleID:       rid,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
@@ -566,7 +565,7 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 				GrantedNames:     req.Granted,
 				RevokedNames:     req.Revoked,
 				OverridesVersion: req.OverridesVersion,
-				Actor:            identityquery.AuthorityFrom(r.Context()),
+				Actor:            query.AuthorityFrom(r.Context()),
 			})
 		// The live overrides are not the ones this save was made from: nothing was
 		// written, the client reads the user again.
@@ -616,7 +615,7 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 			MembershipID: mid,
 			ManagerID:    managerID,
 			Reason:       req.Reason,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
@@ -638,7 +637,7 @@ func handleRemoveUserManager(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.RemoveUserManager.Handle(r.Context(), command.RemoveUserManagerCommand{
 			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
-			Actor:        identityquery.AuthorityFrom(r.Context()),
+			Actor:        query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
@@ -680,7 +679,7 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 		}
 		res, err := a.Commands.TransferReports.Handle(r.Context(), command.TransferReportsCommand{
 			TenantID: tenancy.ID(tid), FromMembershipID: from, NewManagerID: managerID,
-			Reason: req.Reason, Actor: identityquery.AuthorityFrom(r.Context()),
+			Reason: req.Reason, Actor: query.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeUserMutationError(w, log, r, err)
@@ -746,7 +745,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			LastName:              req.LastName,
 			Mobile:                req.Mobile,
 			CreatedByMembershipID: callerMembership,
-			Actor:                 identityquery.AuthorityFrom(r.Context()),
+			Actor:                 query.AuthorityFrom(r.Context()),
 		})
 		switch {
 		case writeAuthorityError(w, err):

@@ -48,12 +48,6 @@ func loadSpec(t *testing.T) map[string]any {
 	return doc
 }
 
-// specPaths returns the (lowered) HTTP methods + path keys in the spec.
-func specPaths(t *testing.T) []string {
-	t.Helper()
-	return specPathsIn(loadSpec(t))
-}
-
 func specPathsIn(doc map[string]any) []string {
 	paths, _ := doc["paths"].(map[string]any)
 	out := []string{}
@@ -66,10 +60,6 @@ func specPathsIn(doc map[string]any) []string {
 	slices.Sort(out)
 	return out
 }
-
-// codeRoutes returns the "METHOD /path" patterns of every registration the
-// shared scanner reads; unreadable registrations fail the calling test.
-func codeRoutes(t *testing.T) []string { return codeRoutesIn(t, repoRoot(t), ".go") }
 
 func codeRoutesIn(t *testing.T, root, ext string) []string {
 	t.Helper()

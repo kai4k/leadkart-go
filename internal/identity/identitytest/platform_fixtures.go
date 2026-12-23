@@ -66,10 +66,7 @@ func GrantOverride(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenant
 			if o.PermissionName == permission {
 				continue
 			}
-			if err := q.InsertPermissionOverride(ctx, db.InsertPermissionOverrideParams{
-				MembershipID: o.MembershipID, PermissionName: o.PermissionName, Kind: o.Kind,
-				TenantID: o.TenantID, UpdatedAt: o.UpdatedAt, ExpiresAt: o.ExpiresAt,
-			}); err != nil {
+			if err := q.InsertPermissionOverride(ctx, db.InsertPermissionOverrideParams(o)); err != nil {
 				return err
 			}
 		}

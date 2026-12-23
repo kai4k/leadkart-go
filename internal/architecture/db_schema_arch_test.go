@@ -165,7 +165,7 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 	runGate(t, "TestArch_NoCrossSchemaJoins", checkNoCrossSchemaJoins)
 }
 
-func checkNoCrossSchemaJoins(t *testing.T, root, ext string) []finding {
+func checkNoCrossSchemaJoins(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	fromRE := regexp.MustCompile(`(?i)\bFROM\s+([a-zA-Z_][a-zA-Z0-9_]*)\.[a-zA-Z_][a-zA-Z0-9_]*`)
@@ -572,7 +572,7 @@ func TestArch_MoneyColumnsAreBigint(t *testing.T) {
 	runGate(t, "TestArch_MoneyColumnsAreBigint", checkMoneyColumnsAreBigint)
 }
 
-func checkMoneyColumnsAreBigint(t *testing.T, root, ext string) []finding {
+func checkMoneyColumnsAreBigint(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	moneyColRE := regexp.MustCompile(`(?im)^\s+(\w*(?:amount|price|cost|balance|fee|paise|fare|charge|refund|gst_amount|tax_amount)\w*)\s+(\w+)`)
@@ -651,7 +651,7 @@ func TestArch_IndexNamingConvention(t *testing.T) {
 	runGate(t, "TestArch_IndexNamingConvention", checkIndexNamingConvention)
 }
 
-func checkIndexNamingConvention(t *testing.T, root, ext string) []finding {
+func checkIndexNamingConvention(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	indexRE := regexp.MustCompile(`(?im)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)`)
@@ -691,7 +691,7 @@ func TestArch_EveryMigrationHasDownSection(t *testing.T) {
 	runGate(t, "TestArch_EveryMigrationHasDownSection", checkEveryMigrationHasDownSection)
 }
 
-func checkEveryMigrationHasDownSection(t *testing.T, root, ext string) []finding {
+func checkEveryMigrationHasDownSection(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	type violation struct {
@@ -726,7 +726,7 @@ func TestArch_MigrationFilenameFormat(t *testing.T) {
 	runGate(t, "TestArch_MigrationFilenameFormat", checkMigrationFilenameFormat)
 }
 
-func checkMigrationFilenameFormat(t *testing.T, root, ext string) []finding {
+func checkMigrationFilenameFormat(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	pat := regexp.MustCompile(`^\d{14}_[a-z0-9_]+\.sql$`)
@@ -832,7 +832,7 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 	runGate(t, "TestArch_AuditChainColumnsOnTenantTables", checkAuditChainColumnsOnTenantTables)
 }
 
-func checkAuditChainColumnsOnTenantTables(t *testing.T, root, ext string) []finding {
+func checkAuditChainColumnsOnTenantTables(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	// Match CREATE TABLE <schema>.<name> ( ... ); for any schema.
@@ -977,7 +977,7 @@ func TestArch_NoDropTableWithoutADRRef(t *testing.T) {
 	runGate(t, "TestArch_NoDropTableWithoutADRRef", checkNoDropTableWithoutADRRef)
 }
 
-func checkNoDropTableWithoutADRRef(t *testing.T, root, ext string) []finding {
+func checkNoDropTableWithoutADRRef(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	dropRE := regexp.MustCompile(`(?i)\bDROP\s+TABLE\b`)
@@ -1004,7 +1004,7 @@ func checkNoDropTableWithoutADRRef(t *testing.T, root, ext string) []finding {
 	}
 
 	for _, v := range violations {
-		out = append(out, finding{key: migrationKey(v.file), msg: fmt.Sprintf("%s — DROP TABLE without ADR reference", v.file)})
+		out = append(out, finding{key: migrationKey(v.file), msg: v.file + " — DROP TABLE without ADR reference"})
 	}
 	return out
 }
@@ -1118,7 +1118,7 @@ func TestArch_MigrationUsesStatementBegin(t *testing.T) {
 	runGate(t, "TestArch_MigrationUsesStatementBegin", checkMigrationUsesStatementBegin)
 }
 
-func checkMigrationUsesStatementBegin(t *testing.T, root, ext string) []finding {
+func checkMigrationUsesStatementBegin(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	type violation struct {
@@ -1212,7 +1212,7 @@ func TestArch_NoDropColumnWithoutADRRef(t *testing.T) {
 	runGate(t, "TestArch_NoDropColumnWithoutADRRef", checkNoDropColumnWithoutADRRef)
 }
 
-func checkNoDropColumnWithoutADRRef(t *testing.T, root, ext string) []finding {
+func checkNoDropColumnWithoutADRRef(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	dropRE := regexp.MustCompile(`(?i)DROP\s+COLUMN`)
@@ -1248,7 +1248,7 @@ func TestArch_NoDropConstraintWithoutADRRef(t *testing.T) {
 	runGate(t, "TestArch_NoDropConstraintWithoutADRRef", checkNoDropConstraintWithoutADRRef)
 }
 
-func checkNoDropConstraintWithoutADRRef(t *testing.T, root, ext string) []finding {
+func checkNoDropConstraintWithoutADRRef(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	dropRE := regexp.MustCompile(`(?i)DROP\s+CONSTRAINT`)
@@ -1288,7 +1288,7 @@ func TestArch_DataLiftHasRollbackPath(t *testing.T) {
 	runGate(t, "TestArch_DataLiftHasRollbackPath", checkDataLiftHasRollbackPath)
 }
 
-func checkDataLiftHasRollbackPath(t *testing.T, root, ext string) []finding {
+func checkDataLiftHasRollbackPath(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	liftRE := regexp.MustCompile(`(?is)INSERT\s+INTO\s+\S+\s*\([^)]*\)\s*SELECT`)
 
@@ -1328,7 +1328,7 @@ func TestArch_ConcurrentIndexOnHotTables(t *testing.T) {
 	runGate(t, "TestArch_ConcurrentIndexOnHotTables", checkConcurrentIndexOnHotTables)
 }
 
-func checkConcurrentIndexOnHotTables(t *testing.T, root, ext string) []finding {
+func checkConcurrentIndexOnHotTables(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	migs := migrationSources(loadMigrationsIn(t, filepath.Join(root, "migrations")))
 	hot := hotTablesOf(migs)

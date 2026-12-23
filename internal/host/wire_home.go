@@ -33,7 +33,8 @@ type homeWiring struct {
 	completeness *homequery.CompletenessHandler
 }
 
-func WireHome(deps HostDeps) homeWiring {
+// WireHome wires the Home summary.
+func WireHome(deps Deps) homeWiring {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	identityFacts := identityadapters.NewHomeFacts(pool, tx)
 	// The caller's approver queue under the rules of GET /permission-requests?role=approver

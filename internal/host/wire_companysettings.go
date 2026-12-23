@@ -15,10 +15,10 @@ import (
 	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
 )
 
-// wireCompanySettings wires the company_settings module (ADR 0070): the
+// WireCompanySettings wires the company_settings module (ADR 0070): the
 // versioned commerce policy, its history and the GST rate list. The tenant
 // registered seed subscriber and the daily republish job live in cmd/worker.
-func WireCompanySettings(deps HostDeps) companysettingsapp.Application {
+func WireCompanySettings(deps Deps) companysettingsapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	repo := companysettingsadapters.NewSettingsRepository(pool, tx)
 	history := companysettingsadapters.NewSettingsHistoryReader(pool, tx)

@@ -27,7 +27,7 @@ func TestLabelAndEmail_CarryTheToken(t *testing.T) {
 	}
 	// One test draws the same label twice (two members under one prefix): the address
 	// must differ, or the second insert collides on the unique index.
-	if f.Email("admin") == f.Email("admin") {
+	if first, second := f.Email("admin"), f.Email("admin"); first == second {
 		t.Error("two addresses from one label are equal")
 	}
 }

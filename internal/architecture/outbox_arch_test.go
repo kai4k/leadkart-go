@@ -197,15 +197,6 @@ func clauseHasIDTiebreaker(clause string) bool {
 	return col == "id"
 }
 
-// lineNumber returns the 1-indexed line containing position `pos`
-// inside `body`. Used to emit human-readable diagnostics.
-func lineNumber(body string, pos int) int {
-	if pos < 0 || pos > len(body) {
-		return 0
-	}
-	return strings.Count(body[:pos], "\n") + 1
-}
-
 // TestArch_OutboxDrainUsesSkipLocked asserts every outbox drain query
 // (the forwarder's "unforwarded" SELECT) carries FOR UPDATE SKIP LOCKED.
 // Without it, two forwarder replicas (e.g. during a rolling deploy) read

@@ -39,7 +39,7 @@ func newCustomersWorld(t *testing.T) (hosttest.E2eFixture, hosttest.RegisteredTe
 	cfg.JWT = config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"}
 	cfg.HTTP.TrustedProxies = "127.0.0.0/8"
 	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, hosttest.NewTestHybridCache(t), nil, time.Now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, hosttest.NewTestHybridCache(t), nil, time.Now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}

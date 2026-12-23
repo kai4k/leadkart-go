@@ -283,7 +283,7 @@ func checkNoFmtPrintInProduction(t *testing.T, root, ext string) []finding {
 	})
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s", v.call)})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.call})
 	}
 	return out
 }
@@ -485,7 +485,7 @@ func TestArch_EveryProblemDetailHasType(t *testing.T) {
 	runGate(t, "TestArch_EveryProblemDetailHasType", checkEveryProblemDetailHasType)
 }
 
-func checkEveryProblemDetailHasType(t *testing.T, root, ext string) []finding {
+func checkEveryProblemDetailHasType(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	raw, err := readFileBytes(filepath.Join(root, "api", "openapi.yaml"))
@@ -569,7 +569,7 @@ func checkAuditLogWritesForAuthnEvents(t *testing.T, root, ext string) []finding
 	}
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s — no audit/outbox/event surface", v.file)})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file + " — no audit/outbox/event surface"})
 	}
 	return out
 }

@@ -3,7 +3,6 @@ package ports
 import (
 	"encoding/json"
 	"errors"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"math"
 	"net/http"
@@ -449,7 +448,7 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			AdminLastName:  req.AdminLastName,
 			// Re-review 2 RR2-M2: the operator is named when a returning owner's
 			// credential is replaced (pinned end to end by re-review 3 N4's e2e).
-			IssuedBy: identityquery.AuthorityFrom(r.Context()).OperatorPersonID(),
+			IssuedBy: query.AuthorityFrom(r.Context()).OperatorPersonID(),
 		})
 		switch {
 		case writePasswordPolicyError(w, "admin_password", err):

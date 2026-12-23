@@ -1,3 +1,5 @@
+//go:build integration
+
 package adapters_test
 
 import (

@@ -107,17 +107,6 @@ func fixtureRoot(t *testing.T, gate string) string {
 	return filepath.Join(internalDir(t), "architecture", "testdata", "negative", gate)
 }
 
-// repoRel returns path (as a walk produced it) as a slash path relative to the repo root — the
-// spelling every allowlist entry uses, so an entry and the unit its gate examined compare equal.
-func repoRel(t *testing.T, path string) string {
-	t.Helper()
-	rel, err := filepath.Rel(repoRoot(t), path)
-	if err != nil {
-		t.Fatalf("rel %s: %v", path, err)
-	}
-	return filepath.ToSlash(rel)
-}
-
 // requireEntriesExamined fails for every allowlist entry the gate's own walk never produced.
 // examined holds the keys that walk saw, spelled the way the allowlist spells them; an entry
 // naming a unit the gate never examined exempts nothing, so it is stale and must go.
@@ -425,24 +414,4 @@ func vacuous(n int, what string) []finding {
 		return nil
 	}
 	return []finding{{key: "internal", msg: "the gate examined no " + what + ": it is scanning nothing"}}
-}
-
-// mustWalkGoFiles is walkGoFiles for a root that must exist and hold sources: a missing or
-// empty root fails the test (walkGoFiles itself stays lenient for per-module roots a module
-// may not have). It returns the number of files visited.
-func mustWalkGoFiles(t *testing.T, root string, includeTests bool, fn func(path string, src []byte)) int {
-	t.Helper()
-	if _, err := os.Stat(root); err != nil {
-		t.Errorf("walk root %s: %v: the gate would examine nothing", root, err)
-		return 0
-	}
-	n := 0
-	walkGoFiles(t, root, includeTests, func(path string, src []byte) {
-		n++
-		fn(path, src)
-	})
-	if n == 0 {
-		t.Errorf("walk root %s holds no Go source: the gate would examine nothing", root)
-	}
-	return n
 }

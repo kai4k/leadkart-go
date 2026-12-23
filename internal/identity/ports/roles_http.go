@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -184,7 +183,7 @@ func handleCreateRole(log *slog.Logger, a app.Application) http.Handler {
 			HierarchyLevel:    req.HierarchyLevel,
 			ParentRoleID:      parent,
 			ActorMembershipID: actor,
-			Actor:             identityquery.AuthorityFrom(r.Context()),
+			Actor:             query.AuthorityFrom(r.Context()),
 		})
 		switch {
 		case writeAuthorityError(w, err):
@@ -255,7 +254,7 @@ func handleSetRoleParent(log *slog.Logger, a app.Application) http.Handler {
 			NewParentID:       newParent,
 			ActorMembershipID: actor,
 			Reason:            req.Reason,
-			Actor:             identityquery.AuthorityFrom(r.Context()),
+			Actor:             query.AuthorityFrom(r.Context()),
 		})
 		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -296,7 +295,7 @@ func handleUpdateRole(log *slog.Logger, a app.Application) http.Handler {
 			RoleID:         id,
 			Name:           req.Name,
 			HierarchyLevel: hl,
-			Actor:          identityquery.AuthorityFrom(r.Context()),
+			Actor:          query.AuthorityFrom(r.Context()),
 		})
 		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -326,7 +325,7 @@ func handleReplaceRolePermissions(log *slog.Logger, a app.Application) http.Hand
 				TenantID:        tenancy.ID(tid),
 				RoleID:          id,
 				PermissionNames: req.Permissions,
-				Actor:           identityquery.AuthorityFrom(r.Context()),
+				Actor:           query.AuthorityFrom(r.Context()),
 			})
 		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -355,7 +354,7 @@ func handleGrantRolePermission(log *slog.Logger, a app.Application) http.Handler
 				TenantID:       tenancy.ID(tid),
 				RoleID:         id,
 				PermissionName: req.Permission,
-				Actor:          identityquery.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
 		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -384,7 +383,7 @@ func handleRevokeRolePermission(log *slog.Logger, a app.Application) http.Handle
 				TenantID:       tenancy.ID(tid),
 				RoleID:         id,
 				PermissionName: req.Permission,
-				Actor:          identityquery.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
 		writeRoleResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -415,7 +414,7 @@ func handleChangeRoleStatus(log *slog.Logger, a app.Application, reactivate bool
 			TenantID:  tenancy.ID(tid),
 			RoleID:    id,
 			ChangedBy: c.Subject,
-			Actor:     identityquery.AuthorityFrom(r.Context()),
+			Actor:     query.AuthorityFrom(r.Context()),
 		}
 		var err error
 		if reactivate {

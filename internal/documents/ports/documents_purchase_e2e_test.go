@@ -72,7 +72,7 @@ func newSourcesFixture(t *testing.T) hosttest.E2eFixture {
 	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
 	cfg.RateLimit.CreateUser = hosttest.GenerousCreateUser
 	cfg.Identity.StaffMfa = config.StaffMfaOptional
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, hosttest.NewTestHybridCache(t), nil, time.Now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, hosttest.NewTestHybridCache(t), nil, time.Now), cfg)
 	require.NoError(t, err)
 	mw, err := host.BuildPublicChain(cfg, hosttest.SilentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now, nil)
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
-// wire_host.go — what every module's wiring shares (hostDeps) and the host's own request budgets.
+// wire_host.go — what every module's wiring shares (Deps) and the host's own request budgets.
 
 package host
 
@@ -31,10 +31,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 )
 
-// hostDeps is what the host hands every module's wiring (wire_<module>.go): the one pool and its
+// Deps is what the host hands every module's wiring (wire_<module>.go): the one pool and its
 // transactor, the clock, the logger and the hybrid cache. A module's wiring takes what it needs from
 // here, so a lane that needs one more of them changes its own wire file, not main.
-type HostDeps struct {
+type Deps struct {
 	Pool  *pgxpool.Pool
 	Tx    *pg.Transactor
 	Now   func() time.Time
@@ -44,14 +44,14 @@ type HostDeps struct {
 	HeldRows bridges.HeldRows
 }
 
-// newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
+// NewDeps builds the host dependencies over one pool: its transactor is the one every module's
 // repositories join (a transactor holds nothing but the pool).
-func NewHostDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.Logger, now func() time.Time) HostDeps {
+func NewDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.Logger, now func() time.Time) Deps {
 	tx := pg.NewTransactor(pool)
-	return HostDeps{Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache, HeldRows: bridges.NewHeldRows(tx)}
+	return Deps{Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache, HeldRows: bridges.NewHeldRows(tx)}
 }
 
-// newProductionHierarchyReader is the one construction of the tree reader the running API uses: slog's
+// NewProductionHierarchyReader is the one construction of the tree reader the running API uses: slog's
 // default logger and the global OpenTelemetry meter (identity/adapters ReportingTreePG, ADR 0076). The
 // work-item scope resolves through it; it passes through inactive members (N-3) and is cycle- and
 // depth-guarded (N-2).
@@ -59,7 +59,7 @@ func NewProductionHierarchyReader(tx *pg.Transactor) *identityadapters.Reporting
 	return identityadapters.NewReportingTreePG(tx, slog.Default(), otel.Meter(identityadapters.ReportingTreeMeterName))
 }
 
-// tokenLimitedRoutes are the credential routes whose handler limits them per person, and no
+// TokenLimitedRoutes are the credential routes whose handler limits them per person, and no
 // per-address limiter counts: refresh per session (the family its token belongs to), and the
 // company choice per person (the verified company-choice token names them; ADR 0079). See
 // [newTokenAttemptLimiters]. The company switch is not one of them: it is signed in, so the
@@ -90,7 +90,7 @@ func pseudonymSecret(cfg config.AppConfig) (secret []byte, fromSigningKey bool, 
 	return []byte(cfg.JWT.SigningKey), true, nil
 }
 
-// argonClientContext names the caller (the forwarded client, IPv6 per /64) in the
+// ArgonClientContext names the caller (the forwarded client, IPv6 per /64) in the
 // request context: the refresh grace replay binds a consumed token to it
 // (argon2.ClientFrom). The Argon2 gate does NOT bound work by it any more; it bounds
 // work per person (owner decision 2026-11-29, ADR 0068 D12 note).
@@ -102,7 +102,7 @@ func ArgonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 	}
 }
 
-// routeRateLimits maps the per-route, per-address settings onto the exact "METHOD /path"
+// RouteRateLimits maps the per-route, per-address settings onto the exact "METHOD /path"
 // patterns the host registers (TestRouteRateLimits_KeysAreRegisteredRoutes pins
 // each key to a real route, so a renamed path cannot silently lose its limit).
 // The credential routes are not here: they are limited per person
@@ -116,7 +116,7 @@ func RouteRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	}
 }
 
-// replayFields are the routes whose answer carries a secret that is shown once: the idempotency
+// ReplayFields are the routes whose answer carries a secret that is shown once: the idempotency
 // store keeps only the named fields, so a replay answers without it (route_ratelimit_test
 // resolves each key to a registered route).
 //
@@ -160,7 +160,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 	}
 }
 
-// accountRateLimits are the per-person buckets of the credential routes whose body
+// AccountRateLimits are the per-person buckets of the credential routes whose body
 // names an account by email (owner decision 2026-11-29, ADR 0068 D11 addendum 2): one
 // limit per person from every address together, and no per-address limit.
 func AccountRateLimits(rl config.RateLimitConfig) httpmw.AccountRateLimits {
@@ -173,7 +173,7 @@ func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
 	return httpmw.LimiterConfig{RatePerSecond: l.PerMinute / 60, Burst: l.Burst}
 }
 
-// bulkRoutes are the bulk import routes every module's ports serve (design 2026-12-12 §4.9), composed
+// BulkRoutes are the bulk import routes every module's ports serve (design 2026-12-12 §4.9), composed
 // once for the idempotency middleware's oversize answer. Every module that lands a workbook kind is
 // listed, so a new kind's route joins its own module's BulkRoutes and AddBulkRoutes (its ports), never
 // this list or a table in common; TestBulkRoutes_AreExactlyTheRoutesTheModulesServe holds the two equal.

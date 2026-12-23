@@ -17,7 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 )
 
-// syncWriterFake is a strictAuditWriter safe for a server's goroutines.
+// SyncWriterFake is a strictAuditWriter safe for a server's goroutines.
 type SyncWriterFake struct {
 	Mu   sync.Mutex
 	rows []audit.Entry
@@ -34,6 +34,7 @@ func (f *SyncWriterFake) WriteStrictMany(_ context.Context, es []audit.Entry) er
 	return nil
 }
 
+// WriteStrict records the entry.
 func (f *SyncWriterFake) WriteStrict(_ context.Context, e audit.Entry) error {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
@@ -41,6 +42,7 @@ func (f *SyncWriterFake) WriteStrict(_ context.Context, e audit.Entry) error {
 	return nil
 }
 
+// Take returns the recorded entries.
 func (f *SyncWriterFake) Take() []audit.Entry {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
@@ -49,9 +51,10 @@ func (f *SyncWriterFake) Take() []audit.Entry {
 	return out
 }
 
+// PathParamRE matches a {param} path segment.
 var PathParamRE = regexp.MustCompile(`\{[^}]+\}`)
 
-// fullAuditedServer is the whole tree main serves, built as main builds it (every module, Home,
+// FullAuditedServer is the whole tree main serves, built as main builds it (every module, Home,
 // Purchase, the import log and the bulk routes), with its route index; its audit rows go to rows.
 func FullAuditedServer(t *testing.T, rows *SyncWriterFake) (http.Handler, *host.RouteIndex) {
 	t.Helper()

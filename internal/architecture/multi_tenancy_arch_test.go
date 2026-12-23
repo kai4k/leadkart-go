@@ -71,7 +71,7 @@ func TestArch_EveryTenantTableHasRLSAndForce(t *testing.T) {
 	runGate(t, "TestArch_EveryTenantTableHasRLSAndForce", checkEveryTenantTableHasRLSAndForce)
 }
 
-func checkEveryTenantTableHasRLSAndForce(t *testing.T, root, ext string) []finding {
+func checkEveryTenantTableHasRLSAndForce(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	// Closed: migration 20260603000202_force_rls_on_tenant_tables.sql adds
@@ -188,7 +188,7 @@ func TestArch_EveryTenantTableHasRLSPolicies(t *testing.T) {
 	runGate(t, "TestArch_EveryTenantTableHasRLSPolicies", checkEveryTenantTableHasRLSPolicies)
 }
 
-func checkEveryTenantTableHasRLSPolicies(t *testing.T, root, ext string) []finding {
+func checkEveryTenantTableHasRLSPolicies(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	enableRE := regexp.MustCompile(`(?im)\bALTER TABLE\s+([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY`)

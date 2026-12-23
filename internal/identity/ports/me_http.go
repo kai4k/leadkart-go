@@ -2,7 +2,6 @@ package ports
 
 import (
 	"context"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 
@@ -76,7 +75,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 		perms := make([]string, len(c.Permissions))
 		copy(perms, c.Permissions)
 
-		actor := identityquery.AuthorityFrom(r.Context())
+		actor := query.AuthorityFrom(r.Context())
 		dto := CapabilitiesDto{
 			PersonID:             c.Subject,
 			MembershipID:         c.MembershipID,

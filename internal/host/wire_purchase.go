@@ -24,11 +24,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
-// wirePurchase wires the Purchase module. A goods receipt and a debit note that returns goods are sagas (design
+// WirePurchase wires the Purchase module. A goods receipt and a debit note that returns goods are sagas (design
 // X4E): each is saved Pending and Inventory answers by event (the worker applies the answer); this side asks
 // Inventory only to judge a receipt's lines and to read a batch's quarantine, through bridges.
 // The supplier import lands on the suppliers' own keys (its route spends the bulk budget at the port).
-func WirePurchase(deps HostDeps) purchaseapp.Application {
+func WirePurchase(deps Deps) purchaseapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
 	materials := purchaseadapters.NewMaterialRepository(pool, tx)

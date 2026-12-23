@@ -75,7 +75,7 @@ func checkKeysetQueryEXPLAINTest(t *testing.T, root, ext string) []finding {
 	}
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("Page method without EXPLAIN test: %s", strings.TrimSpace(v.fn))})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: "Page method without EXPLAIN test: " + strings.TrimSpace(v.fn)})
 	}
 	return out
 }
@@ -291,9 +291,7 @@ func checkPgxpoolConfigBounded(t *testing.T, root, ext string) []finding {
 func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 	t.Parallel()
 
-	runGate(t, "TestArch_ListHandlersBoundedByPaginationShape", func(t *testing.T, root, ext string) []finding {
-		return checkListHandlersBounded(t, root, ext)
-	})
+	runGate(t, "TestArch_ListHandlersBoundedByPaginationShape", checkListHandlersBounded)
 }
 
 // listHandlerDirRE is a module's query handlers and ports, the places a list handler lives.

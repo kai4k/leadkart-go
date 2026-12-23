@@ -70,7 +70,7 @@ func checkNoClockPackageReference(t *testing.T, root, ext string) []finding {
 	})
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s", v.file)})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
 	return out
 }
@@ -366,7 +366,7 @@ func checkNoFilesystemInDomain(t *testing.T, root, ext string) []finding {
 	}
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s", v.file)})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
 	return out
 }

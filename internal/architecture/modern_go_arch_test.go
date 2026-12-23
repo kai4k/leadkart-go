@@ -120,7 +120,7 @@ func TestArch_NoBannedDeps(t *testing.T) {
 	runGate(t, "TestArch_NoBannedDeps", checkNoBannedDeps)
 }
 
-func checkNoBannedDeps(t *testing.T, root, ext string) []finding {
+func checkNoBannedDeps(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	banned := map[string]string{
@@ -231,7 +231,7 @@ func checkNoMustInRequestPath(t *testing.T, root, ext string) []finding {
 	var out []finding
 	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		mod, rest, ok := internalModuleOf(goModule + rel)
-		if !ok || mod == "common" || mod == "architecture" || !(under(rest, "app") || under(rest, "ports") || under(rest, "adapters")) {
+		if !ok || mod == "common" || mod == "architecture" || !under(rest, "app") && !under(rest, "ports") && !under(rest, "adapters") {
 			return
 		}
 		f := parseSource(t, rel, src)

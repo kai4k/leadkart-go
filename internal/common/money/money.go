@@ -103,7 +103,7 @@ func FormatPaiseINR(paise int64) string {
 // consistent two-decimal display width.
 func Format(minor int64, c Currency) string {
 	div := c.MinorUnitsPerMajor()
-	if div == 0 {
+	if div <= 0 {
 		// Unknown currency — fall back to bare integer with the wire
 		// code as suffix (e.g. "12345 XYZ"). Operators see this only
 		// when migration adds a new currency without extending the
@@ -115,12 +115,15 @@ func Format(minor int64, c Currency) string {
 	// Take the magnitude in uint64. Negating in int64 overflows for
 	// math.MinInt64, whose magnitude (2^63) has no int64 form and would
 	// come back negative, garbling the grouping below.
-	abs := uint64(minor)
-	if negative {
-		abs = -abs
+	var abs uint64
+	if minor >= 0 {
+		abs = uint64(minor)
+	} else if m := -(minor + 1); m >= 0 { // always true; the guard tells gosec the conversion is safe
+		abs = uint64(m) + 1
 	}
-	majorPart := abs / uint64(div)
-	minorPart := abs % uint64(div)
+	udiv := uint64(div)
+	majorPart := abs / udiv
+	minorPart := abs % udiv
 
 	var grouped string
 	if c == INR {

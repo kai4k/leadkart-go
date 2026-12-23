@@ -404,6 +404,19 @@ type RotationParams struct {
 	Now time.Time
 }
 
+// checkRotationShape refuses a rotation that cannot mint a successor.
+func checkRotationShape(rp RotationParams) error {
+	switch {
+	case rp.Candidate.IsZero():
+		return fmt.Errorf("%w: new token hash required", ErrInvalid)
+	case rp.NextTokenID == "":
+		return fmt.Errorf("%w: next token id required", ErrInvalid)
+	case rp.TTL <= 0:
+		return fmt.Errorf("%w: ttl must be positive", ErrInvalid)
+	}
+	return nil
+}
+
 // RotateWithGrace consumes the current token (presented by hash match) and
 // appends candidateSuccessor as the next generation, or, when the presented
 // token was consumed at most graceWindow ago AND its direct successor is still
@@ -443,14 +456,8 @@ func (f *Family) RotateWithGrace(rp RotationParams) (RotationOutcome, error) {
 		}
 		return 0, fmt.Errorf("%w", ErrRevoked)
 	}
-	if candidateSuccessor.IsZero() {
-		return 0, fmt.Errorf("%w: new token hash required", ErrInvalid)
-	}
-	if rp.NextTokenID == "" {
-		return 0, fmt.Errorf("%w: next token id required", ErrInvalid)
-	}
-	if ttl <= 0 {
-		return 0, fmt.Errorf("%w: ttl must be positive", ErrInvalid)
+	if err := checkRotationShape(rp); err != nil {
+		return 0, err
 	}
 
 	idx := f.findToken(presentedHash)

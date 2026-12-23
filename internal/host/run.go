@@ -99,7 +99,7 @@ const (
 	// browser bursts (page load fans out to a few endpoints) while
 	// throttling brute-force credential stuffing.
 	apiIPRatePerSecond = 10.0
-	ApiIPRateBurst     = 60
+	APIIPRateBurst     = 60
 
 	// Member rate-limit defaults — the general bucket of each signed-in member (owner decision 5,
 	// 2026-12-08: "normal use never sees 429"). A Team page load is about a dozen calls and a bulk
@@ -107,11 +107,11 @@ const (
 	// second refill keep every page and flow clear, while one address holding many member tokens
 	// still meets the signed-in ceiling (httpmw.SignedInAddressMultiplier members' worth). The
 	// per-route budgets of the credential routes stay where they bite brute force or a sweep.
-	ApiMemberRatePerSecond = 50.0
-	ApiMemberRateBurst     = 200
+	APIMemberRatePerSecond = 50.0
+	APIMemberRateBurst     = 200
 )
 
-// run is the testable entrypoint per Mat Ryer 2024 — main() resolves
+// Run is the testable entrypoint per Mat Ryer 2024 — main() resolves
 // OS-level concerns (stdin/stdout/args/signals) and delegates here.
 func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -219,7 +219,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 
 	// Every module is wired in its own wire_<module>.go over the same host dependencies: one pool and
 	// its transactor, the clock, the logger and the hybrid cache.
-	deps := NewHostDeps(pool, hybridCache, logger, time.Now)
+	deps := NewDeps(pool, hybridCache, logger, time.Now)
 	wiring, err := WireIdentity(deps, cfg)
 	if err != nil {
 		return fmt.Errorf("build identity app: %w", err)
@@ -334,7 +334,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	return nil
 }
 
-// buildPublicChain assembles the public middleware chain from configuration.
+// BuildPublicChain assembles the public middleware chain from configuration.
 // main() and the wiring tests both build the chain here, so a test that drives it
 // exercises exactly what production runs: the trusted-proxy list, the global and
 // per-route limiters and the verified idempotency scope. now is the clock of the
@@ -368,11 +368,11 @@ func BuildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		Now:              now,
 		IPRateLimit: httpmw.LimiterConfig{
 			RatePerSecond: apiIPRatePerSecond,
-			Burst:         ApiIPRateBurst,
+			Burst:         APIIPRateBurst,
 		},
 		MemberRateLimit: httpmw.LimiterConfig{
-			RatePerSecond: ApiMemberRatePerSecond,
-			Burst:         ApiMemberRateBurst,
+			RatePerSecond: APIMemberRatePerSecond,
+			Burst:         APIMemberRateBurst,
 		},
 		TrustedProxies:      trustedProxies,
 		RouteRateLimits:     RouteRateLimits(cfg.RateLimit),

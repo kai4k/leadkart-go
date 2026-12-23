@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -310,16 +309,6 @@ func checkPortsOnlyHelpersImportedFromPorts(t *testing.T, root, ext string) []fi
 		}
 	})
 	return out
-}
-
-// listKernel renders a list's keys for a log line.
-func listKernel(m map[string]string) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return strings.Join(keys, ", ")
 }
 
 // impureKernelLeaves are the kernel leaves (paths under internal/common) with an import

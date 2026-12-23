@@ -853,7 +853,7 @@ func checkNoPgxImportInUnitTests(t *testing.T, root, ext string) []finding {
 
 	var out []finding
 	for _, v := range violations {
-		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("%s", v.hit)})
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: v.hit})
 	}
 	return out
 }
@@ -1152,7 +1152,7 @@ func checkIntegrationTestsHaveTimeout(t *testing.T, root, ext string) []finding 
 	})
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s", v.file)})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
 	return out
 }
@@ -1205,7 +1205,7 @@ func checkIntegrationHTTPViaHttptest(t *testing.T, root, ext string) []finding {
 	})
 
 	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s", v.file)})
+		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file})
 	}
 	return out
 }

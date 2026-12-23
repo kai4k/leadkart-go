@@ -17,12 +17,12 @@ import (
 
 // ----- Platform wiring (ADR 0059 — Slice 1) -------------------------------
 
-// wirePlatform wires the Platform module per ADR 0059. Reuses the
+// WirePlatform wires the Platform module per ADR 0059. Reuses the
 // same pgxpool + transactor as Identity (single DB, schema-per-module
 // per ADR 0001). Returns an Application + the concrete repository
 // pointers — main()'s newServer threads the Application into the HTTP
 // handler tree.
-func WirePlatform(deps HostDeps) platformapp.Application {
+func WirePlatform(deps Deps) platformapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)

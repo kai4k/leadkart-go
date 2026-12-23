@@ -396,7 +396,7 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 	runGate(t, "TestArch_ADRsHaveFrontmatter", checkADRsHaveFrontmatter)
 }
 
-func checkADRsHaveFrontmatter(t *testing.T, root, ext string) []finding {
+func checkADRsHaveFrontmatter(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	dir := filepath.Join(root, "docs", "adr")
 	entries, err := readDirSafe(dir)
@@ -452,7 +452,7 @@ func TestArch_DockerfileGoVersionMatchesGoMod(t *testing.T) {
 	runGate(t, "TestArch_DockerfileGoVersionMatchesGoMod", checkDockerfileGoVersionMatchesGoMod)
 }
 
-func checkDockerfileGoVersionMatchesGoMod(t *testing.T, root, ext string) []finding {
+func checkDockerfileGoVersionMatchesGoMod(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	const key = "docker/Dockerfile"
 	src, err := readFileBytes(filepath.Join(root, "docker", "Dockerfile"))
@@ -493,7 +493,7 @@ func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 	runGate(t, "TestArch_LdFlagsTrimpathInTaskfile", checkLdFlagsTrimpathInTaskfile)
 }
 
-func checkLdFlagsTrimpathInTaskfile(t *testing.T, root, ext string) []finding {
+func checkLdFlagsTrimpathInTaskfile(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	src, err := readFileBytes(filepath.Join(root, "Taskfile.yml"))
 	if err != nil {

@@ -18,7 +18,7 @@ import (
 
 // withOrdersImports is orders with its workbook kinds wired (POST /api/v1/orders/customer-accounts/bulk and
 // /api/v1/orders/opening-receivables/bulk).
-func withOrdersImports(orders ordersapp.Application, deps HostDeps) ordersapp.Application {
+func withOrdersImports(orders ordersapp.Application, deps Deps) ordersapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	if now == nil { // a fixture built without a clock
 		now = time.Now

@@ -16,7 +16,7 @@ import (
 // false-failing under load.
 const healthcheckTimeout = 3 * time.Second
 
-// healthcheck probes the admin listener's /alive endpoint. Returns nil
+// Healthcheck probes the admin listener's /alive endpoint. Returns nil
 // on HTTP 200, error otherwise. Reads LEADKART_LISTEN__ADMIN to discover
 // where the admin listener is bound — same env var the runtime config
 // loader consumes, so probe + listener can never disagree.

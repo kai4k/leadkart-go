@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 
@@ -77,7 +76,7 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 				Permission:            perm,
 				DurationDays:          req.DurationDays,
 				Reason:                req.Reason,
-				Actor:                 identityquery.AuthorityFrom(r.Context()),
+				Actor:                 query.AuthorityFrom(r.Context()),
 			})
 		switch {
 		case writeAuthorityError(w, err):
@@ -160,7 +159,7 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			// of the tenant's queue per call (see command.approverQueueWindow),
 			// so a page may hold fewer items than page_size while has_more is true.
 			var decidable command.ListDecidablePermissionRequestsResult
-			approver.Actor = identityquery.AuthorityFrom(r.Context())
+			approver.Actor = query.AuthorityFrom(r.Context())
 			decidable, qerr = a.Commands.ListDecidablePermissionRequests.Handle(r.Context(), approver)
 			reqs := pagination.Page[*permissionrequest.Request]{HasMore: decidable.Page.HasMore, NextCursor: decidable.Page.NextCursor}
 			for _, d := range decidable.Page.Items {
@@ -241,7 +240,7 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 // see it; everyone else, and a missing id, get the same not-found.
 func readPermissionRequestDto(ctx context.Context, a app.Application, tid tenancy.ID, id permissionrequest.ID) (PermissionRequestDto, error) {
 	if err := a.Commands.AuthorizePermissionRequestView.Handle(ctx, command.AuthorizePermissionRequestViewCommand{
-		TenantID: tid, RequestID: id, Actor: identityquery.AuthorityFrom(ctx),
+		TenantID: tid, RequestID: id, Actor: query.AuthorityFrom(ctx),
 	}); err != nil {
 		return PermissionRequestDto{}, err
 	}
@@ -287,7 +286,7 @@ func handleApprovePermissionRequest(log *slog.Logger, a app.Application) http.Ha
 				TenantID:       tenancy.ID(tid),
 				RequestID:      id,
 				DecisionReason: req.DecisionReason,
-				Actor:          identityquery.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
 		switch {
 		case writeAuthorityError(w, err):
@@ -344,7 +343,7 @@ func handleDenyPermissionRequest(log *slog.Logger, a app.Application) http.Handl
 				TenantID:       tenancy.ID(tid),
 				RequestID:      id,
 				DecisionReason: req.DecisionReason,
-				Actor:          identityquery.AuthorityFrom(r.Context()),
+				Actor:          query.AuthorityFrom(r.Context()),
 			})
 		switch {
 		case writeAuthorityError(w, err):

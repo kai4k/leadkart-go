@@ -12,10 +12,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
-// wireNotifications wires the Notifications module per BRD §6.9. The HTTP
+// WireNotifications wires the Notifications module per BRD §6.9. The HTTP
 // inbox (this app) is the read + self-service-action side; the cross-module
 // fan-out subscribers live in cmd/worker.
-func WireNotifications(deps HostDeps) notificationsapp.Application {
+func WireNotifications(deps Deps) notificationsapp.Application {
 	now := deps.Now
 	repo := notificationsadapters.NewNotificationRepository(deps.Pool, deps.Tx)
 	newID := func() notification.ID { return notification.ID(ids.NewV7().String()) }

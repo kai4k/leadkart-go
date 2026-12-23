@@ -66,7 +66,7 @@ func NewFilesFixture(t *testing.T) (E2eFixture, *MemoryObjects) {
 	cfg.HTTP.TrustedProxies = "127.0.0.0/8"
 	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
 	cfg.Identity.StaffMfa = config.StaffMfaOptional
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, NewTestHybridCache(t), nil, time.Now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, NewTestHybridCache(t), nil, time.Now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}

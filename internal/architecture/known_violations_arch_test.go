@@ -153,7 +153,7 @@ func measuredCounts(t *testing.T, root, ext string) map[string]int {
 	negative := filepath.Join(root, "internal", "architecture", "testdata", "negative")
 	entries, err := os.ReadDir(negative)
 	if err != nil {
-		t.Fatalf("%s: %v", filepath.ToSlash(filepath.Join("internal/architecture/testdata/negative")), err)
+		t.Fatalf("%s: %v", "internal/architecture/testdata/negative", err)
 	}
 	for _, e := range entries {
 		if !e.IsDir() {

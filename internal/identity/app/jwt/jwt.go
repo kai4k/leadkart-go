@@ -73,12 +73,12 @@ type SigningKey struct {
 	Secret []byte // HS256 secret — minimum 32 bytes per RFC 7518 §3.2
 }
 
-// Claims, ActClaim and their accessors live in the shared kernel (common/tokenclaims): every
-// module's authn reads them, and only identity mints them.
-type (
-	Claims   = tokenclaims.Claims
-	ActClaim = tokenclaims.ActClaim
-)
+// Claims lives, with ActClaim and their accessors, in the shared kernel (common/tokenclaims):
+// every module's authn reads them, and only identity mints them.
+type Claims = tokenclaims.Claims
+
+// ActClaim is the impersonation actor claim; see [Claims].
+type ActClaim = tokenclaims.ActClaim
 
 // IssueArgs are the per-call inputs to [Issuer.Issue]. Each value is
 // pre-resolved by the application service; this package does no DB work.

@@ -47,7 +47,7 @@ func TestArch_SqlcQueryAnnotationsCanonical(t *testing.T) {
 	runGate(t, "TestArch_SqlcQueryAnnotationsCanonical", checkSqlcQueryAnnotationsCanonical)
 }
 
-func checkSqlcQueryAnnotationsCanonical(t *testing.T, root, ext string) []finding {
+func checkSqlcQueryAnnotationsCanonical(t *testing.T, root, _ string) []finding {
 	t.Helper()
 
 	canonical := map[string]struct{}{
@@ -94,7 +94,7 @@ func TestArch_NoSelectStarInSqlc(t *testing.T) {
 	runGate(t, "TestArch_NoSelectStarInSqlc", checkNoSelectStarInSqlc)
 }
 
-func checkNoSelectStarInSqlc(t *testing.T, root, ext string) []finding {
+func checkNoSelectStarInSqlc(t *testing.T, root, _ string) []finding {
 	t.Helper()
 
 	// Match `SELECT *` (case-insensitive, possibly preceded by whitespace
@@ -235,7 +235,7 @@ func TestArch_SqlcConfigUsesPgxV5(t *testing.T) {
 	runGate(t, "TestArch_SqlcConfigUsesPgxV5", checkSqlcConfigUsesPgxV5)
 }
 
-func checkSqlcConfigUsesPgxV5(t *testing.T, root, ext string) []finding {
+func checkSqlcConfigUsesPgxV5(t *testing.T, root, _ string) []finding {
 	t.Helper()
 
 	path := filepath.Join(root, "sqlc.yaml")

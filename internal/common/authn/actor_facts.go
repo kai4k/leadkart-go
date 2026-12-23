@@ -48,7 +48,7 @@ func FactsFrom(ctx context.Context) (ActorFacts, bool) {
 	_, tidErr := ids.Canonical(c.TenantID)
 	isOperator := IsPlatformOperator(c)
 	return ActorFacts{
-		Valid:                midErr == nil && tidErr == nil && !(c.IsImpersonation() && (isOperator || c.IsSuperUser)),
+		Valid:                midErr == nil && tidErr == nil && (!c.IsImpersonation() || (!isOperator && !c.IsSuperUser)),
 		MembershipID:         c.MembershipID,
 		TenantID:             c.TenantID,
 		Rank:                 c.Rank,

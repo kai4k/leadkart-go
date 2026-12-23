@@ -48,7 +48,7 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) }
 
 	hybrid := hosttest.NewTestHybridCache(t)
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, hybrid, nil, now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestHTTPFlow_LoginInvalidCredentials_Returns401(t *testing.T) {
 	}
 	now := func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) }
 	hybrid := hosttest.NewTestHybridCache(t)
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, hybrid, nil, now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}

@@ -6,7 +6,6 @@
 package architecture_test
 
 import (
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,7 +19,7 @@ func TestArch_GolangciLintConfigCanonical(t *testing.T) {
 	runGate(t, "TestArch_GolangciLintConfigCanonical", checkGolangciLintConfigCanonical)
 }
 
-func checkGolangciLintConfigCanonical(t *testing.T, root, ext string) []finding {
+func checkGolangciLintConfigCanonical(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	path := filepath.Join(root, ".golangci.yml")
@@ -39,7 +38,7 @@ func checkGolangciLintConfigCanonical(t *testing.T, root, ext string) []finding 
 	required := []string{"revive", "gosec", "depguard"}
 	for _, l := range required {
 		if !strings.Contains(body, l) {
-			add(fmt.Sprintf(".golangci.yml does not enable %s", l))
+			add(".golangci.yml does not enable " + l)
 		}
 	}
 	if !strings.Contains(body, "github.com/jackc/pgx") {

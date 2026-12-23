@@ -330,8 +330,8 @@ func TestBuildPublicChain_RefusesAnUnparseableTrustedProxyList(t *testing.T) {
 // pages) and refills at least 50 a second, while an anonymous address keeps the tight bucket.
 func TestPublicChain_AMemberNeverMeetsTheAnonymousLimit(t *testing.T) {
 	t.Parallel()
-	if host.ApiMemberRateBurst < 200 || host.ApiMemberRatePerSecond < 50 {
-		t.Fatalf("member bucket %v/s burst %d, want at least 50/s burst 200", host.ApiMemberRatePerSecond, host.ApiMemberRateBurst)
+	if host.APIMemberRateBurst < 200 || host.APIMemberRatePerSecond < 50 {
+		t.Fatalf("member bucket %v/s burst %d, want at least 50/s burst 200", host.APIMemberRatePerSecond, host.APIMemberRateBurst)
 	}
 	v := hosttest.ChainVerifier{"a": hosttest.ChainClaims("tenant-a", "person-a")}
 	c := newChainFrom(t, hosttest.ChainConfig("none"), v)
@@ -342,12 +342,12 @@ func TestPublicChain_AMemberNeverMeetsTheAnonymousLimit(t *testing.T) {
 	}
 	anonymous := 0
 	// Twice the burst: the bucket refills while the loop runs, and a loaded machine must not hide the refusal.
-	for range 2 * host.ApiIPRateBurst {
+	for range 2 * host.APIIPRateBurst {
 		if c.do(t, http.MethodGet, "/api/v1/users", "203.0.113.10:4000", "", "", "").Code == http.StatusTooManyRequests {
 			anonymous++
 		}
 	}
 	if anonymous == 0 {
-		t.Fatalf("an anonymous address past its burst of %d was never refused", host.ApiIPRateBurst)
+		t.Fatalf("an anonymous address past its burst of %d was never refused", host.APIIPRateBurst)
 	}
 }

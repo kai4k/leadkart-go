@@ -21,7 +21,7 @@ func TestArch_EveryModuleHasFourLayers(t *testing.T) {
 	runGate(t, "TestArch_EveryModuleHasFourLayers", checkEveryModuleHasFourLayers)
 }
 
-func checkEveryModuleHasFourLayers(t *testing.T, root, ext string) []finding {
+func checkEveryModuleHasFourLayers(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	canonical := map[string]struct{}{

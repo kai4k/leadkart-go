@@ -49,7 +49,7 @@ func wireObjectStore(ctx context.Context, cfg config.AppConfig) (documentsapp.Ob
 }
 
 // wireAPIDocuments composes the module over the configured object store.
-func wireAPIDocuments(ctx context.Context, cfg config.AppConfig, deps HostDeps) (documentsapp.Application, error) {
+func wireAPIDocuments(ctx context.Context, cfg config.AppConfig, deps Deps) (documentsapp.Application, error) {
 	store, err := wireObjectStore(ctx, cfg)
 	if err != nil {
 		return documentsapp.Application{}, err
@@ -57,9 +57,9 @@ func wireAPIDocuments(ctx context.Context, cfg config.AppConfig, deps HostDeps) 
 	return WireDocuments(cfg.Documents, deps, store)
 }
 
-// wireDocuments composes the documents module over store. No kind has a loader yet, so nothing is
+// WireDocuments composes the documents module over store. No kind has a loader yet, so nothing is
 // printed with the company's copy labels yet.
-func WireDocuments(cfg config.DocumentsConfig, deps HostDeps, store documentsapp.ObjectStore) (documentsapp.Application, error) {
+func WireDocuments(cfg config.DocumentsConfig, deps Deps, store documentsapp.ObjectStore) (documentsapp.Application, error) {
 	kit, err := documentsrender.New()
 	if err != nil {
 		return documentsapp.Application{}, fmt.Errorf("document templates: %w", err)
@@ -89,7 +89,7 @@ func WireDocuments(cfg config.DocumentsConfig, deps HostDeps, store documentsapp
 }
 
 // newDocumentLetterheads reads the company's letterhead from the modules that own its parts.
-func newDocumentLetterheads(deps HostDeps, store documentsapp.ObjectStore) sources.Letterheads {
+func newDocumentLetterheads(deps Deps, store documentsapp.ObjectStore) sources.Letterheads {
 	pool, tx := deps.Pool, deps.Tx
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
 	return sources.NewLetterheads(bridges.DocumentLetterhead{
@@ -102,7 +102,7 @@ func newDocumentLetterheads(deps HostDeps, store documentsapp.ObjectStore) sourc
 
 // documentLoaders binds each printed kind to its loader, which reads the record and the company's
 // letterhead from the owning modules through bridges.
-func documentLoaders(deps HostDeps, letterheads sources.Letterheads) printdoc.Loaders {
+func documentLoaders(deps Deps, letterheads sources.Letterheads) printdoc.Loaders {
 	pool, tx := deps.Pool, deps.Tx
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
 

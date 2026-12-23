@@ -62,7 +62,7 @@ func NewPlatformE2E(t *testing.T) PlatformE2E {
 	}
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 	hybrid := NewTestHybridCache(t)
-	wiring, err := host.WireIdentity(host.NewHostDeps(pool, hybrid, nil, now), cfg)
+	wiring, err := host.WireIdentity(host.NewDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}

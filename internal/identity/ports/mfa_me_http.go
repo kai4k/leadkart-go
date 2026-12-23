@@ -3,7 +3,6 @@ package ports
 import (
 	"encoding/json"
 	"errors"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 	"time"
@@ -203,7 +202,7 @@ func handlePlatformMfaReset(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.MfaReset.Handle(r.Context(), command.MfaResetCommand{
-			PersonID: pid, Reason: req.Reason, Actor: identityquery.AuthorityFrom(r.Context()), StepUpAt: stepUpAtOf(r),
+			PersonID: pid, Reason: req.Reason, Actor: query.AuthorityFrom(r.Context()), StepUpAt: stepUpAtOf(r),
 		})
 		switch {
 		case errors.Is(err, command.ErrMfaResetReason):

@@ -47,11 +47,6 @@ func migrationsDir(t *testing.T) string {
 	return filepath.Join(repoRoot(t), "migrations")
 }
 
-// adrDir returns <repoRoot>/docs/adr.
-func adrDir(t *testing.T) string {
-	return filepath.Join(repoRoot(t), "docs", "adr")
-}
-
 // apiSpecPath returns <repoRoot>/api/openapi.yaml.
 func apiSpecPath(t *testing.T) string {
 	return filepath.Join(repoRoot(t), "api", "openapi.yaml")

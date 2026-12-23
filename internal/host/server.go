@@ -50,7 +50,7 @@ import (
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 )
 
-// newServer builds the public HTTP handler tree per Mat Ryer 2024.
+// NewServer builds the public HTTP handler tree per Mat Ryer 2024.
 //
 // Carries business endpoints ONLY. Probes (/alive, /ready, /health) +
 // pprof live on the admin listener (see [obs.NewAdminServer]).
@@ -173,41 +173,41 @@ type serverConfig struct {
 	holdsFactor authn.SecondFactorHeld
 }
 
-// serverOption configures newServer; tests that build the tree without a database pass none.
+// ServerOption configures newServer; tests that build the tree without a database pass none.
 type ServerOption func(*serverConfig)
 
-// withHome serves the Home summary (web contract A-1).
+// WithHome serves the Home summary (web contract A-1).
 func WithHome(h homeWiring) ServerOption {
 	return func(c *serverConfig) { c.home = &h }
 }
 
-// withPurchase serves the Purchase module (suppliers, orders, goods in, bills, payments, packing
+// WithPurchase serves the Purchase module (suppliers, orders, goods in, bills, payments, packing
 // material, job work). An option, like the Home, so the many test servers that build the tree without
 // it stay as they are.
 func WithPurchase(a purchaseapp.Application) ServerOption {
 	return func(c *serverConfig) { c.purchase = &a }
 }
 
-// withDocuments serves the documents module (uploaded letterhead images, ADR 0091). An option, like
+// WithDocuments serves the documents module (uploaded letterhead images, ADR 0091). An option, like
 // Purchase, so the test servers that build the tree without it stay as they are.
 func WithDocuments(a documentsapp.Application) ServerOption {
 	return func(c *serverConfig) { c.documents = &a }
 }
 
-// withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
+// WithImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
 // test servers that build the tree without it stay as they are.
 func WithImports(a importsapp.Application) ServerOption {
 	return func(c *serverConfig) { c.imports = &a }
 }
 
-// withBulkImports serves the bulk import routes (ADR 0080, 0081) over the per-company bulk budget their
+// WithBulkImports serves the bulk import routes (ADR 0080, 0081) over the per-company bulk budget their
 // ports spend. An option, like Purchase, so the test servers that build the tree without it stay as
 // they are.
 func WithBulkImports(budget bulkimporthttp.Limiter) ServerOption {
 	return func(c *serverConfig) { c.bulkBudget = budget }
 }
 
-// routeIndex names the API route a request would be served by, from the live mux newServer builds (the
+// RouteIndex names the API route a request would be served by, from the live mux newServer builds (the
 // route table main serves): [authn.RouteOf] for the audit of the writes refused before routing (review
 // AUD I-2), and the gate that the spec's write routes are the live mux's (review AUD M-7). Empty until
 // newServer fills it; filled before the server serves.
@@ -230,19 +230,19 @@ func (x *RouteIndex) route(r *http.Request) string {
 	return x.resolve(r)
 }
 
-// withStepUpWindow turns on the scope gate of the staff two-step sign-in ([authn.WithStepUpWindow]):
+// WithStepUpWindow turns on the scope gate of the staff two-step sign-in ([authn.WithStepUpWindow]):
 // required is the staff mode (config Identity.StaffMfa); holds reads, from the session guard, whether an
 // operator whose token lacks the factor holds one (round 2 item 3).
 func WithStepUpWindow(required bool, holds authn.SecondFactorHeld) ServerOption {
 	return func(c *serverConfig) { c.stepUp, c.holdsFactor = &required, holds }
 }
 
-// withRouteIndex fills x with the mux newServer builds.
+// WithRouteIndex fills x with the mux newServer builds.
 func WithRouteIndex(x *RouteIndex) ServerOption {
 	return func(c *serverConfig) { c.routes = x }
 }
 
-// withAudit installs the API's audit trail over w: the edge write audit (every write a route answers,
+// WithAudit installs the API's audit trail over w: the edge write audit (every write a route answers,
 // one row each, ADR 0087) and the platform-access trail of an operator's reads in a foreign company
 // (ADR 0076 P4). Each logs a failed row at ERROR and counts it on its own meter of meters (leadkart/api for the
 // write audit, leadkart/platform for the platform-access trail); durations are on now.

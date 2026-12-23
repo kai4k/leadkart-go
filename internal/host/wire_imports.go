@@ -14,9 +14,9 @@ import (
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 )
 
-// wireImports wires the imports module. Its readers read the clock (a running import idle past
+// WireImports wires the imports module. Its readers read the clock (a running import idle past
 // importlog.StaleAfter reads stopped) and the inbox steps use it too.
-func WireImports(deps HostDeps) importsapp.Application {
+func WireImports(deps Deps) importsapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	log := importsadapters.NewImportLogRepository(pool, tx)
 	rows := importsadapters.NewInboxRepository(pool, tx)
@@ -35,7 +35,7 @@ func WireImports(deps HostDeps) importsapp.Application {
 	}
 }
 
-// importingApps are the imports module and the modules whose workbook kinds land through it (ADR 0081),
+// ImportingApps are the imports module and the modules whose workbook kinds land through it (ADR 0081),
 // as the API serves them.
 type ImportingApps struct {
 	Imports   importsapp.Application
@@ -44,10 +44,10 @@ type ImportingApps struct {
 	Purchase  purchaseapp.Application
 }
 
-// wireImporting is the one composition of the imports module with the per-row kinds' modules: the
+// WireImporting is the one composition of the imports module with the per-row kinds' modules: the
 // imports module, then Inventory, Orders and Purchase. main and the e2e fixtures build them here and
 // nowhere else.
-func WireImporting(deps HostDeps) ImportingApps {
+func WireImporting(deps Deps) ImportingApps {
 	return ImportingApps{
 		Imports:   WireImports(deps),
 		Inventory: WireInventory(deps),

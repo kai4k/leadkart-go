@@ -3,7 +3,6 @@ package ports
 import (
 	"context"
 	"errors"
-	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 
@@ -123,7 +122,7 @@ func handleRetryHandover(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.RetryHandover.Handle(r.Context(), command.RetryHandoverCommand{
-			TenantID: tenancy.ID(tid), MembershipID: id, Actor: identityquery.AuthorityFrom(r.Context()),
+			TenantID: tenancy.ID(tid), MembershipID: id, Actor: query.AuthorityFrom(r.Context()),
 		})
 		if errors.Is(err, command.ErrNoHandover) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeHandoverNotFound, "this member has no hand-over")
@@ -148,7 +147,7 @@ func handleGetHandoverPreview(log *slog.Logger, a app.Application) http.Handler 
 		}
 		leads, tasks := handoverReaches(r.Context())
 		v, err := a.Queries.HandoverPreview.Handle(r.Context(), query.HandoverPreviewQuery{
-			TenantID: tenancy.ID(tid), MembershipID: id, Actor: identityquery.AuthorityFrom(r.Context()), LeadReach: leads, TaskReach: tasks,
+			TenantID: tenancy.ID(tid), MembershipID: id, Actor: query.AuthorityFrom(r.Context()), LeadReach: leads, TaskReach: tasks,
 		})
 		if err != nil {
 			// refused exactly as the deactivation would refuse it: 404 for a member not here, 403 by rank

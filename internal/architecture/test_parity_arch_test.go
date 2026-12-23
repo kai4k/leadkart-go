@@ -243,7 +243,7 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 		// to the SQL it is asking to keep — the ledger entry alone buries
 		// it in a generated table.
 		if !reasoned[file] {
-			stale = append(stale, fmt.Sprintf("%s — allow-listed with no `// arch-test:raw-sql-reason — <why>` in the file: say why this SQL cannot be typed", file))
+			stale = append(stale, file+" — allow-listed with no `// arch-test:raw-sql-reason — <why>` in the file: say why this SQL cannot be typed")
 		}
 	}
 	slices.Sort(stale)

@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/host"
 )
 
-// writePayloadOf decodes a write row's payload.
+// WritePayloadOf decodes a write row's payload.
 func WritePayloadOf(t *testing.T, e audit.Entry) map[string]any { // arch-test:bare-any-generic — a free-form payload in a test
 	t.Helper()
 	var p map[string]any // arch-test:bare-any-generic — a free-form payload in a test
@@ -24,6 +24,7 @@ func WritePayloadOf(t *testing.T, e audit.Entry) map[string]any { // arch-test:b
 	return p
 }
 
+// NewTestWriteRecorder builds a write recorder over w, with its metric reader and log buffer.
 func NewTestWriteRecorder(t *testing.T, w host.StrictAuditWriter) (authn.WriteRecorder, *metric.ManualReader, *bytes.Buffer) {
 	t.Helper()
 	reader := metric.NewManualReader()

@@ -16,11 +16,11 @@ import (
 
 // ----- Tasks wiring ----------------------------------------------------------
 
-// wireTasks wires the Tasks module per BRD §6.8 (Phase C.2). Shares
+// WireTasks wires the Tasks module per BRD §6.8 (Phase C.2). Shares
 // the pool + transactor with Identity / Platform / CRM. MembershipReader
 // binds to the identity-side composition-root adapter declared in
 // wire_host.go; the work-item scope reads the shared reporting-tree reader.
-func WireTasks(deps HostDeps) tasksapp.Application {
+func WireTasks(deps Deps) tasksapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 
 	repo := tasksadapters.NewWorkItemRepository(pool, tx)

@@ -39,7 +39,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 )
 
-// identityWiring groups the Identity composition outputs that main()
+// IdentityWiring groups the Identity composition outputs that main()
 // threads into the HTTP server (validator, app, issuer) AND the
 // subscriber router (families repo + cache for invalidation hookup
 // landing in the next commit).
@@ -71,7 +71,7 @@ type IdentityWiring struct {
 
 // ----- Identity wiring -------------------------------------------------------
 
-// wireIdentity wires the Identity Application from a pgxpool +
+// WireIdentity wires the Identity Application from a pgxpool +
 // HybridCache + config + clock. Extracted from run() so tests construct
 // an Application backed by a testcontainers pool + miniredis without
 // going through the env-var config path.
@@ -81,7 +81,7 @@ type IdentityWiring struct {
 // the authn middleware), StampCache + StampValidator (route freshness
 // gate + subscriber-side invalidation), Families (subscriber
 // dependency).
-func WireIdentity(deps HostDeps, cfg config.AppConfig) (IdentityWiring, error) {
+func WireIdentity(deps Deps, cfg config.AppConfig) (IdentityWiring, error) {
 	pool, tx, now, hybridCache := deps.Pool, deps.Tx, deps.Now, deps.Cache
 	tenants := adapters.NewTenantRepository(pool, tx)
 	licences := adapters.NewCompanyLicenceRepository(tx)
@@ -460,7 +460,7 @@ func WireIdentity(deps HostDeps, cfg config.AppConfig) (IdentityWiring, error) {
 	}, nil
 }
 
-// mfaSecretBox builds the MFA keyring box (config Identity.MfaKeys, the front key seals). Production
+// MfaSecretBox builds the MFA keyring box (config Identity.MfaKeys, the front key seals). Production
 // requires the keyring (config.Validate); only development and test may run with an empty one, which gets a random key of this process,
 // with a WARN: every factor enrolled under it is unreadable after a restart.
 func MfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
@@ -490,7 +490,7 @@ func MfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
 	return box, nil
 }
 
-// staffMfaRequired reads the staff MFA mode failing closed (review sec2 M-3): only the exact value
+// StaffMfaRequired reads the staff MFA mode failing closed (review sec2 M-3): only the exact value
 // "optional" relaxes it; an empty or unknown value is required, never optional.
 func StaffMfaRequired(cfg config.AppConfig) bool {
 	return cfg.Identity.StaffMfa != config.StaffMfaOptional

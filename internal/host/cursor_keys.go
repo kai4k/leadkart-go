@@ -8,7 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
-// useCursorKeys seals every list cursor under Pagination.CursorKeys (ADR 0089 §3; the front key seals,
+// UseCursorKeys seals every list cursor under Pagination.CursorKeys (ADR 0089 §3; the front key seals,
 // every key opens). Staging and production refuse an empty keyring (config.Validate, and here too, so a
 // caller that skipped it still fails closed); development and test run on a random key of the process
 // with a WARN: their cursors die at a restart.

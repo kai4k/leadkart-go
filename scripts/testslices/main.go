@@ -34,7 +34,9 @@ import (
 	"github.com/leadkart/leadkart-go/scripts/testlist"
 )
 
-func main() {
+func main() { os.Exit(realMain()) }
+
+func realMain() int {
 	tags := flag.String("tags", "", "build tags passed to go test")
 	of := flag.Int("of", 0, "how many slices to deal the tests into")
 	parallel := flag.Int("p", 0, "how many slices to run at once (default: -of)")
@@ -47,8 +49,9 @@ func main() {
 
 	if err := run(ctx, *tags, *of, *parallel, *timeout, *cover, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "testslices:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, tags string, of, parallel int, timeout time.Duration, cover string, pkgs []string) error {
