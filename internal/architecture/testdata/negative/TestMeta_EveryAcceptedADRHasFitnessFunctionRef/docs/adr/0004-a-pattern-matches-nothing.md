@@ -5,4 +5,4 @@
 
 ## Fitness function
 
-`TestArch_Good` and the `TestE2E_Nothing_*` tests.
+`TestArch_Good` and the `TestHTTP_Nothing_*` tests.

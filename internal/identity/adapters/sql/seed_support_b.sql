@@ -115,7 +115,7 @@ FROM generate_series(1, 36000) g, generate_series(1, 2) r;
 
 -- name: SeedMemberPersons :exec
 INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
-SELECT p, 'seed-' || p || '@e2e.test', 'Seed', 'Member', now() FROM unnest(sqlc.arg(person_ids)::uuid[]) AS p;
+SELECT p, 'seed-' || p || '@http.test', 'Seed', 'Member', now() FROM unnest(sqlc.arg(person_ids)::uuid[]) AS p;
 
 -- name: SeedActiveMembers :exec
 INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)

@@ -499,7 +499,7 @@ func Defaults() AppConfig {
 		// verifications a second per core budget. 1 check per person at once (8 more may wait);
 		// 4 of the 16 slots are kept for signed-in work, so anonymous sign-in has 12: forty
 		// people signing in at the same instant behind one address finish in about four
-		// rounds of 30-50 ms, far inside the 2 s queue (TestE2E_Login_FortyAtOnceFromOneAddress).
+		// rounds of 30-50 ms, far inside the 2 s queue (TestHTTP_Login_FortyAtOnceFromOneAddress).
 		Argon2:    Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerPerson: 1, ReservedAuthenticated: 4},
 		Documents: DocumentsConfig{RenderTimeout: 20 * time.Second, ShareLinkDefaultDays: 7},
 	}

@@ -5,7 +5,7 @@
 // BEGIN a transaction; the repositories must join the one in ctx. A repository function that
 // opened its own (WithinTxPgx, WithinTxPgxTenant) without first joining would take a second
 // connection and write or read outside the step's transaction: not atomic, and a deadlock on a
-// small pool. The behavioural proofs on a one-connection pool (cmd/api saga e2e tests) catch it
+// small pool. The behavioural proofs on a one-connection pool (cmd/api saga http tests) catch it
 // at run time; this gate catches the shape at review time.
 //
 // arch-test:no-synctest — purely-static analysis test; no goroutines, no time-bound, no DB.
@@ -49,7 +49,7 @@ var sagaStepRepositories = []string{
 // in ctx (pg.TxFromContext, or Transactor.JoinTxPgxTenant).
 //
 // What the gate cannot see is whether a step calls such a function at all, or a repository not
-// in the list; the one-connection-pool e2e proofs guard those.
+// in the list; the one-connection-pool http proofs guard those.
 func TestArch_SagaStepRepositoriesJoinTheTransactionInCtx(t *testing.T) {
 	t.Parallel()
 	t.Run("negative_fixture_fails", func(t *testing.T) {

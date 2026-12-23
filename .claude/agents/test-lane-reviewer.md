@@ -52,11 +52,11 @@ to leave.
    not a per-test container. A new `pgtest.Container` call is a finding —
    21 files still carry that legacy shape and the count must fall, never rise.
 
-5. **E2E means few real flows.** `TestE2E_*` proves a user-visible journey
-   end to end. A test named E2E that pokes one handler, or that exists to
+5. **HTTP means few real flows.** `TestHTTP_*` proves a user-visible journey
+   end to end. A test named HTTP that pokes one handler, or that exists to
    cover an edge case or a race, is misfiled — edge and race cases belong
    in a `_test.go` with a precise name, and the ones needing a real DB
-   belong in CI, not in the E2E lane.
+   belong in CI, not in the HTTP lane.
 
 6. **No arch-gate bypass.** Flag any of these, always:
    - a new entry, or a grown count, in any allowlist in
@@ -79,7 +79,7 @@ to leave.
 ## What a finding looks like
 
 ```
-cmd/api/crm_handover_e2e_test.go:49  rule 1  seedCrmLead hand-writes INSERT INTO crm.leads and the literal opens a backtick on one line, INSERT on the next, so the gate never saw it.  Drive the crm command handler; if the fixture is genuinely the subject, add the map entry, the exact count, and the reason line.
+cmd/api/crm_handover_integration_test.go:49  rule 1  seedCrmLead hand-writes INSERT INTO crm.leads and the literal opens a backtick on one line, INSERT on the next, so the gate never saw it.  Drive the crm command handler; if the fixture is genuinely the subject, add the map entry, the exact count, and the reason line.
 internal/identity/adapters/import_reads_integration_test.go:31  rule 5  opens pgtest.Container per test.  Use the shared lk-testdb Postgres.
 ```
 

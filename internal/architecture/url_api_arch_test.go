@@ -672,7 +672,7 @@ func checkNoIoReadAllOnRequestBody(t *testing.T, root, ext string) []finding {
 	examined := 0
 	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		if inTestPackage(rel) {
-			return // an e2e helper reads the responses it provoked, never a request
+			return // an http helper reads the responses it provoked, never a request
 		}
 		f := parseSource(t, rel, src)
 		if f == nil || !slices.Contains(importPaths(f), "net/http") {

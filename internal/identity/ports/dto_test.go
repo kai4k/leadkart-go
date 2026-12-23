@@ -58,7 +58,7 @@ const joinRaceRounds = 5
 // The existing person has LEFT their home company: current nowhere.
 func TestSafety_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	a := f.RegisterAndLogin(t, "joina")
 	b := f.RegisterAndLogin(t, "joinb")
 	home := f.RegisterAndLogin(t, "joinhome")
@@ -114,7 +114,7 @@ func TestSafety_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 
 // initialPasswordMemberships lists the membership of every identity.person_initial_password_issued.v1
 // the outbox holds for the person.
-func initialPasswordMemberships(t *testing.T, f hosttest.E2eFixture, personID string) []string {
+func initialPasswordMemberships(t *testing.T, f hosttest.HTTPFixture, personID string) []string {
 	t.Helper()
 	var out []string
 	for _, row := range messagingtest.DrainOutbox(t.Context(), t, f.Pool) {
@@ -135,7 +135,7 @@ func initialPasswordMemberships(t *testing.T, f hosttest.E2eFixture, personID st
 	return out
 }
 
-// arch-test:no-timeout-needed — newE2EChainFixture → startWiredPostgresForHTTP uses
+// arch-test:no-timeout-needed — newHTTPChainFixture → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context(); the lock waits are bounded
 // by the deadlock detector (1 s) and an explicit 10 s deadline.
 //
@@ -148,7 +148,7 @@ func initialPasswordMemberships(t *testing.T, f hosttest.E2eFixture, personID st
 // them; with the order fixed the session queues holding no login row and both finish.
 //
 // crossingRegistration runs session while a registration of lo then hi crosses it, and answers its response.
-func crossingRegistration(t *testing.T, f hosttest.E2eFixture, lo, hi string, session func() hosttest.HttpResp) hosttest.HttpResp {
+func crossingRegistration(t *testing.T, f hosttest.HTTPFixture, lo, hi string, session func() hosttest.HttpResp) hosttest.HttpResp {
 	t.Helper()
 	ctx := t.Context()
 	deadlocks := func() int {
@@ -214,7 +214,7 @@ func crossingRegistration(t *testing.T, f hosttest.E2eFixture, lo, hi string, se
 // on one only (its right password counts on the browser's rows; the other login counts on its own).
 func TestSafety_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T) {
 	t.Parallel()
-	f, _ := hosttest.NewE2EChainFixture(t, nil)
+	f, _ := hosttest.NewHTTPChainFixture(t, nil)
 	a := f.RegisterAndLogin(t, "lockorda")
 	b := f.RegisterAndLogin(t, "lockordb")
 	m := f.CreateMember(t, a, "lockord")
@@ -291,7 +291,7 @@ func TestSafety_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *tes
 	dropTrust(t, f, hi) // the browser stays trusted on the lower login only
 
 	r := f.DoWithHeaders(t, http.MethodPost, "/api/v1/auth/login", "",
-		ports.LoginRequest{Email: two.Person.Email, Password: two.Person.Password, DeviceLabel: "e2e"}, map[string]string{ports.DeviceTokenHeader: token})
+		ports.LoginRequest{Email: two.Person.Email, Password: two.Person.Password, DeviceLabel: "http"}, map[string]string{ports.DeviceTokenHeader: token})
 	if r.Status != http.StatusForbidden || hosttest.ErrCodeOf(r) != ports.ErrCodeMfaRequired {
 		t.Fatalf("the known browser's password step = %d %s, want 403 mfa_required", r.Status, r.Body)
 	}
@@ -314,7 +314,7 @@ func TestSafety_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *tes
 // first is the higher login here (it joined the person later), and it is the one chosen.
 func TestSafety_CompanyChoice_LocksLoginsInMembershipOrder(t *testing.T) {
 	t.Parallel()
-	f, _ := hosttest.NewE2EChainFixture(t, nil)
+	f, _ := hosttest.NewHTTPChainFixture(t, nil)
 	two := f.ActiveInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, two.Person.Email)
 	identitytest.SettlePassword(t, f.Pool, two.Person.Email)
@@ -335,7 +335,7 @@ func TestSafety_CompanyChoice_LocksLoginsInMembershipOrder(t *testing.T) {
 }
 
 // dropTrust deletes every browser's trust row of the login.
-func dropTrust(t *testing.T, f hosttest.E2eFixture, membershipID string) {
+func dropTrust(t *testing.T, f hosttest.HTTPFixture, membershipID string) {
 	t.Helper()
 	tx, err := f.Pool.Begin(t.Context())
 	if err != nil {
@@ -352,7 +352,7 @@ func dropTrust(t *testing.T, f hosttest.E2eFixture, membershipID string) {
 	}
 }
 
-// arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
+// arch-test:no-timeout-needed — newHTTPFixture → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 // ADR 0069 H6: the last active owner of a tenant cannot be removed, however
@@ -366,7 +366,7 @@ func dropTrust(t *testing.T, f hosttest.E2eFixture, membershipID string) {
 // many times. Exactly one removal wins and the tenant always keeps an owner.
 func TestSafety_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	first := f.RegisterAndLogin(t, "race")
 	second := f.AddSecondOwner(t, first, "owner-b")
 	ownerRole := f.RoleIDByName(t, first.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
@@ -454,7 +454,7 @@ func TestSafety_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 // active owner, and work once another active owner exists.
 func TestSafety_PersonLevel_LastOwnerCannotBeSuspended(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	op := f.MintPlatformTokenWith(t, nil, false)
 	v := f.RegisterAndLogin(t, "plast")
 
@@ -478,7 +478,7 @@ func TestSafety_PersonLevel_LastOwnerCannotBeSuspended(t *testing.T) {
 
 func bytesContains(b []byte, sub string) bool { return strings.Contains(string(b), sub) }
 
-// arch-test:no-timeout-needed — newE2EFixtureAt → startWiredPostgresForHTTP uses
+// arch-test:no-timeout-needed — newHTTPFixtureAt → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 //
@@ -550,7 +550,7 @@ func holdRowLock(t *testing.T, what string, run func(hold func(ctx context.Conte
 // statement matching queryLike (instead of going through while the holder keeps
 // its stale load), then releases the holder and waits for both, whatever the
 // verdict, so nothing outlives the test.
-func (h lockHolder) requireQueued(t *testing.T, f hosttest.E2eFixture, queryLike string, requestDone <-chan struct{}) {
+func (h lockHolder) requireQueued(t *testing.T, f hosttest.HTTPFixture, queryLike string, requestDone <-chan struct{}) {
 	t.Helper()
 	dsn, ok := hosttest.OwnerDSNs.Load(f.Pool)
 	err := errors.New("no owner DSN for this fixture")
@@ -569,7 +569,7 @@ func (h lockHolder) requireQueued(t *testing.T, f hosttest.E2eFixture, queryLike
 // that holds the member's row lock with its loaded snapshot until released, then
 // writes that (by then stale) snapshot and commits. Its transaction is the
 // ambient one, so the test knows its pid; the repository joins it.
-func slowProfileUpdate(t *testing.T, f hosttest.E2eFixture, tenantID, membershipID string) lockHolder {
+func slowProfileUpdate(t *testing.T, f hosttest.HTTPFixture, tenantID, membershipID string) lockHolder {
 	t.Helper()
 	tx := pg.NewTransactor(f.Pool)
 	repo := adapters.NewMembershipRepository(f.Pool, tx)
@@ -590,7 +590,7 @@ func slowProfileUpdate(t *testing.T, f hosttest.E2eFixture, tenantID, membership
 
 func TestSafety_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	owner := f.RegisterAndLogin(t, "rowlock-role")
 	exec := f.CreateMember(t, owner, "exec")
 	execRole := f.RoleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
@@ -613,7 +613,7 @@ func TestSafety_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) 
 
 func TestSafety_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	owner := f.RegisterAndLogin(t, "rowlock-deact")
 	exec := f.CreateMember(t, owner, "exec")
 	f.AssignRole(t, owner.AccessToken, exec.MembershipID, f.RoleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
@@ -636,7 +636,7 @@ func TestSafety_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) 
 // profile write must not put O1 back to inactive: the tenant keeps an owner.
 func TestSafety_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	o2 := f.RegisterAndLogin(t, "rowlock-owner")
 	ownerRole := f.RoleIDByName(t, o2.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
 	o1 := f.AddSecondOwner(t, o2, "owner-one")
@@ -668,12 +668,12 @@ func TestSafety_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *te
 	}
 }
 
-// TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError: the same
+// TestHTTP_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError: the same
 // revoked name twice is accepted (stored once, no 500); a name in both lists
 // answers 422 validation_failed naming the field, and changes nothing.
-func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T) {
+func TestHTTP_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	owner := f.RegisterAndLogin(t, "overrides-dup")
 	exec := f.CreateMember(t, owner, "exec")
 	f.AssignRole(t, owner.AccessToken, exec.MembershipID, f.RoleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
@@ -702,7 +702,7 @@ func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T
 // change that committed meanwhile (ADR 0079 amendment: the credential is the company's login).
 func TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	owner := f.RegisterAndLogin(t, "personlock")
 	tx := pg.NewTransactor(f.Pool)
 	logins := adapters.NewLoginRepository(f.Pool, tx)
@@ -725,7 +725,7 @@ func TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing
 	if r.Status != http.StatusNoContent {
 		t.Fatalf("change-password: %d %s", r.Status, r.Body)
 	}
-	if lr := f.PostJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: owner.Email, Password: newPassword, DeviceLabel: "e2e"}); lr.Status != http.StatusOK {
+	if lr := f.PostJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: owner.Email, Password: newPassword, DeviceLabel: "http"}); lr.Status != http.StatusOK {
 		t.Fatalf("login with the NEW password: %d %s — a stale login write reverted the password change", lr.Status, lr.Body)
 	}
 }
@@ -739,7 +739,7 @@ func TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing
 // set the guard checked is the set the change sees.
 func TestSafety_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChange(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	q := f.RegisterAndLogin(t, "guard-race")
 	p := f.AddSecondOwner(t, q, "owner-p")
 	if r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users/"+p.MembershipID+"/departures", q.AccessToken,

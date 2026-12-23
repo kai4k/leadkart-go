@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — one test over newE2EFixture, which bounds its own startup; per-request
+// arch-test:no-timeout-needed — one test over newHTTPFixture, which bounds its own startup; per-request
 // HTTP uses t.Context().
 // Wiring layer: the composition root's platform-tenant resolver, pinned over real HTTP.
 
@@ -25,7 +25,7 @@ import (
 // tenant would be treated as a company and the lift would succeed (204).
 func TestPlatformTenantWiring_ResolverIdReachesTheActorOverHTTP(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	resolve := ports.NewPlatformTenantResolver(slog.New(slog.NewTextHandler(io.Discard, nil)), f.App)
 	if got := resolve(t.Context()); got != "" {
 		t.Fatalf("before the platform tenant exists: %q", got)

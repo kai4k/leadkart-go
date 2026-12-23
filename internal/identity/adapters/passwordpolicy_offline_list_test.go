@@ -44,7 +44,7 @@ func TestOfflinePasswordList_AcceptsStrongPasswords(t *testing.T) {
 		"P@ssw0rd-th@t-1s-actually-strong-9876",
 		"7zR9Q$kLmW4#vXp8",
 		"my-uncommon-paraphrase-7382",
-		// The dev superadmin, web live-suite and Go e2e passwords stay valid.
+		// The dev superadmin, web live-suite and Go http passwords stay valid.
 		"LeadKart!Dev2026", "Live!Suite-2026-New-7q", "Live!Suite-2026-Pw-9x",
 		"Tr0ub4dor&3-newly-strong", "Correct-Horse-Battery-9!", "Member-Pass-2026!x", "R1ver-Stone-42",
 	}

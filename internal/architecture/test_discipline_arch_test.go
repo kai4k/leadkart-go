@@ -1580,7 +1580,7 @@ func checkNoFmtPrintlnInTests(t *testing.T, root, ext string) []finding {
 //
 // Allow-list:
 //   - integration / end-to-end / architecture suites (`*_integration_test.go`,
-//     `*_e2e_test.go`, `arch_test.go`, `*_arch_test.go`): they exercise a
+//     `*_http_test.go`, `arch_test.go`, `*_arch_test.go`): they exercise a
 //     package or a flow, not one file
 //   - `export_test.go` (Go's test-only export file; no production twin by design)
 //   - helpers files (`helpers_test.go`, `*_helpers_test.go`)
@@ -1606,7 +1606,7 @@ func checkTestFilesPairWithProductionFile(t *testing.T, root, ext string) []find
 
 	skipSuffix := []string{
 		"_integration_test.go",
-		"_e2e_test.go",
+		"_http_test.go",
 		"arch_test.go",
 		"export_test.go",
 		"helpers_test.go",
@@ -1617,7 +1617,7 @@ func checkTestFilesPairWithProductionFile(t *testing.T, root, ext string) []find
 		"testmain",
 		"flow_",     // multi-file flow tests
 		"contract_", // contract test suites
-		"e2e_",
+		"http_",
 	}
 
 	tdWalk(t, root, ext, func(slash string, _ []byte) {

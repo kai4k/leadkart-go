@@ -1,7 +1,7 @@
 //go:build integration
 
 // Package hosttest is the shared harness of the HTTP tests: it builds the real handler in-process over a
-// per-test database (internal/common/pgtest) so a module's ports tests and test/e2e drive the wired API.
+// per-test database (internal/common/pgtest) so a module's ports tests drive the wired API.
 package hosttest
 
 import (

@@ -1011,7 +1011,7 @@ func scanRouteSource(file string, src []byte) ([]routeReg, []routeOffence) {
 
 // buildableInProduction reports whether a file's //go:build constraint can hold
 // in a production build: some GOOS/GOARCH combination satisfies it with every
-// custom tag (integration, ignore, e2e, ...) false. No constraint, or one that is
+// custom tag (integration, ignore, http, ...) false. No constraint, or one that is
 // satisfied by platform/version tags alone (go1.1, linux), is buildable.
 func buildableInProduction(src []byte) bool {
 	for _, line := range strings.Split(string(src[:min(len(src), 8192)]), "\n") {
@@ -1524,7 +1524,7 @@ func TestRouteScanner_BuildConstraintSelection(t *testing.T) {
 		{"//go:build !windows", true},
 		{"//go:build integration", false},
 		{"//go:build ignore", false},
-		{"//go:build e2e", false},
+		{"//go:build http", false},
 		{"//go:build integration && linux", false},
 		{"//go:build go1.1 && integration", false},
 		{"//go:build tools", false},

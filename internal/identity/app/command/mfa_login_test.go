@@ -42,7 +42,7 @@ import (
 
 // Staff two-step sign-in (production lane Task 14): the command layer over per-aggregate fakes.
 // The wire, the lockout counts and the modes are proven end to end in cmd/api
-// (mfa_login_e2e_test.go).
+// (mfa_login_integration_test.go).
 
 // mfaRig is the login rig with its second factor wired (optional mode) over fakes.
 type mfaRig struct {

@@ -45,7 +45,7 @@ type ImportingApps struct {
 }
 
 // WireImporting is the one composition of the imports module with the per-row kinds' modules: the
-// imports module, then Inventory, Orders and Purchase. main and the e2e fixtures build them here and
+// imports module, then Inventory, Orders and Purchase. main and the http fixtures build them here and
 // nowhere else.
 func WireImporting(deps Deps) ImportingApps {
 	return ImportingApps{

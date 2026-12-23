@@ -76,7 +76,7 @@ func SeedPerson(t testing.TB, pool *pgxpool.Pool, p Person) string {
 // device per login, persons.current_sessions) and answers its id and the security stamp of the
 // person's login in that company (ADR 0079 amendment, 2026-12-09: a
 // login is (company, email); the session guard checks the stamp of the login of the company the
-// session is in). For E2E fixtures that mint an access token by hand: the token's family_id and
+// session is in). For HTTP fixtures that mint an access token by hand: the token's family_id and
 // security_stamp must be these or every authenticated route answers 401. A current session in
 // tenantID that is still open is kept; otherwise one is opened (a family row, as a sign-in on a
 // device writes). A membership with no login yet is given one (a fresh stamp, no password).

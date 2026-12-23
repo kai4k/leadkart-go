@@ -1,6 +1,6 @@
 // reads_wiring.go — the builders of the query-backed bridges: each constructs the owner module's read
 // adapter and query handler once, over the transactor's pool, and hands back the bridge that converts it
-// to the consumer's port. The two binaries and the wired e2e tests build them here and nowhere else.
+// to the consumer's port. The two binaries and the wired http tests build them here and nowhere else.
 package bridges
 
 import (

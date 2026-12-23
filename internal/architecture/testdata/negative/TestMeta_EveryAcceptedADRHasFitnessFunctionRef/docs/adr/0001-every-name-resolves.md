@@ -9,7 +9,7 @@ Nothing.
 
 ## Fitness function
 
-`TestArch_Good`, and end to end the `TestE2E_Flow_*` and `TestE2E_*_Works` tests.
+`TestArch_Good`, and end to end the `TestHTTP_Flow_*` and `TestHTTP_*_Works` tests.
 
 ## Consequences
 

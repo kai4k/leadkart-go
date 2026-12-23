@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request
+// arch-test:no-timeout-needed — newHTTPFixture bounds container startup; per-request
 // HTTP uses t.Context() (auto-canceled on test end).
 
 // Platform routes are gated on their PERMISSION, not on platform-tenant
@@ -72,7 +72,7 @@ func platformGateRoutes() []platformRoute {
 // and cross-tenant platform route, with and without X-Tenant-Id; nothing changes.
 func TestWiring_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	zero := hosttest.MintOperatorJWTExact(t, f, "", nil, false)
 	for _, rt := range platformGateRoutes() {
 		for _, withHeader := range []bool{false, true} {
@@ -108,7 +108,7 @@ func TestWiring_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
 // through the header as a platform member with no permissions.
 func TestWiring_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	zero := hosttest.MintOperatorJWTExact(t, f, "", nil, false)
 	v := f.RegisterAndLogin(t, "deactvictim")
 	r := f.DoWithHeaders(t, http.MethodPost, "/api/v1/users/"+v.MembershipID+"/departures", zero, ports.MarkUserLeftRequest{Reason: "gate test reason"}, hosttest.ScopeHdr(v.TenantID))
@@ -122,7 +122,7 @@ func TestWiring_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T)
 // 403 whether the tenant exists, is unknown or is suspended: no enumeration oracle.
 func TestWiring_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	zero := hosttest.MintOperatorJWTExact(t, f, "", nil, false)
 	active := f.RegisterAndLogin(t, "unifactive")
 	suspended := f.RegisterAndLogin(t, "unifsusp")
@@ -148,7 +148,7 @@ func TestWiring_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
 // of a DIFFERENT platform permission does not.
 func TestWiring_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	p := permission.IdentityPermissions
 	scope := p.Platform.TenantsView
 
@@ -194,7 +194,7 @@ func TestWiring_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 // route stays 403 (tenant.admin never implies platform-reserved names).
 func TestWiring_PlatformGates_TenantAdminRefused(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	admin := f.RegisterAndLogin(t, "gateadmin")
 	victim := f.RegisterAndLogin(t, "gatevict2")
 	for _, rt := range platformGateRoutes() {

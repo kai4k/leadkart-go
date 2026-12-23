@@ -46,7 +46,7 @@ The marketplace is the main revenue line. Wave 1 sold a lead in one transaction.
 - Last slot: `TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot`.
 - Allowance gone between check and charge: `TestPurchaseSaga_DeclineReleasesTheSlot`.
 - Events delivered twice: `TestChargeAccount_ReplayChargesOnceAndRepeatsTheAnswer`, `TestConfirmPurchase_EnqueuesLeadPurchasedOnceAndReplayIsANoOp`, `TestIngest_AttachReplayIsANoOp`.
-- A held number: `TestIngest_AttachesToTheLeadHoldingThePhone`, `TestE2E_Marketplace_BuyingAHeldNumberAttaches`.
+- A held number: `TestIngest_AttachesToTheLeadHoldingThePhone`, `TestHTTP_Marketplace_BuyingAHeldNumberAttaches`.
 - Browse never leaks: `TestBrowse_ProjectionHoldsNoPII`, `TestRLS_UnlistedLeadInvisibleToNonOwner`.
 - Cross-sort cursor: `TestBrowse_CursorOfAnotherSortIsInvalid`.
 - One aggregate on verify: `TestVerify_WritesOnlyTheContact`, `TestPublishLead_ReplayIsANoOp`, `TestReverify_LeadMovesByEvent`.

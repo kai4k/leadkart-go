@@ -27,7 +27,7 @@ import (
 
 // ErrorDomain is the reserved domain (RFC 2606) every generated address uses, so a
 // stray send can never reach a real inbox.
-const ErrorDomain = "e2e.test"
+const ErrorDomain = "http.test"
 
 // Faker is one test's generator. It embeds *gofakeit.Faker, so FirstName, LastName,
 // Company, Sentence and the rest are available directly. Construct it with [New]:

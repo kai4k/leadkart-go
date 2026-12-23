@@ -3,7 +3,7 @@
 Date: 2026-12-22
 Branch: `test/shared-test-postgres`
 Status: **read-only audit.** No files were changed to produce this document.
-Scope: all test layers in `leadkart-go` — unit, ports, integration, E2E, architecture.
+Scope: all test layers in `leadkart-go` — unit, ports, integration, HTTP, architecture.
 
 This audit was written at the request of the branch author. Its counts were measured
 from the working tree; its CI durations are estimates read from the workflow and
@@ -20,10 +20,10 @@ spawns are logged in `~/.claude-mem/logs/runner-errors.log` between 2026-12-21T1
 and 2026-12-21T19:49, and `~/.claude-mem/state/` contains only telemetry spool files.
 Any decision expected to be there was never persisted.
 
-The de-facto decision record is therefore `docs/plans/2026-12-21-e2e-reclassification.md`.
+The de-facto decision record is therefore `docs/plans/2026-12-21-http-reclassification.md`.
 
 **Git state.** The working tree is dirty: 36 files changed (~502 insertions / 498
-deletions), split between staged renames (`*_e2e_test.go` → `*_wiring_test.go` /
+deletions), split between staged renames (`*_http_test.go` → `*_wiring_test.go` /
 `*_safety_test.go`, 8 files) and unstaged edits. Untracked: `internal/common/faketest/`,
 `scripts/testlist/`, `scripts/testslices/`, `cmd/api/known_device_wiring_test.go`, the
 plan doc itself. `scripts/testshard/main_test.go` is deleted. Recent commits carry the
@@ -31,7 +31,7 @@ real work: `0abc0070` (one Postgres per binary), `720fc837` / `aa773b93` (raw-SQ
 widened to test-helper packages), `65a71438` / `53cbfac2` (fixtures through shipped
 queries).
 
-**Scale.** 1944 test files, 8089 test funcs — 6964 `Test`, 701 `TestE2E_`, 411
+**Scale.** 1944 test files, 8089 test funcs — 6964 `Test`, 701 `TestHTTP_`, 411
 `TestArch_`, 10 `TestMeta_`, 3 fuzz/benchmark.
 
 **Denominators used below.** 3906 Go files (1962 production / 1944 test), 366 internal
@@ -64,7 +64,7 @@ is no systemic rot to fix.
 ### The fixture problem
 
 `internal/common/faketest` (gofakeit + per-test UUIDv7 token) exists and works, but is
-adopted in **exactly one file**: `cmd/api/cross_tenant_e2e_test.go`. Of 258 `cmd/api`
+adopted in **exactly one file**: `cmd/api/cross_tenant_http_test.go`. Of 258 `cmd/api`
 test files, **3** use `gen.*` and **164 still hand-roll PII literals**. The plan's claim
 that every fixture value now comes from `faketest` is not true of the tree.
 
@@ -144,7 +144,7 @@ Every CI number in this section is read from the workflow, not measured on a run
   (`arch-test:serial — <reason>` for the few lock-race tests). The rest of this section is the
   history that led there.
 - **~661 `CREATE DATABASE … TEMPLATE` + DROP** per `cmd/api` run (186 of 258 files call
-  `newE2EFixture`); the per-test clone is the same cost model applied repo-wide.
+  `newHTTPFixture`); the per-test clone is the same cost model applied repo-wide.
 - **History (resolved by the per-test clone): the latent race.** `Isolate` and
   `t.Parallel()` coexisted in the crm / identity / inventory / platform fixture files, and
   `GiveBack` ran `VACUUM FULL ANALYZE` (ACCESS EXCLUSIVE) in cleanup, guarded by prose only.
@@ -168,11 +168,11 @@ Every CI number in this section is read from the workflow, not measured on a run
 
 ---
 
-## 4. E2E layer
+## 4. HTTP layer
 
-700 of the 701 `TestE2E_` funcs live in `cmd/api`.
+700 of the 701 `TestHTTP_` funcs live in `cmd/api`.
 
-| module | funcs | true E2E | → ports | → unit | → wiring (stays) |
+| module | funcs | true HTTP | → ports | → unit | → wiring (stays) |
 |---|---|---|---|---|---|
 | identity | 300 | 166 | 87 | 1 | 46 |
 | orders | 102 | 33 | 67 | 0 | 2 |
@@ -194,14 +194,14 @@ it as a maintenance and honesty win, not a performance one.
 
 ### Naming honesty fails the plan's own check
 
-The plan asserts every remaining `*_e2e_test.go` holds at least one `TestE2E_` func.
+The plan asserts every remaining `*_http_test.go` holds at least one `TestHTTP_` func.
 Independently counted, **18 files violate it**: the 11 `authority_attacks_*` files
 (which use `TestAttack_`), `http_flow` (`TestHTTPFlow_`), `impersonation_store_pg`
 (`TestImpersonationStorePG_`), `import_conformance`, `security_stamp_invalidation`,
 `task_members_states`, plus 3 helper-only files with no tests at all. Three reverse
-cases exist too, most notably `TestE2E_Overrides_DuplicateRevoked…` inside
+cases exist too, most notably `TestHTTP_Overrides_DuplicateRevoked…` inside
 `membership_row_lock_safety_test.go` — a ports-shape test in a safety file. One stray
-mislabel sits outside `cmd/api`: `TestE2E_LoginThenRequirePermissionGate` at
+mislabel sits outside `cmd/api`: `TestHTTP_LoginThenRequirePermissionGate` at
 `internal/identity/app/command/flow_integration_test.go:405`.
 
 ---
@@ -260,7 +260,7 @@ population is no longer proving much.
 The graph at `graphify-out/graph.json` (41,856 nodes) indexes production code only — it
 excludes `*_test.go` — so it was used for the handler surface and greps for test files.
 
-**Over-tested in E2E** (the same route re-proven as replay / refusal-scope /
+**Over-tested in HTTP** (the same route re-proven as replay / refusal-scope /
 impersonation / operator-scope variants): platform marketplace purchase+checkout (~36
 funcs), identity login+credential routes (~40 across 6 files), identity impersonation
 (~25), orders list grammar (~22 across 10 files), account recovery (24),
@@ -347,8 +347,8 @@ currently misleads the next reader.
 
 | claim | reality |
 |---|---|
-| `faketest` adopted everywhere (`docs/plans/2026-12-21-e2e-reclassification.md`) | 1 importer; 164 `cmd/api` files hand-roll fixtures |
-| every `*_e2e_test.go` holds a `TestE2E_` func | **18 files** violate it |
+| `faketest` adopted everywhere (`docs/plans/2026-12-21-http-reclassification.md`) | 1 importer; 164 `cmd/api` files hand-roll fixtures |
+| every `*_http_test.go` holds a `TestHTTP_` func | **18 files** violate it |
 | "no ratchet, no known-findings file, no ceiling and no skip path" | all four exist (raw-SQL `map[string]int`, `KNOWN_VIOLATIONS.md`, 5 `t.Skip`) |
 | "230 tests total. 0 currently skipped." | 348 funcs, 5 skip sites |
 
@@ -383,7 +383,7 @@ Counts were measured directly from the working tree (file and func tallies, allo
 extraction bounded to the generated region of `KNOWN_VIOLATIONS.md`, grep-based
 references). The audit did not run the test suite: the ~28-minute `cmd/api` binary plus
 Docker made a full green run impractical, so **no wall-time is measured** and all CI
-durations are estimates. `leadkart-web` was out of scope. The E2E port/journey split of
+durations are estimates. `leadkart-web` was out of scope. The HTTP port/journey split of
 the ~15 mixed files is judgment-based, ±a few funcs each. The two `money.go` overflow
 paths were reasoned from source, not executed.
 
@@ -433,7 +433,7 @@ Still open from the audit, in Wave 1's own scope: nothing measured. Wave 1's rem
 the one this pass could not measure — CI wall time and the container/migration counts, which
 only a runner can confirm.
 
-**Wave 2 — deferred.** The ~310 E2E reclassifications (Section 4).
+**Wave 2 — deferred.** The ~310 HTTP reclassifications (Section 4).
 
 **Wave 3 — deferred.** `TestArch_` allowlist work, the exception metric, and allowlist
 validation (Sections 5 and 9, items 3–4).

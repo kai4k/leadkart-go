@@ -225,7 +225,7 @@ Per [microservices-test-architecture](https://threedots.tech/post/microservices-
 | Unit (handler) | Orchestration — calls repo, emits events, error paths | Tests in `app/command/*_test.go` against per-aggregate `FakeRepository` |
 | Integration (adapter) | SQL contract — RLS fires, JSONB round-trip, constraint translation, outbox-row write | `_repository_pg_test.go` against real Postgres via testcontainers |
 | Component | Full service with real infra, mocked external services | `service/component_test.go` — happy path only |
-| E2E | Critical cross-service contracts | Few; smoke-test depth only |
+| HTTP | Critical cross-service contracts | Few; smoke-test depth only |
 
 **Fakes, not mocks.** Every aggregate ships a `<aggregate>test/fake_repository.go`. The fake passes the **same contract test suite** as the SQL adapter, proving behavioural equivalence.
 
@@ -463,7 +463,7 @@ TDL: *"How you deploy them (as a modular monolith or microservices) is an implem
 - [threedots.tech / basic-cqrs-in-go](https://threedots.tech/post/basic-cqrs-in-go/) — Command/CommandHandler shape; `Application{Commands, Queries}` facade; HTTP wiring example.
 - [threedots.tech / common-anti-patterns-in-go-web-applications](https://threedots.tech/post/common-anti-patterns-in-go-web-applications/) — Distributed monolith, single model, magic libraries, omitted tags, mixed logic, over-simplification, schema-first, CRUD-first, directory-first.
 - [threedots.tech / database-integration-testing](https://threedots.tech/post/database-integration-testing/) — Fakes-over-mocks; one contract, multiple implementations; speed budget; parallel + unique-data isolation; "never sleep()".
-- [threedots.tech / microservices-test-architecture](https://threedots.tech/post/microservices-test-architecture/) — Test pyramid layering; component-test definition; minimal E2E.
+- [threedots.tech / microservices-test-architecture](https://threedots.tech/post/microservices-test-architecture/) — Test pyramid layering; component-test definition; minimal HTTP.
 - [threedots.tech / distributed-transactions-in-go](https://threedots.tech/post/distributed-transactions-in-go/) — "If you need distributed transactions, your boundaries are wrong"; outbox + eventual consistency as the answer.
 - [threedots.tech / safer-enums-in-go](https://threedots.tech/post/safer-enums-in-go/) — Struct + unexported-field + package-level sentinels; `Role{}` as the only constructible invalid value.
 - [threedots.tech / things-to-know-about-dry](https://threedots.tech/post/things-to-know-about-dry/) — DRY is for behaviour, not data; layer-spanning struct sharing is an anti-pattern.

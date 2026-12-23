@@ -486,7 +486,7 @@ func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCom
 		// from its membership check to its write (PersonChangeGuard), and the one lock order
 		// of every return to a company (person row, then the membership; re-review 2 RR2-M4),
 		// so a reactivation neither commits inside a guarded change nor deadlocks with a join
-		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...).
+		// (TestHTTP_PersonChangeGuard_ReactivationCannotCommit...).
 		if _, err := lockReturning(ctx, h.w.facts.persons, h.w.facts.memberships, m.PersonID(), email.Address{}); err != nil {
 			return err
 		}

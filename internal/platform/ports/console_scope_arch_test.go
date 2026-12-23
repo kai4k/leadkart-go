@@ -10,7 +10,7 @@ import (
 
 // Every route of the supply console is wrapped in authn.RejectTenantScope: an operator who entered a company's scope never
 // reaches the platform's queue. The test reads the router's own route list, so a route added without the wrapper fails here
-// (and the e2e's table fails for a route it has no row for).
+// (and the http's table fails for a route it has no row for).
 func TestArch_EveryConsoleRouteRejectsTenantScope(t *testing.T) {
 	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "http.go", nil, parser.SkipObjectResolution)

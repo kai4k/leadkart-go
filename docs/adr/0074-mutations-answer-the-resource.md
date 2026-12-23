@@ -57,7 +57,7 @@ The create-role answer is the `RoleDto` (`id`). The `role_id` field is removed; 
 
 ## Fitness function
 
-**Fitness function:** convention-only — not mechanically expressible. "A handler answers a write through `httpanswer.Answer`" cannot be asserted from the call graph without banning legitimate `writeJSON` use; the rule is held by the table-driven test of the helper (`internal/common/httpanswer`), one gate-and-loader test per module (`write_answer_test.go` in the CRM, Dispatch, Tasks and Orders ports; the `mutation_dto_*_e2e_test.go` and `mutation_view_gate_e2e_test.go` suites for Identity, Orders, Tasks and Inventory), and by review of each new write route against section 4.
+**Fitness function:** convention-only — not mechanically expressible. "A handler answers a write through `httpanswer.Answer`" cannot be asserted from the call graph without banning legitimate `writeJSON` use; the rule is held by the table-driven test of the helper (`internal/common/httpanswer`), one gate-and-loader test per module (`write_answer_test.go` in the CRM, Dispatch, Tasks and Orders ports; the `mutation_dto_*_http_test.go` and `mutation_view_gate_integration_test.go` suites for Identity, Orders, Tasks and Inventory), and by review of each new write route against section 4.
 
 ## Alternatives considered
 

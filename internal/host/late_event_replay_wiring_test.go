@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
+// arch-test:no-timeout-needed — newHTTPFixture → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context(), and
 // every wait below is bounded by waitFor or a fixed settle window.
 //
@@ -17,7 +17,7 @@
 // it is held behind a gate, the same ending as a handler stuck behind a lock; the router, the
 // bus, the forwarder and the replayer are the production ones.
 // Wiring layer: the outbox forwarder, router and replayer against a real Postgres. The test func keeps
-// its TestE2E_ prefix because ADR 0071 cites it by that name; the file name carries the layer.
+// its TestHTTP_ prefix because ADR 0071 cites it by that name; the file name carries the layer.
 
 package host_test
 
@@ -43,9 +43,9 @@ import (
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
-func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T) {
+func TestHTTP_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	reg := f.RegisterAndLogin(t, "lateevent")
 	tok := reg.AccessToken
 	const (

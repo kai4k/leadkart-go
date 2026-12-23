@@ -1204,7 +1204,7 @@ func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
 	require.Zero(t, ex.CreditToApplyPaise, "and never the customer's credit to apply")
 }
 
-// tokenPaise is the token a customer pays on an order in these fixtures (the e2e payToken pays the same).
+// tokenPaise is the token a customer pays on an order in these fixtures (the http payToken pays the same).
 const tokenPaise = int64(25_000)
 
 // storedToken stores, for the stored order id, the receipt that paid its token as the token saga leaves it once the

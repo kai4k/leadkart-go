@@ -13,7 +13,7 @@ import (
 )
 
 // addSecondOwner makes a new member of v's tenant a Company Owner and returns it.
-func (f E2eFixture) AddSecondOwner(t *testing.T, v RegisteredTenant, prefix string) CreatedMember {
+func (f HTTPFixture) AddSecondOwner(t *testing.T, v RegisteredTenant, prefix string) CreatedMember {
 	t.Helper()
 	m := f.CreateMember(t, v, prefix)
 	f.AssignRole(t, v.AccessToken, m.MembershipID, f.RoleIDByName(t, v.AccessToken, role.SystemRoles.Tenant.CompanyOwner))
@@ -22,7 +22,7 @@ func (f E2eFixture) AddSecondOwner(t *testing.T, v RegisteredTenant, prefix stri
 
 // activeOwners counts the tenant's active Company Owners as the owner (a
 // third observer that is never part of a race) sees them.
-func (f E2eFixture) ActiveOwners(t *testing.T, observer, ownerRole string) int {
+func (f HTTPFixture) ActiveOwners(t *testing.T, observer, ownerRole string) int {
 	t.Helper()
 	r := f.AuthedJSON(t, http.MethodGet, "/api/v1/users?page_size=200", observer, nil)
 	if r.Status != http.StatusOK {

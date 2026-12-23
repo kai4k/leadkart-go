@@ -6,7 +6,7 @@
 //	→ ^(TestA|TestE|TestI)$
 //
 // Why a generated pattern, not hand-written prefixes: a prefix list
-// (`^TestE2E_[A-F]`) silently skips any test whose name fits no prefix.
+// (`^TestHTTP_[A-F]`) silently skips any test whose name fits no prefix.
 // Here the names come from `go test -list` on every run, are sorted, and
 // are dealt round-robin: every test is in exactly one slice, a new test
 // needs no CI change, and the slices stay about the same size.

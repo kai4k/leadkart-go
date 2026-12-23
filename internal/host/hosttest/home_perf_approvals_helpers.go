@@ -17,7 +17,7 @@ const perfRequesters = 700
 
 // seedPerfApprovals files the pending requests and gathers statistics as the owner (as autovacuum
 // does), so the planner sees a real queue.
-func SeedPerfApprovals(t *testing.T, f E2eFixture, tenantID string) {
+func SeedPerfApprovals(t *testing.T, f HTTPFixture, tenantID string) {
 	t.Helper()
 	OwnerExec(t, f.Pool, func(ctx context.Context, q *stddb.Queries) error {
 		require.NoError(t, q.ReplicaRole(ctx))
