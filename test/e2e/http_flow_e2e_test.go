@@ -13,6 +13,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -55,6 +56,8 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	srv := httptest.NewServer(host.NewServer(hosttest.SilentLogger(), wiring.App, platformapp.Application{}, host.WireInventory(hosttest.DepsOf(pool, nil)), crmapp.Application{}, host.WireTasks(hosttest.DepsOf(pool, nil)), host.WireDispatch(hosttest.DepsOf(pool, nil)), host.WireOrders(hosttest.DepsOf(pool, nil)), host.WireNotifications(hosttest.DepsOf(pool, nil)), host.WireCompanySettings(hosttest.DepsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
+	fk := faketest.New(t)
+	adminEmail, adminPass := fk.Email("http-admin"), fk.Password()
 	full := ids.NewV7().String()
 	registerSlug := "http-acme-" + full[len(full)-8:]
 
@@ -65,8 +68,8 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 		Slug:           registerSlug,
 		LegalName:      "HTTP Acme Pharma Pvt Ltd",
 		DisplayName:    "HTTP Acme",
-		AdminEmail:     "http-admin@flow.test",
-		AdminPassword:  "Correct-Horse-Battery-9!",
+		AdminEmail:     adminEmail,
+		AdminPassword:  adminPass,
 		AdminFirstName: "HTTP",
 		AdminLastName:  "Admin",
 	})
@@ -83,8 +86,8 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 
 	// 2. Login.
 	login := hosttest.PostJSON(t, srv.URL+"/api/v1/auth/login", ports.LoginRequest{
-		Email:       "http-admin@flow.test",
-		Password:    "Correct-Horse-Battery-9!",
+		Email:       adminEmail,
+		Password:    adminPass,
 		DeviceLabel: "iPhone 15 / Safari",
 	})
 	if login.Status != http.StatusOK {
@@ -170,7 +173,7 @@ func TestHTTPFlow_LoginInvalidCredentials_Returns401(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resp := hosttest.PostJSON(t, srv.URL+"/api/v1/auth/login", ports.LoginRequest{
-		Email:    "nobody@nowhere.test",
+		Email:    faketest.New(t).Email("nobody"),
 		Password: "anything",
 	})
 	if resp.Status != http.StatusUnauthorized {

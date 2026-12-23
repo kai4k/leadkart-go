@@ -11,6 +11,7 @@ package ports_test
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"net/http"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ import (
 func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoutesOpen(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
 	tenantA := f.RegisterAndLogin(t, "impreach")
 	operatorTok, sess := f.OpenImpersonation(t, tenantA.TenantID)
 	tok := sess.AccessToken
@@ -45,7 +47,7 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 		}
 	}
 	if r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users", tok, ports.CreateUserRequest{
-		Email: "created-in-reach@e2e.test", Password: "Sup3r-secret-pass!", FirstName: "Reach", LastName: "Created",
+		Email: fk.Email("created-in-reach"), Password: fk.Password(), FirstName: fk.FirstName(), LastName: fk.LastName(),
 	}); r.Status != http.StatusCreated {
 		t.Fatalf("create a user under a session: %d %s", r.Status, r.Body)
 	}
@@ -59,14 +61,14 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	f.RequireImpersonationRefused(t, "change password", http.MethodPost, "/api/v1/auth/change-password", tok,
 		map[string]string{"current_password": tenantA.Password, "new_password": "Hijacked-Pass-2026!x"})
 	f.RequireImpersonationRefused(t, "request an email change", http.MethodPost, "/api/v1/email-change-requests", tok,
-		ports.CreateEmailChangeRequestRequest{NewEmail: "hijack@e2e.test", Reason: "reach e2e"})
+		ports.CreateEmailChangeRequestRequest{NewEmail: fk.Email("hijack"), Reason: "reach e2e"})
 	f.RequireImpersonationRefused(t, "cancel an email change", http.MethodPost, "/api/v1/email-change-requests/"+someID+"/cancel", tok, map[string]string{})
 	f.RequireImpersonationRefused(t, "approve an email change", http.MethodPost, "/api/v1/email-change-requests/"+someID+"/approve", tok, map[string]string{})
 	f.RequireImpersonationRefused(t, "deny an email change", http.MethodPost, "/api/v1/email-change-requests/"+someID+"/deny", tok,
 		ports.DenyEmailChangeRequestRequest{DecisionReason: "reach e2e deny"})
 	// Credential administration acts on another person's global sign-in: refused too.
 	f.RequireImpersonationRefused(t, "edit a member's email", http.MethodPut, "/api/v1/users/"+someID+"/email", tok,
-		ports.ChangeUserEmailRequest{Email: "hijack2@e2e.test"})
+		ports.ChangeUserEmailRequest{Email: fk.Email("hijack2")})
 	f.RequireImpersonationRefused(t, "reset a member's password", http.MethodPost, "/api/v1/users/"+someID+"/password-resets", tok, map[string]string{})
 	f.RequireImpersonationRefused(t, "list sessions", http.MethodGet, "/api/v1/auth/sessions", tok, nil)
 	f.RequireImpersonationRefused(t, "revoke a session", http.MethodDelete, "/api/v1/auth/sessions/"+someID, tok, nil)
@@ -189,6 +191,7 @@ func TestE2E_Impersonation_CannotChangeTheTenantsOwnership(t *testing.T) {
 func TestE2E_Impersonation_WritesInEveryModuleCarryTheOperator(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
 	tenantA := f.RegisterAndLogin(t, "impattr")
 	_, sess := f.OpenImpersonation(t, tenantA.TenantID)
 	claims, err := f.Issuer.Verify(sess.AccessToken)
@@ -206,7 +209,7 @@ func TestE2E_Impersonation_WritesInEveryModuleCarryTheOperator(t *testing.T) {
 		want                 int
 	}{
 		{"identity", http.MethodPost, "/api/v1/users", ports.CreateUserRequest{
-			Email: "attributed@e2e.test", Password: "Sup3r-secret-pass!", FirstName: "Attr", LastName: "Member"}, http.StatusCreated},
+			Email: fk.Email("attributed"), Password: fk.Password(), FirstName: fk.FirstName(), LastName: fk.LastName()}, http.StatusCreated},
 		{"inventory", http.MethodPost, "/api/v1/inventory/products", invports.CreateProductRequest{
 			SKU: "ATTR-001", Name: "Attributed Tablet", DosageForm: "tablet", PackSize: "10x10", HSNCode: "30049099", GSTRateID: hosttest.E2eRate(t, f, tenantA.AccessToken, 500)}, http.StatusCreated},
 		{"tasks", http.MethodPost, "/api/v1/tasks/work-items", tasksports.CreateWorkItemRequest{
