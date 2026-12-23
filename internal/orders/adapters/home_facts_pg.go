@@ -22,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
@@ -63,7 +62,7 @@ func read[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homef
 	}
 	s := scoped{tenant: pgconv.PgUUID(tid), r: r, leads: leads}
 	var out T
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		v, rerr := fn(ctx, h.q.WithTx(tx), s)
 		out = v
 		return rerr
@@ -76,7 +75,7 @@ func id(u pgtype.UUID) string { return uuid.UUID(u.Bytes).String() }
 // Policy satisfies the Home's OrdersFacts port: the company's business-day offset and default
 // credit terms, from the replica of its commerce policy (the defaults when none is stored).
 func (h *HomeFacts) Policy(ctx context.Context, tenantID tenancy.ID) (homefacts.BusinessPolicy, error) {
-	v, err := h.policies.ReadPolicy(ctx, tenant.ID(string(tenantID)))
+	v, err := h.policies.ReadPolicy(ctx, tenancy.ID(string(tenantID)))
 	if err != nil {
 		return homefacts.BusinessPolicy{}, fmt.Errorf("orders home: policy: %w", err)
 	}

@@ -23,8 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Hierarchy-level constants. Lower = higher authority. 0 = top
@@ -98,7 +98,7 @@ func (i ID) String() string { return string(i) }
 // ADR 0058 — they're NOT a property of Role.
 type Role struct {
 	id              ID
-	tenantID        tenant.ID
+	tenantID        tenancy.ID
 	name            string
 	isSystemDefault bool
 	isSuperAdmin    bool
@@ -127,7 +127,7 @@ type Role struct {
 // aggregate transitions in the operation.
 func New(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	name string,
 	isSystemDefault bool,
 	hierarchyLevel int,
@@ -145,7 +145,7 @@ func New(
 // system-default roles; every other role is in [1, HierarchyLevelMax].
 func NewWithPermissions(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	name string,
 	isSystemDefault bool,
 	hierarchyLevel int,
@@ -210,7 +210,7 @@ func NewWithPermissions(
 func (r *Role) ID() ID { return r.id }
 
 // TenantID returns the FK to [tenant.Tenant] this Role belongs to.
-func (r *Role) TenantID() tenant.ID { return r.tenantID }
+func (r *Role) TenantID() tenancy.ID { return r.tenantID }
 
 // Name returns the user-facing display name.
 func (r *Role) Name() string { return r.name }
@@ -292,20 +292,33 @@ func (r *Role) Rename(newName string, now time.Time) error {
 //
 // Idempotent: setting to the current level is a no-op.
 func (r *Role) ChangeHierarchyLevel(level int) error {
+	if err := r.ensureCustom(); err != nil {
+		return err
+	}
+	if err := checkHierarchyLevel(level); err != nil {
+		return err
+	}
+	r.hierarchyLevel = level
+	return nil
+}
+
+// ensureCustom refuses a role that is inactive or a system default: only custom roles are edited.
+func (r *Role) ensureCustom() error {
 	if err := r.ensureMutable(); err != nil {
 		return err
 	}
 	if r.isSystemDefault {
 		return fmt.Errorf("%w: %s", ErrSystemDefault, r.name)
 	}
+	return nil
+}
+
+// checkHierarchyLevel refuses a level outside the assignable range.
+func checkHierarchyLevel(level int) error {
 	if level <= HierarchyLevelOwner || level > HierarchyLevelMax {
 		return fmt.Errorf("%w: hierarchyLevel %d not in [%d,%d]",
 			ErrInvalid, level, HierarchyLevelOwner+1, HierarchyLevelMax)
 	}
-	if level == r.hierarchyLevel {
-		return nil
-	}
-	r.hierarchyLevel = level
 	return nil
 }
 
@@ -493,7 +506,7 @@ func (r *Role) Activate(by string, now time.Time) error {
 // in-memory aggregate.
 type Snapshot struct {
 	ID              ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	Name            string
 	IsSystemDefault bool
 	IsSuperAdmin    bool

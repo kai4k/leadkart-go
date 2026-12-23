@@ -15,6 +15,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
@@ -243,7 +245,7 @@ type rolesErrRepo struct {
 	err error
 }
 
-func (r rolesErrRepo) GetByIDs(_ context.Context, _ tenant.ID, _ []role.ID) ([]*role.Role, error) {
+func (r rolesErrRepo) GetByIDs(_ context.Context, _ tenancy.ID, _ []role.ID) ([]*role.Role, error) {
 	return nil, r.err
 }
 
@@ -413,8 +415,8 @@ func provenFamily(t *testing.T, who person.ID, proven ...refreshtoken.Proof) *re
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := refreshtoken.NewFamilyWithProof(refreshtoken.FamilyID("0190a000-0000-7000-8000-0000000000f1"), who,
-		tenant.ID("t-alpha"), "web", first, time.Hour, proven, time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC))
+	f, err := refreshtoken.NewFamilyWithProof(refreshtoken.FamilyID("0190a000-0000-7000-8000-0000000000f1"), refreshtoken.TokenID(ids.NewV7().String()), who,
+		tenancy.ID("t-alpha"), "web", first, time.Hour, proven, time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
@@ -14,9 +14,9 @@ import (
 // recipient is taken from the JWT; a notification owned by a different
 // membership is reported as ErrNotFound (no existence leak).
 type MarkNotificationReadCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	NotificationID        notification.ID
-	RecipientMembershipID membership.ID
+	RecipientMembershipID memberid.ID
 }
 
 // MarkNotificationReadHandler marks one notification read.
@@ -52,9 +52,9 @@ func (h MarkNotificationReadHandler) Handle(ctx context.Context, cmd MarkNotific
 
 // DismissNotificationCommand flips one notification → dismissed.
 type DismissNotificationCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	NotificationID        notification.ID
-	RecipientMembershipID membership.ID
+	RecipientMembershipID memberid.ID
 }
 
 // DismissNotificationHandler dismisses one notification.
@@ -90,8 +90,8 @@ func (h DismissNotificationHandler) Handle(ctx context.Context, cmd DismissNotif
 
 // MarkAllReadCommand bulk-flips every unread notification for the recipient.
 type MarkAllReadCommand struct {
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 }
 
 // MarkAllReadResult reports how many notifications were flipped.

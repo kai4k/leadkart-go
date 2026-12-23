@@ -12,7 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -118,7 +117,7 @@ type ReceiptSearch struct {
 // ReceiptListReader is the receipts list's read, declared with its consumer.
 type ReceiptListReader interface {
 	// ListReceiptsPage returns receipts in the sort's order, after the cursor (a cursor issued for that sort), at most limit.
-	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (ReceiptScan, error)
+	ListReceiptsPage(ctx context.Context, tenantID tenancy.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (ReceiptScan, error)
 }
 
 // ReceiptScan is what a receipts read answers: the rows (up to limit, by a walk under the list scan budget), and where the read stopped when it spent
@@ -132,7 +131,7 @@ type ReceiptScan struct {
 
 // ListReceiptsPageQuery is the cursor-paginated receipts list.
 type ListReceiptsPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Sort is the applied sort and Cursor the one issued for it.
 	Sort           listquery.Sort
 	Cursor         pagination.Cursor
@@ -220,7 +219,7 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 
 // ReceiptsCursorBind is what the receipts list's cursors are bound to besides the sort: the list and the tenant, so a cursor of another list or tenant is
 // refused (invalid_cursor) instead of standing on a position of the wrong one.
-func ReceiptsCursorBind(tid tenant.ID) pagination.Binding {
+func ReceiptsCursorBind(tid tenancy.ID) pagination.Binding {
 	return pagination.BindTenant(pagination.ListOrdersReceipts, tid)
 }
 
@@ -236,7 +235,7 @@ func receiptCursor(sort listquery.Sort, r ReceiptRow) pagination.Cursor {
 	return c
 }
 
-func fillReceiptCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ReceiptRowView) error {
+func fillReceiptCustomers(ctx context.Context, c customerNames, tid tenancy.ID, rows []ReceiptRowView) error {
 	return fill(ctx, c, tid, rows,
 		func(v *ReceiptRowView) string { return v.CustomerLeadID },
 		func(v *ReceiptRowView, k leadcontact.Contact) { v.CustomerName = k.Name })
@@ -297,22 +296,22 @@ type ReceiptView struct {
 
 // ReceiptLoader loads one receipt.
 type ReceiptLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id receipt.ID) (*receipt.Receipt, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id receipt.ID) (*receipt.Receipt, error)
 }
 
 // AdvanceRefundLister lists a receipt's refunds and reversals, oldest first.
 type AdvanceRefundLister interface {
-	ListByReceipt(ctx context.Context, tenantID tenant.ID, receiptID receipt.ID) ([]*advancerefund.Refund, error)
+	ListByReceipt(ctx context.Context, tenantID tenancy.ID, receiptID receipt.ID) ([]*advancerefund.Refund, error)
 }
 
 // ReceiptEffectLoader loads the recorded outcome of a receipt cancel's order step.
 type ReceiptEffectLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, receiptID receipteffect.ID) (*receipteffect.Effect, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, receiptID receipteffect.ID) (*receipteffect.Effect, error)
 }
 
 // GetReceiptQuery selects one receipt under the caller's lead scope.
 type GetReceiptQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID receipt.ID
 	Scope     leadscope.Scope
 }
@@ -422,7 +421,7 @@ func (h GetReceiptHandler) visible(ctx context.Context, q GetReceiptQuery) (*rec
 // orderEffect is the outcome of the cancelled receipt r's order step on its order o: the recorded one, else pending
 // while o still names r as its token (the step is on its way: Go never retries a failed one, the person acts), else
 // none (nil: a receipt not cancelled, or one whose cancel left its order nothing to do).
-func (h GetReceiptHandler) orderEffect(ctx context.Context, tid tenant.ID, r *receipt.Receipt, o *order.Order) (OrderEffectView, bool, error) {
+func (h GetReceiptHandler) orderEffect(ctx context.Context, tid tenancy.ID, r *receipt.Receipt, o *order.Order) (OrderEffectView, bool, error) {
 	if !r.IsCancelled() {
 		return OrderEffectView{}, false, nil
 	}
@@ -443,7 +442,7 @@ func (h GetReceiptHandler) orderEffect(ctx context.Context, tid tenant.ID, r *re
 	return OrderEffectView{}, false, nil
 }
 
-func (h GetReceiptHandler) refundsOf(ctx context.Context, tid tenant.ID, id receipt.ID) ([]AdvanceRefundView, error) {
+func (h GetReceiptHandler) refundsOf(ctx context.Context, tid tenancy.ID, id receipt.ID) ([]AdvanceRefundView, error) {
 	rows, err := h.refunds.ListByReceipt(ctx, tid, id)
 	if err != nil {
 		return nil, fmt.Errorf("orders get_receipt: the refunds: %w", err)
@@ -478,12 +477,12 @@ type ReceiptEffectView struct {
 
 // ReceiptEffectReader lists the failed outcomes of an order's receipt cancels, oldest first.
 type ReceiptEffectReader interface {
-	ListFailedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]ReceiptEffectView, error)
+	ListFailedByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]ReceiptEffectView, error)
 }
 
 // OrderReceiptEffectsQuery is the order as the order read loaded it (in the caller's lead scope).
 type OrderReceiptEffectsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  string
 }
 

@@ -1,0 +1,5 @@
+package gadget
+
+type ID string
+
+type Gadget struct{ id ID }

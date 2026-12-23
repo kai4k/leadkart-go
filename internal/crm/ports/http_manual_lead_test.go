@@ -9,10 +9,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LB-3 and LB-4 at the HTTP boundary, on the shared single-lead world (one lead assigned to w.owner).
@@ -43,7 +43,7 @@ func TestCreateLead_AnswersCreatedWithTheNewId(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	var out struct{ ID string }
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
-	l, err := w.leads.GetByID(t.Context(), tenant.ID(w.tenantID), crmlead.ID(out.ID))
+	l, err := w.leads.GetByID(t.Context(), tenancy.ID(w.tenantID), crmlead.ID(out.ID))
 	require.NoError(t, err)
 	require.Equal(t, w.other, l.AssigneeMembershipID(), "assigned to the creator")
 	require.Equal(t, "Indore", l.Profile().City)

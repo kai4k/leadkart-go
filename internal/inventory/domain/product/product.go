@@ -22,9 +22,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Length / value bounds — mirrors the migration's CHECK constraints (single source of truth).
@@ -148,7 +148,7 @@ type UpdateSpec struct {
 // set later by [Product.Fill] (or, for the rate, [Product.Update]) and never cleared.
 type Product struct {
 	id         ID
-	tenantID   tenant.ID
+	tenantID   tenancy.ID
 	sku        string
 	name       string
 	dosageForm string
@@ -175,7 +175,7 @@ type Product struct {
 	drugScheduleClassID      string
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
-	createdBy        membership.ID
+	createdBy        memberid.ID
 	operatorPersonID uuid.UUID
 	// origin is the import and source key the product landed from; zero for one made by hand.
 	origin    bulkimport.Origin
@@ -210,7 +210,7 @@ func validateUUID(name, val string) error {
 // Returns ErrInvalid (wrapped) on violation.
 // actorID populates Registered.ActorID for the integration mapper.
 // now is the explicit clock instant; the aggregate has no temporal dependency.
-func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.Time) (*Product, error) {
+func New(id ID, tenantID tenancy.ID, actorID memberid.ID, spec Spec, now time.Time) (*Product, error) {
 	if err := validateUUID("id", id.String()); err != nil {
 		return nil, err
 	}
@@ -325,7 +325,7 @@ func (p *Product) StorageCondition() string { return p.storageCondition }
 func (p *Product) DrugScheduleClassID() string { return p.drugScheduleClassID }
 
 // TenantID returns the FK to [tenant.Tenant].
-func (p *Product) TenantID() tenant.ID { return p.tenantID }
+func (p *Product) TenantID() tenancy.ID { return p.tenantID }
 
 // SKU returns the per-tenant stock-keeping unit (upper-case, trimmed).
 func (p *Product) SKU() string { return p.sku }
@@ -358,7 +358,7 @@ func (p *Product) OwnBrand() *bool {
 
 // CreatedBy is the member who created the product (by hand or by import); zero only when
 // LeadKart staff imported it ([Product.OperatorPersonID]).
-func (p *Product) CreatedBy() membership.ID { return p.createdBy }
+func (p *Product) CreatedBy() memberid.ID { return p.createdBy }
 
 // OperatorPersonID is the LeadKart staff person who imported the product inside operator scope;
 // uuid.Nil otherwise.
@@ -395,7 +395,7 @@ func (p *Product) UpdatedAt() time.Time { return p.updatedAt }
 // Matching values are no-ops (no event emitted).
 // Emits [UpdatedEvent] with ChangedFields sorted alphabetically.
 // Returns [ErrInvalid] on validation failure.
-func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) error {
+func (p *Product) Update(actorID memberid.ID, spec UpdateSpec, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}
@@ -431,16 +431,17 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 			changed = append(changed, "manufacturer")
 		}
 	}
-	ext, err := p.applyExtendedUpdates(spec)
+	// Both groups are derived before either is applied, so a refused update changes nothing more.
+	ext, err := extendedAfter(extended{p.reorderLevel, p.expiryAlertThresholdDays, p.productCategory}, spec)
 	if err != nil {
 		return err
 	}
-	changed = append(changed, ext...)
-	cat, err := p.applyCatalogueUpdates(spec)
+	cat, err := catalogueAfter(p, spec)
 	if err != nil {
 		return err
 	}
-	changed = append(changed, cat...)
+	changed = append(changed, p.setExtended(ext)...)
+	changed = append(changed, p.setCatalogue(cat)...)
 	changed = append(changed, p.applyOwnBrand(spec.OwnBrand)...)
 	if len(changed) == 0 {
 		return nil
@@ -458,36 +459,24 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 	return nil
 }
 
-// applyExtendedUpdates applies the Phase A.3 optional fields (reorder level,
-// expiry-alert threshold, product category), returning the changed-field names.
-// Split out of [Update] to keep that method under the cyclomatic-complexity gate.
-func (p *Product) applyExtendedUpdates(spec UpdateSpec) ([]string, error) {
-	changed := []string{}
-	// Both levels are checked before either is applied, so a refused update
-	// leaves the aggregate as it was.
-	reorder, threshold := p.reorderLevel, p.expiryAlertThresholdDays
+// extended is the Phase A.3 optional fields: reorder level, expiry-alert threshold, product category.
+type extended struct {
+	reorderLevel, expiryAlertThresholdDays int
+	productCategory                        string
+}
+
+// extendedAfter is the extended fields once spec applies to cur, or the rule it breaks. Both levels
+// are checked together. Pure: split out of [Product.Update] to keep that method under the
+// cyclomatic-complexity gate.
+func extendedAfter(cur extended, spec UpdateSpec) (extended, error) {
 	if spec.ReorderLevel != nil {
-		reorder = *spec.ReorderLevel
+		cur.reorderLevel = *spec.ReorderLevel
 	}
 	if spec.ExpiryAlertThresholdDays != nil {
-		threshold = *spec.ExpiryAlertThresholdDays
+		cur.expiryAlertThresholdDays = *spec.ExpiryAlertThresholdDays
 	}
-	if err := validateAlertLevels(reorder, threshold); err != nil {
-		return nil, err
-	}
-	if spec.ReorderLevel != nil {
-		v := *spec.ReorderLevel
-		if v != p.reorderLevel {
-			p.reorderLevel = v
-			changed = append(changed, "reorder_level")
-		}
-	}
-	if spec.ExpiryAlertThresholdDays != nil {
-		v := *spec.ExpiryAlertThresholdDays
-		if v != p.expiryAlertThresholdDays {
-			p.expiryAlertThresholdDays = v
-			changed = append(changed, "expiry_alert_threshold_days")
-		}
+	if err := validateAlertLevels(cur.reorderLevel, cur.expiryAlertThresholdDays); err != nil {
+		return extended{}, err
 	}
 	if spec.ProductCategory != nil {
 		c := strings.TrimSpace(*spec.ProductCategory)
@@ -495,20 +484,41 @@ func (p *Product) applyExtendedUpdates(spec UpdateSpec) ([]string, error) {
 			c = ProductCategoryDefault
 		}
 		if err := textlimit.Chars("product_category", c, ProductCategoryMaxLength); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+			return extended{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
-		if c != p.productCategory {
-			p.productCategory = c
-			changed = append(changed, "product_category")
-		}
+		cur.productCategory = c
 	}
-	return changed, nil
+	return cur, nil
 }
 
-// applyCatalogueUpdates applies the G2 catalogue fields: the GST rate list entry,
-// the default sale rate, the optional texts and the drug schedule class. All of
-// them are validated before any is applied, so a refused update changes nothing.
-func (p *Product) applyCatalogueUpdates(spec UpdateSpec) ([]string, error) {
+// setExtended stores derived extended fields and returns the names that changed.
+func (p *Product) setExtended(next extended) []string {
+	changed := []string{}
+	if next.reorderLevel != p.reorderLevel {
+		p.reorderLevel = next.reorderLevel
+		changed = append(changed, "reorder_level")
+	}
+	if next.expiryAlertThresholdDays != p.expiryAlertThresholdDays {
+		p.expiryAlertThresholdDays = next.expiryAlertThresholdDays
+		changed = append(changed, "expiry_alert_threshold_days")
+	}
+	if next.productCategory != p.productCategory {
+		p.productCategory = next.productCategory
+		changed = append(changed, "product_category")
+	}
+	return changed
+}
+
+// catalogueNext is the G2 catalogue fields once spec applies: the validated stored forms plus the
+// default sale rate, which validation leaves as given.
+type catalogueNext struct {
+	catalogue
+	defaultSaleRatePaise int64
+}
+
+// catalogueAfter derives the G2 catalogue fields (GST rate list entry, default sale rate, optional
+// texts, drug schedule class) from spec, validated as a whole, or the rule they break. Pure.
+func catalogueAfter(p *Product, spec UpdateSpec) (catalogueNext, error) {
 	next := Spec{
 		GSTRateID: p.gstRateID, DefaultSaleRatePaise: p.defaultSaleRatePaise, GenericName: p.genericName,
 		Composition: p.composition, StorageCondition: p.storageCondition, DrugScheduleClassID: p.drugScheduleClassID,
@@ -532,9 +542,11 @@ func (p *Product) applyCatalogueUpdates(spec UpdateSpec) ([]string, error) {
 		next.DrugScheduleClassID = *spec.DrugScheduleClassID
 	}
 	v, err := validateCatalogue(next)
-	if err != nil {
-		return nil, err
-	}
+	return catalogueNext{v, next.DefaultSaleRatePaise}, err
+}
+
+// setCatalogue stores derived catalogue fields and returns the names that changed.
+func (p *Product) setCatalogue(v catalogueNext) []string {
 	var changed []string
 	set := func(field string, differs bool, apply func()) {
 		if differs {
@@ -543,12 +555,12 @@ func (p *Product) applyCatalogueUpdates(spec UpdateSpec) ([]string, error) {
 		}
 	}
 	set("gst_rate_id", v.gstRateID != p.gstRateID, func() { p.gstRateID = v.gstRateID })
-	set("default_sale_rate_paise", next.DefaultSaleRatePaise != p.defaultSaleRatePaise, func() { p.defaultSaleRatePaise = next.DefaultSaleRatePaise })
+	set("default_sale_rate_paise", v.defaultSaleRatePaise != p.defaultSaleRatePaise, func() { p.defaultSaleRatePaise = v.defaultSaleRatePaise })
 	set("generic_name", v.genericName != p.genericName, func() { p.genericName = v.genericName })
 	set("composition", v.composition != p.composition, func() { p.composition = v.composition })
 	set("storage_condition", v.storageCondition != p.storageCondition, func() { p.storageCondition = v.storageCondition })
 	set("drug_schedule", v.drugScheduleClassID != p.drugScheduleClassID, func() { p.drugScheduleClassID = v.drugScheduleClassID })
-	return changed, nil
+	return changed
 }
 
 type catalogue struct {
@@ -598,7 +610,7 @@ func validateCatalogue(spec Spec) (catalogue, error) {
 
 // Activate makes the product active again and emits [ActivatedEvent]. Idempotent: an already
 // active product is a no-op (no event).
-func (p *Product) Activate(actorID membership.ID, now time.Time) error {
+func (p *Product) Activate(actorID memberid.ID, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}
@@ -615,7 +627,7 @@ func (p *Product) Activate(actorID membership.ID, now time.Time) error {
 // Deactivate makes the product inactive and emits [DeactivatedEvent]. A product is never
 // deleted: it stays readable and keeps its batches and stock (ADR 0073). Idempotent: an already
 // inactive product is a no-op (no event).
-func (p *Product) Deactivate(actorID membership.ID, now time.Time) error {
+func (p *Product) Deactivate(actorID memberid.ID, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}
@@ -632,7 +644,7 @@ func (p *Product) Deactivate(actorID membership.ID, now time.Time) error {
 // Snapshot is the persistence-layer projection consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID         ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SKU        string
 	Name       string
 	DosageForm string
@@ -655,7 +667,7 @@ type Snapshot struct {
 	DrugScheduleClassID      string
 	OwnBrand                 *bool
 	// CreatedBy and OperatorPersonID are the author of an imported product; both zero otherwise.
-	CreatedBy        membership.ID
+	CreatedBy        memberid.ID
 	OperatorPersonID uuid.UUID
 	// Origin is the import and source key the product landed from; zero for one made by hand.
 	Origin    bulkimport.Origin

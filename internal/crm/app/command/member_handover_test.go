@@ -20,7 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // handoverReads answers the hand-over's reads from the fake repositories, as the SQL does.
@@ -35,7 +34,7 @@ func (r *handoverReads) leadsOf(ctx context.Context, member string) []*crmlead.C
 	return page.Items
 }
 
-func (r *handoverReads) LeadLoads(ctx context.Context, _ tenant.ID, members []string) (map[string]handover.Load, error) {
+func (r *handoverReads) LeadLoads(ctx context.Context, _ tenancy.ID, members []string) (map[string]handover.Load, error) {
 	r.reads++
 	out := map[string]handover.Load{}
 	for _, m := range members {
@@ -54,7 +53,7 @@ func (r *handoverReads) LeadLoads(ctx context.Context, _ tenant.ID, members []st
 	return out, nil
 }
 
-func (r *handoverReads) LeadBatch(_ context.Context, _ tenant.ID, batch, from string, receivers []string) (handover.Batch, error) {
+func (r *handoverReads) LeadBatch(_ context.Context, _ tenancy.ID, batch, from string, receivers []string) (handover.Batch, error) {
 	var rows []*assignmenthistory.Entry
 	for _, e := range r.w.history.ByID {
 		if e.BatchID() == batch && e.PreviousAssignee() == from {
@@ -84,11 +83,11 @@ func (r *handoverReads) held(ctx context.Context, member string) []command.HeldR
 	return out
 }
 
-func (r *handoverReads) LeadsLeftWith(ctx context.Context, _ tenant.ID, member string) (int, error) {
+func (r *handoverReads) LeadsLeftWith(ctx context.Context, _ tenancy.ID, member string) (int, error) {
 	return len(r.leadsOf(ctx, member)) + len(r.held(ctx, member)), nil
 }
 
-func (r *handoverReads) RemindersOnOthersLeads(ctx context.Context, _ tenant.ID, member string, _ int) ([]command.HeldReminder, error) {
+func (r *handoverReads) RemindersOnOthersLeads(ctx context.Context, _ tenancy.ID, member string, _ int) ([]command.HeldReminder, error) {
 	var out []command.HeldReminder
 	for _, h := range r.held(ctx, member) {
 		if h.LeadOwner != "" {
@@ -101,7 +100,9 @@ func (r *handoverReads) RemindersOnOthersLeads(ctx context.Context, _ tenant.ID,
 // perms is who may work leads.
 type perms map[string]bool
 
-func (p perms) MayWorkLeads(_ context.Context, _ tenant.ID, m string) (bool, error) { return p[m], nil }
+func (p perms) MayWorkLeads(_ context.Context, _ tenancy.ID, m string) (bool, error) {
+	return p[m], nil
+}
 
 // team is a reporting tree: each listed member's subtree.
 type team map[string][]string

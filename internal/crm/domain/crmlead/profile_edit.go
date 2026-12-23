@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The refusals of a hand-entered or edited profile, one per field the web marks. Each is wrapped
@@ -48,7 +48,7 @@ func (p ProfilePatch) IsEmpty() bool { return p == ProfilePatch{} }
 // NewManual constructs a lead a person typed in (LB-3): [New] plus the rule that a hand-entered lead
 // has a valid pincode, which the web needs to place it on the route. Purchased leads may arrive with
 // a partial profile; a hand-entered one may not.
-func NewManual(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
+func NewManual(id ID, tenantID tenancy.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
 	if !pincodePattern.MatchString(p.Pincode) {
 		return nil, fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
 	}

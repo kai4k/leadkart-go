@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -41,7 +41,7 @@ func (r *ProductRepository) Add(ctx context.Context, p *product.Product) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, p)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, p.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(p.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, p)
 	})
 }
@@ -67,11 +67,11 @@ func (r *ProductRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *product.P
 
 // UpdateByID satisfies [product.Repository] (TDL UpdateFn pattern).
 // GUC bound from tenantID (ADR 0062).
-func (r *ProductRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id product.ID, updateFn func(*product.Product) (bool, error)) error {
+func (r *ProductRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id product.ID, updateFn func(*product.Product) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	})
 }
@@ -96,7 +96,7 @@ func (r *ProductRepository) updateOnTx(ctx context.Context, tx pgx.Tx, id produc
 }
 
 // GetByID satisfies [product.Repository]. GUC bound from tenantID (ADR 0062).
-func (r *ProductRepository) GetByID(ctx context.Context, tenantID tenant.ID, id product.ID) (*product.Product, error) {
+func (r *ProductRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id product.ID) (*product.Product, error) {
 	var out *product.Product
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
@@ -114,7 +114,7 @@ func (r *ProductRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = run(ctx, tx)
 	} else {
-		err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+		err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 	}
 	if err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func (r *ProductRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 
 // ListPage satisfies [product.Repository]. Keyset paginated (ADR 0038);
 // empty cursor maps to sentinel MAX values so the predicate matches all rows.
-func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, filter product.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*product.Product], error) {
+func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenancy.ID, filter product.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*product.Product], error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return pagination.Page[*product.Product]{}, fmt.Errorf("product repo: parse tenant id: %w", err)
@@ -145,7 +145,7 @@ func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 	}
 
 	var out []*product.Product
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, err := q.ListProductsByTenantPage(ctx, db.ListProductsByTenantPageParams{
 			TenantID:        pgconv.PgUUID(tid),
@@ -328,7 +328,7 @@ func productUpdateParams(p *product.Product) (db.UpdateProductParams, error) {
 
 func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
 	pid := product.ID(pgconv.UUIDFromPg(row.ID).String())
-	tid := tenant.ID(pgconv.UUIDFromPg(row.TenantID).String())
+	tid := tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String())
 	return product.UnmarshalFromDB(product.Snapshot{
 		ID:                       pid,
 		TenantID:                 tid,
@@ -339,7 +339,7 @@ func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
 		HSNCode:                  derefText(row.HsnCode),
 		GSTRateBps:               intOrNil(row.GstRateBps),
 		OwnBrand:                 row.OwnBrand,
-		CreatedBy:                membership.ID(uuidString(row.CreatedByMembershipID)),
+		CreatedBy:                memberid.ID(uuidString(row.CreatedByMembershipID)),
 		OperatorPersonID:         pgconv.UUIDFromPg(row.OperatorPersonID),
 		Manufacturer:             row.Manufacturer,
 		IsActive:                 row.IsActive,
@@ -458,7 +458,7 @@ func derefText(p *string) string {
 // the ambient unit of work or a tenant-scoped transaction of its own. An imported product has no
 // events and no alert level; a product that has events is refused (this path would lose them).
 // A SKU the tenant already has is [product.ErrSKUTaken] and the statement writes nothing.
-func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps []*product.Product) error {
+func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ps []*product.Product) error {
 	if len(ps) == 0 {
 		return nil
 	}
@@ -489,7 +489,7 @@ func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps 
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // writeFirstStockFacts writes the new medicines' stock facts, zeroes, in the transaction that inserts them, so that
@@ -507,7 +507,7 @@ func writeFirstStockFacts(ctx context.Context, q *db.Queries, tenantID pgtype.UU
 //
 // It also answers the products' Registered events: the chunk's one integration event is written
 // with the rows, in the same transaction.
-func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertProductsParams, []any, error) {
+func insertProductsParams(tenantID tenancy.ID, ps []*product.Product) (db.InsertProductsParams, []any, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: %w", err)
@@ -579,7 +579,7 @@ func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertP
 
 // ListIDsBySourceKeys satisfies [product.Repository]: the tenant's products landed from one of keys,
 // keyed by source key, in the ambient unit of work or a tenant-scoped read of its own.
-func (r *ProductRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]product.Keyed, error) {
+func (r *ProductRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]product.Keyed, error) {
 	out := make(map[string]product.Keyed, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -588,7 +588,7 @@ func (r *ProductRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 	if err != nil {
 		return nil, fmt.Errorf("product repo: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductIDsBySourceKeys(ctx, db.ListProductIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
 		if qerr != nil {
 			return fmt.Errorf("product repo: list ids by source key: %w", qerr)
@@ -608,7 +608,7 @@ func (r *ProductRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 
 // ListIDsBySKU satisfies [product.Repository]: the tenant's products (active or inactive) holding
 // one of skus, keyed by their SKU, in the ambient unit of work or a tenant-scoped read of its own.
-func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenant.ID, skus []string) (map[string]product.ID, error) {
+func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenancy.ID, skus []string) (map[string]product.ID, error) {
 	out := make(map[string]product.ID, len(skus))
 	if len(skus) == 0 {
 		return out, nil
@@ -617,7 +617,7 @@ func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenant.ID
 	if err != nil {
 		return nil, fmt.Errorf("product repo: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductIDsBySKUs(ctx, db.ListProductIDsBySKUsParams{TenantID: tid, Skus: skus})
 		if qerr != nil {
 			return fmt.Errorf("product repo: list ids by sku: %w", qerr)
@@ -636,7 +636,7 @@ func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenant.ID
 // ListIDsByPendingMakerKeys satisfies [product.Repository]: the tenant's products waiting on one of keys
 // as their maker, grouped by key (oldest first), in the ambient unit of work or a tenant-scoped read of
 // its own.
-func (r *ProductRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]product.ID, error) {
+func (r *ProductRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string][]product.ID, error) {
 	out := make(map[string][]product.ID, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -645,7 +645,7 @@ func (r *ProductRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenan
 	if err != nil {
 		return nil, fmt.Errorf("product repo: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductIDsByPendingMakerKeys(ctx, db.ListProductIDsByPendingMakerKeysParams{TenantID: tid, Keys: keys})
 		if qerr != nil {
 			return fmt.Errorf("product repo: list ids by pending maker key: %w", qerr)

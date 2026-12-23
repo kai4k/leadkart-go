@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -48,10 +49,10 @@ func pool(t *testing.T) *pgxpool.Pool {
 }
 
 // seedTenant inserts a tenant row (the FK target of every companysettings table).
-func seedTenant(t *testing.T, p *pgxpool.Pool) tenant.ID {
+func seedTenant(t *testing.T, p *pgxpool.Pool) tenancy.ID {
 	t.Helper()
 	repo := identityadapters.NewTenantRepository(p, pg.NewTransactor(p))
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	full := ids.NewV7().String()
 	s, err := slug.New("cs-" + full[len(full)-8:])
 	if err != nil {

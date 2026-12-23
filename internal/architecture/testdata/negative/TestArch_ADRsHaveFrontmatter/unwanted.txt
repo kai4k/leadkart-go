@@ -1,0 +1,2 @@
+docs/adr/0002-good.md:Status
+docs/adr/0002-good.md:Date

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -67,9 +67,9 @@ func (h ReturnStockToMakerHandler) Handle(ctx context.Context, cmd ReturnStockTo
 // ShipOrderStockCommand ships an order's hold: for every holding batch it releases the hold and ships
 // the units out. Expected is what the order confirmed, per product (required).
 type ShipOrderStockCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           string
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Expected          []ProductQuantity
 }
 

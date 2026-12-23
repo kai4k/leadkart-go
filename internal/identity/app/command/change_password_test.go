@@ -1,13 +1,12 @@
 package command_test
 
 import (
+	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
@@ -19,6 +18,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"testing"
+	"time"
 )
 
 // seedPersonRepo returns a fresh persontest fake seeded with p (if non-nil).
@@ -63,14 +64,14 @@ func newPasswordMember(t *testing.T, plain string) passwordMember {
 	t.Helper()
 	p := newTestPerson(t)
 	w := passwordMember{p: p, persons: seedPersonRepo(t, p), logins: logintest.NewFakeRepository(), families: refreshtokentest.NewFakeRepository()}
-	w.m = w.join(t, tenant.ID("11111111-1111-1111-1111-111111111111"), plain)
+	w.m = w.join(t, tenancy.ID("11111111-1111-1111-1111-111111111111"), plain)
 	return w
 }
 
 // join makes Alice a member of tid too, with plain as her password there.
-func (w passwordMember) join(t *testing.T, tid tenant.ID, plain string) *membership.Membership {
+func (w passwordMember) join(t *testing.T, tid tenancy.ID, plain string) *membership.Membership {
 	t.Helper()
-	m, err := membership.New(membership.ID(ids.NewV7().String()), w.p.ID(), tid, membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), w.p.ID(), tid, memberid.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
@@ -80,7 +81,7 @@ func (w passwordMember) join(t *testing.T, tid tenant.ID, plain string) *members
 
 // handler is the change-password handler over w's fakes.
 func (w passwordMember) handler(tenants tenant.Repository, checker passwordpolicy.Checker, attempts command.AttemptLimiter, now time.Time) command.ChangePasswordHandler {
-	return command.NewChangePasswordHandler(w.persons, w.logins, w.families, tenants, fakeUoW{}, checker, attempts, func() time.Time { return now })
+	return command.NewChangePasswordHandler(w.persons, w.logins, w.families, tenants, fakeUoW{}, checker, attempts, func() time.Time { return now }, testNewStamp)
 }
 
 // plainHandler is handler with no tenant, no breach list, no budget, at testNow.
@@ -124,7 +125,7 @@ func TestChangePassword_TouchesTheCurrentCompanysLoginOnly(t *testing.T) {
 	t.Parallel()
 	const plain = "correct horse battery staple"
 	w := newPasswordMember(t, plain)
-	other := w.join(t, tenant.ID("22222222-2222-2222-2222-222222222222"), plain)
+	other := w.join(t, tenancy.ID("22222222-2222-2222-2222-222222222222"), plain)
 	before := loginOf(t, w.logins, other.ID())
 	here := seedFamilyIn(t, w.families, w.p.ID(), w.m.TenantID())
 	there := seedFamilyIn(t, w.families, w.p.ID(), other.TenantID())
@@ -163,7 +164,7 @@ func TestChangePassword_PersonNotFound_ReturnsIncorrectCurrentPassword(t *testin
 	// "no such person" collapses to "wrong password" to defeat ID-enumeration.
 	t.Parallel()
 	repo := seedPersonRepo(t, nil) // no Person seeded
-	h := command.NewChangePasswordHandler(repo, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp)
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        person.ID("p-does-not-exist"),
@@ -181,18 +182,25 @@ func TestChangePassword_AnotherPersonsLogin_ReturnsIncorrectCurrentPassword(t *t
 	t.Parallel()
 	const plain = "real-current-pw"
 	w := newPasswordMember(t, plain)
-	stranger, err := membership.New(membership.ID(ids.NewV7().String()), person.ID("p-someone-else"), w.m.TenantID(), membership.ID(""), testNow)
+	stranger, err := membership.New(memberid.ID(ids.NewV7().String()), person.ID("p-someone-else"), w.m.TenantID(), memberid.ID(""), testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seedPassword(t, w.logins, stranger, plain)
-	for name, id := range map[string]membership.ID{"another person's": stranger.ID(), "none": ""} {
+	for name, id := range map[string]memberid.ID{"another person's": stranger.ID(), "none": ""} {
 		cmd := w.change(plain, "Anything-Stronger-Than-Floor-9!")
 		cmd.MembershipID = id
 		if err := w.plainHandler().Handle(t.Context(), cmd); !errors.Is(err, command.ErrIncorrectCurrentPassword) {
 			t.Errorf("%s: %v, want ErrIncorrectCurrentPassword", name, err)
 		}
 	}
+}
+
+// breachedPassword is a checker that reports exactly one password as breached (the adapters package imports this one).
+type breachedPassword string
+
+func (b breachedPassword) IsBreached(_ context.Context, plaintext string) (bool, error) {
+	return plaintext == string(b), nil
 }
 
 func TestChangePassword_RejectsBreachedPassword(t *testing.T) {
@@ -203,7 +211,7 @@ func TestChangePassword_RejectsBreachedPassword(t *testing.T) {
 	// Offline list — "password" is in defaultBreachedSet. The tenant's policy is
 	// length-only (8), so the password reaches the breach check.
 	tenants, _ := lenientTenantRepo(t)
-	h := w.handler(tenants, adapters.NewOfflinePasswordList(), unlimitedAttempts{}, testNow)
+	h := w.handler(tenants, breachedPassword("password"), unlimitedAttempts{}, testNow)
 
 	if err := h.Handle(t.Context(), w.change(currentPlain, "password")); !errors.Is(err, command.ErrPasswordBreached) {
 		t.Fatalf("err = %v, want ErrPasswordBreached", err)
@@ -247,7 +255,7 @@ func TestChangePassword_SuspendedPerson_ReturnsIncorrectCurrentPassword(t *testi
 func TestChangePassword_RejectsZeroPersonID(t *testing.T) {
 	t.Parallel()
 	repo := seedPersonRepo(t, nil)
-	h := command.NewChangePasswordHandler(repo, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp)
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID:        person.ID(""),
@@ -276,7 +284,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil persons repo")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(nil, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(nil, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
 	})
 	t.Run("nil families", func(t *testing.T) {
 		t.Parallel()
@@ -285,7 +293,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil families repo")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), nil, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), nil, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
 	})
 	t.Run("nil unit of work", func(t *testing.T) {
 		t.Parallel()
@@ -294,7 +302,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil unit of work")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), nil, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), nil, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
 	})
 	t.Run("nil breach checker", func(t *testing.T) {
 		t.Parallel()
@@ -303,7 +311,7 @@ func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
 				t.Error("expected panic on nil breach checker")
 			}
 		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, nil, unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, nil, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
 	})
 }
 
@@ -388,10 +396,10 @@ func TestChangePassword_InvalidCommandsSpendNoAttempt(t *testing.T) {
 
 // lenientTenantRepo seeds one tenant whose policy is length-only (8), and returns
 // the repository and the tenant's id.
-func lenientTenantRepo(t *testing.T) (*tenanttest.FakeRepository, tenant.ID) {
+func lenientTenantRepo(t *testing.T) (*tenanttest.FakeRepository, tenancy.ID) {
 	t.Helper()
 	repo := defaultTenantRepo(t)
-	id := tenant.ID("11111111-1111-1111-1111-111111111111")
+	id := tenancy.ID("11111111-1111-1111-1111-111111111111")
 	policy, err := tenant.NewPasswordPolicy(8, false, false, false, false, 5, 15)
 	if err != nil {
 		t.Fatalf("NewPasswordPolicy: %v", err)
@@ -402,4 +410,18 @@ func lenientTenantRepo(t *testing.T) (*tenanttest.FakeRepository, tenant.ID) {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	return repo, id
+}
+
+// A budget that was never wired refuses (re-review 5 M1): nil never means unlimited, whatever
+// shape a handler was built in.
+func TestSpendAttempt_ANilBudgetRefuses(t *testing.T) {
+	t.Parallel()
+	err := command.SpendAttempt(nil, "any-key")
+	if err == nil {
+		t.Fatal("a nil budget let the attempt through: a missing limiter is an unlimited route")
+	}
+	var tooMany *signin.TooManyAttemptsError
+	if errors.As(err, &tooMany) {
+		t.Fatalf("a missing budget is a wiring fault, not a client's 429: %v", err)
+	}
 }

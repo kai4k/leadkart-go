@@ -1,0 +1,12 @@
+package app
+
+import (
+	"context"
+	"time"
+)
+
+func Run(ctx context.Context) {
+	ctx, cancelBad := context.WithTimeout(ctx, time.Second)
+	_ = ctx
+	_ = cancelBad
+}

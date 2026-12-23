@@ -22,9 +22,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is an invariant violation (ctor + mutator). Map to 422.
@@ -120,16 +120,16 @@ type Subject struct {
 // Request is the aggregate root (one row in orders.approval_requests).
 type Request struct {
 	id             ID
-	tenantID       tenant.ID
+	tenantID       tenancy.ID
 	kind           Kind
 	subject        Subject
 	requestedValue int64 // bps for a discount, paise for a write-off
 	limitAtRequest int64
-	requester      membership.ID
+	requester      memberid.ID
 	requesterRank  int
 	reason         string
 	state          State
-	decidedBy      *membership.ID
+	decidedBy      *memberid.ID
 	decidedAt      *time.Time
 	decisionReason string
 	writeOffID     string
@@ -141,14 +141,14 @@ type Request struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID       ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     Kind
 	Subject  Subject
 	// RequestedValue is the discount in bps or the write-off in paise.
 	RequestedValue int64
 	// LimitAtRequest is the requester's own limit when they asked; the value must be above it.
 	LimitAtRequest int64
-	Requester      membership.ID
+	Requester      memberid.ID
 	RequesterRank  int
 	Reason         string
 	Now            time.Time
@@ -227,7 +227,7 @@ func CheckNote(raw string) (string, error) { return checkReason(raw, 0) }
 // LimitCovers (the decider's own limit for this kind covers the value) from the hierarchy and the
 // company's policy.
 type Decider struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Rank         *int
 	Above        bool
 	// Permitted: the decider holds the kind's approving permission.
@@ -311,7 +311,7 @@ func (r *Request) Reject(d Decider, reason string, now time.Time) error {
 }
 
 // Withdraw is the requester taking a pending request back.
-func (r *Request) Withdraw(by membership.ID, now time.Time) error {
+func (r *Request) Withdraw(by memberid.ID, now time.Time) error {
 	if by != r.requester {
 		return ErrNotRequester
 	}
@@ -343,7 +343,7 @@ func (r *Request) Supersede(now time.Time) bool {
 func (r *Request) ID() ID { return r.id }
 
 // TenantID is the owning company.
-func (r *Request) TenantID() tenant.ID { return r.tenantID }
+func (r *Request) TenantID() tenancy.ID { return r.tenantID }
 
 // Kind is what is asked for.
 func (r *Request) Kind() Kind { return r.kind }
@@ -358,7 +358,7 @@ func (r *Request) RequestedValue() int64 { return r.requestedValue }
 func (r *Request) LimitAtRequest() int64 { return r.limitAtRequest }
 
 // Requester is who asked.
-func (r *Request) Requester() membership.ID { return r.requester }
+func (r *Request) Requester() memberid.ID { return r.requester }
 
 // RequesterRank is the requester's rank when they asked.
 func (r *Request) RequesterRank() int { return r.requesterRank }
@@ -370,7 +370,7 @@ func (r *Request) Reason() string { return r.reason }
 func (r *Request) State() State { return r.state }
 
 // DecidedBy is the decider; nil while pending, for a withdrawal and for a supersede.
-func (r *Request) DecidedBy() *membership.ID { return r.decidedBy }
+func (r *Request) DecidedBy() *memberid.ID { return r.decidedBy }
 
 // DecidedAt is when the request left pending; nil while pending.
 func (r *Request) DecidedAt() *time.Time { return r.decidedAt }
@@ -387,16 +387,16 @@ func (r *Request) CreatedAt() time.Time { return r.createdAt }
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	Kind           Kind
 	Subject        Subject
 	RequestedValue int64
 	LimitAtRequest int64
-	Requester      membership.ID
+	Requester      memberid.ID
 	RequesterRank  int
 	Reason         string
 	State          State
-	DecidedBy      *membership.ID
+	DecidedBy      *memberid.ID
 	DecidedAt      *time.Time
 	DecisionReason string
 	WriteOffID     string

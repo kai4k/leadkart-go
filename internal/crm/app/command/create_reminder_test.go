@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
@@ -185,7 +185,7 @@ func TestCreateReminder_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
 	h := command.NewCreateReminderHandler(newFakeLeads(), newFakeReminders(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestReminderID)
 	_, err := h.Handle(t.Context(), command.CreateReminderCommand{
-		TenantID: tenant.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-bbbbbbbb0010"),
+		TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-bbbbbbbb0010"),
 		AssignedToMembershipID: testReminderAssignee, Type: reminder.TypeManual, DueAt: dueAt(),
 	})
 	if err == nil {

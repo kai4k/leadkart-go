@@ -3,10 +3,10 @@ package ports
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // resolveScope is how far into the company's leads the caller reads documents of kind e. A kind

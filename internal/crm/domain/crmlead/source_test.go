@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestParseSource(t *testing.T) {
@@ -26,7 +26,7 @@ func TestParseSource(t *testing.T) {
 
 func TestLeadSourceIsDerivedFromThePurchase(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 
 	hand, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid,

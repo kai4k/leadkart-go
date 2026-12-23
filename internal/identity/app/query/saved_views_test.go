@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview/savedviewtest"
 )
@@ -23,7 +23,7 @@ func TestSavedViewsHandler_OwnAndManagersTeamViews(t *testing.T) {
 		{"v4", "peer", "peer team", "team"},
 	} {
 		view, err := savedview.New(savedview.NewParams{
-			ID: savedview.ID(v.id), TenantID: testTenantID, Owner: membership.ID(v.owner), Lists: lists,
+			ID: savedview.ID(v.id), TenantID: testTenantID, Owner: memberid.ID(v.owner), Lists: lists,
 			ListKey: "identity.permission_requests", Name: v.name, Visibility: v.visibility,
 			Payload: savedview.Payload{Version: 1, Layout: "list", JSON: []byte(`{}`)}, Now: time.Unix(1, 0),
 		})

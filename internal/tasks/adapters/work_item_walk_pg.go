@@ -20,7 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -54,7 +54,7 @@ type walkCall struct {
 }
 
 func (r *WorkItemRepository) listSorted(
-	ctx context.Context, tenantID tenant.ID, f workitem.ListFilter, cursor pagination.Cursor, pageSize int,
+	ctx context.Context, tenantID tenancy.ID, f workitem.ListFilter, cursor pagination.Cursor, pageSize int,
 ) (pagination.Page[*workitem.WorkItem], error) {
 	var none pagination.Page[*workitem.WorkItem]
 	switch f.Order {
@@ -79,7 +79,7 @@ func (r *WorkItemRepository) listSorted(
 	var walked [][]walkHit
 	// Custom plans, so a walk takes its own index whatever the company's size; one snapshot, so a task that moves
 	// between two walks of a page is neither shown twice nor missed.
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		walked, qerr = runWalks(ctx, r.q.WithTx(tx), f.Order, calls)
 		return qerr
@@ -117,7 +117,7 @@ func (r *WorkItemRepository) listSorted(
 }
 
 // walkBase is the arguments every walk of this request shares; empty reports a filter nothing can match.
-func walkBase(tenantID tenant.ID, f workitem.ListFilter, cursor pagination.Cursor) (walkArgs, bool, error) {
+func walkBase(tenantID tenancy.ID, f workitem.ListFilter, cursor pagination.Cursor) (walkArgs, bool, error) {
 	var a walkArgs
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {

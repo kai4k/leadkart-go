@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — reads one reminder's stored notice marker back, and seeds 60,000 reminders as the schema
-// owner for the all-companies scan's plan gate.
 
 package adapters_test
 
@@ -26,6 +24,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/riverqueue/river"
 )
@@ -116,18 +116,14 @@ func (p platformBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 func TestReminderDueScan_StatementReadsItsOwnIndex(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	seedReminderCompanies(t, "d", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, due_notified_at)
-		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
-		       'manual', 'pending', now() + ((g - 30000) || ' minutes')::interval, now(), CASE WHEN g % 5 = 0 THEN now() END
-		FROM generate_series(1, 60000) g`)
+	seedReminderCompanies(t, "d", (*seeddb.Queries).SeedRemindersDueScan)
 	// a tenth of the leads are lost: the scan skips their reminders
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g) AND abs(hashtext(id::text)) % 10 = 0`)
+	require.NoError(t, seeddb.New(owner).SeedLeadsOfADueScanLost(ctx))
 	pgtest.Analyze(t, owner, "crm.crm_leads") // after the update: the gate's statistics are the ones its own seed left
-	var tenantID string
-	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx, `SELECT md5('dt0')::text::uuid::text`).Scan(&tenantID))
+	tenantID := crmtest.MD5UUID("dt0").String()
 	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool(t)}, []pgtest.SortGateRow{{
 		Name:      "due candidates",
 		Statement: pgtest.ShippedStatement(t, "sql/reminders.sql", "ListRemindersDueToNotifyAllTenants"),

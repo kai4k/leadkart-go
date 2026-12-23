@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-reason — seeds thousands of rows per table in one statement as the schema owner (FK
-// triggers off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -23,7 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -276,7 +274,7 @@ func planOf(t *testing.T, tc listCase, tid string, generic bool) string {
 	}
 	dbtx, err := purchasePool(t).Begin(ctx)
 	require.NoError(t, err)
-	rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+	rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid))
 	plan := st.Plan
 	if generic {
 		plan = st.GenericPlan
@@ -430,7 +428,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 	pool := purchasePool(t)
 	tr := pg.NewTransactor(pool)
 	base := adapters.NewReader(pool, tr)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	page := query.Page{PageSize: 50}
 	// a search that named two suppliers reads the lists' OfSuppliers statements
 	searched := query.Page{PageSize: 50, Search: query.Search{Restricted: true, SupplierIDs: []string{uuid.NewString(), uuid.NewString()}}}
@@ -511,7 +509,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) { // arch-test:serial — one shared pool, a read each
 			var mode string
-			if err := tr.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			if err := tr.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 				if err := read(ctx); err != nil {
 					return err
 				}
@@ -610,7 +608,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	}
 	var tidS, a, b, c string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pw0')::uuid::text, md5('pw0')::uuid::text, md5('pw1')::uuid::text, md5('pw2')::uuid::text`).Scan(&tidS, &a, &b, &c))
-	tid := tenant.ID(tidS)
+	tid := tenancy.ID(tidS)
 	want := func(q string, args ...any) []string {
 		t.Helper()
 		rows, qerr := owner.Query(ctx, q, args...)

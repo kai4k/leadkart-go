@@ -13,11 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -25,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
-func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, lead string, at time.Time) *order.Order {
+func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenancy.ID, lead string, at time.Time) *order.Order {
 	t.Helper()
 	o, err := order.New(order.NewInput{NumberSeq: at.UnixNano(),
 		ID:                    order.ID(uuid.NewString()),
@@ -33,7 +32,7 @@ func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, le
 		ApprovedQuotationID:   quotation.ID(uuid.NewString()),
 		CustomerLeadID:        quotation.CustomerLeadID(lead),
 		ConfirmedItems:        []quotation.LineItem{sampleLineItem()},
-		CreatedByMembershipID: membership.ID(uuid.NewString()),
+		CreatedByMembershipID: memberid.ID(uuid.NewString()),
 		Now:                   at,
 		TaxRule:               gsttax.Sales{},
 		TaxBasis:              quotationtest.Within,
@@ -43,14 +42,14 @@ func seedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, le
 	return o
 }
 
-func seedQuotationAt(t *testing.T, repo *adapters.QuotationRepository, tid tenant.ID, lead string, at time.Time) *quotation.Quotation {
+func seedQuotationAt(t *testing.T, repo *adapters.QuotationRepository, tid tenancy.ID, lead string, at time.Time) *quotation.Quotation {
 	t.Helper()
 	q, err := quotation.New(quotation.NewInput{NumberSeq: at.UnixNano(),
 		ID:                    quotation.ID(uuid.NewString()),
 		TenantID:              tid,
 		CustomerLeadID:        quotation.CustomerLeadID(lead),
 		InitialItems:          []quotation.LineItem{sampleLineItem()},
-		CreatedByMembershipID: membership.ID(uuid.NewString()),
+		CreatedByMembershipID: memberid.ID(uuid.NewString()),
 		Now:                   at,
 		TaxBasis:              quotationtest.Within,
 	})
@@ -65,7 +64,7 @@ func TestOrderReader_ListOrders(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
 	reader := adapters.NewOrderReader(pool, tx)
-	tidA, tidB := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tidA, tidB := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	leadX, leadY := uuid.NewString(), uuid.NewString()
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 10, 0, 0, 0, time.UTC) }
 
@@ -74,7 +73,7 @@ func TestOrderReader_ListOrders(t *testing.T) {
 	o3 := seedOrderAt(t, repo, tidA, leadX, day(3))
 	foreign := seedOrderAt(t, repo, tidB, leadX, day(2))
 
-	list := func(tid tenant.ID, f query.OrderListFilter, cur pagination.Cursor, limit int) []query.OrderView {
+	list := func(tid tenancy.ID, f query.OrderListFilter, cur pagination.Cursor, limit int) []query.OrderView {
 		t.Helper()
 		got, err := reader.ListOrders(t.Context(), tid, f, cur, limit)
 		require.NoError(t, err)
@@ -136,7 +135,7 @@ func TestQuotationReader_ListQuotations(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewQuotationRepository(pool, tx)
 	reader := adapters.NewQuotationReader(pool, tx)
-	tidA, tidB := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tidA, tidB := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	leadX, leadY := uuid.NewString(), uuid.NewString()
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 10, 0, 0, 0, time.UTC) }
 
@@ -151,7 +150,7 @@ func TestQuotationReader_ListQuotations(t *testing.T) {
 		}
 		return out
 	}
-	list := func(tid tenant.ID, f query.QuotationListFilter, cur pagination.Cursor, limit int) []query.QuotationView {
+	list := func(tid tenancy.ID, f query.QuotationListFilter, cur pagination.Cursor, limit int) []query.QuotationView {
 		t.Helper()
 		got, err := reader.ListQuotations(t.Context(), tid, f, cur, limit)
 		require.NoError(t, err)
@@ -179,7 +178,7 @@ func TestLeadOfOrderReader_UnderRLS(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
 	reader := adapters.NewOrderLeadReader(pool, tx)
-	mine, theirs := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	mine, theirs := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	lead := uuid.NewString()
 	o := seedOrderAt(t, repo, mine, lead, nowUTC())
 

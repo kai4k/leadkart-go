@@ -1,0 +1,6 @@
+//go:build integration
+
+package app
+
+var c = http.DefaultClient
+var s = httptest.NewServer(nil)

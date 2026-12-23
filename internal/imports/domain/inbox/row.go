@@ -22,7 +22,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
@@ -88,7 +88,7 @@ type Reason struct {
 // NewRowInput is a to-fix row as a commit holds it.
 type NewRowInput struct {
 	ID       ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// ImportID is the import that first held the row.
 	ImportID string
 	Kind     string
@@ -108,7 +108,7 @@ type NewRowInput struct {
 // RowSnapshot is a row's whole state, as the adapter stores and rehydrates it.
 type RowSnapshot struct {
 	ID           ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	ImportID     string
 	LastImportID string
 	Kind         string
@@ -349,7 +349,7 @@ func (r *Row) ParentDismissed(now time.Time) error {
 func (r *Row) ID() ID { return r.s.ID }
 
 // TenantID returns the company the row is held in.
-func (r *Row) TenantID() tenant.ID { return r.s.TenantID }
+func (r *Row) TenantID() tenancy.ID { return r.s.TenantID }
 
 // ImportID returns the import that first held the row (its log line counts it).
 func (r *Row) ImportID() string { return r.s.ImportID }

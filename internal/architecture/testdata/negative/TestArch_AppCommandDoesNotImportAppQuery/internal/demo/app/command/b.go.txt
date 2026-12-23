@@ -1,0 +1,3 @@
+package command
+
+import _ "github.com/leadkart/leadkart-go/internal/demo/domain/widget"

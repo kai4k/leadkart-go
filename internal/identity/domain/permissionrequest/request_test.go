@@ -2,17 +2,16 @@ package permissionrequest_test
 
 import (
 	"errors"
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
-
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fixedClock returns a stable wall-clock for deterministic tests.
@@ -25,8 +24,8 @@ func validNew(t *testing.T) *permissionrequest.Request {
 	t.Helper()
 	r, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		7,
 		"need to onboard 5 users for monthly sales drive",
@@ -42,8 +41,8 @@ func TestNew_RejectsShortReason(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		7,
 		"short",
@@ -58,8 +57,8 @@ func TestNew_RejectsLongReason(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		7,
 		strings.Repeat("x", permissionrequest.MaxReasonLength+1),
@@ -74,8 +73,8 @@ func TestNew_RejectsZeroDuration(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		0,
 		"need elevated access for the rollout this week",
@@ -90,8 +89,8 @@ func TestNew_RejectsExcessiveDuration(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		permissionrequest.MaxDurationDays+1,
 		"need elevated access for the rollout this week",
@@ -127,8 +126,8 @@ func TestNew_RejectsZeroID(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(""),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		7,
 		"need elevated access for the rollout this week",
@@ -143,8 +142,8 @@ func TestNew_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(""),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(""),
+		memberid.ID(ids.NewV7().String()),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		7,
 		"need elevated access for the rollout this week",
@@ -159,8 +158,8 @@ func TestNew_RejectsZeroRequesterMembershipID(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(""),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(""),
 		permission.FromConstant(permission.IdentityPermissions.Users.Create),
 		7,
 		"need elevated access for the rollout this week",
@@ -175,8 +174,8 @@ func TestNew_RejectsNilPermission(t *testing.T) {
 	t.Parallel()
 	_, err := permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		nil,
 		7,
 		"need elevated access for the rollout this week",
@@ -201,8 +200,8 @@ func TestNew_RejectsPermissionNotInCatalogue(t *testing.T) {
 	}
 	_, err = permissionrequest.New(
 		permissionrequest.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		rogue,
 		7,
 		"need elevated access for the rollout this week",
@@ -227,8 +226,8 @@ func TestNew_DurationBoundaries(t *testing.T) {
 			t.Parallel()
 			r, err := permissionrequest.New(
 				permissionrequest.ID(ids.NewV7().String()),
-				tenant.ID(ids.NewV7().String()),
-				membership.ID(ids.NewV7().String()),
+				tenancy.ID(ids.NewV7().String()),
+				memberid.ID(ids.NewV7().String()),
 				permission.FromConstant(permission.IdentityPermissions.Users.Create),
 				tc.days,
 				"need elevated access for the rollout this week",
@@ -250,7 +249,7 @@ func TestApprove_RejectsZeroApproverID(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	err := r.Approve(membership.ID(""), "", uuid.New(), fixedClock(), fixedClock())
+	err := r.Approve(memberid.ID(""), "", uuid.New(), fixedClock(), fixedClock())
 	if !errors.Is(err, permissionrequest.ErrInvalidRequest) {
 		t.Fatalf("err = %v, want ErrInvalidRequest", err)
 	}
@@ -261,7 +260,7 @@ func TestApprove_RejectsLongDecisionReason(t *testing.T) {
 	r := validNew(t)
 	_ = r.PullEvents()
 	err := r.Approve(
-		membership.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		strings.Repeat("x", permissionrequest.MaxDecisionReasonLength+1),
 		uuid.New(),
 		fixedClock(),
@@ -276,7 +275,7 @@ func TestApprove_HappyPath_ApprovedEventCarriesExpiresAtAndAt(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	expiresAt := fixedClock().Add(7 * 24 * time.Hour)
 	at := fixedClock().Add(time.Minute)
 	if err := r.Approve(approver, "looks fine", uuid.New(), expiresAt, at); err != nil {
@@ -304,7 +303,7 @@ func TestDeny_RejectsZeroApproverID(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	err := r.Deny(membership.ID(""), "scope too broad", fixedClock())
+	err := r.Deny(memberid.ID(""), "scope too broad", fixedClock())
 	if !errors.Is(err, permissionrequest.ErrInvalidRequest) {
 		t.Fatalf("err = %v, want ErrInvalidRequest", err)
 	}
@@ -325,7 +324,7 @@ func TestDeny_RejectsLongDecisionReason(t *testing.T) {
 	r := validNew(t)
 	_ = r.PullEvents()
 	err := r.Deny(
-		membership.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String()),
 		strings.Repeat("x", permissionrequest.MaxDecisionReasonLength+1),
 		fixedClock(),
 	)
@@ -342,7 +341,7 @@ func driveToState(t *testing.T, target permissionrequest.State) *permissionreque
 	t.Helper()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	switch target {
 	case permissionrequest.StateApproved:
 		if err := r.Approve(approver, "ok", uuid.New(), fixedClock(), fixedClock()); err != nil {
@@ -373,7 +372,7 @@ func TestStateMatrix_NonPendingTransitionsRejected(t *testing.T) {
 			permissionrequest.StateApproved,
 			func(t *testing.T, r *permissionrequest.Request) error {
 				t.Helper()
-				return r.Deny(membership.ID(ids.NewV7().String()), "scope too broad", fixedClock())
+				return r.Deny(memberid.ID(ids.NewV7().String()), "scope too broad", fixedClock())
 			},
 		},
 		{
@@ -389,7 +388,7 @@ func TestStateMatrix_NonPendingTransitionsRejected(t *testing.T) {
 			func(t *testing.T, r *permissionrequest.Request) error {
 				t.Helper()
 				return r.Approve(
-					membership.ID(ids.NewV7().String()),
+					memberid.ID(ids.NewV7().String()),
 					"reversing", uuid.New(), fixedClock(), fixedClock(),
 				)
 			},
@@ -399,7 +398,7 @@ func TestStateMatrix_NonPendingTransitionsRejected(t *testing.T) {
 			permissionrequest.StateDenied,
 			func(t *testing.T, r *permissionrequest.Request) error {
 				t.Helper()
-				return r.Deny(membership.ID(ids.NewV7().String()), "double-deny", fixedClock())
+				return r.Deny(memberid.ID(ids.NewV7().String()), "double-deny", fixedClock())
 			},
 		},
 		{
@@ -415,7 +414,7 @@ func TestStateMatrix_NonPendingTransitionsRejected(t *testing.T) {
 			func(t *testing.T, r *permissionrequest.Request) error {
 				t.Helper()
 				return r.Approve(
-					membership.ID(ids.NewV7().String()),
+					memberid.ID(ids.NewV7().String()),
 					"reversing", uuid.New(), fixedClock(), fixedClock(),
 				)
 			},
@@ -425,7 +424,7 @@ func TestStateMatrix_NonPendingTransitionsRejected(t *testing.T) {
 			permissionrequest.StateCancelled,
 			func(t *testing.T, r *permissionrequest.Request) error {
 				t.Helper()
-				return r.Deny(membership.ID(ids.NewV7().String()), "scope too broad", fixedClock())
+				return r.Deny(memberid.ID(ids.NewV7().String()), "scope too broad", fixedClock())
 			},
 		},
 	}
@@ -446,9 +445,9 @@ func TestStateMatrix_NonPendingTransitionsRejected(t *testing.T) {
 func TestUnmarshalFromDB_RoundTripsEveryField(t *testing.T) {
 	t.Parallel()
 	overrideID := uuid.New()
-	approver := membership.ID(ids.NewV7().String())
-	requester := membership.ID(ids.NewV7().String())
-	tID := tenant.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
+	requester := memberid.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 	rID := permissionrequest.ID(ids.NewV7().String())
 	createdAt := fixedClock()
 	updatedAt := fixedClock().Add(2 * time.Minute)
@@ -537,7 +536,7 @@ func TestApprove_TransitionsToApproved(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	expiresAt := fixedClock().Add(7 * 24 * time.Hour)
 
 	if err := r.Approve(approver, "looks fine", uuid.New(), expiresAt, fixedClock()); err != nil {
@@ -572,7 +571,7 @@ func TestApprove_RejectsNonPending(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	// First approval — succeeds.
 	if err := r.Approve(approver, "", uuid.New(), fixedClock(), fixedClock()); err != nil {
 		t.Fatalf("first Approve: %v", err)
@@ -588,7 +587,7 @@ func TestApprove_RecordsApprovedEvent(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	expiresAt := fixedClock().Add(7 * 24 * time.Hour)
 	_ = r.Approve(approver, "ok", uuid.New(), expiresAt, fixedClock()) // arch-test:ignore-err - test fixture setup
 	events := r.PullEvents()
@@ -608,7 +607,7 @@ func TestDeny_RejectsEmptyReason(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	err := r.Deny(approver, "", fixedClock())
 	if !errors.Is(err, permissionrequest.ErrInvalidRequest) {
 		t.Fatalf("err = %v, want ErrInvalidRequest", err)
@@ -619,7 +618,7 @@ func TestDeny_TransitionsToDenied(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	approver := membership.ID(ids.NewV7().String())
+	approver := memberid.ID(ids.NewV7().String())
 	if err := r.Deny(approver, "scope too broad", fixedClock()); err != nil {
 		t.Fatalf("Deny: %v", err)
 	}
@@ -661,7 +660,7 @@ func TestCancelRequesterLeft_TypedCauseAndTheHandoverOnTheEvent(t *testing.T) {
 	t.Parallel()
 	r := validNew(t)
 	_ = r.PullEvents()
-	admin, handover := membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	admin, handover := memberid.ID(ids.NewV7().String()), ids.NewV7().String()
 	if err := r.CancelRequesterLeft(handover, admin, fixedClock()); err != nil {
 		t.Fatalf("CancelRequesterLeft: %v", err)
 	}
@@ -715,8 +714,8 @@ func TestNew_RefusesEveryNonRequestableName(t *testing.T) {
 	for _, p := range permission.All() {
 		_, err := permissionrequest.New(
 			permissionrequest.ID(ids.NewV7().String()),
-			tenant.ID(ids.NewV7().String()),
-			membership.ID(ids.NewV7().String()),
+			tenancy.ID(ids.NewV7().String()),
+			memberid.ID(ids.NewV7().String()),
 			p, 7, "need elevated access for the rollout this week", fixedClock(),
 		)
 		if permission.IsRequestable(p.Name()) {
@@ -740,8 +739,8 @@ func TestNew_RefusesEveryNonRequestableName(t *testing.T) {
 	} {
 		_, err := permissionrequest.New(
 			permissionrequest.ID(ids.NewV7().String()),
-			tenant.ID(ids.NewV7().String()),
-			membership.ID(ids.NewV7().String()),
+			tenancy.ID(ids.NewV7().String()),
+			memberid.ID(ids.NewV7().String()),
 			permission.FromConstant(name), 7, "need elevated access for the rollout this week", fixedClock(),
 		)
 		if !errors.Is(err, permissionrequest.ErrPermissionNotRequestable) {
@@ -757,8 +756,8 @@ func TestNew_ReasonIsMeasuredAndStoredAfterTrimming(t *testing.T) {
 	mk := func(reason string) (*permissionrequest.Request, error) {
 		return permissionrequest.New(
 			permissionrequest.ID(ids.NewV7().String()),
-			tenant.ID(ids.NewV7().String()),
-			membership.ID(ids.NewV7().String()),
+			tenancy.ID(ids.NewV7().String()),
+			memberid.ID(ids.NewV7().String()),
 			permission.FromConstant(permission.IdentityPermissions.Users.View),
 			7, reason, fixedClock())
 	}
@@ -774,4 +773,76 @@ func TestNew_ReasonIsMeasuredAndStoredAfterTrimming(t *testing.T) {
 	if r.Reason() != "need access for the audit" {
 		t.Errorf("stored reason = %q, want it trimmed", r.Reason())
 	}
+}
+
+func newWithReason(reason string) (*permissionrequest.Request, error) {
+	return permissionrequest.New(
+		permissionrequest.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()),
+		permission.FromConstant(permission.IdentityPermissions.Users.Create), 7, reason, fixedClock())
+}
+
+// The column checks length(reason) between 10 and 1024 characters. A 10-character
+// Hindi reason is 30 bytes; a 7-character one is 21 bytes and must be a domain
+// refusal, not a CHECK violation (a 500).
+func TestReason_IsCountedInCharacters(t *testing.T) {
+	t.Parallel()
+	if _, err := newWithReason(strings.Repeat("अ", permissionrequest.MinReasonLength)); err != nil {
+		t.Errorf("a %d-character reason refused: %v", permissionrequest.MinReasonLength, err)
+	}
+	if _, err := newWithReason(strings.Repeat("अ", permissionrequest.MinReasonLength-1)); !errors.Is(err, permissionrequest.ErrInvalidRequest) {
+		t.Errorf("a %d-character reason: err = %v, want ErrInvalidRequest", permissionrequest.MinReasonLength-1, err)
+	}
+	if _, err := newWithReason(strings.Repeat("अ", permissionrequest.MaxReasonLength)); err != nil {
+		t.Errorf("a %d-character reason refused: %v", permissionrequest.MaxReasonLength, err)
+	}
+	if _, err := newWithReason(strings.Repeat("अ", permissionrequest.MaxReasonLength+1)); !errors.Is(err, permissionrequest.ErrInvalidRequest) {
+		t.Errorf("a %d-character reason: err = %v, want ErrInvalidRequest", permissionrequest.MaxReasonLength+1, err)
+	}
+}
+
+func TestDecisionReason_IsCountedInCharacters(t *testing.T) {
+	t.Parallel()
+	ok, over := strings.Repeat("अ", permissionrequest.MaxDecisionReasonLength), strings.Repeat("अ", permissionrequest.MaxDecisionReasonLength+1)
+	approver := memberid.ID(ids.NewV7().String())
+	r := validNew(t)
+	if err := r.Approve(approver, over, uuid.New(), fixedClock(), fixedClock()); !errors.Is(err, permissionrequest.ErrInvalidRequest) {
+		t.Errorf("approve with an over-long decision reason: err = %v", err)
+	}
+	if err := r.Approve(approver, ok, uuid.New(), fixedClock(), fixedClock()); err != nil {
+		t.Errorf("approve with a %d-character decision reason: %v", permissionrequest.MaxDecisionReasonLength, err)
+	}
+	d := validNew(t)
+	if err := d.Deny(approver, over, fixedClock()); !errors.Is(err, permissionrequest.ErrInvalidRequest) {
+		t.Errorf("deny with an over-long decision reason: err = %v", err)
+	}
+	d = validNew(t)
+	if err := d.Deny(approver, ok, fixedClock()); err != nil {
+		t.Errorf("deny with a %d-character decision reason: %v", permissionrequest.MaxDecisionReasonLength, err)
+	}
+}
+
+var rlo = string(rune(0x202e))
+
+func requireInvalid(t *testing.T, err error, field string) {
+	t.Helper()
+	var he *humantext.Error
+	if !errors.Is(err, permissionrequest.ErrInvalidRequest) || !errors.As(err, &he) || he.Field != field {
+		t.Fatalf("err = %v, want ErrInvalidRequest + humantext.Error for %q", err, field)
+	}
+}
+
+func TestNew_RefusesAReasonWithDirectionOverride(t *testing.T) {
+	t.Parallel()
+	_, err := permissionrequest.New(
+		permissionrequest.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()),
+		permission.FromConstant(permission.IdentityPermissions.Users.Create), 7,
+		"need to onboard "+rlo+"5 users for the sales drive", fixedClock())
+	requireInvalid(t, err, "reason")
+}
+
+func TestApproveAndDeny_RefuseADecisionReasonWithControlCharacters(t *testing.T) {
+	t.Parallel()
+	approver := memberid.ID(ids.NewV7().String())
+	requireInvalid(t, validNew(t).Approve(approver, "ok"+rlo+"fine", uuid.New(), fixedClock(), fixedClock()), "decision_reason")
+	requireInvalid(t, validNew(t).Deny(approver, "scope\ntoo broad", fixedClock()), "decision_reason")
 }

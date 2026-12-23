@@ -1,0 +1,6 @@
+components:
+  schemas:
+    ProblemDetails:
+      description: no type member
+      properties:
+        title: {}

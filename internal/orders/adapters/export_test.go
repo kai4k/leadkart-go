@@ -5,7 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The list readers' parameter builders, for the routing test (every filter field binds) and the plan
@@ -30,7 +30,7 @@ func PipelineQueueStates() []string {
 // RefreshReceivable runs the invoice receivable's recompute in the transaction on ctx, as a money writer does, for the
 // money-lock tests.
 func RefreshReceivable(ctx context.Context, tenantID, orderID string) error {
-	tid, oid, err := tenantAndID(tenant.ID(tenantID), orderID)
+	tid, oid, err := tenantAndID(tenancy.ID(tenantID), orderID)
 	if err != nil {
 		return err
 	}

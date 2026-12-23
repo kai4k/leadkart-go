@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -15,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
@@ -51,7 +52,7 @@ var ErrCompanyNotOffered = errors.New("company choice: the company was not offer
 // ChooseCompanyCommand exchanges a company-choice token for a session in the chosen membership.
 type ChooseCompanyCommand struct {
 	Token        string
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	DeviceLabel  string // the refresh family's label; the port derives one when the body has none
 	// DeviceToken is the one the browser holds, empty for none: a full sign-in answers it renewed.
 	DeviceToken DeviceToken
@@ -123,7 +124,7 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 			proof: func(ctx context.Context, _ *person.Person, _ *login.Login) ([]refreshtoken.Proof, error) {
 				proven := make([]refreshtoken.Proof, 0, len(claims.Offered))
 				for _, id := range claims.Offered {
-					l, err := h.opener.recheckLogin(ctx, membership.ID(id), signin.ErrCompanyChoiceExpired)
+					l, err := h.opener.recheckLogin(ctx, memberid.ID(id), signin.ErrCompanyChoiceExpired)
 					if err != nil {
 						return nil, err
 					}
@@ -172,8 +173,8 @@ type SwitchCompanyCommand struct {
 	PersonID          person.ID
 	Stamp             string
 	CurrentFamily     refreshtoken.FamilyID
-	CurrentMembership membership.ID
-	MembershipID      membership.ID
+	CurrentMembership memberid.ID
+	MembershipID      memberid.ID
 }
 
 // SwitchCompanyHandler opens a session in another company of the signed-in person (ADR 0079). The
@@ -272,7 +273,7 @@ func (h SwitchCompanyHandler) current(ctx context.Context, id refreshtoken.Famil
 // mine refuses, before the membership is loaded, an id that is not an Active membership of the
 // person or that the current session's sign-in did not prove ([ErrCompanyNotYours]); the session
 // transaction asks again ([sessionOpener.checkSessionTarget], the proof's stamp check).
-func (h SwitchCompanyHandler) mine(ctx context.Context, who person.ID, id membership.ID, current *refreshtoken.Family) error {
+func (h SwitchCompanyHandler) mine(ctx context.Context, who person.ID, id memberid.ID, current *refreshtoken.Family) error {
 	if _, err := membership.ParseID(string(id)); err != nil {
 		return ErrCompanyNotYours
 	}
@@ -312,7 +313,7 @@ type credentialCheck struct {
 // person's other sessions in the same company end with session_replaced (one device per login).
 type sessionStart struct {
 	check       credentialCheck
-	membership  membership.ID
+	membership  memberid.ID
 	deviceLabel string
 	from        refreshtoken.FamilyID
 	// mfaAt is when the sign-in gave its second factor (zero: none): the family's mfa_at, the token's amr.
@@ -357,6 +358,7 @@ type sessionOpener struct {
 	refreshTTL  time.Duration
 	idleTTL     time.Duration
 	newFamilyID func() refreshtoken.FamilyID
+	newTokenID  func() refreshtoken.TokenID
 	// devices are the known browsers' trust and counters (nil: none, tests only).
 	devices login.DeviceCountProvider
 }
@@ -404,7 +406,7 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 		TenantSlug:    tn.Slug().String(),
 		MembershipID:  m.ID().String(),
 		SecurityStamp: stamp,
-		IsPlatform:    tn.Slug().String() == tenant.PlatformSlug,
+		IsPlatform:    tn.Slug().String() == tenancy.PlatformSlug,
 		IsSuperUser:   authClaims.IsSuperUser,
 		Permissions:   permission.ClaimNames(authClaims.Permissions, tn.Slug().String()),
 		Rank:          rankClaim(authClaims.Rank),
@@ -460,7 +462,7 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 // Lock order here: person (no key update, then share) → logins (share) → the NEW family row. See
 // sql/persons.sql. Returns the family and the target login's stamp and must-change flag read under
 // that lock.
-func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, membershipID membership.ID, tenantID tenant.ID, firstHash refreshtoken.TokenHash) (sessionRead, error) {
+func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, membershipID memberid.ID, tenantID tenancy.ID, firstHash refreshtoken.TokenHash) (sessionRead, error) {
 	var read sessionRead
 	err := o.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		cur, l, proven, err := o.recheck(ctx, s.check, membershipID)
@@ -471,7 +473,7 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 			return err
 		}
 		family, err := refreshtoken.NewFamilyWithProof(
-			o.newFamilyID(), s.check.person, tenantID, s.deviceLabel, firstHash,
+			o.newFamilyID(), o.newTokenID(), s.check.person, tenantID, s.deviceLabel, firstHash,
 			idleLifetime(o.idleTTL, o.refreshTTL), proven, o.now(),
 		)
 		if err != nil {
@@ -513,7 +515,7 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 // admin's temporary password whose lifetime ended [ErrTemporaryPasswordExpired] (ADR 0078), the
 // answers a right password gets at the front door. A login owned by another person (the membership
 // moved to another email) is gone.
-func (o sessionOpener) recheck(ctx context.Context, c credentialCheck, target membership.ID) (*person.Person, *login.Login, []refreshtoken.Proof, error) {
+func (o sessionOpener) recheck(ctx context.Context, c credentialCheck, target memberid.ID) (*person.Person, *login.Login, []refreshtoken.Proof, error) {
 	if c.before != nil {
 		if err := c.before(ctx); err != nil {
 			return nil, nil, nil, err
@@ -547,15 +549,15 @@ func (o sessionOpener) recheck(ctx context.Context, c credentialCheck, target me
 }
 
 // loginRead is one of the two reads of a login: plain ([login.Repository] GetByID) or under a SHARE lock.
-type loginRead func(ctx context.Context, id membership.ID) (*login.Login, error)
+type loginRead func(ctx context.Context, id memberid.ID) (*login.Login, error)
 
 // recheckLogin re-reads a membership's login under a SHARE lock; one that is gone, or has no
 // password, is refused.
-func (o sessionOpener) recheckLogin(ctx context.Context, id membership.ID, refused error) (*login.Login, error) {
+func (o sessionOpener) recheckLogin(ctx context.Context, id memberid.ID, refused error) (*login.Login, error) {
 	return o.recheckLoginBy(ctx, o.logins.GetByIDForShare, id, refused)
 }
 
-func (o sessionOpener) recheckLoginBy(ctx context.Context, read loginRead, id membership.ID, refused error) (*login.Login, error) {
+func (o sessionOpener) recheckLoginBy(ctx context.Context, read loginRead, id memberid.ID, refused error) (*login.Login, error) {
 	l, err := read(ctx, id)
 	switch {
 	case errors.Is(err, login.ErrNotFound):
@@ -576,8 +578,8 @@ func (o sessionOpener) recheckLoginBy(ctx context.Context, read loginRead, id me
 // locks the same rows in the same order, can queue behind this transaction but never cross it (review F7 fix
 // wave 1, N1: a mixed attempt reverted the higher login's row before it re-read the lower). A login gone
 // since is skipped: the step that needs it refuses with its own answer.
-func (o sessionOpener) lockLogins(ctx context.Context, ids ...[]membership.ID) error {
-	var all []membership.ID
+func (o sessionOpener) lockLogins(ctx context.Context, ids ...[]memberid.ID) error {
+	var all []memberid.ID
 	for _, s := range ids {
 		all = append(all, s...)
 	}
@@ -664,7 +666,7 @@ func (o sessionOpener) replaceSession(ctx context.Context, id person.ID, session
 // tenant's status by name when its members may not sign in. The credential was proved (and is
 // still the stored one), so naming the status reveals nothing to someone who does not know it.
 // An unknown (never persisted) status stays the ordinary refusal.
-func (o sessionOpener) checkSessionTarget(ctx context.Context, id person.ID, membershipID membership.ID, tenantID tenant.ID, refused error) error {
+func (o sessionOpener) checkSessionTarget(ctx context.Context, id person.ID, membershipID memberid.ID, tenantID tenancy.ID, refused error) error {
 	target, err := o.authRouter.CheckSessionTarget(ctx, membershipID)
 	if err != nil {
 		if errors.Is(err, membership.ErrNotFound) {
@@ -689,7 +691,7 @@ func (o sessionOpener) checkSessionTarget(ctx context.Context, id person.ID, mem
 }
 
 // reproved is proofs with membership id's proof at stamp, added when it is missing.
-func reproved(proofs []refreshtoken.Proof, id membership.ID, stamp string) []refreshtoken.Proof {
+func reproved(proofs []refreshtoken.Proof, id memberid.ID, stamp string) []refreshtoken.Proof {
 	for i, p := range proofs {
 		if p.MembershipID == id.String() {
 			proofs[i].Stamp = stamp

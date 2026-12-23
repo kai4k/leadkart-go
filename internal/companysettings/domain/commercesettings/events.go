@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every domain event satisfies.
@@ -16,7 +16,7 @@ type Event interface{ isCommerceSettingsEvent() }
 // reordered event is harmless. The repository also writes it to
 // companysettings.policy_history.
 type PolicyChangedEvent struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	Version     int64
 	Policy      commercepolicy.Policy
 	ChangedKeys []string
@@ -30,7 +30,7 @@ func (PolicyChangedEvent) isCommerceSettingsEvent() {}
 // PolicyRepublishedEvent re-announces the CURRENT stored version without
 // changing it (the daily anti-entropy job). It writes no history row.
 type PolicyRepublishedEvent struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Version  int64
 	Policy   commercepolicy.Policy
 	At       time.Time

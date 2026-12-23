@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -20,8 +20,8 @@ func TestFromDomainEvent_BatchFilled(t *testing.T) {
 	bid, pid, tid, actor := ids.NewV7(), ids.NewV7(), ids.NewV7(), ids.NewV7()
 	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.FixedZone("IST", 19800))
 	got, err := FromDomainEvent(batch.FilledEvent{
-		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
-		ActorID: membership.ID(actor.String()), Fields: []string{"expiry_date", "mrp"}, At: at,
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
+		ActorID: memberid.ID(actor.String()), Fields: []string{"expiry_date", "mrp"}, At: at,
 	})
 	require.NoError(t, err)
 	require.Equal(t, BatchFilledV1{
@@ -36,7 +36,7 @@ func TestFromDomainEvent_RegisteredIsOneItem(t *testing.T) {
 	pid, bid, tid, imp := ids.NewV7(), ids.NewV7(), ids.NewV7(), ids.NewV7()
 	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	gotP, err := FromDomainEvent(product.Registered{
-		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), Source: product.SourceImport,
+		ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()), Source: product.SourceImport,
 		Origin: bulkimport.Origin{ImportID: imp, SourceKey: "k1"}, At: at,
 	})
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestFromDomainEvent_RegisteredIsOneItem(t *testing.T) {
 	require.Equal(t, "inventory.products_registered.v1", gotP.Topic())
 
 	gotB, err := FromDomainEvent(batch.Registered{
-		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
 		Source: batch.SourceManual, OpeningQty: 12, At: at,
 	})
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestFromDomainEvent_ProductUpdatedByStaffCarriesNoMember(t *testing.T) {
 	pid, tid := ids.NewV7(), ids.NewV7()
 	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	got, err := FromDomainEvent(product.UpdatedEvent{
-		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), ChangedFields: []string{"manufacturer"}, At: at,
+		ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()), ChangedFields: []string{"manufacturer"}, At: at,
 	})
 	require.NoError(t, err, "a change LeadKart staff made (the maker link of their import) has no member to name")
 	require.Equal(t, uuid.Nil, got.(ProductUpdatedV1).UpdatedByMembershipID)
@@ -87,7 +87,7 @@ func TestFromDomainEvent_BatchFilledByStaffCarriesNoMember(t *testing.T) {
 	t.Parallel()
 	bid, pid, tid := ids.NewV7(), ids.NewV7(), ids.NewV7()
 	got, err := FromDomainEvent(batch.FilledEvent{
-		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
 		Fields: []string{"supplier_id"}, At: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
@@ -101,18 +101,18 @@ func TestFromDomainEvent_RegisteredNamesItsMember(t *testing.T) {
 	pid, bid, tid, by := ids.NewV7(), ids.NewV7(), ids.NewV7(), ids.NewV7()
 	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	gotP, err := FromDomainEvent(product.Registered{
-		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), ActorID: membership.ID(by.String()), Source: product.SourceImport, At: at,
+		ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()), ActorID: memberid.ID(by.String()), Source: product.SourceImport, At: at,
 	})
 	require.NoError(t, err)
 	require.Equal(t, by, gotP.(ProductsRegisteredV1).CreatedByMembershipID)
 	gotB, err := FromDomainEvent(batch.Registered{
-		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
-		ActorID: membership.ID(by.String()), Source: batch.SourceImport, At: at,
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
+		ActorID: memberid.ID(by.String()), Source: batch.SourceImport, At: at,
 	})
 	require.NoError(t, err)
 	require.Equal(t, by, gotB.(BatchesRegisteredV1).CreatedByMembershipID)
 
-	staffP, err := FromDomainEvent(product.Registered{ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), Source: product.SourceImport, At: at})
+	staffP, err := FromDomainEvent(product.Registered{ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()), Source: product.SourceImport, At: at})
 	require.NoError(t, err)
 	require.Equal(t, uuid.Nil, staffP.(ProductsRegisteredV1).CreatedByMembershipID, "LeadKart staff have no membership")
 }
@@ -135,8 +135,8 @@ func TestFromDomainEvent_Corrected(t *testing.T) {
 	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.FixedZone("IST", 19800))
 
 	gotB, err := FromDomainEvent(batch.CorrectedEvent{
-		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
-		ActorID: membership.ID(actor.String()), ChangedFields: []string{"mrp"}, Reason: "typed wrong", At: at,
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
+		ActorID: memberid.ID(actor.String()), ChangedFields: []string{"mrp"}, Reason: "typed wrong", At: at,
 	})
 	require.NoError(t, err)
 	require.Equal(t, BatchCorrectedV1{
@@ -145,8 +145,8 @@ func TestFromDomainEvent_Corrected(t *testing.T) {
 	}, gotB)
 
 	gotP, err := FromDomainEvent(product.CorrectedEvent{
-		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
-		ActorID: membership.ID(actor.String()), ChangedFields: []string{"hsn_code"}, Reason: "typed wrong", At: at,
+		ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
+		ActorID: memberid.ID(actor.String()), ChangedFields: []string{"hsn_code"}, Reason: "typed wrong", At: at,
 	})
 	require.NoError(t, err)
 	require.Equal(t, ProductCorrectedV1{

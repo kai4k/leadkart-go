@@ -11,14 +11,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-const importTenant = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+const importTenant = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 
 var importAt = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 
@@ -31,7 +31,7 @@ func (c *chunkLog) EnqueueInTx(_ context.Context, evs ...integrationevents.Event
 
 type heldRows map[uuid.UUID]bulkimport.HeldRowView
 
-func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
+func (h heldRows) HeldRow(_ context.Context, _ tenancy.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	if v, ok := h[id]; ok {
 		return v, nil
 	}

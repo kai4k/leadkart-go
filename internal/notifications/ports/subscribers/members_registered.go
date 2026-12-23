@@ -7,9 +7,9 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -64,8 +64,8 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 	for _, manager := range order {
 		r := byManager[manager]
 		if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-			TenantID:              tenant.ID(evt.TenantIDClaim.String()),
-			RecipientMembershipID: membership.ID(manager.String()),
+			TenantID:              tenancy.ID(evt.TenantIDClaim.String()),
+			RecipientMembershipID: memberid.ID(manager.String()),
 			Category:              notification.CategoryMembersAdded,
 			Title:                 "New people in your team",
 			Body:                  membersRegisteredBody(evt.Source, r.count),
@@ -85,7 +85,7 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 // them; a manual add creates an Active member, who can sign in at once. The event carries no per-member
 // status, so the source is the fact the wording follows.
 func membersRegisteredBody(source string, n int) string {
-	if source == string(membership.SourceImport) {
+	if source == identityevents.MembersRegisteredSourceImport {
 		const tail = " imported to report to you. They can sign in once an admin activates them."
 		if n == 1 {
 			return "1 person was" + tail

@@ -8,15 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type movedReminders struct{ rows []reminder.Assignment }
 
-func (m movedReminders) ListByLead(_ context.Context, _ tenant.ID, _ crmlead.ID, _ pagination.Cursor, _ int) (pagination.Page[reminder.Assignment], error) {
+func (m movedReminders) ListByLead(_ context.Context, _ tenancy.ID, _ crmlead.ID, _ pagination.Cursor, _ int) (pagination.Page[reminder.Assignment], error) {
 	return pagination.Page[reminder.Assignment]{Items: m.rows, HasMore: true, NextCursor: "next"}, nil
 }
 

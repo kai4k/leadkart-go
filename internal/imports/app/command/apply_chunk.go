@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/integrationevents"
@@ -23,7 +23,7 @@ import (
 
 // ApplyChunk is one delivered chunk event of a per-row kind, for the inbox projection.
 type ApplyChunk struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     bulkimport.Kind
 	Facts    bulkimport.ChunkFacts
 }
@@ -198,7 +198,7 @@ const holdAttempts = 3
 // twin of the hold any more (a dismissed or edited row must not take its reasons), so the hold is
 // placed again: every to-fix row reaches the inbox. It answers how many rows it added: the rows new to
 // the inbox.
-func holdOpen(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, open, add []*inbox.Row, now time.Time) (int, error) {
+func holdOpen(ctx context.Context, repo inbox.Repository, tenantID tenancy.ID, open, add []*inbox.Row, now time.Time) (int, error) {
 	total := 0
 	for attempt := 0; len(open) > 0 || len(add) > 0; attempt++ {
 		added, missed, err := placeHolds(ctx, repo, tenantID, open, add, now)
@@ -219,7 +219,7 @@ func holdOpen(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, op
 
 // placeHolds is one pass of [holdOpen]; it answers the rows it added and the holds whose twin changed
 // under the lock.
-func placeHolds(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, open, add []*inbox.Row, now time.Time) (int, []*inbox.Row, error) {
+func placeHolds(ctx context.Context, repo inbox.Repository, tenantID tenancy.ID, open, add []*inbox.Row, now time.Time) (int, []*inbox.Row, error) {
 	twins, err := repo.ListOpenTwins(ctx, tenantID, open)
 	if err != nil {
 		return 0, nil, fmt.Errorf("list open twins: %w", err)

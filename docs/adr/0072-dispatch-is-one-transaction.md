@@ -33,7 +33,7 @@ The events of the same transaction are the two stock movements per batch and the
 
 ### Ports, not imports
 
-Dispatch owns two narrow ports and the composition root binds them in `cmd/internal/bridges` (`OrderShipper` to the Orders `DispatchOrderHandler`, `StockShipper` to the Inventory `ShipOrderStockHandler`); modules never import each other. They **replace** the old read ports (`OrderDispatchChecker`, `StockExpiryChecker`, Inventory's "ever reserved is expired" query), so there is one expiry authority, the batch's own rule applied when the outbound is made.
+Dispatch owns two narrow ports and the composition root binds them in `internal/host/bridges` (`OrderShipper` to the Orders `DispatchOrderHandler`, `StockShipper` to the Inventory `ShipOrderStockHandler`); modules never import each other. They **replace** the old read ports (`OrderDispatchChecker`, `StockExpiryChecker`, Inventory's "ever reserved is expired" query), so there is one expiry authority, the batch's own rule applied when the outbound is made.
 
 ### The trap: `WithinTx` never joins
 
@@ -71,7 +71,7 @@ Since X4E-6 the seam list and these gates are gone: no bridge runs a command, an
 
 ## Amendment 2026-12-12: the cross-module transaction is a closed list of two seams (owner decision D1; ADR 0085)
 
-**R1 is re-ruled.** The owner kept dispatch and goods receipt as single cross-module database transactions (decision D1) and closed the list. Exactly two seams may call another module's command inside the caller's transaction, each one bridge file in `cmd/internal/bridges`, each method starting with `pg.RequireTx` (fail closed without the transaction):
+**R1 is re-ruled.** The owner kept dispatch and goods receipt as single cross-module database transactions (decision D1) and closed the list. Exactly two seams may call another module's command inside the caller's transaction, each one bridge file in `internal/host/bridges`, each method starting with `pg.RequireTx` (fail closed without the transaction):
 
 1. **Dispatch** (`dispatch_shipment.go`): `OrderShipper` (Orders' `DispatchOrderHandler`) and `StockShipper` (Inventory's `ShipOrderStockHandler`), with the `CustomerAddress` read (`customer_address.go`, CRM's query) inside the same transaction. This is the transaction this ADR describes.
 2. **Purchase stock** (`purchase_stock.go`): `PurchaseStock.ReceiveStock` and `ReturnStock`, the goods receipt taking its stock in and a return to the maker sending it out, with the purchase document, in one transaction (Inventory's `ReceivePurchasedStockHandler` and `ReturnStockToMakerHandler`).

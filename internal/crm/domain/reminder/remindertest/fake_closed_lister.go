@@ -6,16 +6,16 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var _ reminder.ClosedLister = (*FakeRepository)(nil)
 
 // ListClosedByLead mirrors the adapter's keyset page of a lead's closed reminders: newest closed
 // first on (closed instant, id).
-func (r *FakeRepository) ListClosedByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+func (r *FakeRepository) ListClosedByLead(_ context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
 	var rows []*reminder.Reminder
 	for _, rem := range r.ByID {
 		if rem.TenantID() == tenantID && rem.LeadID() == leadID && rem.State() != reminder.StatePending {

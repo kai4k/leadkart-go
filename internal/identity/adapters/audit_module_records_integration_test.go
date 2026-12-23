@@ -3,9 +3,6 @@
 //
 // SQL-CONTRACT COVERAGE (W3-5 L28): the company feed filtered by module (from the route of an edge write row,
 // from the action prefix of an event row) and by record (the ids in the row's path).
-// arch-test:raw-sql-reason — the feed's rows are written by the audit middleware in production; the test
-// inserts them directly with chosen actions, payloads and times, which no repository can.
-//
 // SQL-CONTRACT COVERAGE (W3-5 L28): the company feed filtered by module (from the route of an edge write row,
 // from the action prefix of an event row) and by record (the ids in the row's path).
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
@@ -13,6 +10,7 @@
 package adapters_test
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -40,8 +38,10 @@ func TestAuditList_ModuleAndRecords(t *testing.T) {
 		t.Helper()
 		id := ids.NewV7()
 		n++
-		_, err := pool.Exec(t.Context(), `INSERT INTO common.audit_log_entry (id, action, tenant_id, occurred_at_utc, duration_ms, succeeded, payload)
-			VALUES ($1, $2, $3, $4, 1, true, $5::jsonb)`, id, action, tn, t0.Add(time.Duration(n)*time.Minute), payload)
+		err := audit.NewWriter(pool, slog.Default(), time.Now).WriteStrictMany(t.Context(), []audit.Entry{{
+			ID: id, Action: action, TenantID: tn, OccurredAtUTC: t0.Add(time.Duration(n) * time.Minute),
+			Duration: time.Millisecond, Succeeded: true, Payload: []byte(payload),
+		}})
 		require.NoError(t, err)
 		return id
 	}

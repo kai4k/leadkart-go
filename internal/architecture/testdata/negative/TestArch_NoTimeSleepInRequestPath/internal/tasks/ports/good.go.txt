@@ -1,0 +1,13 @@
+package ports
+
+import (
+	"context"
+	"time"
+)
+
+func Wait(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+	}
+}

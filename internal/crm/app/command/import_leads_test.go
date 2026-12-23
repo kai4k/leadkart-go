@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -19,7 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type leadsRig struct {
@@ -129,7 +129,7 @@ type stepStore struct {
 	cleared []string
 }
 
-func (s *stepStore) PendingSteps(_ context.Context, _ tenant.ID, ids []string) ([]command.PendingStep, error) {
+func (s *stepStore) PendingSteps(_ context.Context, _ tenancy.ID, ids []string) ([]command.PendingStep, error) {
 	var out []command.PendingStep
 	for _, id := range ids {
 		if st, ok := s.steps[id]; ok {
@@ -139,7 +139,7 @@ func (s *stepStore) PendingSteps(_ context.Context, _ tenant.ID, ids []string) (
 	return out, nil
 }
 
-func (s *stepStore) ClearStep(_ context.Context, _ tenant.ID, id string) error {
+func (s *stepStore) ClearStep(_ context.Context, _ tenancy.ID, id string) error {
 	delete(s.steps, id)
 	s.cleared = append(s.cleared, id)
 	return nil

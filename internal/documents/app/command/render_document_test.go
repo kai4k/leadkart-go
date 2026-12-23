@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition/renditiontest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type sample struct{ labels []string }
@@ -75,7 +75,7 @@ func (o objects) Get(_ context.Context, key string) (io.ReadCloser, int64, error
 
 type labels []string
 
-func (l labels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) { return l, nil }
+func (l labels) CopyLabels(context.Context, tenancy.ID, kind.Slug) ([]string, error) { return l, nil }
 
 type rig struct {
 	repo    *renditiontest.FakeRepository

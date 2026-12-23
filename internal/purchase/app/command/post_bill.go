@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -33,8 +33,8 @@ type BillLine struct {
 
 // PostBillCommand is the input of POST /purchase/bills.
 type PostBillCommand struct {
-	TenantID    tenant.ID
-	Actor       membership.ID
+	TenantID    tenancy.ID
+	Actor       memberid.ID
 	SupplierID  string
 	InvoiceNo   string
 	BillDate    time.Time
@@ -99,7 +99,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		return PostBillResult{}, err
 	}
 	var out PostBillResult
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
 		if err != nil {
 			return err
@@ -269,8 +269,8 @@ func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillComman
 // AcceptBillVarianceCommand is the input of POST /bills/{id}/variance-acceptances. The right to release
 // (purchase.bills.accept_variance) is decided at the route; Actor is who releases (maker-checker).
 type AcceptBillVarianceCommand struct {
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	BillID   bill.ID
 }
 

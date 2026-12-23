@@ -5,20 +5,21 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ActiveMemberReader is the read model of "is this member Active in the company": [membership.StatusActive], not
 // Inactive (switched off) and not Left; a member the company does not have is not active.
 type ActiveMemberReader interface {
-	MemberStatus(ctx context.Context, tenantID tenant.ID, id membership.ID) (membership.Status, error)
+	MemberStatus(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (membership.Status, error)
 }
 
 // IsActiveMemberQuery asks whether Member is an Active member of TenantID.
 type IsActiveMemberQuery struct {
-	TenantID tenant.ID
-	Member   membership.ID
+	TenantID tenancy.ID
+	Member   memberid.ID
 }
 
 // IsActiveMemberHandler serves Notifications (and the other modules that tell a person something) the one probe of

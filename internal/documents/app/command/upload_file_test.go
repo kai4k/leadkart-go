@@ -12,11 +12,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file/filetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type puts struct {
@@ -37,8 +37,8 @@ func upload(t *testing.T) command.UploadFileCommand {
 	var b bytes.Buffer
 	require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 10, 6))))
 	return command.UploadFileCommand{
-		TenantID: tenant.ID(uuid.NewString()), Purpose: file.PurposeLetterheadLogo, Raw: b.Bytes(), OriginalName: "logo.png",
-		Author: file.Author{MembershipID: membership.ID(uuid.NewString())},
+		TenantID: tenancy.ID(uuid.NewString()), Purpose: file.PurposeLetterheadLogo, Raw: b.Bytes(), OriginalName: "logo.png",
+		Author: file.Author{MembershipID: memberid.ID(uuid.NewString())},
 	}
 }
 

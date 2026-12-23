@@ -20,8 +20,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is returned for an entry or a chunk that breaks an invariant (a malformed event).
@@ -63,7 +63,7 @@ func (s Status) IsValid() bool {
 // Actor is who ran the import: a member of the company, or LeadKart staff inside the company's
 // operator scope (exactly one of the two, or neither for an actor the event could not name).
 type Actor struct {
-	MembershipID     membership.ID
+	MembershipID     memberid.ID
 	OperatorPersonID PersonID
 }
 
@@ -138,7 +138,7 @@ func (c Chunk) Validate() error {
 // Entry is one import's line in the log.
 type Entry struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	kind      string
 	fileName  string
 	actor     Actor
@@ -151,7 +151,7 @@ type Entry struct {
 
 // New opens the line of an import with the first chunk that arrived. kind is the bulk-import kind
 // (the app layer parses it against the closed list; imports.import_log's CHECK holds the same list).
-func New(tenantID tenant.ID, id ID, kind, fileName string, actor Actor, first Chunk) (*Entry, error) {
+func New(tenantID tenancy.ID, id ID, kind, fileName string, actor Actor, first Chunk) (*Entry, error) {
 	switch {
 	case tenantID.IsZero():
 		return nil, fmt.Errorf("%w: tenant required", ErrInvalid)
@@ -183,7 +183,7 @@ func New(tenantID tenant.ID, id ID, kind, fileName string, actor Actor, first Ch
 }
 
 // UnmarshalFromDB rehydrates a stored entry. It does not validate.
-func UnmarshalFromDB(tenantID tenant.ID, id ID, kind, fileName string, actor Actor, startedAt, updatedAt time.Time,
+func UnmarshalFromDB(tenantID tenancy.ID, id ID, kind, fileName string, actor Actor, startedAt, updatedAt time.Time,
 	created, failed int, status Status,
 ) *Entry {
 	return &Entry{id: id, tenantID: tenantID, kind: kind, fileName: fileName, actor: actor,
@@ -253,7 +253,7 @@ func (e *Entry) StatusAt(now time.Time) Status {
 func (e *Entry) ID() ID { return e.id }
 
 // TenantID returns the company the import ran in.
-func (e *Entry) TenantID() tenant.ID { return e.tenantID }
+func (e *Entry) TenantID() tenancy.ID { return e.tenantID }
 
 // Kind returns what the import creates.
 func (e *Entry) Kind() string { return e.kind }

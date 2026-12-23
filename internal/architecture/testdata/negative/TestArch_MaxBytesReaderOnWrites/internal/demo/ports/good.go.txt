@@ -1,0 +1,10 @@
+package ports
+
+import (
+	"io"
+	"net/http"
+)
+
+func Good(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+}

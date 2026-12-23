@@ -90,7 +90,7 @@ tasks:
       - rm -rf {{.BIN_DIR}} tmp dist coverage*.out coverage.html junit-*.xml *.exe
 
   # The Go build cache has no size cap: it only drops entries unused for 5 days, and every edit of a big test
-  # package (cmd/api) under -cover/-race/-tags adds another compiled copy. Run this when `go env GOCACHE` passes ~10 GB.
+  # package (internal/host) under -cover/-race/-tags adds another compiled copy. Run this when `go env GOCACHE` passes ~10 GB.
   clean:cache:
     desc: Empty the Go build + test cache (it regrows on the next build)
     cmds:
@@ -132,27 +132,20 @@ tasks:
     # concurrent binaries: template builds serialize on an advisory lock and
     # the server's max_connections=1000 covers the pools of the packages in
     # flight. A shared DB is also why the whole run is not one -p.
-    # cmd/api is dealt across slices the way CI deals it: the whole package in
-    # one binary takes ~28 minutes, past the timeout every other package keeps
-    # and past the 20-minute ceiling a local run works to. See test:int:cmdapi.
     cmds:
       - task: test:prune
       - task: testdb:up
-      - go test -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} $(go list ./... | grep -v '/cmd/api$')
-      - task: test:int:cmdapi
+      - go test -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
+      - task: test:e2e
 
-  test:int:cmdapi:
-    desc: 'The cmd/api package only, dealt across {{.SLICES | default "6"}} slices run at once (each ~5 minutes; the whole package is ~28)'
+  test:e2e:
+    desc: "The cross-module journeys of test/e2e (build tags integration,e2e) on the permanent test server. CI runs them on the push to main only; a pull request runs the modules' own tests."
     env:
       LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
-    vars:
-      SLICES: '{{.SLICES | default "6"}}'
     cmds:
-      # scripts/testslices lists the tests, deals them the way scripts/testshard
-      # does for CI, runs the slices at once, and exits non-zero when any slice
-      # fails. It also fails on an empty slice, so a broken listing can never
-      # become an empty -run (which would mean "every test").
-      - go run ./scripts/testslices -tags=integration -of={{.SLICES}} -p={{.SLICES}} -timeout=15m -cover=coverage-integration-cmdapi-%d.out ./cmd/api/...
+      - task: testdb:up
+      - go test -shuffle=on -tags=integration,e2e -timeout=15m ./test/...
+
 
   # ---- CI-flavored variants — wrap the above in gotestsum + JUnit XML.
   # The test command + package list are identical; only the wrapper differs.
@@ -173,7 +166,7 @@ tasks:
       - go tool gotestsum --junitfile=junit-architecture.xml --format=testname -- -run "^Test(Arch|Meta)_" -shuffle=on {{.ARCH_TEST_PACKAGES}}
 
   ci:test:int:
-    desc: 'Integration tests + JUnit XML (CI flavor) on the permanent test server. Requires Docker. No CI caller — CI runs the sharded matrix variant, this is the local one-file-JUnit run. Same package set and same 15m bound as test:int: cmd/api is dealt across slices, never run as one binary.'
+    desc: 'Integration tests + JUnit XML (CI flavor) on the permanent test server. Requires Docker. No CI caller — CI runs the sharded matrix variant, this is the local one-file-JUnit run. Same package set and same 15m bound as test:int, then the test/e2e journeys.'
     env:
       LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
     cmds:
@@ -181,8 +174,8 @@ tasks:
       # gcc, and the race pass has its own target (ci:race).
       - task: test:prune
       - task: testdb:up
-      - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} $(go list ./... | grep -v '/cmd/api$')
-      - task: test:int:cmdapi
+      - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
+      - task: test:e2e
 
   ci:test:int:shard:
     desc: |
@@ -197,8 +190,8 @@ tasks:
       SLICE (1-based) and SLICES and the shard runs only its share of
       the package's tests. scripts/testshard builds the -run pattern from
       `go test -list`, so every test is in exactly one slice and a new
-      test needs no change here. Example (slice 2 of 12 of cmd/api):
-        SHARD=cmd-api-2 PKG=./cmd/api/... SLICE=2 SLICES=12 task ci:test:int:shard
+      test needs no change here. Example (slice 2 of 3 of a module):
+        SHARD=orders-2 PKG=./internal/orders/... SLICE=2 SLICES=3 task ci:test:int:shard
     vars:
       SHARD: '{{.SHARD | default "all"}}'
       PKG: '{{.PKG | default "./..."}}'
@@ -214,6 +207,13 @@ tasks:
       # its build cache on the full flag set, so listing without them is a
       # second compile of the same package (-cover = the run's -coverprofile).
       - '{{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -flags="{{.RACE}} -cover" -slice={{.SLICE}} -of={{.SLICES}} {{.PKG}})" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- {{.RACE}} -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}{{.PKG}}'
+
+  ci:test:e2e:
+    desc: 'The test/e2e journeys + JUnit XML (CI flavor), on the push to main only (ci.yml). RACE=-race adds the detector.'
+    vars:
+      RACE: '{{.RACE | default ""}}'
+    cmds:
+      - go tool gotestsum --junitfile=junit-e2e.xml --format=testname -- {{.RACE}} -shuffle=on -tags=integration,e2e -timeout=15m -coverprofile=coverage-e2e.out ./test/...
 
   test:int:pkg:
     desc: |

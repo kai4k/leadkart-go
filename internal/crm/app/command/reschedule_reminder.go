@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrReminderNotPending surfaces when a reschedule targets a sent or cancelled reminder: its history stays as it was.
@@ -15,7 +15,7 @@ var ErrReminderNotPending = errors.New("crm: reminder is not pending")
 
 // RescheduleReminderCommand moves a pending reminder to a later time.
 type RescheduleReminderCommand struct {
-	TenantID                  tenant.ID
+	TenantID                  tenancy.ID
 	ReminderID                reminder.ID
 	RescheduledByMembershipID string
 	DueAt                     time.Time

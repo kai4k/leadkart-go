@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -21,7 +20,7 @@ func (f orderLeads) LeadOfOrder(_ context.Context, _ tenancy.ID, orderID string)
 func TestLeadOfOrder_UnknownOrderIsNotFound(t *testing.T) {
 	t.Parallel()
 	h := query.NewLeadOfOrderHandler(orderLeads{"o-1": "lead-1"})
-	tid := tenant.ID("t-1")
+	tid := tenancy.ID("t-1")
 
 	got, err := h.Handle(t.Context(), query.LeadOfOrderQuery{TenantID: tid, OrderID: "o-1"})
 	require.NoError(t, err)

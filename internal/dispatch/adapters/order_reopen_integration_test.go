@@ -13,14 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // holdingUoW runs fn in a real transaction, then reports the transaction's backend and keeps it open (its locks held)
@@ -58,7 +57,7 @@ func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderReopenRepository(pool)
-	tid, by := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tid, by := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid))
 	order, never := consignmentnote.OrderID(ids.NewV7().String()), consignmentnote.OrderID(ids.NewV7().String())
 	t1, t2 := nowUTC(), nowUTC().Add(time.Hour)
@@ -91,7 +90,7 @@ func TestOrderCancellationRepository_KeepsTheFirstCancel(t *testing.T) {
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderCancellationRepository(pool)
-	tid, by := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tid, by := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid))
 	order, never := consignmentnote.OrderID(ids.NewV7().String()), consignmentnote.OrderID(ids.NewV7().String())
 	first := consignmentnote.OrderCancellation{Reason: "customer left", By: by, At: nowUTC()}
@@ -126,7 +125,7 @@ func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	notes, reopens, lock := adapters.NewConsignmentNoteRepository(pool, tx), adapters.NewOrderReopenRepository(pool), adapters.NewOrderNotesLocker(pool)
-	tid, by := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tid, by := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid))
 	order := consignmentnote.OrderID(ids.NewV7().String())
 	packedAt, reopenedAt := nowUTC().Add(-time.Hour), nowUTC()

@@ -3,10 +3,6 @@
 // arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
-// arch-test:raw-sql-reason — seeds stale applied columns on a receivable as the schema owner (the refresh must
-// recompute them from the applications), seeds a pending write-off request as the schema owner, holds a row lock with a
-// bare statement, takes a money lock outside the MoneyLocker (the lock check must ask Postgres then), and reads the
-// invoice_number the number fill writes onto an opening's receivable row, which no shipped read returns.
 
 package adapters_test
 
@@ -27,15 +23,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	ordersdb "github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
@@ -90,8 +87,8 @@ type moneyBooks struct {
 	t     *testing.T
 	pool  *pgxpool.Pool
 	tx    *pg.Transactor
-	tid   tenant.ID
-	actor membership.ID
+	tid   tenancy.ID
+	actor memberid.ID
 	ctx   context.Context
 	today time.Time
 }
@@ -99,9 +96,9 @@ type moneyBooks struct {
 func newMoneyBooks(t *testing.T) moneyBooks {
 	t.Helper()
 	pool := ordersPool(t)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	return moneyBooks{
-		t: t, pool: pool, tx: pg.NewTransactor(pool), tid: tid, actor: membership.ID(uuid.NewString()),
+		t: t, pool: pool, tx: pg.NewTransactor(pool), tid: tid, actor: memberid.ID(uuid.NewString()),
 		ctx: tenancy.WithID(t.Context(), tenancy.ID(tid.String())), today: expiry.BusinessDay(time.Now(), 330),
 	}
 }
@@ -411,7 +408,7 @@ func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *te
 	counter.Reset()
 	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		tx, _ := pg.TxFromContext(ctx)
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))`, b.tid.String(), lead); err != nil {
+		if err := ordersdb.New(tx).LockCustomerAccount(ctx, ordersdb.LockCustomerAccountParams{TenantID: b.tid.String(), CustomerLeadID: lead}); err != nil {
 			return err
 		}
 		for _, o := range []*order.Order{o1, o2, o1} {
@@ -437,17 +434,11 @@ func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 	billed, _ := b.receivable(inv)
 	opening := postOpening(t, b, lead, "OB-1", 50_000)
 
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	_, q := replicaOwner(t)
 	// a projection that says 3,000 more was set against the invoice than its token's application, and 1,000 of its own
 	// credit used, with no application
-	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = applied_in_paise + 3000, applied_out_paise = applied_out_paise + 1000,
-		outstanding_paise = outstanding_paise - 3000 + 1000 WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String())
-	require.NoError(t, err)
-	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 2000,
-		outstanding_paise = outstanding_paise - 2000 WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening)
-	require.NoError(t, err)
+	require.NoError(t, q.OrdersIZSeedStaleInvoiceApplied(b.ctx, ownerseed.OrdersIZSeedStaleInvoiceAppliedParams{TenantID: b.tid.String(), InvoiceID: inv.ID().String()}))
+	require.NoError(t, q.OrdersIZSeedOpeningApplied(b.ctx, ownerseed.OrdersIZSeedOpeningAppliedParams{Applied: 2000, TenantID: b.tid.String(), OpeningReceivableID: opening}))
 
 	require.ErrorIs(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		return adapters.RefreshOpeningReceivables(ctx, b.tid.String(), opening)
@@ -734,13 +725,13 @@ func TestMoneyLock_DepositSlipCreateAndChequeClearanceQueue(t *testing.T) {
 // invoiceGuards are an issue's guards that pass: fresh stock with an MRP, registered parties, 30-day terms.
 type invoiceGuards struct{}
 
-func (invoiceGuards) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (bool, error) {
+func (invoiceGuards) HoldsExpiredStock(context.Context, tenancy.ID, order.ID) (bool, error) {
 	return false, nil
 }
-func (invoiceGuards) HeldBatchMissingForInvoice(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+func (invoiceGuards) HeldBatchMissingForInvoice(context.Context, tenancy.ID, order.ID) (command.HeldBatch, bool, error) {
 	return command.HeldBatch{}, false, nil
 }
-func (invoiceGuards) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 330, nil }
+func (invoiceGuards) InvoiceTerms(context.Context, tenancy.ID) (int, int, error) { return 30, 330, nil }
 
 // The invoice's issue is an order transaction: it takes the order's lock and the invoice number, never the customer's
 // money lock, so it commits while another transaction holds that lock; the receivable is not there until the money
@@ -803,34 +794,32 @@ func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	_, q := replicaOwner(t)
 	type author struct {
 		Membership *string
 		Person     *string
 	}
-	authors := func(sql string) []author {
-		rows, err := owner.Query(b.ctx, sql, b.tid.String(), inv.ID().String())
-		require.NoError(t, err)
-		out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (author, error) {
-			var a author
-			return a, r.Scan(&a.Membership, &a.Person)
-		})
-		require.NoError(t, err)
-		return out
-	}
+	pair := func(membership, person string) author { return author{authorOrNil(membership), authorOrNil(person)} }
+	p := ownerseed.OrdersIZReadInvoiceAuthorsParams{TenantID: b.tid.String(), InvoiceID: inv.ID().String()}
 	want := author{Person: &operator}
-	require.Equal(t, []author{want}, authors(`SELECT issued_by_membership_id::text, issued_by_operator_person_id::text
-		FROM orders.invoices WHERE tenant_id = $1 AND id = $2`), "the invoice")
-	ledger := authors(`SELECT created_by_membership_id::text, created_by_operator_person_id::text
-		FROM orders.sales_ledger WHERE tenant_id = $1 AND source_id = $2`)
+	invoiceRows, err := q.OrdersIZReadInvoiceAuthors(b.ctx, p)
+	require.NoError(t, err)
+	require.Len(t, invoiceRows, 1, "the invoice")
+	require.Equal(t, want, pair(invoiceRows[0].Membership, invoiceRows[0].Person), "the invoice")
+	ledgerRows, err := q.OrdersIZReadLedgerAuthors(b.ctx, ownerseed.OrdersIZReadLedgerAuthorsParams(p))
+	require.NoError(t, err)
+	ledger := make([]author, 0, len(ledgerRows))
+	for _, r := range ledgerRows {
+		ledger = append(ledger, pair(r.Membership, r.Person))
+	}
 	require.Len(t, ledger, len(inv.LineItems()), "one ledger row per invoice line")
 	for _, a := range ledger {
 		require.Equal(t, want, a, "a sales-ledger line")
 	}
-	require.Equal(t, []author{want}, authors(`SELECT created_by_membership_id::text, operator_person_id::text
-		FROM orders.receivables WHERE tenant_id = $1 AND invoice_id = $2`), "the receivable")
+	receivableRows, err := q.OrdersIZReadReceivableAuthors(b.ctx, ownerseed.OrdersIZReadReceivableAuthorsParams(p))
+	require.NoError(t, err)
+	require.Len(t, receivableRows, 1, "the receivable")
+	require.Equal(t, want, pair(receivableRows[0].Membership, receivableRows[0].Person), "the receivable")
 }
 
 // The money step is idempotent: handled twice (a redelivery), it leaves one receivable owing the invoice's total less the
@@ -844,20 +833,18 @@ func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
 	owed, found := b.receivable(inv)
 	require.True(t, found)
 	require.Equal(t, inv.GrandTotalPaise()-tokenPaise, owed, "the total less the held token the money step applied")
-	var rows int
-	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+	var rows, applied int64
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) (err error) {
 		tx, _ := pg.TxFromContext(ctx)
-		return tx.QueryRow(ctx, `SELECT count(*) FROM orders.receivables WHERE tenant_id = $1 AND order_id = $2`,
-			b.tid.String(), o.ID().String()).Scan(&rows)
+		q := ownerseed.New(tx)
+		if rows, err = q.OrdersIZCountReceivablesOfOrder(ctx, ownerseed.OrdersIZCountReceivablesOfOrderParams{TenantID: b.tid.String(), OrderID: o.ID().String()}); err != nil {
+			return err
+		}
+		applied, err = q.OrdersIZCountInvoiceApplications(ctx, ownerseed.OrdersIZCountInvoiceApplicationsParams{TenantID: b.tid.String(), InvoiceID: inv.ID().String()})
+		return err
 	}))
-	require.Equal(t, 1, rows)
-	var applied int
-	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		tx, _ := pg.TxFromContext(ctx)
-		return tx.QueryRow(ctx, `SELECT count(*) FROM orders.credit_applications WHERE tenant_id = $1 AND target_kind = 'invoice' AND target_id = $2`,
-			b.tid.String(), inv.ID().String()).Scan(&applied)
-	}))
-	require.Equal(t, 1, applied, "the held token is applied once")
+	require.EqualValues(t, 1, rows)
+	require.EqualValues(t, 1, applied, "the held token is applied once")
 }
 
 // F4: between the issue and its money step the invoiced order is still counted, once, as unbilled; after the step it
@@ -933,7 +920,7 @@ func postOpening(t *testing.T, b moneyBooks, lead, number string, open int64) st
 func ordersOutboxOf[E interface {
 	integrationevents.Event
 	TenantID() uuid.UUID
-}](t *testing.T, tid tenant.ID) []E {
+}](t *testing.T, tid tenancy.ID) []E {
 	t.Helper()
 	var zero E
 	var out []E
@@ -957,20 +944,15 @@ func TestFillOpeningNumber_ChangesOnlyTheNumber(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	id := postOpening(t, b, lead, "", 30_000)
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
-	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 4000, outstanding_paise = outstanding_paise - 4000
-		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), id)
-	require.NoError(t, err)
+	_, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedOpeningApplied(b.ctx, ownerseed.OrdersIZSeedOpeningAppliedParams{Applied: 4000, TenantID: b.tid.String(), OpeningReceivableID: id}))
 
 	require.NoError(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx).UpdateByID(b.ctx, b.tid, openingreceivable.ID(id),
 		func(o *openingreceivable.OpeningReceivable) (bool, error) { return o.FillNumber("OB-77") }))
 
-	var number string
-	var applied, outstanding int64
-	require.NoError(t, owner.QueryRow(b.ctx, `SELECT invoice_number, applied_in_paise, outstanding_paise FROM orders.receivables
-		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), id).Scan(&number, &applied, &outstanding))
+	row, err := q.OrdersIZReadOpeningReceivableRow(b.ctx, ownerseed.OrdersIZReadOpeningReceivableRowParams{TenantID: b.tid.String(), OpeningReceivableID: id})
+	require.NoError(t, err)
+	number, applied, outstanding := row.InvoiceNumber, row.AppliedInPaise, row.OutstandingPaise
 	require.Equal(t, "OB-77", number)
 	require.Equal(t, int64(4_000), applied, "applied_in kept")
 	require.Equal(t, int64(26_000), outstanding, "the outstanding is not recomputed")
@@ -978,7 +960,7 @@ func TestFillOpeningNumber_ChangesOnlyTheNumber(t *testing.T) {
 
 // underOrderMoneyLock runs fn in a tenant transaction holding the money lock of the order's customer, as every money
 // writer does (a test that writes a payment, a write-off or a credit note straight through its repository).
-func underOrderMoneyLock(t *testing.T, tx *pg.Transactor, tid tenant.ID, orderID string, fn func(ctx context.Context) error) error {
+func underOrderMoneyLock(t *testing.T, tx *pg.Transactor, tid tenancy.ID, orderID string, fn func(ctx context.Context) error) error {
 	t.Helper()
 	pool := ordersPool(t)
 	return tx.WithinTx(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), pg.TxScopeTenant, func(ctx context.Context) error {
@@ -1010,19 +992,26 @@ func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing
 	slip, err := create.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: []string{chq.String()}, By: b.actor})
 	require.NoError(t, err)
 	approvalID := uuid.NewString()
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
-	_, err = owner.Exec(b.ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, order_id, invoice_id, requested_value,
-		limit_at_request, created_by_membership_id, requester_rank, reason, state, created_at, subject_ref, customer_lead_id)
-		VALUES ($1, $2, 'write_off', $3, $4, 800, 500, $5, 50, 'short payment on delivery', 'pending', now(), 'SO-1', $6)`,
-		approvalID, b.tid.String(), o.ID().String(), inv.ID().String(), b.actor.String(), lead)
-	require.NoError(t, err)
+	_, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedWriteOffRequest(b.ctx, ownerseed.OrdersIZSeedWriteOffRequestParams{
+		ID: approvalID, TenantID: b.tid.String(), OrderID: o.ID().String(), InvoiceID: inv.ID().String(), MembershipID: b.actor.String(), CustomerLeadID: lead}))
 
-	for _, row := range []struct{ file, lock, table, id string }{
-		{"sql/cheques.sql", "GetChequeForUpdate", "orders.cheques", chq.String()},
-		{"sql/deposit_slips.sql", "GetDepositSlipForUpdate", "orders.deposit_slips", slip.String()},
-		{"sql/approval_requests.sql", "GetApprovalRequestForUpdate", "orders.approval_requests", approvalID},
+	for _, row := range []struct {
+		file, lock, id string
+		keyShare       func(ctx context.Context, q *ownerseed.Queries, tenantID, id string) error
+	}{
+		{"sql/cheques.sql", "GetChequeForUpdate", chq.String(), func(ctx context.Context, q *ownerseed.Queries, tenantID, id string) error {
+			_, err := q.OrdersIZKeyShareCheque(ctx, ownerseed.OrdersIZKeyShareChequeParams{TenantID: tenantID, ID: id})
+			return err
+		}},
+		{"sql/deposit_slips.sql", "GetDepositSlipForUpdate", slip.String(), func(ctx context.Context, q *ownerseed.Queries, tenantID, id string) error {
+			_, err := q.OrdersIZKeyShareDepositSlip(ctx, ownerseed.OrdersIZKeyShareDepositSlipParams{TenantID: tenantID, ID: id})
+			return err
+		}},
+		{"sql/approval_requests.sql", "GetApprovalRequestForUpdate", approvalID, func(ctx context.Context, q *ownerseed.Queries, tenantID, id string) error {
+			_, err := q.OrdersIZKeyShareApprovalRequest(ctx, ownerseed.OrdersIZKeyShareApprovalRequestParams{TenantID: tenantID, ID: id})
+			return err
+		}},
 	} {
 		// arch-test:serial — each row's writer, probe and second writer hold locks one after the other
 		t.Run(row.lock, func(t *testing.T) {
@@ -1031,16 +1020,15 @@ func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing
 				tx, err := b.pool.Begin(b.ctx)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(b.ctx)) })
-				rlstest.SetSessionTenant(t, b.ctx, tx, b.tid.String())
-				_, err = tx.Exec(b.ctx, "SET LOCAL lock_timeout = '200ms'")
-				require.NoError(t, err)
+				rlstest.SetSessionTenant(t, b.ctx, tx, tenancy.ID(b.tid.String()))
+				require.NoError(t, ownerseed.New(tx).OrdersIZLockTimeout200ms(b.ctx))
 				return tx
 			}
 			writer := begin()
 			_, err := writer.Exec(b.ctx, lock.SQL, b.tid.String(), row.id)
 			require.NoError(t, err)
 
-			_, err = begin().Exec(b.ctx, `SELECT 1 FROM `+row.table+` WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE`, b.tid.String(), row.id)
+			err = row.keyShare(b.ctx, ownerseed.New(begin()), b.tid.String(), row.id)
 			require.NoError(t, err, "a foreign-key check naming the row must not wait for its writer")
 
 			_, err = begin().Exec(b.ctx, lock.SQL, b.tid.String(), row.id)
@@ -1079,8 +1067,7 @@ func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
 			locks := adapters.NewCustomerAccountRepository(pool, txr)
 			backend := func(ctx context.Context) (pid int32, err error) {
 				tx, _ := pg.TxFromContext(ctx)
-				err = tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
-				return pid, err
+				return ownerseed.New(tx).OrdersIZBackendPid(ctx)
 			}
 
 			var firstPID, secondPID int32
@@ -1227,7 +1214,7 @@ const tokenPaise = int64(25_000)
 // accept). Money received by hand is a receipt since the hand token route retired (plan 2 Task 13), so an order reaches
 // token_paid only by a ref; the invoice's money step ([moneyBooks.openReceivable]) applies the held token to the
 // invoice, with its application, as production does.
-func storedToken(t *testing.T, tid tenant.ID, id order.ID) order.TokenRef {
+func storedToken(t *testing.T, tid tenancy.ID, id order.ID) order.TokenRef {
 	t.Helper()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
@@ -1239,7 +1226,7 @@ func storedToken(t *testing.T, tid tenant.ID, id order.ID) order.TokenRef {
 		}
 		r, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: tid, NumberSeq: 1_000_000 + nextDocSeq(),
 			CustomerLeadID: o.CustomerLeadID().String(), AmountPaise: tokenPaise, Method: payment.MethodUPI, ReceivedOn: nowUTC(), OrderID: id.String(),
-			By: membership.ID(uuid.NewString()), Now: nowUTC()})
+			By: memberid.ID(uuid.NewString()), Now: nowUTC()})
 		if err != nil {
 			return err
 		}

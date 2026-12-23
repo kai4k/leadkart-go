@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ----- Sentinel errors ------------------------------------------------------
@@ -55,34 +55,34 @@ type Repository interface {
 	//
 	// Returns [ErrNotFound] if the role doesn't exist in the tenant. An INACTIVE
 	// role is loaded too (it can be reactivated; its mutators refuse, ADR 0073).
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Role) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*Role) (bool, error)) error
 
 	// GetByID returns the role from the supplied tenant, active or inactive,
 	// or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Role, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Role, error)
 
 	// GetByTenantAndName returns the role (any status) with the given name
 	// in the given tenant, or [ErrNotFound]. The ACTIVE holder of the name comes first, then the
 	// newest inactive one (names are unique among active roles only). Used by [DefaultRoleCatalog]
 	// seeding (Task 19) for re-seed detection + admin "lookup-by-name".
-	GetByTenantAndName(ctx context.Context, tenantID tenant.ID, name string) (*Role, error)
+	GetByTenantAndName(ctx context.Context, tenantID tenancy.ID, name string) (*Role, error)
 
 	// GetByIDs hydrates a batch of roles in one query, scoped to the
 	// supplied tenant. Used by the PermissionResolver when computing a
 	// Membership's effective permission set. INACTIVE roles + IDs
 	// outside the tenant are silently dropped: an inactive role confers nothing.
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Role, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*Role, error)
 
 	// GetByIDsIncludingInactive is GetByIDs without the active filter.
 	// Authority decisions only (ADR 0069): a membership's assigned roles must
 	// be loaded COMPLETE, inactive ones included, because an inactive role
 	// confers nothing but a partial set would make the member look weaker
 	// than it is. IDs outside the tenant are still silently dropped.
-	GetByIDsIncludingInactive(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Role, error)
+	GetByIDsIncludingInactive(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*Role, error)
 
 	// ListByTenant returns every role (active and inactive) for the supplied tenant,
 	// ordered by hierarchy_level, name.
-	ListByTenant(ctx context.Context, tenantID tenant.ID) ([]*Role, error)
+	ListByTenant(ctx context.Context, tenantID tenancy.ID) ([]*Role, error)
 }
 
 // Note: GetAncestors retired in Wave 9.4 (ADR 0058). The

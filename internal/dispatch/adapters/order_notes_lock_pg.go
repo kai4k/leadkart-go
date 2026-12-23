@@ -9,9 +9,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // errOrderNotesLockNeedsTx is the order's note lock asked outside a transaction: it would end with the statement and
@@ -33,7 +33,7 @@ func NewOrderNotesLocker(pool *pgxpool.Pool) *OrderNotesLocker {
 var _ consignmentnote.OrderNotesLocker = (*OrderNotesLocker)(nil)
 
 // LockOrderNotes takes the order's note lock until the transaction on ctx ends.
-func (l *OrderNotesLocker) LockOrderNotes(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID) error {
+func (l *OrderNotesLocker) LockOrderNotes(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errOrderNotesLockNeedsTx

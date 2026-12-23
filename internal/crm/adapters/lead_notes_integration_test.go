@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 40,000 notes in one statement as the schema owner and reads the plan of the
-// SHIPPED statement text (read out of the sqlc file); the repository adds one aggregate at a time.
 
 package adapters_test
 
@@ -23,10 +21,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A lead's notes on a real database: written once, newest first, keyset-paged without skipping or repeating a
@@ -39,7 +39,7 @@ func TestLeadNoteRepository_AddsPagesAndKeepsAReplayedImportRowOnce(t *testing.T
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	notes := adapters.NewLeadNoteRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	author := uuid.NewString()
@@ -117,17 +117,12 @@ func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
 	tail := crmTail("nt", 20)
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.lead_notes (id, tenant_id, lead_id, body, created_by_membership_id, created_at)
-		SELECT gen_random_uuid(), md5('nt' || (g % 20))::uuid, md5('nl' || (g % 2000))::uuid, 'a note',
-		       md5('nm' || (g % 7))::uuid, now() - (g || ' minutes')::interval
-		FROM generate_series(1, 40000) g`)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx))
+	require.NoError(t, q.SeedNotes(ctx))
 	pgtest.SeedTail(t, owner, tail, "crm.lead_notes")
 
-	var tenantID, leadID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('nt0')::uuid, md5('nl20')::uuid`).Scan(&tenantID, &leadID))
+	tenantID, leadID := crmtest.MD5UUID("nt0"), crmtest.MD5UUID("nl20")
 	named := func(over map[string]any) map[string]any {
 		m := map[string]any{"page_size": 51}
 		for k, v := range over {

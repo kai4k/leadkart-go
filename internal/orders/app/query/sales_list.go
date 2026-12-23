@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // What the quotation and order lists share (ADR 0089): the owner and team filter over the caller's lead scope, and the
@@ -25,12 +24,12 @@ func WithTeam(team TeamReader) Option {
 // ownedLeads is the lead filter of a list with a customer search and an owner or team filter. With neither owner nor
 // team it is [customerNames.leadFilter]. Otherwise the requested members (the owners and the team's subtree, leavers
 // included) are narrowed by the caller's scope: a member outside it reads nothing, never the whole scope.
-func (c customerNames) ownedLeads(ctx context.Context, tid tenant.ID, query string, owners listquery.OwnerQuery, scope leadscope.Scope, team TeamReader, leads LeadSource) (ids []string, restricted bool, err error) {
+func (c customerNames) ownedLeads(ctx context.Context, tid tenancy.ID, query string, owners listquery.OwnerQuery, scope leadscope.Scope, team TeamReader, leads LeadSource) (ids []string, restricted bool, err error) {
 	return c.ownedSearch(ctx, tid, CustomerSearch{Name: query}, MaxCustomerMatches, owners, scope, team, leads)
 }
 
 // ownedSearch is [customerNames.ownedLeads] for any [CustomerSearch] and its cap.
-func (c customerNames) ownedSearch(ctx context.Context, tid tenant.ID, s CustomerSearch, maxMatches int, owners listquery.OwnerQuery, scope leadscope.Scope, team TeamReader, leads LeadSource) (ids []string, restricted bool, err error) {
+func (c customerNames) ownedSearch(ctx context.Context, tid tenancy.ID, s CustomerSearch, maxMatches int, owners listquery.OwnerQuery, scope leadscope.Scope, team TeamReader, leads LeadSource) (ids []string, restricted bool, err error) {
 	if len(owners.Owners) == 0 && owners.Team == "" {
 		return c.searchFilter(ctx, tid, s, scope, leads, maxMatches)
 	}

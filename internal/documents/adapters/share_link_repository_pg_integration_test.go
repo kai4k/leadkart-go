@@ -5,9 +5,6 @@
 //
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
 // is bounded in TestMain.
-// arch-test:raw-sql-reason — the plan gate seeds 3,000 links for five companies and one each for 5,000 more (a
-// copied row would repeat its token, which is unique across companies) as the schema owner, plans the
-// SHIPPED statement text, and gives every row back.
 
 package adapters_test
 
@@ -22,23 +19,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 	t.Parallel()
 	tx := pg.NewTransactor(sharedPG.Pool(t))
 	repo := adapters.NewShareLinkRepository(tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
-	by := rendition.Author{MembershipID: membership.ID(uuid.NewString())}
+	by := rendition.Author{MembershipID: memberid.ID(uuid.NewString())}
 	r, err := rendition.New(rendition.ID(uuid.NewString()), tid,
 		rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 1, Variant: rendition.VariantShare},
 		"INV/1", 1, []byte("%PDF"), 1, rendition.TriggerRequested, by, at)
@@ -85,26 +83,14 @@ func TestShareLinks_ReadsUseTheirIndexes(t *testing.T) {
 
 	tid := pgtest.Company(seed, 0)
 	// Given back in this order: the links refer to the renditions.
-	_, err = owner.Exec(ctx, `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, params_key,
-	        number, template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
-	   SELECT md5($1::text || CASE WHEN g < 3000 THEN g % 5 ELSE g - 2995 END)::uuid, md5($1::text || 'r' || g)::uuid, 'invoice', md5($1::text || 's' || g)::uuid, 1,
-	          'share', '', 'INV/' || g, 1, 'k' || g, sha256('x'), 100, 1, 'requested', now()
-	   FROM generate_series(0, 7999) g`, seed)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO documents.share_links (tenant_id, id, rendition_id, variant, kind, source_id,
-	        token_sha256, expires_at, created_at, created_by_membership_id)
-	   SELECT md5($1::text || CASE WHEN g < 3000 THEN g % 5 ELSE g - 2995 END)::uuid, md5($1::text || 'l' || g)::uuid, md5($1::text || 'r' || g)::uuid, 'share', 'invoice',
-	          md5($1::text || 's' || g)::uuid, sha256(convert_to($1::text || g, 'UTF8')), now() + interval '7 days', now(),
-	          md5($1::text || 'm')::uuid
-	   FROM generate_series(0, 7999) g`, seed)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE documents.renditions, documents.share_links`)
-	require.NoError(t, err)
+	seeds := ownerseed.New(owner)
+	require.NoError(t, seeds.SeedShareLinkRenditions(ctx, seed))
+	require.NoError(t, seeds.SeedShareLinks(ctx, seed))
+	pgtest.Analyze(t, owner, renditions, table)
 
-	var source string
-	var hash []byte
-	require.NoError(t, owner.QueryRow(ctx, `SELECT source_id::text, token_sha256 FROM documents.share_links WHERE tenant_id = $1 LIMIT 1`, tid).
-		Scan(&source, &hash))
+	one, err := seeds.AnyShareLinkOfCompany(ctx, tid)
+	require.NoError(t, err)
+	source, hash := one.SourceID, one.TokenSha256
 
 	byToken := pgtest.ShippedStatement(t, "sql/share_links.sql", "GetShareLinkByTokenHash")
 	key := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), table, "token_sha256")

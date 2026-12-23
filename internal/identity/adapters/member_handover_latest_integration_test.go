@@ -4,8 +4,6 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — the plan gate seeds rows in the table later gates read statistics of.
-// arch-test:raw-sql-reason — seeds 30,000 handovers in one statement as the schema owner and reads the plans
-// of the SHIPPED statement text (read out of the sqlc file); the repositories insert one aggregate at a time.
 //
 // SQL-CONTRACT COVERAGE (ADR 0077): the member list's "Work waiting" flag reads the latest handover of a
 // whole page of members in two statements, each served by its own index.
@@ -13,7 +11,6 @@
 package adapters_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -22,10 +19,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -67,7 +66,7 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 		require.True(t, stored)
 	}
 
-	got, err := store.LatestOf(ctxA, tnA, []membership.ID{first, second, stayed})
+	got, err := store.LatestOf(ctxA, tnA, []memberid.ID{first, second, stayed})
 	require.NoError(t, err)
 	require.Len(t, got, 2, "only the members that have a handover")
 	require.Equal(t, newest, got[first].ID, "the newest of two handovers")
@@ -88,7 +87,7 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 	require.Error(t, store.Insert(ctxA, command.HandoverRecord{ID: ids.NewV7().String(), TenantID: tnA, MembershipID: stayed, Reason: "nobody", WorkTo: membership.HandoverToManager, At: at}),
 		"a hand-over with neither the admin nor an operator is refused by the CHECK")
 
-	none, err := store.LatestOf(tenancy.WithID(t.Context(), tenancy.ID(tnB.String())), tnB, []membership.ID{first, second})
+	none, err := store.LatestOf(tenancy.WithID(t.Context(), tenancy.ID(tnB.String())), tnB, []memberid.ID{first, second})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company sees nothing")
 	empty, err := store.LatestOf(ctxA, tnA, nil)
@@ -101,46 +100,21 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	owner := replicaOwner(t)
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from company 0
 	tail := pgtest.Tail{Seed: "hx", From: 20, To: 5019, Each: 1, Like: pgtest.Company("hx", 0)}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	// 20 companies x 1,500 handovers over 1,000 members each (a few left twice)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handovers (id, tenant_id, membership_id, created_by_membership_id, reason, work_to, created_at)
-		SELECT md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, md5('hm' || (g % 20) || '-' || (g % 1000))::uuid,
-		       md5('ha' || (g % 20))::uuid, 'Left', 'manager', now() - (g || ' minutes')::interval
-		FROM generate_series(1, 30000) g`)
-	require.NoError(t, err)
-	// one hand-over in ten was retried once (LVR-I4): the latest reads carry when
-	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handover_retries (id, handover_id, tenant_id, created_by_membership_id, created_at)
-		SELECT md5('hr' || g)::uuid, md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, md5('ha' || (g % 20))::uuid, now()
-		FROM generate_series(1, 30000) g WHERE g % 10 = 0`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.member_handover_retries`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.member_handover_results (handover_id, tenant_id, kind, chosen, assigned, remaining, created_at)
-		SELECT md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, k, 'manager', 3, 0, now()
-		FROM generate_series(1, 30000) g, unnest(ARRAY['leads', 'tasks']) k`)
-	require.NoError(t, err)
+	// 20 companies x 1,500 handovers over 1,000 members each (a few left twice), one in ten retried once
+	// (LVR-I4) and each with a leads and a tasks result
+	seedtest.LatestHandovers(ctx, t, owner)
 	// the tail, then every table analysed
 	pgtest.SeedTail(t, owner, tail, "identity.member_handovers", "identity.member_handover_retries", "identity.member_handover_results")
 
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hx0')::uuid`).Scan(&tenantID))
+	tenantID := uuid.MustParse(pgtest.Company("hx", 0))
 	members := make([]string, 0, 50)
-	rows, err := owner.Query(ctx, `SELECT md5('hm0-' || (g % 1000))::text::uuid FROM generate_series(20, 1000, 20) g LIMIT 50`)
-	require.NoError(t, err)
-	for rows.Next() {
-		var id uuid.UUID
-		require.NoError(t, rows.Scan(&id))
-		members = append(members, id.String())
+	for g := 20; g <= 1000; g += 20 {
+		members = append(members, pgtest.Company("hm0-", g%1000))
 	}
-	require.NoError(t, rows.Err())
-	require.NotEmpty(t, members)
 	handovers := []string{uuid.NewString(), uuid.NewString()}
 
 	latest := []string{"idx_member_handover_retries_handover", "idx_member_handovers_member"} // the handover, then its latest retry

@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
@@ -23,7 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-func dispatchInput(tid tenant.ID, orderID order.ID, actor membership.ID) dispatchrequest.Input {
+func dispatchInput(tid tenancy.ID, orderID order.ID, actor memberid.ID) dispatchrequest.Input {
 	return dispatchrequest.Input{
 		ID: dispatchrequest.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, ConsignmentNoteID: uuid.NewString(),
 		Items:       []dispatchrequest.Item{{ProductID: uuid.NewString(), Quantity: 10}},
@@ -32,7 +32,7 @@ func dispatchInput(tid tenant.ID, orderID order.ID, actor membership.ID) dispatc
 }
 
 // invoicedOrderIn stores an order walked to invoiced.
-func invoicedOrderIn(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, actor membership.ID) order.ID {
+func invoicedOrderIn(t *testing.T, repo *adapters.OrderRepository, tid tenancy.ID, actor memberid.ID) order.ID {
 	t.Helper()
 	o := newApprovedOrder(t, repo, tid, actor)
 	ref := storedToken(t, tid, o.ID())
@@ -59,7 +59,7 @@ func TestDispatchRequestRepository_RoundTripAndUpdate(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewDispatchRequestRepository(pool, pg.NewTransactor(pool))
-	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid, actor := tenancy.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	req, err := dispatchrequest.NewStarted(dispatchInput(tid, order.ID(uuid.NewString()), actor))
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), req))
@@ -81,7 +81,7 @@ func TestDispatchRequestRepository_RoundTripAndUpdate(t *testing.T) {
 
 	_, err = repo.GetByID(t.Context(), tid, dispatchrequest.ID(uuid.NewString()))
 	require.ErrorIs(t, err, dispatchrequest.ErrNotFound)
-	_, err = repo.GetByID(t.Context(), tenant.ID(uuid.NewString()), req.ID())
+	_, err = repo.GetByID(t.Context(), tenancy.ID(uuid.NewString()), req.ID())
 	require.ErrorIs(t, err, dispatchrequest.ErrNotFound, "another company's attempt is not found")
 }
 
@@ -90,7 +90,7 @@ func TestDispatchRequestRepository_AddTwiceConflicts(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewDispatchRequestRepository(pool, pg.NewTransactor(pool))
-	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid, actor := tenancy.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	in := dispatchInput(tid, order.ID(uuid.NewString()), actor)
 	first, err := dispatchrequest.NewStarted(in)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestDispatchRequest_StartIsAtomicWithTheOrder(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	orders, requests := adapters.NewOrderRepository(pool, tx), adapters.NewDispatchRequestRepository(pool, tx)
-	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid, actor := tenancy.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	id := invoicedOrderIn(t, orders, tid, actor)
 	cmd := command.StartDispatchCommand{
 		TenantID: tid, AttemptID: dispatchrequest.ID(uuid.NewString()), OrderID: id, ConsignmentNoteID: uuid.NewString(), RequestedBy: actor,
@@ -162,7 +162,7 @@ func TestDispatchRequest_ReverseAgainstPostgres(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	orders, requests := adapters.NewOrderRepository(pool, tx), adapters.NewDispatchRequestRepository(pool, tx)
-	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid, actor := tenancy.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	id := invoicedOrderIn(t, orders, tid, actor)
 	outbox := adapters.NewOutboxEnqueuer()
 	cmd := command.StartDispatchCommand{

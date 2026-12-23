@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
@@ -23,7 +23,7 @@ var ErrMalformedChunk = errors.New("imports: malformed chunk event")
 // the event; the subscriber has checked it against the envelope) and whether it committed.
 type ChunkOutcome struct {
 	Facts     bulkimport.ChunkFacts
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Committed bool
 }
 
@@ -85,7 +85,7 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 func logActor(membershipID, operatorPersonID uuid.UUID) importlog.Actor {
 	var a importlog.Actor
 	if membershipID != uuid.Nil {
-		a.MembershipID = membership.ID(membershipID.String())
+		a.MembershipID = memberid.ID(membershipID.String())
 	}
 	if operatorPersonID != uuid.Nil {
 		a.OperatorPersonID = importlog.PersonID(operatorPersonID.String())

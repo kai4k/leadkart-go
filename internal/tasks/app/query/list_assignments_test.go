@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
 )
@@ -15,7 +15,7 @@ import (
 func TestListAssignmentsHandler_NewestFirstWithMembershipIDs(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()
-	tid, a, b, c := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	tid, a, b, c := tenancy.ID(uuid.NewString()), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	w := seed(t, repo, tid, a, clockNow.Add(time.Hour))
 	require.NoError(t, w.Reassign(b, a, "cover", clockNow.Add(time.Minute)))
 	require.NoError(t, w.Reassign(c, a, "again", clockNow.Add(2*time.Minute)))

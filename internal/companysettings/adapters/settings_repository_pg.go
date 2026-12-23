@@ -12,13 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
 	"github.com/leadkart/leadkart-go/internal/companysettings/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SettingsRepository is the pgx/sqlc-backed [commercesettings.Repository].
@@ -41,16 +41,16 @@ var _ commercesettings.Repository = (*SettingsRepository)(nil)
 // pooled connection taken while the caller holds one deadlocks the pool), else
 // in a fresh tenant-scoped tx (TxScopeTenant semantics: the GUC is bound from
 // the explicit tenant id).
-func (r *SettingsRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *SettingsRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // GetByID satisfies [commercesettings.Repository]: the stored settings, or
 // the defaults at version 0 for a tenant with no row.
-func (r *SettingsRepository) GetByID(ctx context.Context, tenantID tenant.ID) (*commercesettings.Settings, error) {
+func (r *SettingsRepository) GetByID(ctx context.Context, tenantID tenancy.ID) (*commercesettings.Settings, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("settings repo: parse tenant id: %w", err)
@@ -82,7 +82,7 @@ func (r *SettingsRepository) GetByID(ctx context.Context, tenantID tenant.ID) (*
 // history, drain events to the outbox, all in one transaction.
 func (r *SettingsRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	mutator func(*commercesettings.Settings) (bool, error),
 ) error {
 	tid, err := uuid.Parse(tenantID.String())
@@ -178,12 +178,12 @@ func hydrate(ctx context.Context, q *db.Queries, row db.CompanysettingsCommerceP
 		})
 	}
 	commercepolicy.SortGSTRates(policy.Tax.GSTRates)
-	var updatedBy membership.ID
+	var updatedBy memberid.ID
 	if row.UpdatedByMembershipID.Valid {
-		updatedBy = membership.ID(pgconv.UUIDFromPg(row.UpdatedByMembershipID).String())
+		updatedBy = memberid.ID(pgconv.UUIDFromPg(row.UpdatedByMembershipID).String())
 	}
 	return commercesettings.UnmarshalFromDB(commercesettings.Snapshot{
-		TenantID:  tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Version:   row.Version,
 		Policy:    policy,
 		UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),

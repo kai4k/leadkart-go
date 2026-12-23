@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -55,7 +56,7 @@ func (r *AlertScanRepository) ListTenants(ctx context.Context) ([]uuid.UUID, err
 // ListBatchesForExpiryScan satisfies [jobs.AlertScanRepo].
 func (r *AlertScanRepository) ListBatchesForExpiryScan(ctx context.Context, tenantID uuid.UUID) ([]jobs.ExpiryCandidate, error) {
 	var out []jobs.ExpiryCandidate
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListBatchesForExpiryScan(ctx, pgconv.PgUUID(tenantID))
 		if err != nil {
 			return err
@@ -80,7 +81,7 @@ func (r *AlertScanRepository) ListBatchesForExpiryScan(ctx context.Context, tena
 // ListProductsBelowReorder satisfies [jobs.AlertScanRepo].
 func (r *AlertScanRepository) ListProductsBelowReorder(ctx context.Context, tenantID uuid.UUID, minSellable time.Time) ([]jobs.ReorderProduct, error) {
 	var out []jobs.ReorderProduct
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListProductsBelowReorderForTenant(ctx, db.ListProductsBelowReorderForTenantParams{
 			TenantID:    pgconv.PgUUID(tenantID),
 			MinSellable: pgconv.PgDate(minSellable),
@@ -106,7 +107,7 @@ func (r *AlertScanRepository) ListProductsBelowReorder(ctx context.Context, tena
 // are ONE transaction, so an event is published exactly when its ledger row is new.
 func (r *AlertScanRepository) EmitIfNew(ctx context.Context, tenantID uuid.UUID, kind string, subjectID uuid.UUID, emissionKey string, event integrationevents.Event) (bool, error) {
 	var inserted bool
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		n, err := r.q.WithTx(tx).InsertAlertEmission(ctx, db.InsertAlertEmissionParams{
 			TenantID: pgconv.PgUUID(tenantID), Kind: kind, SubjectID: pgconv.PgUUID(subjectID),
 			EmissionKey: emissionKey, EmittedDate: pgconv.PgDate(event.OccurredAt()),

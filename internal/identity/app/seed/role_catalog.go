@@ -19,9 +19,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoleSpec is the wire-stable shape of one entry in
@@ -330,7 +330,7 @@ func DefaultRoleCatalog() []RoleSpec {
 
 // ApplyDefaultRoles materialises the [DefaultRoleCatalog] entries for
 // the supplied tenantID. Idempotent — re-running against an already-
-// seeded tenant skips existing roles (lookup by GetByTenantAndName)
+// seeded tenant skips existing roles (one ListByTenant read)
 // without error. Returns the list of Role aggregates created OR
 // already present, in catalog order.
 //
@@ -348,25 +348,32 @@ func DefaultRoleCatalog() []RoleSpec {
 func ApplyDefaultRoles(
 	ctx context.Context,
 	repo role.Repository,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	now time.Time,
 ) ([]*role.Role, error) {
 	if tenantID.IsZero() {
 		return nil, errors.New("seed: tenantID required")
 	}
 	specs := DefaultRoleCatalog()
+	// One read of the tenant's roles, not one lookup per spec: the holder of a name is its active
+	// role, else the newest inactive one (the GetByTenantAndName rule).
+	seeded, err := repo.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("seed: list roles: %w", err)
+	}
+	holders := make(map[string]*role.Role, len(seeded))
+	for _, r := range seeded {
+		cur, ok := holders[r.Name()]
+		if !ok || (!cur.IsActive() && (r.IsActive() || r.CreatedAt().After(cur.CreatedAt()))) {
+			holders[r.Name()] = r
+		}
+	}
 	out := make([]*role.Role, 0, len(specs))
 	for _, spec := range specs {
-		existing, err := repo.GetByTenantAndName(ctx, tenantID, spec.Name)
-		switch {
-		case err == nil:
+		if existing, ok := holders[spec.Name]; ok {
 			// Already seeded — skip without error (idempotency).
 			out = append(out, existing)
 			continue
-		case errors.Is(err, role.ErrNotFound):
-			// expected — fall through to create
-		default:
-			return nil, fmt.Errorf("seed: lookup %q: %w", spec.Name, err)
 		}
 
 		perms := make([]*permission.Permission, 0, len(spec.Permissions))

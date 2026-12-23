@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every opening payable domain event satisfies.
@@ -17,7 +17,7 @@ type Event interface{ isOpeningPayableEvent() }
 // allocating payment's own event is that change's event.
 type Registered struct {
 	PayableID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	OpenPaise  int64
 	Origin     *bulkimport.Origin

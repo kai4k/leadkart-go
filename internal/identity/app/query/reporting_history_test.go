@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -25,7 +26,7 @@ func historyFixture(t *testing.T) (query.GetReportingHistoryHandler, *membership
 func TestGetReportingHistory_UnknownMemberIsNotFound(t *testing.T) {
 	t.Parallel()
 	h, _ := historyFixture(t)
-	_, err := h.Handle(t.Context(), query.GetReportingHistoryQuery{TenantID: testTenantID, MembershipID: membership.ID("99999999-9999-9999-9999-999999999999")})
+	_, err := h.Handle(t.Context(), query.GetReportingHistoryQuery{TenantID: testTenantID, MembershipID: memberid.ID("99999999-9999-9999-9999-999999999999")})
 	if !errors.Is(err, membership.ErrNotFound) {
 		t.Fatalf("err = %v, want membership.ErrNotFound", err)
 	}
@@ -35,7 +36,7 @@ func TestGetReportingHistory_UnknownMemberIsNotFound(t *testing.T) {
 func TestGetReportingHistory_NewestFirstAndSupportIsAnonymous(t *testing.T) {
 	t.Parallel()
 	h, hist := historyFixture(t)
-	mgr1, mgr2 := membership.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), membership.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+	mgr1, mgr2 := memberid.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), memberid.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 	if err := hist.Append(t.Context(),
 		membership.ReportingChange{TenantID: testTenantID, MembershipID: testMembershipID, ManagerID: mgr1, ChangedBy: testApproverID, Reason: "joined", ChangedAt: testNow},
 		membership.ReportingChange{TenantID: testTenantID, MembershipID: testMembershipID, PreviousManagerID: mgr1, ManagerID: mgr2, OperatorPersonID: person.ID("cccccccc-cccc-cccc-cccc-cccccccccccc"), BatchID: "batch-1", ChangedAt: testNow.Add(time.Hour)},

@@ -12,15 +12,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var (
 	t0       = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
-	tenantID = tenant.ID(uuid.NewString())
-	actor    = commercesettings.Actor{MembershipID: membership.ID(uuid.NewString())}
+	tenantID = tenancy.ID(uuid.NewString())
+	actor    = commercesettings.Actor{MembershipID: memberid.ID(uuid.NewString())}
 )
 
 func fresh(t *testing.T) *commercesettings.Settings {

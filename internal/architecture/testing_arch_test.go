@@ -30,12 +30,16 @@ import (
 // CI when those steps were needed.
 func TestArch_TestcontainersViaCanonicalHelper(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestcontainersViaCanonicalHelper", checkTestcontainersViaCanonicalHelper)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkTestcontainersViaCanonicalHelper(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 
-	walkGoFiles(t, root, true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	fxaWalk(t, ext, filepath.Join(root, "internal"), true, func(path string, src []byte) {
+		key := fxaKey(root, path)
+		slash := "/" + key
 		if strings.Contains(slash, "/common/pg/") {
 			return
 		}
@@ -44,16 +48,11 @@ func TestArch_TestcontainersViaCanonicalHelper(t *testing.T) {
 		if strings.Contains(slash, "/architecture/") {
 			return
 		}
-		body := stripGoComments(string(src))
-		if strings.Contains(body, "testcontainers.GenericContainer") {
-			bad = append(bad, slash)
+		if strings.Contains(stripGoComments(string(src)), "testcontainers.GenericContainer") {
+			out = append(out, finding{key, "testcontainers.GenericContainer used outside common/pg/ helper — use pg.StartContainer"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("testcontainers.GenericContainer used outside common/pg/ helper — use pg.StartContainer:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -65,28 +64,29 @@ func TestArch_TestcontainersViaCanonicalHelper(t *testing.T) {
 // comparisons — readable failures > yes/no failures.
 func TestArch_CmpDiffOverReflectDeepEqual(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CmpDiffOverReflectDeepEqual", checkCmpDiffOverReflectDeepEqual)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkCmpDiffOverReflectDeepEqual(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	base := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, true, func(path string, src []byte) {
+	fxaWalk(t, ext, base, true, func(path string, src []byte) {
 		if !strings.HasSuffix(path, "_test.go") {
 			return
 		}
 		slash := pathToSlash(path)
-		if strings.Contains(slash, "/architecture/") {
+		if strings.Contains("/"+fxaKey(root, path), "/architecture/") {
 			return
 		}
 		body := stripGoComments(string(src))
 		if strings.Contains(body, "reflect.DeepEqual") {
-			bad = append(bad, slash)
+			out = append(out, finding{fxaKey(root, path), slash + " uses reflect.DeepEqual — use cmp.Diff (ADR 0019)"})
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("test file uses reflect.DeepEqual — use cmp.Diff (ADR 0019; readable diff):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -102,11 +102,14 @@ func TestArch_CmpDiffOverReflectDeepEqual(t *testing.T) {
 // per assertion).
 func TestArch_RequireForFatalAssertOtherwise(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RequireForFatalAssertOtherwise", checkRequireForFatalAssertOtherwise)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkRequireForFatalAssertOtherwise(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 
-	walkGoFiles(t, root, true, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), true, func(path string, src []byte) {
 		if !strings.HasSuffix(path, "_test.go") {
 			return
 		}
@@ -117,14 +120,10 @@ func TestArch_RequireForFatalAssertOtherwise(t *testing.T) {
 		hasAssert := strings.Contains(body, `"github.com/stretchr/testify/assert"`)
 		hasReq := strings.Contains(body, `"github.com/stretchr/testify/require"`)
 		if hasAssert && !hasReq {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{fxaKey(root, path), "test file imports testify/assert but NOT testify/require — fatal-vs-continue distinction lost"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("test file imports testify/assert but NOT testify/require — fatal-vs-continue distinction lost:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -140,11 +139,8 @@ func TestArch_RequireForFatalAssertOtherwise(t *testing.T) {
 // Implemented in layout_arch_test.go::TestArch_TestFakesInTestPackage.
 func TestArch_TestFakesInModuleTestPackage(t *testing.T) {
 	t.Parallel()
-
-	// Shared predicate with T7 to avoid divergence. Both tests check
-	// that Fake*/Stub*/Mock* live in <module>test/ or _test.go.
-	// This wrapper exists for taxonomy completeness only — the actual
-	// enforcement is in TestArch_TestFakesInTestPackage (layout file).
+	// Same predicate as T7; own fixture proves the J-taxonomy entry bites too.
+	runGate(t, "TestArch_TestFakesInModuleTestPackage", checkTestFakesInTestPackage)
 }
 
 // ----------------------------------------------------------------------------
@@ -163,12 +159,15 @@ func TestArch_TestFakesInModuleTestPackage(t *testing.T) {
 // many cases but no t.Run, flag.
 func TestArch_TableDrivenWithTRun(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TableDrivenWithTRun", checkTableDrivenWithTRun)
+}
 
-	root := internalDir(t)
+func checkTableDrivenWithTRun(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	caseRE := regexp.MustCompile(`\bname:\s+"`)
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, true, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), true, func(path string, src []byte) {
 		if !strings.HasSuffix(path, "_test.go") {
 			return
 		}
@@ -178,14 +177,10 @@ func TestArch_TableDrivenWithTRun(t *testing.T) {
 			return
 		}
 		if !strings.Contains(body, "t.Run(") {
-			bad = append(bad, pathToSlash(path)+": "+itoa(cases)+" cases without t.Run")
+			out = append(out, finding{fxaKey(root, path), itoa(cases) + " cases without t.Run (no per-case isolation)"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("table-test with > 3 cases lacks t.Run (no per-case isolation):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // (compile-anchor for filepath import)

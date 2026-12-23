@@ -8,7 +8,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -34,7 +34,7 @@ func NewStockReleasedSubscriber(released command.StockReleasedHandler) *StockRel
 // Handle is the typed cqrs handler for `inventory.order_stock_released.v1`.
 func (s *StockReleasedSubscriber) Handle(ctx context.Context, evt *inventoryevents.OrderStockReleasedV1) error {
 	err := s.released.Handle(ctx, command.StockReleasedCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID.String()), ReleaseRequestID: evt.ReleaseRequestID.String(),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID.String()), ReleaseRequestID: evt.ReleaseRequestID.String(),
 	})
 	switch {
 	case err == nil:

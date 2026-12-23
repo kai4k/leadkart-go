@@ -14,10 +14,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RefreshTokenFamilyRepository is the pgx/sqlc-backed [refreshtoken.Repository].
@@ -198,7 +198,7 @@ func (r *RefreshTokenFamilyRepository) CountForPerson(ctx context.Context, perso
 
 // ListActiveForTenant returns at most limit non-revoked families bound to the
 // tenant, oldest first. The tenant-suspension cascade revokes a page and asks again.
-func (r *RefreshTokenFamilyRepository) ListActiveForTenant(ctx context.Context, tenantID tenant.ID, limit int) ([]*refreshtoken.Family, error) {
+func (r *RefreshTokenFamilyRepository) ListActiveForTenant(ctx context.Context, tenantID tenancy.ID, limit int) ([]*refreshtoken.Family, error) {
 	tid, err := parseTenantIDForRefresh(tenantID)
 	if err != nil {
 		return nil, err
@@ -444,7 +444,7 @@ func hydrateFamily(ctx context.Context, q *db.Queries, row db.IdentityRefreshTok
 	return refreshtoken.UnmarshalFromDB(refreshtoken.FamilySnapshot{
 		ID:           refreshtoken.FamilyID(pgconv.UUIDFromPg(row.ID).String()),
 		PersonID:     person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
-		TenantID:     tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:     tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		DeviceLabel:  row.DeviceLabel,
 		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt),
 		LastUsedAt:   pgconv.TimeFromPg(row.LastUsedAt),
@@ -511,7 +511,7 @@ func parsePersonIDForRefresh(id person.ID) (uuid.UUID, error) {
 	return parsed, nil
 }
 
-func parseTenantIDForRefresh(id tenant.ID) (uuid.UUID, error) {
+func parseTenantIDForRefresh(id tenancy.ID) (uuid.UUID, error) {
 	parsed, err := uuid.Parse(id.String())
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("refresh token repo: parse tenant id %q: %w", id, err)

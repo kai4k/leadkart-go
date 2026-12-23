@@ -10,9 +10,9 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -44,9 +44,9 @@ func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler) *AutoInv
 // Handle is the typed cqrs handler for `orders.order_packed.v1`.
 func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationevents.OrderPackedV1) error {
 	_, err := h.invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
-		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:           tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
-		IssuedByMembership: membership.ID(evt.PackedByMembershipID),
+		IssuedByMembership: memberid.ID(evt.PackedByMembershipID),
 		Author:             packer(evt),
 	})
 	switch {
@@ -83,5 +83,5 @@ func packer(evt *integrationevents.OrderPackedV1) invoice.Issuer {
 	if evt.PackedByOperatorPersonID != "" {
 		return invoice.Issuer{OperatorPersonID: evt.PackedByOperatorPersonID}
 	}
-	return invoice.Issuer{MembershipID: membership.ID(evt.PackedByMembershipID)}
+	return invoice.Issuer{MembershipID: memberid.ID(evt.PackedByMembershipID)}
 }

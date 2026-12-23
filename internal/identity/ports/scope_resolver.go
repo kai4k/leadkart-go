@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // TenantScopeResolver adapts the GetTenant query to authn.TenantLookupFunc.
@@ -22,7 +23,7 @@ func NewTenantScopeResolver(a app.Application) TenantScopeResolver { return Tena
 // writes; an unreadable status counts as not active (fail closed); missing tenants
 // are unknown.
 func (r TenantScopeResolver) Lookup(ctx context.Context, id string) (authn.TenantScopeState, error) {
-	v, err := r.a.Queries.GetTenant.Handle(ctx, query.GetTenantQuery{TenantID: tenant.ID(id)})
+	v, err := r.a.Queries.GetTenant.Handle(ctx, query.GetTenantQuery{TenantID: tenancy.ID(id)})
 	if errors.Is(err, tenant.ErrNotFound) {
 		return authn.TenantScopeUnknown, nil
 	}

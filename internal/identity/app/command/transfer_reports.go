@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Why a report was not moved by [TransferReportsHandler]; the wire codes of the answer.
@@ -32,28 +33,28 @@ const (
 // call (ADR 0076 L8). The member may be active or inactive: this is the prompt a deactivation
 // offers, never an automatic rewrite. It is never required for deactivation.
 type TransferReportsCommand struct {
-	TenantID         tenant.ID
-	FromMembershipID membership.ID
+	TenantID         tenancy.ID
+	FromMembershipID memberid.ID
 	// NewManagerID is the member the reports move under. Zero means the leaver's effective
 	// manager (the nearest active member above them, else the Company Owner).
-	NewManagerID membership.ID
+	NewManagerID memberid.ID
 	// Reason is why the reports move. It is validated by the port and kept on every row the call
 	// writes to the reporting-line history (ADR 0076 L12).
 	Reason string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
 // SkippedReport is a direct report that stayed where it was, and why.
 type SkippedReport struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Code         string
 }
 
 // TransferReportsResult lists who moved and who did not. A skipped report is not an error:
 // the others still moved.
 type TransferReportsResult struct {
-	Moved   []membership.ID
+	Moved   []memberid.ID
 	Skipped []SkippedReport
 }
 
@@ -134,8 +135,8 @@ func (h TransferReportsHandler) Handle(ctx context.Context, cmd TransferReportsC
 
 // transferPlan is every decision of one call, made before anything is written.
 type transferPlan struct {
-	newManager membership.ID
-	movers     []membership.ID
+	newManager memberid.ID
+	movers     []memberid.ID
 	result     TransferReportsResult // Skipped filled; Moved is filled as the writes land
 }
 
@@ -184,7 +185,7 @@ func (h TransferReportsHandler) plan(ctx context.Context, cmd TransferReportsCom
 
 // decide applies the single-change rules to one report. It returns a skip code, or "" when the
 // report may move, or an error for a failure that is not a refusal.
-func (h TransferReportsHandler) decide(ctx context.Context, tenantID tenant.ID, actor authority.Actor, r *membership.Membership,
+func (h TransferReportsHandler) decide(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, r *membership.Membership,
 	from authority.Member, newMgrM *membership.Membership, newMgr authority.Member, now time.Time) (string, error) {
 	sub, err := h.w.facts.member(ctx, tenantID, r, now)
 	if err != nil {
@@ -217,7 +218,7 @@ func skipCode(err error) (string, error) {
 
 // defaultManager is the leaver's effective manager (ADR 0076 H5): the nearest active member
 // above them, else an active Company Owner of the company.
-func (h TransferReportsHandler) defaultManager(ctx context.Context, tenantID tenant.ID, leaver *membership.Membership, now time.Time) (membership.ID, error) {
+func (h TransferReportsHandler) defaultManager(ctx context.Context, tenantID tenancy.ID, leaver *membership.Membership, now time.Time) (memberid.ID, error) {
 	id, found, err := h.w.facts.effectiveManagerID(ctx, tenantID, leaver, now)
 	if err != nil {
 		return "", err
@@ -229,7 +230,7 @@ func (h TransferReportsHandler) defaultManager(ctx context.Context, tenantID ten
 	if err != nil {
 		return "", err
 	}
-	active := make([]membership.ID, 0, len(owners))
+	active := make([]memberid.ID, 0, len(owners))
 	for _, o := range owners {
 		if o.IsActive() && o.ID() != leaver.ID() {
 			active = append(active, o.ID())

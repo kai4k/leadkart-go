@@ -7,7 +7,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -44,7 +44,7 @@ func (r *FakeRepository) Add(_ context.Context, c *creditnote.CreditNote) error 
 
 // GetByID satisfies [creditnote.Repository].
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id creditnote.ID,
+	_ context.Context, tenantID tenancy.ID, id creditnote.ID,
 ) (*creditnote.CreditNote, error) {
 	c, ok := r.Store[id]
 	if !ok || c.TenantID() != tenantID {
@@ -56,7 +56,7 @@ func (r *FakeRepository) GetByID(
 // ListByInvoice satisfies [creditnote.Repository]. Returns issue-order
 // (oldest first by IssuedAt then by ID for determinism).
 func (r *FakeRepository) ListByInvoice(
-	_ context.Context, tenantID tenant.ID, invoiceID invoice.ID,
+	_ context.Context, tenantID tenancy.ID, invoiceID invoice.ID,
 ) ([]*creditnote.CreditNote, error) {
 	out := make([]*creditnote.CreditNote, 0)
 	for _, c := range r.Store {

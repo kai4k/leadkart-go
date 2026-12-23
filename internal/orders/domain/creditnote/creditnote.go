@@ -36,9 +36,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -112,20 +112,20 @@ func (id ID) String() string { return string(id) }
 // CreditNote is the aggregate root. Append-only.
 type CreditNote struct {
 	id                 ID
-	tenantID           tenant.ID
+	tenantID           tenancy.ID
 	invoiceID          invoice.ID
 	number             invoicenumber.Number
 	kind               invoicenumber.Kind // credit_note OR cancellation_note
 	reason             string
 	credit             Credit
 	issuedAt           time.Time
-	issuedByMembership membership.ID
+	issuedByMembership memberid.ID
 }
 
 // NewInput is the ctor input.
 type NewInput struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID invoice.ID
 	Number    invoicenumber.Number
 	Kind      invoicenumber.Kind // KindCreditNote or KindCancellationNote
@@ -133,7 +133,7 @@ type NewInput struct {
 	// Credit is the note's money by line and head, worked out against the invoice by [Price] (GOR-I6).
 	Credit             Credit
 	IssuedAt           time.Time
-	IssuedByMembership membership.ID
+	IssuedByMembership memberid.ID
 }
 
 // New constructs a CreditNote. Validates every invariant.
@@ -196,14 +196,14 @@ func cloneCredit(c Credit) Credit {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                 ID
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	InvoiceID          invoice.ID
 	Number             invoicenumber.Number
 	Kind               invoicenumber.Kind
 	Reason             string
 	Credit             Credit
 	IssuedAt           time.Time
-	IssuedByMembership membership.ID
+	IssuedByMembership memberid.ID
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -227,7 +227,7 @@ func UnmarshalFromDB(s Snapshot) *CreditNote {
 func (c *CreditNote) ID() ID { return c.id }
 
 // TenantID returns the owning tenant.
-func (c *CreditNote) TenantID() tenant.ID { return c.tenantID }
+func (c *CreditNote) TenantID() tenancy.ID { return c.tenantID }
 
 // InvoiceID returns the source invoice.
 func (c *CreditNote) InvoiceID() invoice.ID { return c.invoiceID }
@@ -260,4 +260,4 @@ func (c *CreditNote) Lines() []Line { return append([]Line(nil), c.credit.Lines.
 func (c *CreditNote) IssuedAt() time.Time { return c.issuedAt }
 
 // IssuedByMembership returns the actor.
-func (c *CreditNote) IssuedByMembership() membership.ID { return c.issuedByMembership }
+func (c *CreditNote) IssuedByMembership() memberid.ID { return c.issuedByMembership }

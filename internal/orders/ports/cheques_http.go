@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -114,7 +114,7 @@ func chequeToDto(v query.ChequeView) ChequeDto {
 	return out
 }
 
-func readChequeView(ctx context.Context, a app.Application, tid tenant.ID, id cheque.ID) (query.ChequeView, error) {
+func readChequeView(ctx context.Context, a app.Application, tid tenancy.ID, id cheque.ID) (query.ChequeView, error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return query.ChequeView{}, err
@@ -216,7 +216,7 @@ func handleGetCheque(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-func answerCheque(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id cheque.ID, op string, status int, cmdErr error) {
+func answerCheque(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id cheque.ID, op string, status int, cmdErr error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[ChequeDto]{
 		Log: log, What: "orders: read cheque after " + op, Status: status, CreatedID: id.String(), Err: cmdErr,
 		MapErr: func(w http.ResponseWriter, err error) { mapChequeError(w, log, r, op, err) },
@@ -234,7 +234,7 @@ func answerCheque(w http.ResponseWriter, log *slog.Logger, r *http.Request, a ap
 
 // chequeWrite is the shell every lifecycle write shares: caller, id, body, then the cheque must
 // be in the caller's lead scope (404 otherwise, before any 409 or 422), then the command.
-func chequeWrite[Req any](log *slog.Logger, a app.Application, op string, run func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req Req, dates func(field, raw string) (time.Time, bool)) error) http.Handler {
+func chequeWrite[Req any](log *slog.Logger, a app.Application, op string, run func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req Req, dates func(field, raw string) (time.Time, bool)) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, ok := actorTenant(w, r)
 		if !ok {
@@ -373,13 +373,13 @@ func allocationInputs(in []ChequeAllocationDto) []command.AllocationInput {
 }
 
 func handleSetChequeAllocations(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "set cheque allocations", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req SetChequeAllocationsRequest, _ func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "set cheque allocations", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req SetChequeAllocationsRequest, _ func(string, string) (time.Time, bool)) error {
 		return a.Commands.SetChequeAllocations.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, Allocations: allocationInputs(req.Allocations), By: by})
 	})
 }
 
 func handleDepositCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "deposit cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "deposit cheque", func(ctx context.Context, tid tenancy.ID, id cheque.ID, _ memberid.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
@@ -389,7 +389,7 @@ func handleDepositCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleClearCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "clear cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "clear cheque", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
@@ -399,7 +399,7 @@ func handleClearCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleBounceCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "bounce cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req BounceChequeRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "bounce cheque", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req BounceChequeRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
@@ -422,7 +422,7 @@ func handleBounceCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleRepresentCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "re-present cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "re-present cheque", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
@@ -432,7 +432,7 @@ func handleRepresentCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleReturnCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "return cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, _ membership.ID, req ReturnChequeRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "return cheque", func(ctx context.Context, tid tenancy.ID, id cheque.ID, _ memberid.ID, req ReturnChequeRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil
@@ -442,7 +442,7 @@ func handleReturnCheque(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleChequeNotice(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "cheque notice", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeNoticeRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "cheque notice", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req ChequeNoticeRequest, dates func(string, string) (time.Time, bool)) error {
 		sent, ok := dates("sent_on", req.SentOn)
 		if !ok {
 			return nil
@@ -460,7 +460,7 @@ func handleChequeNotice(log *slog.Logger, a app.Application) http.Handler {
 }
 
 func handleFileChequeComplaint(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "file cheque complaint", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeComplaintRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "file cheque complaint", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req ChequeComplaintRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("filed_on", req.FiledOn)
 		if !ok {
 			return nil
@@ -470,7 +470,7 @@ func handleFileChequeComplaint(log *slog.Logger, a app.Application) http.Handler
 }
 
 func handleSettleCheque(log *slog.Logger, a app.Application) http.Handler {
-	return chequeWrite(log, a, "settle cheque", func(ctx context.Context, tid tenant.ID, id cheque.ID, by membership.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
+	return chequeWrite(log, a, "settle cheque", func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req ChequeDayRequest, dates func(string, string) (time.Time, bool)) error {
 		on, ok := dates("on", req.On)
 		if !ok {
 			return nil

@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount/bankaccounttest"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings/documentsettingstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 
 type fakeFiles map[string]string
 
-func (f fakeFiles) FileInfo(_ context.Context, _ tenant.ID, id string) (string, bool, error) {
+func (f fakeFiles) FileInfo(_ context.Context, _ tenancy.ID, id string) (string, bool, error) {
 	purpose, ok := f[id]
 	return purpose, ok, nil
 }

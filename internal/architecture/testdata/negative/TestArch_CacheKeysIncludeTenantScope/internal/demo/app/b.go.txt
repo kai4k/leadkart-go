@@ -1,0 +1,3 @@
+package app
+
+func run() { cache.Get(ctx, "demo:tenant:tenant_id:1") }

@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
@@ -18,8 +18,8 @@ import (
 // almost exclusively by the cross-module subscribers (subscriber-decides);
 // manual creation via HTTP is rare but supported.
 type CreateNotificationCommand struct {
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	Category              notification.Category
 	Title                 string
 	Body                  string
@@ -27,7 +27,7 @@ type CreateNotificationCommand struct {
 	SourceEntityType      string
 	SourceEntityID        string
 	DeepLink              string
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 }
 
 // CreateNotificationResult reports the new id and whether a row was actually

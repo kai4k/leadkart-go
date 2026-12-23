@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -19,7 +19,7 @@ func TestAutoCreateChequeFollowUpHandler_CreatesOnceAndRefusesIncompleteCommands
 	repo := workitemtest.NewFakeRepository()
 	h := command.NewAutoCreateChequeFollowUpHandler(repo, func() time.Time { return at }, func() workitem.ID { return workitem.ID(uuid.NewString()) })
 	cmd := command.AutoCreateChequeFollowUpCommand{
-		TenantID: tenant.ID(uuid.NewString()), SourceEntityType: "cheque_demand_notice", ChequeID: uuid.NewString(), LeadID: uuid.NewString(),
+		TenantID: tenancy.ID(uuid.NewString()), SourceEntityType: "cheque_demand_notice", ChequeID: uuid.NewString(), LeadID: uuid.NewString(),
 		AssignedTo: uuid.NewString(), Title: "Send the demand notice", DueAt: at.AddDate(0, 0, 30),
 	}
 	first, err := h.Handle(t.Context(), cmd)

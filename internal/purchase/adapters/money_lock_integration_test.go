@@ -24,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -43,7 +43,7 @@ var paidDay = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 // underMoneyLock runs fn in one tenant transaction holding sup's money lock, as every money write does.
 func (b openingBooks) underMoneyLock(sup supplier.ID, fn func(ctx context.Context) error) error {
-	return b.tx.WithinTenantTx(b.t.Context(), b.tid.String(), func(ctx context.Context) error {
+	return b.tx.WithinTenantTx(b.t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error {
 		if err := adapters.NewSupplierMoneyLock(purchasePool(b.t)).LockMoney(ctx, b.tid, sup.String()); err != nil {
 			return err
 		}
@@ -228,7 +228,7 @@ func TestMoneyLock_MoneyChangedWithoutTheLockIsRefused(t *testing.T) {
 			write, money := tc.arrange(b)
 			before := money()
 
-			err := b.tx.WithinTenantTx(t.Context(), b.tid.String(), write)
+			err := b.tx.WithinTenantTx(t.Context(), tenancy.ID(b.tid), write)
 			require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld)
 			require.Equal(t, before, money(), "the refused write changed nothing")
 
@@ -298,7 +298,7 @@ func TestMoneyLock_AMoneyWriteNeverWaitsForASupplierEdit(t *testing.T) {
 
 	holder, release, editDone := make(chan uint32, 1), make(chan struct{}), make(chan error, 1)
 	go func() {
-		editDone <- b.tx.WithinTenantTx(ctx, b.tid.String(), func(ctx context.Context) error {
+		editDone <- b.tx.WithinTenantTx(ctx, tenancy.ID(b.tid), func(ctx context.Context) error {
 			_, err := command.NewChangeSupplierHandler(adapters.NewSupplierRepository(purchasePool(t), b.tx), time.Now).Handle(ctx,
 				command.ChangeSupplierCommand{TenantID: b.tid, SupplierID: b.supplier, Change: command.SupplierUpdate,
 					Details: supplier.Details{Name: "Carton Co renamed " + ids.NewV7().String()[:8], Kind: supplier.KindPacking, StateCode: "29", PaymentTermsDays: 45}})
@@ -356,7 +356,7 @@ type pausingOpenings struct {
 	resume  <-chan struct{}
 }
 
-func (r pausingOpenings) UpdateByID(ctx context.Context, tid tenant.ID, id openingpayable.ID, fn func(*openingpayable.OpeningPayable) (bool, error)) error {
+func (r pausingOpenings) UpdateByID(ctx context.Context, tid tenancy.ID, id openingpayable.ID, fn func(*openingpayable.OpeningPayable) (bool, error)) error {
 	if id == r.pauseAt {
 		tx, ok := pg.TxFromContext(ctx)
 		if !ok {
@@ -469,11 +469,11 @@ func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
 		return bills.UpdateByID(ctx, b.tid, id, func(bl *bill.Bill) (bool, error) { return true, bl.ApplyPayment(100, creditNow()) })
 	}
 
-	require.ErrorIs(t, txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error { return pay(ctx, x1) }),
+	require.ErrorIs(t, txr.WithinTenantTx(t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error { return pay(ctx, x1) }),
 		adapters.ErrMoneyLockNotHeld)
 	require.EqualValues(t, 1, checks.n.Load(), "refused by a real read")
 
-	require.NoError(t, txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+	require.NoError(t, txr.WithinTenantTx(t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error {
 		for _, sup := range []supplier.ID{b.supplier, other.supplier} {
 			if err := locks.LockMoney(ctx, b.tid, sup.String()); err != nil {
 				return err
@@ -488,7 +488,7 @@ func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
 	}))
 	require.EqualValues(t, 3, checks.n.Load(), "one read for each of the two suppliers")
 
-	require.NoError(t, txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+	require.NoError(t, txr.WithinTenantTx(t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error {
 		if err := locks.LockMoney(ctx, b.tid, b.supplier.String()); err != nil {
 			return err
 		}
@@ -529,7 +529,7 @@ func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
 				return bills.UpdateByID(ctx, b.tid, x, func(bl *bill.Bill) (bool, error) { return true, bl.ApplyPayment(100, creditNow()) })
 			}
 
-			first := txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+			first := txr.WithinTenantTx(t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error {
 				if err := locks.LockMoney(ctx, b.tid, b.supplier.String()); err != nil {
 					return err
 				}
@@ -540,7 +540,7 @@ func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
 			})
 			require.Equal(t, tc.end, first)
 
-			err = txr.WithinTenantTx(t.Context(), b.tid.String(), pay)
+			err = txr.WithinTenantTx(t.Context(), tenancy.ID(b.tid), pay)
 			require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld, "the next transaction on the same connection does not inherit the lock")
 		})
 	}
@@ -585,7 +585,7 @@ func TestMoneyLock_MoneyInsertedWithoutTheLockIsRefused(t *testing.T) {
 			b := newOpeningBooks(t)
 			insert, count := tc.arrange(b)
 
-			require.ErrorIs(t, b.tx.WithinTenantTx(t.Context(), b.tid.String(), insert), adapters.ErrMoneyLockNotHeld)
+			require.ErrorIs(t, b.tx.WithinTenantTx(t.Context(), tenancy.ID(b.tid), insert), adapters.ErrMoneyLockNotHeld)
 			require.Zero(t, count(), "the refused insert wrote nothing")
 			require.ErrorIs(t, b.underMoneyLock(b.newSupplier(), insert), adapters.ErrMoneyLockNotHeld, "another supplier's lock is not this one's")
 			require.NoError(t, b.underMoneyLock(b.supplier, insert))
@@ -610,7 +610,7 @@ type pausingNotes struct {
 	resume <-chan struct{}
 }
 
-func (r pausingNotes) UpdateByID(ctx context.Context, tid tenant.ID, id debitnote.ID, fn func(*debitnote.DebitNote) (bool, error)) error {
+func (r pausingNotes) UpdateByID(ctx context.Context, tid tenancy.ID, id debitnote.ID, fn func(*debitnote.DebitNote) (bool, error)) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errors.New("pausingNotes: no transaction on the context")

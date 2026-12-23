@@ -1,6 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — harness proofs: they read the catalog of the test server itself.
 package pgtest_test
 
 import (
@@ -12,13 +11,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 // stampMigration records when it ran, so a clone shows whether its template was rebuilt.
-const stampMigration = `-- +goose Up
-CREATE TABLE public.built (at timestamptz NOT NULL);
-INSERT INTO public.built VALUES (clock_timestamp());
-`
+func stampMigration(t testing.TB) string { return fixtureText(t, "stamp_migration") }
 
 func writeMigration(t *testing.T, dir, name, body string) {
 	t.Helper()
@@ -60,9 +57,9 @@ func TestServer_KeepsTheTemplateUntilAnEarlierMigrationChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	url, dir := permanentServer(t), t.TempDir()
-	writeMigration(t, dir, "00001_built.sql", stampMigration)
+	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 	builtAt := func() string {
-		return queryOne[string](ctx, t, run(t, url, dir).Database(t).OwnerDSN, `SELECT at::text FROM public.built`)
+		return queryOne(ctx, t, run(t, url, dir).Database(t).OwnerDSN, (*pgtestdb.Queries).BuiltAt)
 	}
 
 	first := builtAt()
@@ -70,16 +67,16 @@ func TestServer_KeepsTheTemplateUntilAnEarlierMigrationChanges(t *testing.T) {
 		t.Fatalf("unchanged migrations rebuilt the template: %s then %s", first, again)
 	}
 
-	writeMigration(t, dir, "00002_more.sql", "-- +goose Up\nCREATE TABLE public.more (id int);\n")
+	writeMigration(t, dir, "00002_more.sql", fixtureText(t, "more_migration"))
 	db := run(t, url, dir).Database(t)
-	if got := queryOne[string](ctx, t, db.OwnerDSN, `SELECT at::text FROM public.built`); got != first {
+	if got := queryOne(ctx, t, db.OwnerDSN, (*pgtestdb.Queries).BuiltAt); got != first {
 		t.Fatalf("an added migration rebuilt the template from scratch: %s then %s", first, got)
 	}
-	if !queryOne[bool](ctx, t, db.OwnerDSN, `SELECT to_regclass('public.more') IS NOT NULL`) {
+	if !queryOne(ctx, t, db.OwnerDSN, (*pgtestdb.Queries).MoreExists) {
 		t.Fatal("the added migration was not applied")
 	}
 
-	writeMigration(t, dir, "00001_built.sql", stampMigration+"-- changed\n")
+	writeMigration(t, dir, "00001_built.sql", stampMigration(t)+"-- changed\n")
 	if got := builtAt(); got == first {
 		t.Fatal("a changed earlier migration reused the old template")
 	}
@@ -90,7 +87,7 @@ func TestServer_DropsOnlyTheClonesOfRunsThatDied(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	url, dir := permanentServer(t), t.TempDir()
-	writeMigration(t, dir, "00001_built.sql", stampMigration)
+	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 
 	live, killed := run(t, url, dir), run(t, url, dir)
 	kept := live.Database(t)
@@ -101,7 +98,7 @@ func TestServer_DropsOnlyTheClonesOfRunsThatDied(t *testing.T) {
 
 	watcher := run(t, url, dir).Database(t)
 	exists := func(name string) bool {
-		return queryOne[bool](ctx, t, watcher.OwnerDSN, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name)
+		return databaseExists(ctx, t, watcher.OwnerDSN, name)
 	}
 	if exists(abandoned) {
 		t.Errorf("the clone %s of a dead run is still there", abandoned)
@@ -116,9 +113,9 @@ func TestServer_APermanentServerRefusesEmptyDatabases(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	url, dir := permanentServer(t), t.TempDir()
-	writeMigration(t, dir, "00001_built.sql", stampMigration)
+	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 	db := run(t, url, dir).Database(t)
-	if !queryOne[bool](ctx, t, db.AppDSN, `SELECT current_user = 'leadkart_app'`) {
+	if !queryOne(ctx, t, db.AppDSN, (*pgtestdb.Queries).CurrentUserIsAppRole) {
 		t.Fatal("the app URL does not connect as leadkart_app")
 	}
 	if err := run(t, url, dir).StartEmpty(); err == nil {
@@ -132,14 +129,14 @@ func TestServer_RunsStartingTogetherBuildOneTemplate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	url, dir := permanentServer(t), t.TempDir()
-	writeMigration(t, dir, "00001_built.sql", stampMigration)
+	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 
 	stamps := make(chan string, 4)
 	t.Run("together", func(t *testing.T) {
 		for _, name := range []string{"a", "b", "c", "d"} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				stamps <- queryOne[string](ctx, t, run(t, url, dir).Database(t).OwnerDSN, `SELECT at::text FROM public.built`)
+				stamps <- queryOne(ctx, t, run(t, url, dir).Database(t).OwnerDSN, (*pgtestdb.Queries).BuiltAt)
 			})
 		}
 	})
@@ -160,7 +157,7 @@ func TestServer_KeepsABoundedNumberOfTemplates(t *testing.T) {
 	url, dir := permanentServer(t), t.TempDir()
 	var last pgtest.Database
 	for i := range pgtest.MaxTemplates + 2 {
-		writeMigration(t, dir, "00001_built.sql", stampMigration+strings.Repeat("-- branch\n", i))
+		writeMigration(t, dir, "00001_built.sql", stampMigration(t)+strings.Repeat("-- branch\n", i))
 		s := pgtest.NewServerAt(url, dir)
 		last = s.Database(t)
 		if i < pgtest.MaxTemplates+1 {
@@ -171,7 +168,7 @@ func TestServer_KeepsABoundedNumberOfTemplates(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = s.Close() })
 	}
-	got := queryOne[int](ctx, t, last.OwnerDSN, `SELECT count(*) FROM pg_database WHERE datname LIKE 'lk\_tmpl\_%'`)
+	got := int(queryOne(ctx, t, last.OwnerDSN, (*pgtestdb.Queries).CountTemplateDatabases))
 	if got != pgtest.MaxTemplates {
 		t.Fatalf("%d templates kept, want %d", got, pgtest.MaxTemplates)
 	}

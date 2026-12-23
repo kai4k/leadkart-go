@@ -1,0 +1,7 @@
+openapi: 3.0.3
+info: {title: demo, version: "1"}
+paths:
+  /api/v1/widgets/{widget_id}:
+    get: {responses: {"200": {description: ok}}}
+  /api/v1/gadgets/{gadgetId}:
+    get: {responses: {"200": {description: ok}}}

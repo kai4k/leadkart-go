@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 60,000 leads in one statement as the schema owner and reads the plan of
-// the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
-
 package adapters_test
 
 import (
@@ -27,9 +24,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // everyoneActive is a command.CurrentMemberChecker for which every member is active (these tests hand no
@@ -45,7 +43,7 @@ type manualLeadWorld struct {
 	history *adapters.AssignmentHistoryRepository
 	create  command.CreateLeadHandler
 	update  command.UpdateLeadProfileHandler
-	tid     tenant.ID
+	tid     tenancy.ID
 	now     time.Time
 }
 
@@ -56,7 +54,7 @@ func newManualLeadWorld(t *testing.T) manualLeadWorld {
 	w := manualLeadWorld{
 		leads:   adapters.NewCrmLeadRepository(pool, tx),
 		history: adapters.NewAssignmentHistoryRepository(pool, tx),
-		tid:     tenant.ID(ids.NewV7().String()),
+		tid:     tenancy.ID(ids.NewV7().String()),
 		now:     time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
 	}
 	clock := func() time.Time { return w.now }
@@ -148,16 +146,10 @@ func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.
 	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ph") // gives the seed back, with its pages and statistics, when the test ends (RG2-M9)
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
-		SELECT gen_random_uuid(), md5('ph' || (g % 6))::uuid, 'new', 'warm', 'Phone Lead ' || g,
-		       '+9198' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedLookupPhoneLeads(ctx, "ph"))
 	pgtest.SeedTail(t, owner, crmTail("ph", 6), "crm.crm_leads")
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ph0')::uuid`).Scan(&tenantID))
+	pgtest.Analyze(t, owner, "crm.crm_leads")
+	tenantID := crmtest.MD5UUID("ph0")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "FindLeadHoldingPhone")
 	args := st.Args(t, []any{tenantID}, map[string]any{"phone": "+919800000006"})
@@ -167,7 +159,7 @@ func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.
 	} {
 		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)

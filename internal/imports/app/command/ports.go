@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 )
 
@@ -14,10 +14,10 @@ import (
 type ClaimedKeys interface {
 	// AddMissing adds the claims' keys of kind with their records, leaving a key that is there as it
 	// is (insert-if-absent: a redelivery or a race is no error).
-	AddMissing(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error
+	AddMissing(ctx context.Context, tenantID tenancy.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error
 
 	// ListByKeys answers key → record id for those of keys that are claimed.
-	ListByKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]string, error)
+	ListByKeys(ctx context.Context, tenantID tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]string, error)
 }
 
 // OutboxEnqueuer writes imports integration events to the outbox, in the transaction on ctx.

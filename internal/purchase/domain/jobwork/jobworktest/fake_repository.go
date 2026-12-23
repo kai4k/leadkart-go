@@ -6,7 +6,7 @@ package jobworktest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 )
 
@@ -31,7 +31,7 @@ func (r *FakeRepository) Add(_ context.Context, c *jobwork.Challan) error {
 }
 
 // GetByID returns the challan of the tenant or jobwork.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id jobwork.ID) (*jobwork.Challan, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id jobwork.ID) (*jobwork.Challan, error) {
 	c, ok := r.Challans[id]
 	if !ok || c.TenantID() != tenantID {
 		return nil, jobwork.ErrNotFound
@@ -40,7 +40,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id jobwo
 }
 
 // UpdateByID runs the mutator on the stored challan and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id jobwork.ID, mutator func(*jobwork.Challan) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id jobwork.ID, mutator func(*jobwork.Challan) (bool, error)) error {
 	c, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

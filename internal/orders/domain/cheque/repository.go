@@ -3,7 +3,7 @@ package cheque
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Repository persists [Cheque] aggregates. It owns the transaction of UpdateByID unless the
@@ -14,10 +14,10 @@ type Repository interface {
 	// same bank already carries the number.
 	Add(ctx context.Context, c *Cheque) error
 	// GetByID returns the cheque or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Cheque, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Cheque, error)
 	// ListByIDs returns the named cheques, unlocked, in id order, in one read; an id that names no cheque is absent.
-	ListByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Cheque, error)
+	ListByIDs(ctx context.Context, tenantID tenancy.ID, ids []ID) ([]*Cheque, error)
 	// UpdateByID loads the cheque under a row lock, runs fn, and persists when fn answers
 	// (true, nil); (false, nil) writes nothing; an error rolls back.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, fn func(*Cheque) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Cheque) (bool, error)) error
 }

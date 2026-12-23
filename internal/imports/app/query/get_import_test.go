@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
@@ -16,14 +16,14 @@ import (
 
 var logNow = time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 
-func seedImport(log *importlogtest.FakeRepository, tid tenant.ID, id, kind string, updatedAt time.Time, status importlog.Status) {
+func seedImport(log *importlogtest.FakeRepository, tid tenancy.ID, id, kind string, updatedAt time.Time, status importlog.Status) {
 	log.Seed(importlog.UnmarshalFromDB(tid, importlog.ID(id), kind, "nemo.xlsx",
-		importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, updatedAt.Add(-time.Minute), updatedAt, 3, 2, status))
+		importlog.Actor{MembershipID: memberid.ID(uuid.NewString())}, updatedAt.Add(-time.Minute), updatedAt, 3, 2, status))
 }
 
 func TestGetImport_AnswersTheImportAtTheQueryClock(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	log := importlogtest.NewFakeRepository()
 	idle, fresh := uuid.NewString(), uuid.NewString()
 	seedImport(log, tid, idle, "products", logNow.Add(-importlog.StaleAfter-time.Minute), importlog.StatusRunning)
@@ -44,13 +44,13 @@ func TestGetImport_AnswersTheImportAtTheQueryClock(t *testing.T) {
 
 func TestGetImport_AnotherCompanysImportIsNotFound(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	log := importlogtest.NewFakeRepository()
 	id := uuid.NewString()
 	seedImport(log, tid, id, "products", logNow, importlog.StatusDone)
 	h := query.NewGetImportHandler(log, func() time.Time { return logNow })
 
-	_, err := h.Handle(t.Context(), query.GetImportQuery{TenantID: tenant.ID(uuid.NewString()), ID: importlog.ID(id)})
+	_, err := h.Handle(t.Context(), query.GetImportQuery{TenantID: tenancy.ID(uuid.NewString()), ID: importlog.ID(id)})
 	require.ErrorIs(t, err, query.ErrNotFound)
 	_, err = h.Handle(t.Context(), query.GetImportQuery{TenantID: tid, ID: importlog.ID(uuid.NewString())})
 	require.ErrorIs(t, err, query.ErrNotFound)

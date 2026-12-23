@@ -8,8 +8,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 )
 
@@ -21,8 +21,8 @@ func line(rate, refRate int64) bill.LineInput {
 }
 
 func input(terms bill.Terms, total int64, lines ...bill.LineInput) bill.NewInput {
-	return bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), NumberSeq: 1,
-		Actor: membership.ID(ids.NewV7().String()), SupplierID: ids.NewV7().String(), InvoiceNo: "INV/0042",
+	return bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), NumberSeq: 1,
+		Actor: memberid.ID(ids.NewV7().String()), SupplierID: ids.NewV7().String(), InvoiceNo: "INV/0042",
 		BillDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), ITCEligible: true, InvoiceTotalPaise: total,
 		Terms: terms, Lines: lines, Now: now}
 }
@@ -158,7 +158,7 @@ func TestNew_RateVarianceHoldsTheBill(t *testing.T) {
 	require.ErrorIs(t, held.ApplyPayment(1000, now), bill.ErrNeedsReview, "a held bill takes no payment")
 	require.ErrorIs(t, held.AcceptVariance(in.Actor, now), bill.ErrOwnBill, "maker-checker: who entered it cannot release it")
 	require.Equal(t, bill.ReviewNeedsReview, held.Review())
-	checker := membership.ID(ids.NewV7().String())
+	checker := memberid.ID(ids.NewV7().String())
 	require.NoError(t, held.AcceptVariance(checker, now))
 	require.Equal(t, checker, held.VarianceAcceptedBy())
 	require.NoError(t, held.ApplyPayment(1000, now))

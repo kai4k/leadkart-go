@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 // ResendStockReleaseCommand names the order whose stock release is asked of Inventory again.
 type ResendStockReleaseCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 }
 

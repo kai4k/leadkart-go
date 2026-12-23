@@ -35,9 +35,9 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -198,7 +198,7 @@ func (f *FakeRepository) CountForPerson(_ context.Context, personID person.ID) (
 
 // ListActiveForTenant returns at most limit non-revoked families bound to the
 // tenant, oldest first (the SQL adapter's order).
-func (f *FakeRepository) ListActiveForTenant(_ context.Context, tenantID tenant.ID, limit int) ([]*refreshtoken.Family, error) {
+func (f *FakeRepository) ListActiveForTenant(_ context.Context, tenantID tenancy.ID, limit int) ([]*refreshtoken.Family, error) {
 	var out []*refreshtoken.Family
 	for _, fam := range f.families {
 		if fam.TenantID() == tenantID && !fam.IsRevoked() {

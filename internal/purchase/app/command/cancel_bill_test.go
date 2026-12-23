@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -18,7 +18,7 @@ type recordingReceipts struct {
 	log *lockLog
 }
 
-func (r recordingReceipts) UpdateByID(ctx context.Context, tid tenant.ID, id goodsreceipt.ID, fn func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
+func (r recordingReceipts) UpdateByID(ctx context.Context, tid tenancy.ID, id goodsreceipt.ID, fn func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
 	r.log.locks = append(r.log.locks, "receipt "+id.String())
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }

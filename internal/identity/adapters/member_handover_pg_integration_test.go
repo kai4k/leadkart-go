@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -53,7 +54,7 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 	require.NoError(t, store.Insert(ctxA, command.HandoverRecord{
 		ID: id, TenantID: tnA, MembershipID: leaver, RequestedBy: admin, Reason: "Left the company: resigned",
 		WorkTo: membership.HandoverToAuto, WorkTarget: lead, ReportsTo: lead, ReportsMoved: 2, ReportsSkipped: 1, RequestsCancelled: 3,
-		Lead: lead, MovedReports: []membership.ID{lead, admin}, RequestsWaiting: 4, At: at,
+		Lead: lead, MovedReports: []memberid.ID{lead, admin}, RequestsWaiting: 4, At: at,
 		Plan: membership.HandoverPlan{ID: id, To: membership.HandoverToAuto, Target: lead, Manager: lead, Reason: "Left the company: resigned", RequestedBy: admin},
 	}))
 
@@ -68,7 +69,7 @@ func TestMemberHandoverPG_RoundTripResultsOnceAndIsolation(t *testing.T) {
 	require.Equal(t, 3, got.RequestsCancelled)
 	require.Equal(t, admin, got.RequestedBy)
 	require.Equal(t, lead, got.Lead)
-	require.Equal(t, []membership.ID{lead, admin}, got.MovedReports)
+	require.Equal(t, []memberid.ID{lead, admin}, got.MovedReports)
 	require.Equal(t, 4, got.RequestsWaiting)
 	require.Equal(t, query.HandoverRunning, got.StatusAt(at.Add(time.Minute)), "no module has reported")
 	require.Equal(t, query.HandoverNeedsAttention, got.StatusAt(at.Add(time.Hour)), "and none did within the bound (LVR-I4)")

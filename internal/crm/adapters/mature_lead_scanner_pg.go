@@ -10,10 +10,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MatureLeadScannerPG is the pgx/sqlc-backed implementation of
@@ -59,7 +59,7 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time,
 		out = make([]jobs.MatureLeadCandidate, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, jobs.MatureLeadCandidate{
-				TenantID:               tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				TenantID:               tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 				LeadID:                 crmlead.ID(pgconv.UUIDFromPg(row.ID).String()),
 				AssignedToMembershipID: uuidStringOrEmpty(row.AssigneeMembershipID),
 				ConvertedAt:            pgconv.TimeFromPg(row.ConvertedAt),

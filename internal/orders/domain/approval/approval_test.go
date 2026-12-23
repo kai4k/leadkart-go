@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
 
@@ -122,7 +122,7 @@ func TestDecisions(t *testing.T) {
 		r := discount(t)
 		require.NoError(t, r.Approve(boss(), "", at.Add(time.Hour)))
 		require.Equal(t, approval.StateApproved, r.State())
-		require.Equal(t, membership.ID("boss"), *r.DecidedBy())
+		require.Equal(t, memberid.ID("boss"), *r.DecidedBy())
 		require.ErrorIs(t, r.Approve(boss(), "", at), approval.ErrInvalidTransition)
 		require.ErrorIs(t, r.Withdraw("rep", at), approval.ErrInvalidTransition)
 	})

@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — // asserts the stored hash maps to its family — a column the repository never
-// returns, so the row is read directly.
 // arch-test:no-timeout-needed — every test in this file uses the shared
 //   pgtest container (per-package); pgxpool internal conn timeouts +
 //   package-level `task ci:test:int -timeout=15m` already bound execution.
@@ -27,6 +25,7 @@
 package adapters_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -35,6 +34,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -63,7 +63,7 @@ func seedFamily(t *testing.T, persons *adapters.PersonRepository, tenants *adapt
 
 	fid := refreshtoken.FamilyID(ids.NewV7().String())
 	hash := hashOf(t, secret)
-	f, err := refreshtoken.NewFamily(fid, p.ID(), tn.ID(), "iPhone 15 / Safari", hash, tokenTTL, time.Now().UTC())
+	f, err := refreshtoken.NewFamily(fid, refreshtoken.TokenID(ids.NewV7().String()), p.ID(), tn.ID(), "iPhone 15 / Safari", hash, tokenTTL, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("NewFamily: %v", err)
 	}
@@ -113,24 +113,16 @@ func TestRefreshTokenFamilyRepository_GetByTokenHash_JoinsTokenToFamily(t *testi
 	hash := hashOf(t, secret)
 
 	// Part 1: EXPLAIN proves Index Scan. Non-RLS table; no SET LOCAL needed.
-	const explainSQL = `
-		EXPLAIN (FORMAT TEXT)
-		SELECT family_id FROM identity.refresh_tokens WHERE token_hash = $1
-	`
-	planRows, err := pool.Query(t.Context(), explainSQL, hash.String())
+	dbtx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = dbtx.Rollback(context.WithoutCancel(t.Context())) }()
+	st := pgtest.ShippedStatement(t, "sql/refresh_tokens.sql", "GetRefreshTokenByHash")
+	plan, err := st.Plan(t.Context(), dbtx, st.Args(t, []any{hash.String()}, nil)...)
 	if err != nil {
 		t.Fatalf("EXPLAIN: %v", err)
 	}
-	var planLines []string
-	for planRows.Next() {
-		var line string
-		if err := planRows.Scan(&line); err != nil {
-			t.Fatalf("EXPLAIN scan: %v", err)
-		}
-		planLines = append(planLines, line)
-	}
-	planRows.Close()
-	plan := strings.Join(planLines, "\n")
 	if !strings.Contains(plan, "Index") {
 		t.Fatalf("EXPLAIN plan does not show an Index node — token_hash lookup falling back to scan; got:\n%s", plan)
 	}
@@ -166,7 +158,7 @@ func TestRefreshTokenFamilyRepository_UpdateByID_RotateWritesNewTokenAndUpdatesO
 	newHash := hashOf(t, newSecret)
 
 	err := families.UpdateByID(t.Context(), f.ID(), func(f2 *refreshtoken.Family) (bool, error) {
-		if err := f2.Rotate(originalHash, newHash, tokenTTL, time.Now().UTC()); err != nil {
+		if err := f2.Rotate(originalHash, newHash, refreshtoken.TokenID(ids.NewV7().String()), tokenTTL, time.Now().UTC()); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -207,7 +199,7 @@ func TestRefreshTokenFamilyRepository_UpdateByID_PersistsTheClientBindingAndTheR
 		var out refreshtoken.RotationOutcome
 		if err := families.UpdateByID(t.Context(), f.ID(), func(f2 *refreshtoken.Family) (bool, error) {
 			var err error
-			out, err = f2.RotateWithGrace(refreshtoken.RotationParams{
+			out, err = f2.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()),
 				Presented: original, Candidate: next, TTL: tokenTTL, GraceWindow: time.Minute, Client: client, Now: at,
 			})
 			return err == nil, err
@@ -259,7 +251,7 @@ func TestRefreshTokenFamilyRepository_ListActiveForTenant_ScopesPagesAndSkipsRev
 	// A second live family and a revoked one in the first tenant.
 	extra := func(secret string, revoke bool) *refreshtoken.Family {
 		p := seedPerson(t, persons, "rt-"+ids.NewV7().String()+"@example.test")
-		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), p.ID(), mine.TenantID(), "d", hashOf(t, secret), tokenTTL, time.Now().UTC().Add(time.Second))
+		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), refreshtoken.TokenID(ids.NewV7().String()), p.ID(), mine.TenantID(), "d", hashOf(t, secret), tokenTTL, time.Now().UTC().Add(time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}

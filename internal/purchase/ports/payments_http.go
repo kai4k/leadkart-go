@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -115,7 +115,7 @@ func (s server) cancelPayment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s server) readPayment(ctx context.Context, tid tenant.ID, id string) (PaymentDto, error) {
+func (s server) readPayment(ctx context.Context, tid tenancy.ID, id string) (PaymentDto, error) {
 	v, err := s.a.Queries.GetPayment.Handle(ctx, query.GetPaymentQuery{TenantID: tid, PaymentID: payment.ID(id)})
 	if err != nil {
 		return PaymentDto{}, err

@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -19,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Re-review 2: the join of an existing person (POST /users, POST /tenants) and every initial
@@ -50,7 +52,7 @@ func (w *joinWorld) handler(t *testing.T, persons person.Repository, members mem
 // handlerWithin is the handler on the budget attempts (re-review 4: required at construction).
 func (w *joinWorld) handlerWithin(t *testing.T, persons person.Repository, members membership.Repository, attempts command.AttemptLimiter) command.CreateUserHandler {
 	t.Helper()
-	return command.NewCreateUserHandler(fakeUoW{}, persons, members, awTenantRepo(t), w.families, w.logins, attempts, awClock, testNewPersonID, testNewMembershipID).
+	return command.NewCreateUserHandler(fakeUoW{}, persons, members, awTenantRepo(t), w.families, w.logins, testNewStamp, attempts, awClock, testNewPersonID, testNewMembershipID).
 		WithAuthority(w.lock, w.roles).WithBreachChecker(passwordpolicy.Noop{})
 }
 
@@ -63,7 +65,7 @@ func (w *joinWorld) create(t *testing.T) command.CreateUserHandler {
 func (w *joinWorld) impersonation(t *testing.T) authority.Actor {
 	t.Helper()
 	r := authority.RankOwner.Int()
-	a, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9303)), TenantID: awTenant, Rank: &r,
+	a, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(awID(9303)), TenantID: awTenant, Rank: &r,
 		EffectivePermissions: tenantAdminEffective(), IsImpersonation: true, OperatorPersonID: person.ID(awID(9304))})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +93,7 @@ func joinCmd(t *testing.T, to string, a authority.Actor) command.CreateUserComma
 func TestCreateUser_NewPersonsInitialPasswordLivesTheLifetime(t *testing.T) {
 	t.Parallel()
 	w := newJoinWorld(t)
-	cmd := joinCmd(t, "new@example.test", w.admin)
+	cmd := joinCmd(t, faketest.New(t).Email("new"), w.admin)
 	res, err := w.create(t).WithTemporaryPasswordTTL(3*time.Hour).Handle(t.Context(), cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -106,11 +108,11 @@ func TestNewCreateUserHandler_RequiresTheFamiliesAndTheLogins(t *testing.T) {
 	t.Parallel()
 	for name, build := range map[string]func(){
 		"no families": func() {
-			_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), nil, logintest.NewFakeRepository(), // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), nil, logintest.NewFakeRepository(), testNewStamp, // arch-test:ignore-err - constructor panics, return unused
 				unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
 		},
 		"no logins": func() {
-			_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), nil, // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), nil, testNewStamp, // arch-test:ignore-err - constructor panics, return unused
 				unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
 		},
 	} {
@@ -213,7 +215,7 @@ func TestCreateUser_ReturningPersonIsReadAgainUnderTheLock(t *testing.T) {
 	t.Parallel()
 	w := newJoinWorld(t)
 	stale := newPersonWithEmail(t, "returning@example.test", "Returning", "Member")
-	moved := person.UnmarshalFromDB(person.Snapshot{ID: stale.ID(), Email: mustAddr(t, "moved@example.test"), FirstName: "Returning", LastName: "Member",
+	moved := person.UnmarshalFromDB(person.Snapshot{ID: stale.ID(), Email: mustAddr(t, faketest.New(t).Email("moved")), FirstName: "Returning", LastName: "Member",
 		IsActive: true, CreatedAt: testNow})
 	if err := w.persons.Add(t.Context(), moved); err != nil {
 		t.Fatal(err)
@@ -235,7 +237,7 @@ func TestCreateUser_ReturningPersonIsReadAgainUnderTheLock(t *testing.T) {
 func (w *joinWorld) memberElsewhere(t *testing.T, p person.ID, s membership.Status) *membership.Membership {
 	t.Helper()
 	w.next++
-	m := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: p, TenantID: tenant.ID(awID(9502 + w.next)),
+	m := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(w.next)), PersonID: p, TenantID: tenancy.ID(awID(9502 + w.next)),
 		Status: s, JoinedAt: testNow})
 	if err := w.members.Add(t.Context(), m); err != nil {
 		t.Fatal(err)
@@ -343,7 +345,7 @@ func TestCreateUser_AFormerMemberOfTheCompanyIsToldToReactivate(t *testing.T) {
 	t.Parallel()
 	w := newJoinWorld(t)
 	existing := w.returning(t, "former@example.test")
-	former := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(9401)), PersonID: existing.ID(), TenantID: awTenant,
+	former := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(9401)), PersonID: existing.ID(), TenantID: awTenant,
 		Status: membership.StatusInactive, JoinedAt: testNow})
 	if err := w.members.Add(t.Context(), former); err != nil {
 		t.Fatal(err)
@@ -367,7 +369,7 @@ func TestCreateUser_BudgetPerActingPerson(t *testing.T) {
 	w := newJoinWorld(t)
 	limiter := &budget{allow: 1}
 	h := w.handlerWithin(t, w.persons, w.members, limiter)
-	if _, err := h.Handle(t.Context(), joinCmd(t, "first@example.test", w.admin)); err != nil {
+	if _, err := h.Handle(t.Context(), joinCmd(t, faketest.New(t).Email("first"), w.admin)); err != nil {
 		t.Fatal(err)
 	}
 	_, err := h.Handle(t.Context(), joinCmd(t, "second@example.test", w.admin))
@@ -382,11 +384,11 @@ func TestCreateUser_BudgetPerActingPerson(t *testing.T) {
 		t.Fatalf("budget keys %v, want the acting person's twice", limiter.keys)
 	}
 	r := authority.RankUser.Int()
-	noPerm, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9305)), TenantID: awTenant, Rank: &r, OperatorPersonID: person.ID(awID(9306))})
+	noPerm, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(awID(9305)), TenantID: awTenant, Rank: &r, OperatorPersonID: person.ID(awID(9306))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Handle(t.Context(), joinCmd(t, "third@example.test", noPerm)); err == nil || len(limiter.keys) != 2 {
+	if _, err := h.Handle(t.Context(), joinCmd(t, faketest.New(t).Email("third"), noPerm)); err == nil || len(limiter.keys) != 2 {
 		t.Fatalf("a caller who may not add members: %v, spent %d", err, len(limiter.keys)-2)
 	}
 }
@@ -424,8 +426,8 @@ func TestNewRegisterTenantHandler_RequiresTheFamiliesAndTheLogins(t *testing.T) 
 					t.Fatal("a registration handler was built without it")
 				}
 			}()
-			_ = command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, deps.families, deps.logins, func() time.Time { return testNow }, // arch-test:ignore-err - constructor panics, return unused
-				func() tenant.ID { return tenant.ID(awID(9501)) }, func() person.ID { return person.ID(awID(9502)) }, func() membership.ID { return membership.ID(awID(9503)) })
+			_ = command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, deps.families, deps.logins, testNewStamp, func() time.Time { return testNow }, // arch-test:ignore-err - constructor panics, return unused
+				func() tenancy.ID { return tenancy.ID(awID(9501)) }, func() person.ID { return person.ID(awID(9502)) }, func() memberid.ID { return memberid.ID(awID(9503)) })
 		})
 	}
 }
@@ -474,7 +476,7 @@ func TestRegisterTenant_ReturningOwnerIsLockedBeforeTheMembership(t *testing.T) 
 // and writes nothing. LeadKart's own tenant adds its staff as ever.
 func TestCreateUser_LeadKartStaffIsNeverAttached(t *testing.T) {
 	t.Parallel()
-	platform := tenant.ID(awID(9000))
+	platform := tenancy.ID(awID(9000))
 	for _, status := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
@@ -490,7 +492,7 @@ func TestCreateUser_LeadKartStaffIsNeverAttached(t *testing.T) {
 			w := &joinWorld{credWorld: cw, admin: admin, adminPerson: m.PersonID()}
 			staffer := w.returning(t, "staffer@example.test")
 			w.next++
-			staffM := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: staffer.ID(),
+			staffM := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(w.next)), PersonID: staffer.ID(),
 				TenantID: platform, Status: status, JoinedAt: testNow})
 			if err := w.members.Add(t.Context(), staffM); err != nil {
 				t.Fatal(err)

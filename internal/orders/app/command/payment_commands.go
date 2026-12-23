@@ -8,9 +8,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -21,7 +21,7 @@ import (
 // (RecordReceipt) and a full payment is a cheque's clearance: payment.New refuses both here (payment.ErrInvalid).
 // Append-only — no order transition.
 type RecordPaymentCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           order.ID
 	Kind              string
 	Method            string
@@ -31,7 +31,7 @@ type RecordPaymentCommand struct {
 	// PaidOn is the civil day the refund was paid (a date; zero = now). It is stored as the payment's received_at: now when the day is the
 	// company's business day today, else that business day's start in the company's offset.
 	PaidOn               time.Time
-	RecordedByMembership membership.ID
+	RecordedByMembership memberid.ID
 }
 
 // RecordPaymentResult returns the new payment ID.
@@ -133,7 +133,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 // withinRefundCap refuses a refund of amount on the order past what it may pay back ([refundCap]), read under the
 // customer's money lock the caller holds, so a refund and an application of one credit queue and the second sees the
 // first.
-func (h RecordPaymentHandler) withinRefundCap(ctx context.Context, tid tenant.ID, orderID order.ID, amount int64, paidOn time.Time, offset int) error {
+func (h RecordPaymentHandler) withinRefundCap(ctx context.Context, tid tenancy.ID, orderID order.ID, amount int64, paidOn time.Time, offset int) error {
 	facts, err := h.onOrder.GetOrderMoneyFacts(ctx, tid, orderID.String(), "")
 	if err != nil {
 		return fmt.Errorf("read the money on the order: %w", err)

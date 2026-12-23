@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -201,7 +201,7 @@ type racingMoneyLock struct {
 	race func()
 }
 
-func (r *racingMoneyLock) LockMoney(ctx context.Context, tid tenant.ID, supplierID string) error {
+func (r *racingMoneyLock) LockMoney(ctx context.Context, tid tenancy.ID, supplierID string) error {
 	if race := r.race; race != nil {
 		r.race = nil
 		race()
@@ -238,7 +238,7 @@ type recordingNotes struct {
 	log *lockLog
 }
 
-func (r recordingNotes) UpdateByID(ctx context.Context, tid tenant.ID, id debitnote.ID, fn func(*debitnote.DebitNote) (bool, error)) error {
+func (r recordingNotes) UpdateByID(ctx context.Context, tid tenancy.ID, id debitnote.ID, fn func(*debitnote.DebitNote) (bool, error)) error {
 	r.log.locks = append(r.log.locks, "note "+id.String())
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }

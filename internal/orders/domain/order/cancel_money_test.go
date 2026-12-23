@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 )
@@ -93,7 +93,7 @@ func TestFreedMoney(t *testing.T) {
 // instruction (never order state) and the operator person who cancelled inside the company's scope, in its event.
 func TestOrder_CancelCarriesTheMoneyChoice(t *testing.T) {
 	t.Parallel()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	person := ids.NewV7().String()
 	at := fixedNow().Add(time.Hour)
 
@@ -145,7 +145,7 @@ func TestOrder_CancelCarriesTheMoneyChoice(t *testing.T) {
 // ref, or none, is left alone.
 func TestOrder_ClearToken(t *testing.T) {
 	t.Parallel()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	at := fixedNow().Add(time.Hour)
 	ref := order.TokenRef{Kind: order.TokenReceipt, ID: ids.NewV7().String()}
 
@@ -177,7 +177,7 @@ func TestOrder_CheckCancel(t *testing.T) {
 	}
 	require.ErrorIs(t, advanceTo(t, order.StateComplete).CheckCancel(), order.ErrInvalidTransition)
 	dispatching := advanceTo(t, order.StateInvoiced)
-	require.NoError(t, dispatching.StartDispatch(membership.ID(ids.NewV7().String()), fixedNow()))
+	require.NoError(t, dispatching.StartDispatch(memberid.ID(ids.NewV7().String()), fixedNow()))
 	require.ErrorIs(t, dispatching.CheckCancel(), order.ErrDispatchInProgress)
 }
 
@@ -243,7 +243,7 @@ func TestOrder_CancelKeepsItsRequest(t *testing.T) {
 	t.Parallel()
 	o, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	person := ids.NewV7().String()
 	at := fixedNow().Add(time.Hour)
 	refund := refundOn("2026-05-26")
@@ -268,7 +268,7 @@ func TestOrder_ResendCancellation(t *testing.T) {
 	require.ErrorIs(t, o.ResendCancellation(fixedNow()), order.ErrNotCancelled)
 	o.PullEvents()
 
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	at := fixedNow().Add(time.Hour)
 	require.NoError(t, o.Cancel("customer changed mind", order.MoneyRefund, refundOn("2026-05-26"), actor, "", at))
 	first := o.PullEvents()[0].(order.CancelledEvent)

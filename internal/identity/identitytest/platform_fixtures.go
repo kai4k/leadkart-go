@@ -3,7 +3,7 @@ package identitytest
 import (
 	"context"
 	"encoding/json"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"slices"
 	"testing"
 	"time"
@@ -49,7 +49,7 @@ func UUID(t testing.TB, s string) pgtype.UUID {
 // GrantOverride makes a membership's override of one permission exactly (kind, no expiry): the
 // per-membership override set holds a permission at most once, so an existing row is replaced by
 // deleting the set and reinserting it with the changed entry.
-func GrantOverride(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, membershipID, permission, kind string) {
+func GrantOverride(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, membershipID, permission, kind string) {
 	t.Helper()
 	tid, mid := UUID(t, tenantID.String()), UUID(t, membershipID)
 	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
@@ -123,7 +123,7 @@ func SetMembershipDesignation(ctx context.Context, t testing.TB, pool *pgxpool.P
 
 // ForceTenantStatus writes a company's status through the shipped UpdateTenant and returns the
 // database's answer, so a test can assert a CHECK refusal.
-func ForceTenantStatus(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, status string, clearActivatedAt bool) error {
+func ForceTenantStatus(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, status string, clearActivatedAt bool) error {
 	t.Helper()
 	id := UUID(t, tenantID.String())
 	return AsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
@@ -177,7 +177,7 @@ func tenantParams(r db.IdentityTenant) db.UpdateTenantParams {
 
 // ActiveFamilies lists a company's non-revoked refresh-token families (ListActiveFamiliesForTenant;
 // the table is not row-level secured).
-func ActiveFamilies(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID) []db.IdentityRefreshTokenFamily {
+func ActiveFamilies(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID) []db.IdentityRefreshTokenFamily {
 	t.Helper()
 	fams, err := db.New(pool).ListActiveFamiliesForTenant(ctx, db.ListActiveFamiliesForTenantParams{TenantID: UUID(t, tenantID.String()), Limit: 1000})
 	require.NoError(t, err)
@@ -230,7 +230,7 @@ func ClearConsumedBinding(ctx context.Context, t testing.TB, pool *pgxpool.Pool,
 // SeedPendingPermissionRequest stores a pending permission-elevation request for a member through
 // the shipped InsertPermissionRequest, as one submitted before a rule change would sit, and answers
 // its id.
-func SeedPendingPermissionRequest(ctx context.Context, t testing.TB, pool *pgxpool.Pool, id string, tenantID tenant.ID, membershipID, permission string, days int32, reason string) {
+func SeedPendingPermissionRequest(ctx context.Context, t testing.TB, pool *pgxpool.Pool, id string, tenantID tenancy.ID, membershipID, permission string, days int32, reason string) {
 	t.Helper()
 	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
 		return q.InsertPermissionRequest(ctx, db.InsertPermissionRequestParams{

@@ -7,13 +7,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A lost lead's follow-ups end: its pending reminders are cancelled with the reason, the member who lost it named, and a
@@ -21,7 +21,7 @@ import (
 func TestLeadLost_CancelsThePendingRemindersOnceWhateverIsDeliveredTwice(t *testing.T) {
 	t.Parallel()
 	repo := remindertest.NewFakeRepository()
-	tid, lead, by := tenant.ID(uuid.NewString()), crmlead.ID(uuid.NewString()), uuid.New()
+	tid, lead, by := tenancy.ID(uuid.NewString()), crmlead.ID(uuid.NewString()), uuid.New()
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	r, err := reminder.NewManualReminder(reminder.ID(uuid.NewString()), tid, lead, uuid.NewString(), uuid.NewString(), now.Add(time.Hour), "call", now)
 	require.NoError(t, err)

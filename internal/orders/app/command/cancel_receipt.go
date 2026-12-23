@@ -10,10 +10,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -58,24 +58,24 @@ func (e *FieldError) Unwrap() error { return e.Err }
 type OrderMoneyReader interface {
 	// GetOrderMoneyFacts reads the order's money facts, leaving exceptReceiptID ("" for none) out of the earmarked
 	// figures, or order.ErrNotFound.
-	GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error)
+	GetOrderMoneyFacts(ctx context.Context, tid tenancy.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error)
 	// ListChequesInHandForOrder reads the cheques allocated to the order in hand or deposited, in id order.
-	ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error)
+	ListChequesInHandForOrder(ctx context.Context, tid tenancy.ID, orderID string) ([]order.ChequeRef, error)
 	// PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (a
 	// payment's reference is the company's once: uq_orders_payments_external_reference).
-	PaymentReferenceTaken(ctx context.Context, tid tenant.ID, reference string) (bool, error)
+	PaymentReferenceTaken(ctx context.Context, tid tenancy.ID, reference string) (bool, error)
 	// ChequeReturnedSincePaise is the cheque money the bank returned on the order (cheque_return payments) recorded after
 	// since: what an order_transfer receipt's cancel undoes ([receipt.Receipt.CheckTransferCancel]).
-	ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID, orderID string, since time.Time) (int64, error)
+	ChequeReturnedSincePaise(ctx context.Context, tid tenancy.ID, orderID string, since time.Time) (int64, error)
 }
 
 // CancelReceiptCommand is the input of POST /receipts/{id}/cancellations: cancel a receipt entered by mistake, and say
 // what its order does (one step: the person decides, nothing silent).
 type CancelReceiptCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// By is the membership the order's step moves the order with (actorTenant: an operator's session membership
 	// included, F8).
-	By membership.ID
+	By memberid.ID
 	// Author is who cancels it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author    creditapplication.Author
 	ReceiptID receipt.ID
@@ -259,7 +259,7 @@ func checkRefundReferenceText(reference string) error {
 // company's once, so it could only fail there. [payment.ErrAlreadyExistsForExternalReference] (409
 // payment_duplicate_reference). A payment that takes the reference after this read makes the settlement fail as a
 // recorded outcome (refund_duplicate_reference), never a retry. No refund, or no reference, reads nothing.
-func checkRefundReference(ctx context.Context, onOrder OrderMoneyReader, tid tenant.ID, refund *order.RefundInstruction) error {
+func checkRefundReference(ctx context.Context, onOrder OrderMoneyReader, tid tenancy.ID, refund *order.RefundInstruction) error {
 	if refund == nil {
 		return nil
 	}
@@ -357,7 +357,7 @@ func (h CancelReceiptHandler) moneyBesides(ctx context.Context, cmd CancelReceip
 // leaving exceptReceiptID out ("" for none; [order.FreedMoney]), must have its choice ([order.CheckMoneyChoice]:
 // [FieldError] money or refund required); a refund is never dated before the newest of that money came in ([FieldError]
 // refund.refunded_on before_money, F18). It returns the money the person was asked about.
-func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenant.ID, orderID, exceptReceiptID string, money order.MoneyChoice,
+func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenancy.ID, orderID, exceptReceiptID string, money order.MoneyChoice,
 	refund *order.RefundInstruction, offset int) (int64, error) {
 	cheques, err := onOrder.ListChequesInHandForOrder(ctx, tid, orderID)
 	if err != nil {
@@ -453,7 +453,7 @@ func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptComma
 // checkTransferCancel refuses, under P, the cancel of an order_transfer receipt no cheque return of its order since the
 // settlement wrote it undoes ([receipt.Receipt.CheckTransferCancel]); the transfer's created_at is the settlement's
 // moment (written in its transaction). Any other receipt reads nothing.
-func (h CancelReceiptHandler) checkTransferCancel(ctx context.Context, tid tenant.ID, r *receipt.Receipt) error {
+func (h CancelReceiptHandler) checkTransferCancel(ctx context.Context, tid tenancy.ID, r *receipt.Receipt) error {
 	if r.Method() != payment.MethodOrderTransfer {
 		return nil
 	}

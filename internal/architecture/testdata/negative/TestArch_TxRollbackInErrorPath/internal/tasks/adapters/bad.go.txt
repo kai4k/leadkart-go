@@ -1,0 +1,7 @@
+package adapters
+
+func f() {
+	tx, err := db.Begin(ctx)
+	_ = err
+	_ = tx
+}

@@ -35,9 +35,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxReasonLength bounds the requester's reason and the decider's reason (the DB CHECKs
@@ -115,7 +115,7 @@ const (
 // Decider is who decided: a company member (Membership) or LeadKart staff (Person, the
 // operator's person). Exactly one is set.
 type Decider struct {
-	Membership membership.ID
+	Membership memberid.ID
 	Person     person.ID
 }
 
@@ -124,8 +124,8 @@ func (d Decider) valid() bool { return d.Membership.IsZero() != d.Person.IsZero(
 // Request is the aggregate root. Tenant-scoped: the requester's company.
 type Request struct {
 	id           ID
-	tenantID     tenant.ID
-	requester    membership.ID
+	tenantID     tenancy.ID
+	requester    memberid.ID
 	personID     person.ID
 	currentEmail email.Address
 	newEmail     email.Address
@@ -146,7 +146,7 @@ type Request struct {
 
 // New makes a Pending request. current is the person's email now; newEmail must differ.
 // requesterRank rides only the [RequestedEvent] (who is told about the request).
-func New(id ID, tenantID tenant.ID, requester membership.ID, personID person.ID, current, newEmail email.Address,
+func New(id ID, tenantID tenancy.ID, requester memberid.ID, personID person.ID, current, newEmail email.Address,
 	reason string, approver Approver, requesterRank int, now time.Time,
 ) (*Request, error) {
 	switch {
@@ -237,7 +237,7 @@ func (r *Request) Deny(by Decider, reason string, now time.Time) error {
 // Cancel moves Pending → Cancelled for cause. by is who caused it: the requester for
 // [CancelWithdrawn] and [CancelSuperseded], the admin for [CancelRequesterLeft] and
 // [CancelEmailChanged] (zero when staff did).
-func (r *Request) Cancel(cause CancelCause, by membership.ID, now time.Time) error {
+func (r *Request) Cancel(cause CancelCause, by memberid.ID, now time.Time) error {
 	if r.state != StatePending {
 		return fmt.Errorf("%w: %s", ErrNotPending, r.state)
 	}
@@ -274,10 +274,10 @@ func (r *Request) close(s State, by Decider, reason string, cause CancelCause, n
 func (r *Request) ID() ID { return r.id }
 
 // TenantID returns the requester's company.
-func (r *Request) TenantID() tenant.ID { return r.tenantID }
+func (r *Request) TenantID() tenancy.ID { return r.tenantID }
 
 // RequesterMembershipID returns the membership that asked.
-func (r *Request) RequesterMembershipID() membership.ID { return r.requester }
+func (r *Request) RequesterMembershipID() memberid.ID { return r.requester }
 
 // PersonID returns the person whose email would change.
 func (r *Request) PersonID() person.ID { return r.personID }
@@ -318,8 +318,8 @@ func (r *Request) UpdatedAt() time.Time { return r.updatedAt }
 // Snapshot is the persistence shape consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID             ID
-	TenantID       tenant.ID
-	Requester      membership.ID
+	TenantID       tenancy.ID
+	Requester      memberid.ID
 	PersonID       person.ID
 	CurrentEmail   email.Address
 	NewEmail       email.Address

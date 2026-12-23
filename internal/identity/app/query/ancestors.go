@@ -6,9 +6,8 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AncestorReader is the read model of the reporting tree upward from a member: the managers above
@@ -19,8 +18,8 @@ type AncestorReader interface {
 
 // AncestorsQuery asks for the managers above MemberID.
 type AncestorsQuery struct {
-	TenantID tenant.ID
-	MemberID membership.ID
+	TenantID tenancy.ID
+	MemberID memberid.ID
 }
 
 // AncestorsHandler serves Orders the chain above a requester (the nearest approver is its rule);

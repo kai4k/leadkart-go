@@ -7,13 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -24,9 +24,9 @@ func newOutcome(repo *consignmentnotetest.FakeRepository) *subscribers.DispatchO
 // dispatchingNote is a note with an attempt running.
 func dispatchingNote(t *testing.T, repo *consignmentnotetest.FakeRepository) (*consignmentnote.ConsignmentNote, uuid.UUID) {
 	t.Helper()
-	cn := seedPendingNote(t, repo, tenant.ID(ids.NewV7().String()), consignmentnote.OrderID(ids.NewV7().String()))
+	cn := seedPendingNote(t, repo, tenancy.ID(ids.NewV7().String()), consignmentnote.OrderID(ids.NewV7().String()))
 	attempt := uuid.New()
-	require.NoError(t, cn.RequestDispatch(attempt.String(), "BDX-1", membership.ID(ids.NewV7().String()), fixedNow()))
+	require.NoError(t, cn.RequestDispatch(attempt.String(), "BDX-1", memberid.ID(ids.NewV7().String()), fixedNow()))
 	cn.PullEvents()
 	return cn, attempt
 }

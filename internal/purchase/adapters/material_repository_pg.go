@@ -8,10 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
@@ -66,7 +66,7 @@ func (r *MaterialRepository) Add(ctx context.Context, m *material.Material) erro
 }
 
 // GetByID returns the material or [material.ErrNotFound].
-func (r *MaterialRepository) GetByID(ctx context.Context, tenantID tenant.ID, id material.ID) (*material.Material, error) {
+func (r *MaterialRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id material.ID) (*material.Material, error) {
 	var out *material.Material
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("material id", id.String())
@@ -86,7 +86,7 @@ func (r *MaterialRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 // UpdateByID row-locks the material, runs mutator and persists the row, the queued ledger rows and
 // the events. A mutator that queued a stock movement needs the company's packing-material lock on the
 // transaction ([material.ErrMaterialLockNotHeld]); a change of the master alone does not.
-func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id material.ID, mutator func(*material.Material) (bool, error)) error {
+func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id material.ID, mutator func(*material.Material) (bool, error)) error {
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("material id", id.String())
 		if err != nil {
@@ -158,10 +158,10 @@ func materialLookupErr(err error) error {
 
 func rowToMaterial(row db.PurchaseMaterial) *material.Material {
 	return material.UnmarshalFromDB(material.Snapshot{
-		ID: material.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: material.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Details: material.Details{Name: row.Name, Unit: row.Unit, HSN: row.Hsn, GSTRateBps: int(row.GstRateBps), ReorderLevel: row.ReorderLevel},
 		OnHand:  row.QuantityOnHand, Active: row.IsActive, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	})
 }

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // BankAccountView is the read model of a company bank account. The full account number never leaves
@@ -41,12 +41,12 @@ func ViewOfBankAccount(a *bankaccount.Account) BankAccountView {
 // BankAccountReader is the read side of the accounts, declared with its consumer.
 type BankAccountReader interface {
 	// ListPage returns the company's accounts newest first after cursor, at most limit.
-	ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]BankAccountView, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, cursor pagination.Cursor, limit int) ([]BankAccountView, error)
 }
 
 // ListBankAccountsQuery is the cursor-paginated list of the company's accounts.
 type ListBankAccountsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 }
@@ -88,7 +88,7 @@ func (h ListBankAccountsHandler) Handle(ctx context.Context, q ListBankAccountsQ
 
 // GetBankAccountQuery selects one account.
 type GetBankAccountQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       bankaccount.ID
 }
 

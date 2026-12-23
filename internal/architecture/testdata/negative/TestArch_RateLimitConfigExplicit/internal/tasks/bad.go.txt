@@ -1,0 +1,3 @@
+package tasks
+
+var _ = httpmw.LimiterConfig{Burst: 5}

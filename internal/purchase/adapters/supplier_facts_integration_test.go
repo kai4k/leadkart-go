@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -30,9 +30,9 @@ func TestSupplierFacts_ByIDAndByExactName(t *testing.T) {
 	repo := adapters.NewSupplierRepository(pool, tx)
 	reader := adapters.NewReader(pool, tx)
 	ctx := t.Context()
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	operator := uuid.New()
-	add := func(tid tenant.ID, name, licence string) *supplier.Supplier {
+	add := func(tid tenancy.ID, name, licence string) *supplier.Supplier {
 		t.Helper()
 		s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
 			Details: supplier.Details{Name: name, Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: licence}, Now: supplierImportedAt}, anOrigin())
@@ -63,8 +63,8 @@ func TestSupplierFactsReader_ByKeyUnderRLS(t *testing.T) {
 	repo := adapters.NewSupplierRepository(pool, tx)
 	reader := adapters.NewReader(pool, tx)
 	ctx := t.Context()
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
-	land := func(tid tenant.ID, key, name, licence string) *supplier.Supplier {
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
+	land := func(tid tenancy.ID, key, name, licence string) *supplier.Supplier {
 		t.Helper()
 		s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
 			Details: supplier.Details{Name: name, Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: licence}, Now: supplierImportedAt},

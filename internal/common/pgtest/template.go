@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — builds, promotes, renames and drops template databases, and takes the build locks. Postgres
-//   administration for the harness.
-
 // template.go: the migrated database every test database is copied from. It is named by the content of
 // the migration files, so a permanent server migrates only when they change: not at all for the same
 // files, only the new ones when files were added after an existing template's, from nothing otherwise.
@@ -24,6 +21,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 const (
@@ -69,11 +68,11 @@ func (s *Server) ensureTemplate(ctx context.Context) (string, error) {
 	}
 	name := templatePrefix + hash
 
-	if _, err := s.conn.Exec(ctx, "SELECT pg_advisory_lock($1, 0)", lockBuild); err != nil {
+	if err := queries(s.conn).LockBuild(ctx, lockBuild); err != nil {
 		return "", fmt.Errorf("build lock: %w", err)
 	}
 	err = s.prepareTemplate(ctx, name, dir, files)
-	_, unlockErr := s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1, 0)", lockBuild)
+	unlockErr := queries(s.conn).UnlockBuild(ctx, lockBuild)
 	if err := errors.Join(err, unlockErr); err != nil {
 		return "", err
 	}
@@ -85,7 +84,7 @@ func (s *Server) ensureTemplate(ctx context.Context) (string, error) {
 func (s *Server) prepareTemplate(ctx context.Context, name, dir string, files [][2]string) error {
 	if s.permanent {
 		// autovacuum is off and every clone writes these shared catalogs.
-		if _, err := s.conn.Exec(ctx, "VACUUM pg_catalog.pg_database, pg_catalog.pg_shdepend, pg_catalog.pg_shdescription"); err != nil {
+		if err := queries(s.conn).VacuumSharedCatalogs(ctx); err != nil {
 			return fmt.Errorf("vacuum shared catalogs: %w", err)
 		}
 		if err := s.sweepClones(ctx, s.conn); err != nil {
@@ -104,7 +103,7 @@ func (s *Server) prepareTemplate(ctx context.Context, name, dir string, files []
 	if err := describe(ctx, s.conn, name, manifest{Used: time.Now().UTC(), Files: files}); err != nil {
 		return err
 	}
-	if _, err := s.conn.Exec(ctx, "SELECT pg_advisory_lock_shared($1, hashtext($2))", lockTemplate, name); err != nil {
+	if err := queries(s.conn).LockSharedSession(ctx, pgtestdb.LockSharedSessionParams{Class: lockTemplate, Key: name}); err != nil {
 		return fmt.Errorf("template lock: %w", err)
 	}
 	return prune(ctx, s.conn, name)
@@ -122,12 +121,13 @@ func (s *Server) build(ctx context.Context, name, dir, base string) error {
 		}
 	}
 	building := buildPrefix + strings.TrimPrefix(name, templatePrefix)
-	create := "CREATE DATABASE " + building
-	if base != "" {
-		create += " TEMPLATE " + base
+	q := typed(s.conn, phName, quoteName(building), phBase, quoteName(base))
+	create := q.CreateDatabaseFromTemplate
+	if base == "" {
+		create = q.CreateDatabase
 	}
-	if _, err := s.conn.Exec(ctx, create); err != nil {
-		return fmt.Errorf("%s: %w", create, err)
+	if err := create(ctx); err != nil {
+		return fmt.Errorf("create %s: %w", building, err)
 	}
 	dsn, err := s.dsn(nil, building)
 	if err != nil {
@@ -137,13 +137,11 @@ func (s *Server) build(ctx context.Context, name, dir, base string) error {
 		return err
 	}
 	// A database cannot be copied while something is connected to it, so nothing may connect again.
-	for _, stmt := range []string{
-		"ALTER DATABASE " + building + " WITH IS_TEMPLATE true ALLOW_CONNECTIONS false",
-		"ALTER DATABASE " + building + " RENAME TO " + name,
-	} {
-		if _, err := s.conn.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("%s: %w", stmt, err)
-		}
+	if err := q.MarkDatabaseTemplate(ctx); err != nil {
+		return fmt.Errorf("mark %s as a template: %w", building, err)
+	}
+	if err := typed(s.conn, phName, quoteName(building), phBase, quoteName(name)).RenameDatabase(ctx); err != nil {
+		return fmt.Errorf("rename %s to %s: %w", building, name, err)
 	}
 	return nil
 }
@@ -176,7 +174,7 @@ func prune(ctx context.Context, conn *pgx.Conn, keep string) error {
 			continue
 		}
 		err := ifFree(ctx, conn, lockTemplate, t.name, func() error {
-			if _, err := conn.Exec(ctx, "ALTER DATABASE "+t.name+" WITH IS_TEMPLATE false"); err != nil {
+			if err := typed(conn, phName, quoteName(t.name)).RetireTemplate(ctx); err != nil {
 				return fmt.Errorf("retire %s: %w", t.name, err)
 			}
 			return dropDatabase(ctx, conn, t.name)
@@ -189,22 +187,16 @@ func prune(ctx context.Context, conn *pgx.Conn, keep string) error {
 }
 
 func listTemplates(ctx context.Context, conn *pgx.Conn) ([]template, error) {
-	rows, err := conn.Query(ctx, `SELECT datname, COALESCE(shobj_description(oid, 'pg_database'), '')
-		FROM pg_database WHERE starts_with(datname, $1)`, templatePrefix)
+	rows, err := queries(conn).ListTemplateDatabases(ctx, templatePrefix)
 	if err != nil {
 		return nil, fmt.Errorf("list templates: %w", err)
 	}
-	var name, comment string
-	var templates []template
-	_, err = pgx.ForEachRow(rows, []any{&name, &comment}, func() error {
-		t := template{name: name}
+	templates := make([]template, 0, len(rows))
+	for _, row := range rows {
+		t := template{name: row.Name}
 		// One without a manifest is still usable by name, but nothing can be built on it.
-		_ = json.Unmarshal([]byte(comment), &t.manifest)
+		_ = json.Unmarshal([]byte(row.Comment), &t.manifest)
 		templates = append(templates, t)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list templates: %w", err)
 	}
 	return templates, nil
 }
@@ -214,9 +206,7 @@ func describe(ctx context.Context, conn *pgx.Conn, name string, m manifest) erro
 	if err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
-	// COMMENT takes no parameters.
-	literal := "'" + strings.ReplaceAll(string(comment), "'", "''") + "'"
-	if _, err := conn.Exec(ctx, "COMMENT ON DATABASE "+name+" IS "+literal); err != nil {
+	if err := typed(conn, phName, quoteName(name), phComment, quoteLiteral(string(comment))).CommentOnDatabase(ctx); err != nil {
 		return fmt.Errorf("describe %s: %w", name, err)
 	}
 	return nil

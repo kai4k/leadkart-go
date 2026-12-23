@@ -3,8 +3,8 @@ package debitnote
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every debitnote domain event satisfies.
@@ -22,11 +22,11 @@ type Return struct {
 // back to the maker. Also the request sent again by a resend.
 type Recorded struct {
 	NoteID     ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	NumberSeq  int64
 	SupplierID string
 	Returns    []Return
-	RecordedBy membership.ID
+	RecordedBy memberid.ID
 	At         time.Time
 }
 
@@ -36,7 +36,7 @@ func (Recorded) isDebitNoteEvent() {}
 // goods back.
 type Issued struct {
 	NoteID     ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	At         time.Time
 }
@@ -46,10 +46,10 @@ func (Issued) isDebitNoteEvent() {}
 // Failed — a pending debit note failed: Inventory refused and nothing was sent back.
 type Failed struct {
 	NoteID      ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
 	Failure     Failure
-	RequestedBy membership.ID
+	RequestedBy memberid.ID
 	At          time.Time
 }
 
@@ -58,7 +58,7 @@ func (Failed) isDebitNoteEvent() {}
 // CreditNoteRecorded — the supplier's credit-note number was recorded.
 type CreditNoteRecorded struct {
 	NoteID     ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	At         time.Time
 }

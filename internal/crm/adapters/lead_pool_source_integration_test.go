@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 60,000 leads in one statement as the schema owner and reads the plans of
-// the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -21,9 +19,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LB-1 and LB-2 on a real database: the pool lists only unassigned leads, the source filter splits
@@ -33,7 +33,7 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	base := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	actor := uuid.NewString()
@@ -93,18 +93,10 @@ func TestUnassignedLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "pt")
 	// 6 companies x 10,000 leads; 1 in 5 has no assignee (the pool: a few thousand leads, more than a page is worth sorting)
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
-		SELECT gen_random_uuid(), md5('pt' || (g % 6))::uuid, 'new', 'warm', 'Pool Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('pa' || (g % 40))::uuid END,
-		       now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedPoolLeads(ctx))
 	pgtest.SeedTail(t, owner, crmTail("pt", 6), "crm.crm_leads")
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	pgtest.Seeded(t, owner, "crm.crm_leads")
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
+	pgtest.Analyze(t, owner, "crm.crm_leads")
+	tenantID := crmtest.MD5UUID("pt0")
 	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{leadWalkRow(t, "the pool", leadWalkGates[0], tenantID, "idx_crm_leads_tenant_unassigned_created",
 		map[string]any{"walk": "pool", "owner_restricted": true, "owner_pool": true}, 0)})
 }
@@ -122,8 +114,7 @@ func crmSeedOwner(t *testing.T, seed string, tables ...string) *pgx.Conn {
 	if len(tables) == 0 {
 		tables = []string{"crm.crm_leads"}
 	}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedReplicaRole(ctx))
 	return owner
 }
 
@@ -134,20 +125,12 @@ func TestManualLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ms")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, assignee_membership_id, created_at)
-		SELECT gen_random_uuid(), md5('ms' || (g % 6))::uuid, 'new', 'warm', 'Lead ' || g, '+9197' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 6 = 5 OR g % 334 = 0 THEN NULL ELSE gen_random_uuid() END,
-		       md5('ma' || (g % 40))::uuid, now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedManualLeads(ctx))
 	pgtest.SeedTail(t, owner, crmTail("ms", 6), "crm.crm_leads")
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	pgtest.Seeded(t, owner, "crm.crm_leads")
+	pgtest.Analyze(t, owner, "crm.crm_leads")
 	var rows []pgtest.SortGateRow
 	for _, company := range []string{"ms0", "ms5"} { // a company that buys its leads, 30 of 10,000 typed in; one that types every lead in
-		var tenantID uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text)::uuid`, company).Scan(&tenantID))
+		tenantID := crmtest.MD5UUID(company)
 		rows = append(rows, leadWalkRow(t, "manual "+company, leadWalkGates[0], tenantID, "idx_crm_leads_tenant_manual_created",
 			map[string]any{"walk": "manual", "has_residual": true, "source_set": true, "want_manual": true}, 0))
 	}
@@ -161,5 +144,5 @@ func TestManualLeadsRead_WalksItsPartialIndex(t *testing.T) {
 // few big companies alone a company-led read looks as dear as it is, beside the tail it looks as cheap
 // as a key (HomeReminderRows walked the company's leads once per reminder).
 func crmTail(seed string, from int) pgtest.Tail {
-	return pgtest.Tail{Seed: seed, From: from, To: from + 4999, Each: 1, Like: pgtest.Company(seed, 0)}
+	return pgtest.Tail{Seed: seed, From: from, To: from + 4999, Each: 1, Like: crmtest.MD5UUID(seed + "0").String()}
 }

@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // UploadRoute is the one route whose body may be larger than the public chain's 1 MiB cap: a picture
@@ -152,7 +152,7 @@ func handleUploadFile(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "")
 			return
 		}
-		cmd.TenantID = tenant.ID(effTenant)
+		cmd.TenantID = tenancy.ID(effTenant)
 		cmd.Author = authorOf(actor)
 		id, err := a.Commands.UploadFile.Handle(r.Context(), cmd)
 		if err != nil {
@@ -174,7 +174,7 @@ func fileQuery(w http.ResponseWriter, r *http.Request) (query.GetFileQuery, bool
 	if !ok {
 		return query.GetFileQuery{}, false
 	}
-	return query.GetFileQuery{TenantID: tenant.ID(effTenant), ID: file.ID(id)}, true
+	return query.GetFileQuery{TenantID: tenancy.ID(effTenant), ID: file.ID(id)}, true
 }
 
 // mayRead holds the read permission of the file's purpose, answering 403 when the caller lacks it.

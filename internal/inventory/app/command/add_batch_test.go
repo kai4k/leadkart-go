@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -181,7 +181,7 @@ func TestAddBatchHandler_InvalidSpec_ReturnsErrInvalid(t *testing.T) {
 }
 
 // addBatchCmd is a valid AddBatch command expiring on expiry with the given opening stock.
-func addBatchCmd(p *product.Product, actor membership.ID, expiry time.Time, initial int64) command.AddBatchCommand {
+func addBatchCmd(p *product.Product, actor memberid.ID, expiry time.Time, initial int64) command.AddBatchCommand {
 	return command.AddBatchCommand{
 		TenantID: p.TenantID(), ProductID: p.ID(), ActorMembershipID: actor,
 		BatchNumber:      "LOT-INIT",

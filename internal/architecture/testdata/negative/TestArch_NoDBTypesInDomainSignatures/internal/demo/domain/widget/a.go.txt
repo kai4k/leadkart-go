@@ -1,0 +1,5 @@
+package widget
+
+import "github.com/jackc/pgx/v5/pgtype"
+
+type W struct{ Name pgtype.Text }

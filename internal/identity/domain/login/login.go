@@ -20,9 +20,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is the sentinel for login invariant violations.
@@ -33,9 +34,9 @@ var ErrInvalid = errs.New(errs.KindInvalidInput, "login", "invalid login")
 // goal 5) has a new owner; the repository refuses a write aimed at an owner the membership no
 // longer has.
 type Owner struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 }
 
 // OwnerOf is the owner of membership m as it is now.
@@ -45,9 +46,9 @@ func OwnerOf(m *membership.Membership) Owner {
 
 // Login is the aggregate root, keyed by its membership.
 type Login struct {
-	membershipID       membership.ID
+	membershipID       memberid.ID
 	personID           person.ID
-	tenantID           tenant.ID
+	tenantID           tenancy.ID
 	passwordHash       person.PasswordHash
 	securityStamp      person.SecurityStamp
 	mustChangePassword bool
@@ -65,9 +66,9 @@ type Login struct {
 	events      []Event
 }
 
-// New is the login of a membership that has none yet: no password, a fresh security stamp, no
+// New is the login of a membership that has none yet: no password, the caller's fresh security stamp, no
 // event (nothing happened until a credential is issued or the stamp rotates).
-func New(owner Owner) (*Login, error) {
+func New(owner Owner, stamp person.SecurityStamp) (*Login, error) {
 	switch {
 	case owner.MembershipID.IsZero():
 		return nil, fmt.Errorf("%w: membership id required", ErrInvalid)
@@ -80,7 +81,7 @@ func New(owner Owner) (*Login, error) {
 		membershipID:  owner.MembershipID,
 		personID:      owner.PersonID,
 		tenantID:      owner.TenantID,
-		securityStamp: person.NewSecurityStamp(),
+		securityStamp: stamp,
 	}, nil
 }
 
@@ -115,13 +116,13 @@ func UnmarshalFromDB(s Snapshot) *Login {
 // ----- Getters --------------------------------------------------------------
 
 // MembershipID is the membership this login belongs to (the key).
-func (l *Login) MembershipID() membership.ID { return l.membershipID }
+func (l *Login) MembershipID() memberid.ID { return l.membershipID }
 
 // PersonID is the person whose membership it is now.
 func (l *Login) PersonID() person.ID { return l.personID }
 
 // TenantID is the company of the membership.
-func (l *Login) TenantID() tenant.ID { return l.tenantID }
+func (l *Login) TenantID() tenancy.ID { return l.tenantID }
 
 // Owner is whose login it is.
 func (l *Login) Owner() Owner {
@@ -161,14 +162,14 @@ func (l *Login) TemporaryPasswordExpired(now time.Time) bool {
 // temporary password): the new hash is stored, the forced change and the temporary lifetime end,
 // and the stamp rotates (every access token of this membership dies on its next request).
 // Records [PasswordChangedEvent]. NOT idempotent.
-func (l *Login) ChangePassword(newHash person.PasswordHash, now time.Time) error {
+func (l *Login) ChangePassword(newHash person.PasswordHash, stamp person.SecurityStamp, now time.Time) error {
 	if newHash.IsZero() {
 		return fmt.Errorf("%w: new password hash required", ErrInvalid)
 	}
 	now = now.UTC()
 	l.passwordHash = newHash
 	l.passwordSetAt = now
-	l.securityStamp = person.NewSecurityStamp()
+	l.securityStamp = stamp
 	l.mustChangePassword = false
 	l.temporaryPasswordExpiresAt = time.Time{}
 	l.recordEvent(PasswordChangedEvent{Owner: l.Owner(), At: now})
@@ -180,7 +181,7 @@ func (l *Login) ChangePassword(newHash person.PasswordHash, now time.Time) error
 // member must change it at the next sign-in, and it lives until expiresAt. by is the person who
 // reset it, never the member themself. Records [PasswordResetByAdminEvent] (the audit) and
 // [PasswordChangedEvent] (the security signal). NOT idempotent.
-func (l *Login) ResetPasswordByAdmin(newHash person.PasswordHash, by person.ID, expiresAt, now time.Time) error {
+func (l *Login) ResetPasswordByAdmin(newHash person.PasswordHash, stamp person.SecurityStamp, by person.ID, expiresAt, now time.Time) error {
 	switch {
 	case newHash.IsZero():
 		return fmt.Errorf("%w: new password hash required", ErrInvalid)
@@ -192,7 +193,7 @@ func (l *Login) ResetPasswordByAdmin(newHash person.PasswordHash, by person.ID, 
 		return fmt.Errorf("%w: a temporary password needs a lifetime", ErrInvalid)
 	}
 	now = now.UTC()
-	l.setTemporary(newHash, expiresAt, now)
+	l.setTemporary(newHash, stamp, expiresAt, now)
 	l.recordEvent(PasswordResetByAdminEvent{Owner: l.Owner(), By: by, At: now})
 	l.recordEvent(PasswordChangedEvent{Owner: l.Owner(), At: now})
 	return nil
@@ -205,7 +206,7 @@ func (l *Login) ResetPasswordByAdmin(newHash person.PasswordHash, by person.ID, 
 // sign-in, and it lives until expiresAt; the stamp rotates. by is the acting person (empty when
 // no person is behind the call, an onboarding run). Records [InitialPasswordIssuedEvent] (the
 // audit, never the value) and [PasswordChangedEvent]. NOT idempotent.
-func (l *Login) IssueInitialPassword(newHash person.PasswordHash, by person.ID, expiresAt, now time.Time) error {
+func (l *Login) IssueInitialPassword(newHash person.PasswordHash, stamp person.SecurityStamp, by person.ID, expiresAt, now time.Time) error {
 	switch {
 	case newHash.IsZero():
 		return fmt.Errorf("%w: new password hash required", ErrInvalid)
@@ -215,7 +216,7 @@ func (l *Login) IssueInitialPassword(newHash person.PasswordHash, by person.ID, 
 		return fmt.Errorf("%w: an initial password needs a lifetime", ErrInvalid)
 	}
 	now = now.UTC()
-	l.setTemporary(newHash, expiresAt, now)
+	l.setTemporary(newHash, stamp, expiresAt, now)
 	l.recordEvent(InitialPasswordIssuedEvent{Owner: l.Owner(), By: by, At: now})
 	l.recordEvent(PasswordChangedEvent{Owner: l.Owner(), At: now})
 	return nil
@@ -225,10 +226,10 @@ func (l *Login) IssueInitialPassword(newHash person.PasswordHash, by person.ID, 
 // the lifetime. It clears this login's failed-attempt counter and lock (the company's admin reset
 // of this login, fix round 1 C1 + I4; never another login's), recording [AccountUnlockedEvent]
 // when there was something to clear.
-func (l *Login) setTemporary(hash person.PasswordHash, expiresAt, now time.Time) {
+func (l *Login) setTemporary(hash person.PasswordHash, stamp person.SecurityStamp, expiresAt, now time.Time) {
 	l.passwordHash = hash
 	l.passwordSetAt = now.UTC()
-	l.securityStamp = person.NewSecurityStamp()
+	l.securityStamp = stamp
 	l.mustChangePassword = true
 	l.temporaryPasswordExpiresAt = expiresAt.UTC()
 	l.deviceReset = true
@@ -242,11 +243,11 @@ func (l *Login) setTemporary(hash person.PasswordHash, expiresAt, now time.Time)
 // email it signs in with did: the BFF's silent refresh re-mints the token, or, when the session
 // was revoked too, the member signs in again. reason is the stable audit label. Records
 // [SecurityStampRotatedEvent]. NOT idempotent.
-func (l *Login) RotateSecurityStamp(reason string, now time.Time) error {
+func (l *Login) RotateSecurityStamp(reason string, stamp person.SecurityStamp, now time.Time) error {
 	if strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("%w: stamp rotation reason required for audit", ErrInvalid)
 	}
-	l.securityStamp = person.NewSecurityStamp()
+	l.securityStamp = stamp
 	l.recordEvent(SecurityStampRotatedEvent{Owner: l.Owner(), Reason: reason, At: now.UTC()})
 	return nil
 }

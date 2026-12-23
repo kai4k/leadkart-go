@@ -21,9 +21,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -89,10 +89,10 @@ func (h *ReserveStockSubscriber) reserveOrder(ctx context.Context, ask reservati
 		return messaging.NonRetryable(fmt.Errorf("inventory reserve-stock: order %s: reservation request id %q: %w", ask.orderID, ask.requestID, perr))
 	}
 	res, err := h.reserve.Handle(ctx, command.ReserveOrderStockCommand{
-		TenantID:          tenant.ID(ask.tenantID.String()),
+		TenantID:          tenancy.ID(ask.tenantID.String()),
 		OrderID:           ask.orderID,
 		RequestID:         requestID,
-		ActorMembershipID: membership.ID(ask.by),
+		ActorMembershipID: memberid.ID(ask.by),
 		Lines:             lines,
 	})
 	if err != nil {

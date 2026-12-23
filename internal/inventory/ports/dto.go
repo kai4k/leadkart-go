@@ -160,7 +160,8 @@ type ProductCategoryDto struct {
 // ListProductCategoriesResponse — GET /api/v1/inventory/product-categories.
 // The whole list, in category-name order; it is reference data, not paginated.
 type ListProductCategoriesResponse struct {
-	Items []ProductCategoryDto `json:"items"`
+	Items   []ProductCategoryDto `json:"items"`
+	HasMore bool                 `json:"has_more"`
 }
 
 // ListProductsResponse — GET /api/v1/inventory/products page.

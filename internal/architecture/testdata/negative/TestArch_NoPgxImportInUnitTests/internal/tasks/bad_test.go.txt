@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestA(t *testing.T) {
+	_ = pgx.ErrNoRows
+}

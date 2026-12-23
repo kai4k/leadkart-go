@@ -5,18 +5,18 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository keeps a company's rules in memory.
 type FakeRepository struct {
-	rules map[tenant.ID]*distribution.Rules
+	rules map[tenancy.ID]*distribution.Rules
 }
 
 // NewFakeRepository is an empty store.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{rules: map[tenant.ID]*distribution.Rules{}}
+	return &FakeRepository{rules: map[tenancy.ID]*distribution.Rules{}}
 }
 
 var _ distribution.Repository = (*FakeRepository)(nil)
@@ -40,7 +40,7 @@ func (f *FakeRepository) Add(_ context.Context, r *distribution.Rules) error {
 }
 
 // UpdateByID runs fn on a copy and stores it when fn answers true.
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, fn func(*distribution.Rules) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, fn func(*distribution.Rules) (bool, error)) error {
 	cur, ok := f.rules[tenantID]
 	if !ok {
 		return distribution.ErrNotFound
@@ -57,7 +57,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, fn fu
 }
 
 // GetByTenant reads a copy.
-func (f *FakeRepository) GetByTenant(_ context.Context, tenantID tenant.ID) (*distribution.Rules, error) {
+func (f *FakeRepository) GetByTenant(_ context.Context, tenantID tenancy.ID) (*distribution.Rules, error) {
 	cur, ok := f.rules[tenantID]
 	if !ok {
 		return nil, distribution.ErrNotFound

@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — the test server: creates, clones, promotes and drops databases and holds the advisory locks that
-//   keep two runs apart. Directory-level Postgres administration.
-
 // server.go: one Postgres server, one database per test. Tests that need a database to themselves
 // (platform-wide counts, outbox draining, schema changes) get one without paying a container boot and
 // a full migration run each.
@@ -30,6 +27,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 const (
@@ -157,38 +156,45 @@ func (s *Server) clone(ctx context.Context) (Database, error) {
 	if err != nil {
 		return Database{}, fmt.Errorf("template: %w", err)
 	}
-	return s.create(ctx, " TEMPLATE "+template)
+	return s.create(ctx, template)
 }
 
-func (s *Server) create(ctx context.Context, from string) (Database, error) {
+// create makes a database, a copy of template ("" = an empty one).
+func (s *Server) create(ctx context.Context, template string) (Database, error) {
 	s.mu.Lock()
 	s.seq++
 	name := clonePrefix + s.run + "_" + strconv.Itoa(s.seq)
 	s.clones[name] = true
 	s.mu.Unlock()
-	stmts := []string{"CREATE DATABASE " + name + from}
-	// On the database, not the session: [resetSession] runs RESET ALL on every connection a test gives
-	// back, so a session or startup setting would be gone from the second test that borrows it.
-	for _, setting := range plannerCosts {
-		stmts = append(stmts, "ALTER DATABASE "+name+" SET "+setting)
-	}
-	if err := s.admin(ctx, stmts...); err != nil {
+	err := s.admin(ctx, func(db pgtestdb.DBTX) error {
+		q := typed(db, phName, quoteName(name), phBase, quoteName(template))
+		create := q.CreateDatabaseFromTemplate
+		if template == "" {
+			create = q.CreateDatabase
+		}
+		if err := create(ctx); err != nil {
+			return fmt.Errorf("create %s: %w", name, err)
+		}
+		// The planner's cost model, the one docker/compose.prod.yml gives the production server. Postgres's defaults are not a neutral
+		// stand-in: an ordered keyset index read pays random_page_cost for every row it fetches, so at the default 4 the planner prices a
+		// bitmap scan of the company's whole slice of the table and a sort of it below the index read that stops after a page, while at
+		// the 1.1 production runs (SSDs) the index read wins. A gate planning under the defaults certifies a plan production never
+		// runs, in both directions: 2026-12-23, on the production model, TestKeysetProductsPage_UsesIndexUnderRLS went from a bitmap
+		// scan to the keyset index it asserts, and the crm follow-ups walk went from one entry a step to ten.
+		// On the database, not the session: [resetSession] runs RESET ALL on every connection a test gives back, so a session or
+		// startup setting would be gone from the second test that borrows it.
+		if err := q.SetPlannerRandomPageCost(ctx); err != nil {
+			return fmt.Errorf("set random_page_cost on %s: %w", name, err)
+		}
+		if err := q.SetPlannerEffectiveCacheSize(ctx); err != nil {
+			return fmt.Errorf("set effective_cache_size on %s: %w", name, err)
+		}
+		return nil
+	})
+	if err != nil {
 		return Database{}, err
 	}
 	return s.database(name)
-}
-
-// plannerCosts is the planner's cost model, the one docker/compose.prod.yml gives the production server.
-// Postgres's defaults are not a neutral stand-in: an ordered keyset index read pays random_page_cost for
-// every row it fetches, so at the default 4 the planner prices a bitmap scan of the company's whole slice
-// of the table and a sort of it below the index read that stops after a page, while at the 1.1 production
-// runs (SSDs) the index read wins. A gate planning under the defaults certifies a plan production never
-// runs, in both directions — 2026-12-23, on the production model, TestKeysetProductsPage_UsesIndexUnderRLS
-// went from a bitmap scan to the keyset index it asserts, and the crm follow-ups walk went from one entry
-// a step to ten.
-var plannerCosts = []string{
-	"random_page_cost = 1.1",
-	"effective_cache_size = '1GB'",
 }
 
 func (s *Server) database(name string) (Database, error) {
@@ -212,12 +218,19 @@ func (s *Server) dropAfter(t testing.TB, name string, roles []string) {
 func (s *Server) drop(t testing.TB, name string, roles ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
 	defer cancel()
-	// FORCE ends whatever connection the test left open.
-	stmts := []string{"DROP DATABASE IF EXISTS " + name + " WITH (FORCE)"}
-	for _, role := range roles {
-		stmts = append(stmts, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize())
-	}
-	if err := s.admin(ctx, stmts...); err != nil {
+	err := s.admin(ctx, func(db pgtestdb.DBTX) error {
+		// FORCE ends whatever connection the test left open.
+		if err := dropDatabase(ctx, db, name); err != nil {
+			return err
+		}
+		for _, role := range roles {
+			if err := typed(db, phName, quoteName(role)).DropRole(ctx); err != nil {
+				return fmt.Errorf("drop role %s: %w", role, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		t.Errorf("pgtest.Server: %v", err)
 		return
 	}
@@ -273,7 +286,7 @@ func (s *Server) start(ctx context.Context) error {
 		}
 		return fmt.Errorf("connect: %w", err)
 	}
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, hashtext($2))", lockRun, run); err != nil {
+	if err := queries(conn).LockSession(ctx, pgtestdb.LockSessionParams{Class: lockRun, Key: run}); err != nil {
 		return errors.Join(fmt.Errorf("run lock: %w", err), conn.Close(ctx))
 	}
 	s.conn, s.run, s.clones = conn, run, map[string]bool{}
@@ -300,51 +313,43 @@ func (s *Server) sweepClones(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // ifFree does work while holding the advisory lock (class, key), or nothing if another session has it.
-func ifFree(ctx context.Context, conn *pgx.Conn, class int, key string, work func() error) error {
-	var got bool
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, hashtext($2))", class, key).Scan(&got); err != nil {
+func ifFree(ctx context.Context, conn *pgx.Conn, class int32, key string, work func() error) error {
+	q := queries(conn)
+	got, err := q.TryLockSession(ctx, pgtestdb.TryLockSessionParams{Class: class, Key: key})
+	if err != nil {
 		return fmt.Errorf("try lock: %w", err)
 	}
 	if !got {
 		return nil
 	}
-	err := work()
-	_, unlockErr := conn.Exec(ctx, "SELECT pg_advisory_unlock($1, hashtext($2))", class, key)
+	err = work()
+	unlockErr := q.UnlockSession(ctx, pgtestdb.UnlockSessionParams{Class: class, Key: key})
 	return errors.Join(err, unlockErr)
 }
 
 func databaseNames(ctx context.Context, conn *pgx.Conn, prefix string) ([]string, error) {
-	rows, err := conn.Query(ctx, "SELECT datname FROM pg_database WHERE starts_with(datname, $1)", prefix)
-	if err != nil {
-		return nil, fmt.Errorf("list databases: %w", err)
-	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	names, err := queries(conn).ListDatabaseNames(ctx, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("list databases: %w", err)
 	}
 	return names, nil
 }
 
-func dropDatabase(ctx context.Context, conn *pgx.Conn, name string) error {
-	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+func dropDatabase(ctx context.Context, db pgtestdb.DBTX, name string) error {
+	if err := typed(db, phName, quoteName(name)).DropDatabaseForce(ctx); err != nil {
 		return fmt.Errorf("drop %s: %w", name, err)
 	}
 	return nil
 }
 
-// admin runs statements on the server's maintenance database, on a connection of their own.
-func (s *Server) admin(ctx context.Context, stmts ...string) error {
+// admin runs work on the server's maintenance database, on a connection of its own.
+func (s *Server) admin(ctx context.Context, work func(db pgtestdb.DBTX) error) error {
 	conn, err := pgx.Connect(ctx, s.url)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	for _, stmt := range stmts {
-		if _, err := conn.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("%s: %w", stmt, err)
-		}
-	}
-	return nil
+	return work(conn)
 }
 
 // dsn is the server URL pointed at database, as user (nil = the owner the server URL names).
@@ -359,4 +364,16 @@ func (s *Server) dsn(user *url.Userinfo, database string) (string, error) {
 	}
 	u.Path = "/" + database
 	return u.String(), nil
+}
+
+var (
+	sharedOnce   sync.Once
+	sharedServer *Server
+)
+
+// Shared returns the one [Server] of this test binary, the same on every call: a TestMain and a
+// harness package that both need the server must not each boot their own.
+func Shared() *Server {
+	sharedOnce.Do(func() { sharedServer = NewServer() })
+	return sharedServer
 }

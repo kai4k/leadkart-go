@@ -1,0 +1,3 @@
+package app
+
+func g(ctx context.Context) any { return ctx.Value(userKey{}) }

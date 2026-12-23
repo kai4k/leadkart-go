@@ -244,6 +244,13 @@ The SQL-contract vs business-rule split is load-bearing: SQL tests assert what o
 - Sharing one database between tests, or resetting one between them — LeadKart gives every test its own clone of the migrated template (`pgtest`), and `TestArch_OneIsolationPattern` keeps it that way.
 - `sleep()` for synchronization — TDL: *"Never use sleep(); synchronize with channels or sync.WaitGroup."*
 
+### Integration tests run in parallel, each on its own database
+
+- **A database per test.** `pgtest` clones the migrated template into a database only that test (and its subtests) uses, and drops it when the test ends. No test reads another's rows, so no test needs the package to run it alone; nothing truncates, gives rows back, or resets between tests.
+- **Parallel is the default.** A top-level integration `Test*` calls `t.Parallel()` first. `TestArch_IntegrationTestsParallelByDefault` fails any that does not.
+- **Serial is the exception, and says why.** `arch-test:serial — <reason>` in the test's doc comment is for the case the clone cannot isolate: a lock-race or ordering proof that needs the sequence of its own steps (a clone dropped before the next check), or process-global state (`t.Setenv`, a global logger or tracer, the working directory). "It was flaky" and "it seeds a lot" are not reasons; fix the test.
+- Plan gates (`EXPLAIN`) seed their own statistics in their own clone, so they run in parallel too.
+
 ### How to enforce
 - For every `domain/<aggregate>/repository.go`, require a sibling `<aggregate>test/fake_repository.go` with `var _ <aggregate>.Repository = (*FakeRepository)(nil)`.
 - Forbid mock-generation tools (mockery, gomock) under `internal/` — adapters and fakes only.

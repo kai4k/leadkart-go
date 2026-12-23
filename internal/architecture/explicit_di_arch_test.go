@@ -15,6 +15,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"path/filepath"
@@ -35,37 +36,33 @@ import (
 // (sentinel errors, regex.MustCompile, slice/map literals). The
 // detection limits to call expressions to a `New*` or `Must*` factory.
 //
-// Allow-list: sentinel-error factories like `errs.New(...)` and
-// `errors.New(...)` are common at package scope; we exclude them by
-// pkg name.
+// Shape: only constructors from this module are flagged; library value constructors and Err* sentinels are not.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoPackageSingletons(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoPackageSingletons", checkNoPackageSingletons)
+}
 
-	// pkgs whose New* call at package scope is allowed (pure construction
-	// of a value, not a service-locator anti-pattern).
-	// arch-relaxation: TestArch_NoPackageSingletons | Packages whose New* call at package scope only constructs a value (errors.New, regexp.MustCompile); not a service locator.
-	allowedPkgs := map[string]bool{
-		"errors":     true, // errors.New
-		"errs":       true, // common/errs.New — sentinel factory
-		"regexp":     true, // regexp.MustCompile
-		"slog":       true, // slog.NewTextHandler etc. (rare; tracked)
-		"time":       true, // time.NewTicker is a system call but OK at pkg scope only if explicit
-		"uuid":       true, // uuid.MustParse
-		"prometheus": true, // counters etc.
-		"ids":        true, // ids.New* — used as a factory wrapper
-	}
-
-	// Also allow common DDD package-scope helpers (collection literals).
-	type violation struct {
-		file string
-		line int
-		name string
-	}
-	var violations []violation
-
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+func checkNoPackageSingletons(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		ownPkgs := map[string]bool{} // local names of imports from this module
+		for _, imp := range f.Imports {
+			ip := strings.Trim(imp.Path.Value, `"`)
+			if !strings.HasPrefix(ip, goModule) {
+				continue
+			}
+			if imp.Name != nil {
+				ownPkgs[imp.Name.Name] = true
+			} else {
+				ownPkgs[ip[strings.LastIndex(ip, "/")+1:]] = true
+			}
+		}
 		for _, decl := range f.Decls {
 			gd, ok := decl.(*ast.GenDecl)
 			if !ok || gd.Tok != token.VAR {
@@ -88,28 +85,18 @@ func TestArch_NoPackageSingletons(t *testing.T) {
 					if !strings.HasPrefix(fnName, "New") && !strings.HasPrefix(fnName, "Must") {
 						continue
 					}
-					if allowedPkgs[pkg] {
+					// The hidden graph this gate guards is of this module's own services: a
+					// library value constructor (errors.New, regexp.MustCompile, uuid.MustParse)
+					// yields an immutable value, and an Err-named var is a sentinel error (ST1012).
+					if !ownPkgs[pkg] || strings.HasPrefix(name.Name, "Err") || strings.HasPrefix(name.Name, "err") {
 						continue
 					}
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(name.Pos()).Line,
-						name: name.Name,
-					})
+					out = append(out, finding{key: rel + ":" + name.Name, msg: "package-scope var " + name.Name + " = New/Must... (move into a ctor)"})
 				}
 			}
 		}
 	})
-
-	if len(violations) > 0 {
-		t.Logf("PACKAGE-SINGLETON VIOLATIONS — %d", len(violations))
-		t.Logf("Per Mat Ryer + ADR 0018: every dependency is constructor-")
-		t.Logf("supplied. A package-level `var x = NewY(...)` creates a")
-		t.Logf("hidden global that bypasses the composition root.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — package-scope var %s = New/Must... (move into a ctor)", v.file, v.line, v.name)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -126,7 +113,12 @@ func TestArch_NoPackageSingletons(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoInitDoingRealWork(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoInitDoingRealWork", checkNoInitDoingRealWork)
+}
 
+func checkNoInitDoingRealWork(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// pkg.fn pairs forbidden inside init(). Each pair is a substrate
 	// concern that belongs in a ctor.
 	forbidden := map[string]bool{
@@ -152,7 +144,7 @@ func TestArch_NoInitDoingRealWork(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
@@ -181,15 +173,10 @@ func TestArch_NoInitDoingRealWork(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Logf("init() DOING REAL WORK VIOLATIONS — %d", len(violations))
-		t.Logf("init() may register types/codecs + assert build tags ONLY.")
-		t.Logf("DB connections, env reads, network calls belong in a ctor")
-		t.Logf("invoked by the composition root.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — init() calls %s (move into a ctor)", v.file, v.line, v.call)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.call, msg: fmt.Sprintf("%s:%d — init() calls %s (move into a ctor)", v.file, v.line, v.call)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -206,20 +193,15 @@ func TestArch_NoInitDoingRealWork(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ConstructorsEnumerateAllDeps", checkConstructorsEnumerateAllDeps)
+}
 
-	// Files where the ctor legitimately reaches for substrate. ONLY the
-	// per-module Application facades (which compose sub-ctors via
-	// keyword-arg structs) are allowed — every other ctor must enumerate
-	// its deps as parameters. The previous slog.Default nil-fallback
-	// exemptions (cache/hybrid.go, messaging/router.go) were retired in
-	// the May 2026 slog-injection sweep.
-	// arch-relaxation: TestArch_ConstructorsEnumerateAllDeps | Per-module Application facades compose sub-constructors through keyword-argument structs.
-	allowFiles := []string{
-		"internal/identity/app/app.go", // Application facade composes sub-ctors
-		"internal/inventory/app/app.go",
-		"internal/platform/app/app.go",
-	}
-	requirePathsExist(t, repoRoot(t), "TestArch_ConstructorsEnumerateAllDeps", allowFiles...)
+func checkConstructorsEnumerateAllDeps(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	// No exemptions: every New* ctor enumerates its deps as parameters. The earlier slog.Default
+	// nil-fallback exemptions (cache/hybrid.go, messaging/router.go) were retired in the May 2026
+	// slog-injection sweep.
 
 	type violation struct {
 		file string
@@ -241,13 +223,7 @@ func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 		return false, ""
 	}
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slashPath := pathToSlash(path)
-		for _, allowed := range allowFiles {
-			if strings.HasSuffix(slashPath, allowed) {
-				return
-			}
-		}
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
@@ -279,15 +255,10 @@ func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Logf("CTOR HIDDEN-DEPENDENCY VIOLATIONS — %d", len(violations))
-		t.Logf("Per Mat Ryer + ADR 0018: a ctor reaches for substrate ONLY")
-		t.Logf("when receiving it as a parameter. A ctor that calls")
-		t.Logf("slog.Default / time.Now / os.Getenv is hiding a dependency.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s: %s", v.file, v.line, v.fn, v.why)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.fn, msg: fmt.Sprintf("%s:%d — %s: %s", v.file, v.line, v.fn, v.why)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -300,69 +271,39 @@ func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 // without lazy initialisation — a `sync.Once` in app or domain hides a
 // captive global that bypasses constructor wiring.
 //
-// EXCEPTION: domain packages whose canonical design uses Flyweight
-// intern (e.g. permission's closed-set catalog). Listed explicitly.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoSyncOnceOutsideAdapters(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSyncOnceOutsideAdapters", checkNoSyncOnceOutsideAdapters)
+}
 
-	// arch-relaxation: TestArch_NoSyncOnceOutsideAdapters | The permission catalogue is a Flyweight intern (Vernon IDDD ch. 6).
-	allowAdditional := []string{
-		"internal/identity/domain/permission/permission.go", // Flyweight intern
-	}
-	requirePathsExist(t, repoRoot(t), "TestArch_NoSyncOnceOutsideAdapters", allowAdditional...)
-
-	type violation struct {
-		file string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		modRoot := filepath.Join(internalDir(t), mod)
-		walkGoFiles(t, modRoot, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			// Allowed: adapters/.
-			if strings.Contains(slashPath, "/"+mod+"/adapters/") {
-				return
-			}
-			for _, allowed := range allowAdditional {
-				if strings.HasSuffix(slashPath, allowed) {
-					return
-				}
-			}
-			// Look for `sync.Once` type references (parse the whole file
-			// for SelectorExpr matching).
-			_, f := parseFile(t, path, src)
-			found := false
-			ast.Inspect(f, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				id, ok := sel.X.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				if id.Name == "sync" && (sel.Sel.Name == "Once" || sel.Sel.Name == "OnceFunc" || sel.Sel.Name == "OnceValue" || sel.Sel.Name == "OnceValues") {
-					found = true
-					return false
-				}
-				return true
-			})
-			if found {
-				violations = append(violations, violation{file: path})
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("sync.Once OUTSIDE-ADAPTERS VIOLATIONS — %d", len(violations))
-		t.Logf("Lazy bootstrap belongs in substrate code (adapters/ + common/).")
-		t.Logf("Domain + app must be deterministic without sync.Once captive globals.")
-		for _, v := range violations {
-			t.Errorf("%s — references sync.Once* outside adapters/", v.file)
+func checkNoSyncOnceOutsideAdapters(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" || under(rest, "adapters") {
+			return
 		}
-	}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		found := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "sync" &&
+					(sel.Sel.Name == "Once" || sel.Sel.Name == "OnceFunc" || sel.Sel.Name == "OnceValue" || sel.Sel.Name == "OnceValues") {
+					found = true
+				}
+			}
+			return !found
+		})
+		if found {
+			out = append(out, finding{key: rel, msg: "references sync.Once* outside adapters/"})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -376,16 +317,17 @@ func TestArch_NoSyncOnceOutsideAdapters(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoPackageLevelLogger(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoPackageLevelLogger", checkNoPackageLevelLogger)
+}
 
-	type violation struct {
-		file string
-		line int
-		name string
-	}
-	var violations []violation
-
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+func checkNoPackageLevelLogger(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		for _, decl := range f.Decls {
 			gd, ok := decl.(*ast.GenDecl)
 			if !ok || gd.Tok != token.VAR {
@@ -396,44 +338,29 @@ func TestArch_NoPackageLevelLogger(t *testing.T) {
 				if !ok {
 					continue
 				}
-				// Either explicit *slog.Logger type or a slog.* assignment.
+				// Either explicit *slog.Logger type or a slog.New/Default assignment.
 				isLogger := false
-				if vs.Type != nil {
-					if star, ok := vs.Type.(*ast.StarExpr); ok {
-						if sel, ok := star.X.(*ast.SelectorExpr); ok {
-							if id, ok := sel.X.(*ast.Ident); ok && id.Name == "slog" && sel.Sel.Name == "Logger" {
-								isLogger = true
-							}
+				if star, ok := vs.Type.(*ast.StarExpr); ok {
+					if sel, ok := star.X.(*ast.SelectorExpr); ok {
+						if id, ok := sel.X.(*ast.Ident); ok && id.Name == "slog" && sel.Sel.Name == "Logger" {
+							isLogger = true
 						}
 					}
 				}
 				for _, val := range vs.Values {
 					if call, ok := val.(*ast.CallExpr); ok {
-						pkg, name := callPkgAndName(call.Fun)
-						if pkg == "slog" && (name == "New" || name == "Default") {
+						if pkg, name := callPkgAndName(call.Fun); pkg == "slog" && (name == "New" || name == "Default") {
 							isLogger = true
 						}
 					}
 				}
 				if isLogger {
 					for _, name := range vs.Names {
-						violations = append(violations, violation{
-							file: path,
-							line: fset.Position(name.Pos()).Line,
-							name: name.Name,
-						})
+						out = append(out, finding{key: rel + ":" + name.Name, msg: "package-scope var " + name.Name + " : *slog.Logger"})
 					}
 				}
 			}
 		}
 	})
-
-	if len(violations) > 0 {
-		t.Logf("PACKAGE-LEVEL LOGGER VIOLATIONS — %d", len(violations))
-		t.Logf("Inject *slog.Logger as a constructor parameter. Package-level")
-		t.Logf("loggers bypass per-request correlation enrichment.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — package-scope var %s : *slog.Logger", v.file, v.line, v.name)
-		}
-	}
+	return out
 }

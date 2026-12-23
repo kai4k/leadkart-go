@@ -3,7 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — the plan gate seeds thousands of rows in a few statements as the schema
 // owner and plans the SHIPPED statement text (read out of the sqlc file); the repositories insert one
 // aggregate at a time.
 
@@ -21,6 +20,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -86,32 +87,16 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 	ctx := t.Context()
 	// companies md5('pp' || 0..5) are the big six, md5('pp' || 6..205) the tail: the clone is dropped with the test
 	owner := seedOwner(t, "pp", 206, "inventory.batches", "inventory.products")
-	for _, seed := range []string{
-		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
-			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ppp' || g)::uuid, md5('pp' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
-		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
-		FROM generate_series(1, 12000) g`,
-		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_reserved, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ppb' || g)::uuid, md5('ppp' || (g / 5))::uuid, md5('pp' || ((g / 5) % 6))::uuid, 'LOT-' || g,
-		       DATE '2025-01-01', DATE '2026-01-31' + ((g % 5) * 6 || ' months')::interval, 'Maker', 'LIC-1',
-		       1000 + (g % 5) * 10, 500, 100, CASE WHEN g % 7 = 0 THEN 100 ELSE 0 END, now(), now(), gen_random_uuid()
-		FROM generate_series(5, 60004) g`,
-	} {
-		_, err := owner.Exec(ctx, seed)
-		require.NoError(t, err)
-	}
+	seed := ownerseed.New(owner)
+	require.NoError(t, seed.SeedPricedProducts(ctx))
+	require.NoError(t, seed.SeedPricedBatches(ctx))
 	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "pp", From: 6, To: 205, Each: 3, Like: pgtest.Company("pp", 0)}, "inventory.products", "inventory.batches")
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pp0')::uuid`).Scan(&tenantID))
-	quote := make([]string, 0, 20)
-	for g := 6; len(quote) < 20; g += 6 {
-		var id uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ppp' || $1::int)::uuid`, g).Scan(&id))
-		quote = append(quote, id.String())
-	}
+	tenantText, err := seed.Md5Uuid(ctx, "pp0")
+	require.NoError(t, err)
+	tenantID := uuid.MustParse(tenantText)
+	quote, err := seed.PricedProductIDs(ctx)
+	require.NoError(t, err)
 	requireKeyProbePlans(t, tenantID, "ListProductPrices", map[string]any{
 		"tenant_id": tenantID, "ids": quote, "min_sellable": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
 	}, productPricesBatchIndexes)
@@ -131,29 +116,15 @@ func TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies(t *testing.T) {
 	ctx := t.Context()
 	// md5('pk0') is the company, md5('pk' || 1..5000) the tail: the clone is dropped with the test
 	owner := seedOwner(t, "pk", 5001, "inventory.batches", "inventory.products")
-	for _, seed := range []string{
-		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
-			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
-		SELECT md5('pkp' || g)::uuid, md5('pk0')::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
-		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
-		FROM generate_series(1, 300) g`,
-		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-		SELECT md5('pkb' || g || '-' || k)::uuid, md5('pkp' || g)::uuid, md5('pk0')::uuid, 'LOT-' || g || '-' || k,
-		       DATE '2025-01-01', DATE '2026-01-31' + (k * 6 || ' months')::interval, 'Maker', 'LIC-1',
-		       1000 + k * 10, 500, 100, now(), now(), gen_random_uuid()
-		FROM generate_series(1, 300) g CROSS JOIN generate_series(0, 4) k`,
-	} {
-		_, err := owner.Exec(ctx, seed)
-		require.NoError(t, err)
-	}
+	seed := ownerseed.New(owner)
+	require.NoError(t, seed.SeedKeyProbeProducts(ctx))
+	require.NoError(t, seed.SeedKeyProbeBatches(ctx))
 	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "pk", From: 1, To: 5000, Each: 1, Like: pgtest.Company("pk", 0)}, "inventory.products", "inventory.batches")
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid`).Scan(&tenantID))
-	rows, err := owner.Query(ctx, `SELECT md5('pkp' || g)::uuid::text FROM generate_series(15, 300, 15) g`)
+	tenantText, err := seed.Md5Uuid(ctx, "pk0")
 	require.NoError(t, err)
-	asked, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	tenantID := uuid.MustParse(tenantText)
+	asked, err := seed.KeyProbeProductIDs(ctx)
 	require.NoError(t, err)
 
 	for name, others := range map[string][]string{
@@ -183,7 +154,7 @@ func requireKeyProbePlans(t *testing.T, tenantID uuid.UUID, name string, named m
 	} {
 		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)

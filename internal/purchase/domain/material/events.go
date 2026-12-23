@@ -3,7 +3,7 @@ package material
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every material domain event satisfies.
@@ -14,7 +14,7 @@ type Event interface{ isMaterialEvent() }
 // Registered — a packing material was registered.
 type Registered struct {
 	MaterialID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 
@@ -23,7 +23,7 @@ func (Registered) isMaterialEvent() {}
 // Updated — a packing material's details were changed.
 type Updated struct {
 	MaterialID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 
@@ -32,7 +32,7 @@ func (Updated) isMaterialEvent() {}
 // Deactivated — a packing material was made inactive.
 type Deactivated struct {
 	MaterialID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 
@@ -41,7 +41,7 @@ func (Deactivated) isMaterialEvent() {}
 // Reactivated — an inactive packing material was made active again.
 type Reactivated struct {
 	MaterialID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 
@@ -50,7 +50,7 @@ func (Reactivated) isMaterialEvent() {}
 // StockMoved — a packing material's stock moved.
 type StockMoved struct {
 	MaterialID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	At         time.Time
 }
 

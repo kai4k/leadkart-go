@@ -13,15 +13,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -267,7 +267,7 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 		case err != nil:
 			return fmt.Errorf("login: read the factor: %w", err)
 		}
-		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, membership.ID(c.Offered[0]))
+		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, memberid.ID(c.Offered[0]))
 	}
 	res, choice, err := m.h.afterFactor(ctx, c, counter, m.h.guessOf(cmd.Code), cmd.DeviceToken, prove)
 	if err != nil {
@@ -284,7 +284,7 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 // ([integrationevents.MfaRecoveryCodeUsedV1]). A wrong code is [errMfaWrongCode]; a factor
 // revoked or unconfirmed meanwhile is [ErrMfaChallengeExpired]. notify is the login whose company
 // inbox is told of a recovery code spent.
-func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time, notify membership.ID) error {
+func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time, notify memberid.ID) error {
 	var recovery bool
 	var left int
 	var owner string
@@ -381,7 +381,7 @@ func (h LoginHandler) secondStep(ctx context.Context, token string, enrol bool, 
 }
 
 // offeredIDs are the memberships a challenge offered.
-func offeredIDs(c jwt.MfaChallengeClaims) []membership.ID { return membershipIDsOf(c.Offered) }
+func offeredIDs(c jwt.MfaChallengeClaims) []memberid.ID { return membershipIDsOf(c.Offered) }
 
 // afterFactor runs one code attempt of challenge c (counter: where the password step counted, from [LoginHandler.secondStep]; g: the guess at the held factor, nil for an enrolment's
 // first code) and, when prove accepts the code, goes on as the password-only sign-in. In order:
@@ -460,7 +460,7 @@ func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaim
 					return s.reproof(ctx)
 				},
 			},
-			membership: membership.ID(c.Offered[0]), deviceLabel: deviceLabelOr(c.DeviceLabel), mfaAt: a.now,
+			membership: memberid.ID(c.Offered[0]), deviceLabel: deviceLabelOr(c.DeviceLabel), mfaAt: a.now,
 			device: &deviceGrant{presented: device, proven: membershipIDsOf(c.Offered)},
 		})
 		return res, nil, err
@@ -552,7 +552,7 @@ func (s *factorStep) reproof(ctx context.Context) ([]refreshtoken.Proof, error) 
 func (s *factorStep) reproofBy(ctx context.Context, read loginRead) ([]refreshtoken.Proof, error) {
 	proven := make([]refreshtoken.Proof, 0, len(s.c.Offered))
 	for _, id := range s.c.Offered {
-		l, err := s.o.recheckLoginBy(ctx, read, membership.ID(id), ErrMfaChallengeExpired)
+		l, err := s.o.recheckLoginBy(ctx, read, memberid.ID(id), ErrMfaChallengeExpired)
 		if err != nil {
 			return nil, err
 		}
@@ -631,7 +631,7 @@ func deviceLabelOr(label string) string {
 // a staff member, who signs in with a second factor in the required mode.
 func activePlatformMember(candidates []signin.Candidate) bool {
 	return slices.ContainsFunc(candidates, func(c signin.Candidate) bool {
-		return c.Active && c.Company.Slug == tenant.PlatformSlug
+		return c.Active && c.Company.Slug == tenancy.PlatformSlug
 	})
 }
 

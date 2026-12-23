@@ -7,10 +7,10 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // HandlerReminderLeadOwner is the CI-stable handler name of the reminders' lead-owner projection. DO NOT rename.
@@ -32,7 +32,7 @@ func NewReminderLeadOwnerSubscriber(proj command.ReminderLeadOwnerProjector) *Re
 
 // HandleLeadAssigned is the typed handler for `crm.lead_assigned.v1`.
 func (s *ReminderLeadOwnerSubscriber) HandleLeadAssigned(ctx context.Context, evt *integrationevents.CrmLeadAssignedV1) error {
-	if err := s.proj.ProjectLeadOwner(ctx, tenant.ID(evt.TenantIDClaim.String()), crmlead.ID(evt.LeadID.String())); err != nil {
+	if err := s.proj.ProjectLeadOwner(ctx, tenancy.ID(evt.TenantIDClaim.String()), crmlead.ID(evt.LeadID.String())); err != nil {
 		return fmt.Errorf("crm subscribers: project the lead owner onto its reminders: %w", err) // retry
 	}
 	return nil

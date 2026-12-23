@@ -9,10 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -22,7 +21,7 @@ import (
 // the Import inbox holds (the retry route, or the released-rows subscriber): the rows are then the held
 // rows' payloads and the import is the one that held them, so Request carries neither.
 type ImportCustomerAccountsCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportCustomerAccountRow]
 	CommandID uuid.UUID
@@ -63,7 +62,7 @@ func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, customers Custome
 
 // accountChunk is a chunk as the handler lands it, a retry's rows read from the inbox included.
 type accountChunk struct {
-	tenant    tenant.ID
+	tenant    tenancy.ID
 	actor     bulkimport.Actor
 	importID  uuid.UUID
 	rows      []ImportCustomerAccountRow
@@ -104,7 +103,7 @@ func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCus
 		return h.land(ctx, c)
 	}
 	var res bulkimport.LandingResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		var err error
 		res, err = h.land(ctx, c)
 		return err
@@ -245,9 +244,9 @@ func (h ImportCustomerAccountsHandler) clash(ctx context.Context, c accountChunk
 func (h ImportCustomerAccountsHandler) write(ctx context.Context, c accountChunk, rows []bulkimport.Landed,
 	parsed map[int]accountRow, leads map[int]string, holds []bulkimport.Held) error {
 	at := h.now().UTC()
-	by := membership.ID("")
+	by := memberid.ID("")
 	if c.actor.MembershipID != uuid.Nil {
-		by = membership.ID(c.actor.MembershipID.String())
+		by = memberid.ID(c.actor.MembershipID.String())
 	}
 	var (
 		accounts []*customeraccount.Account

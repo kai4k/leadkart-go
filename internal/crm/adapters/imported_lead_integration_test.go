@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 60,000 leads in one statement as the schema owner and plans the SHIPPED
-// statement text of the imported slice (the partial index is the contract under test).
 
 package adapters_test
 
@@ -23,8 +21,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A leads-workbook lead lands at its stage with its lost reason, product ranges, dosage forms and the next
@@ -33,7 +33,7 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	importID, member := uuid.New(), ids.NewV7().String()
 	due := time.Date(2027, 1, 5, 4, 30, 0, 0, time.UTC)
 	mk := func(key string, st crmlead.ImportedState, p crmlead.Profile) *crmlead.CrmLead {
@@ -85,14 +85,14 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 // them (several pages).
 func TestImportedLeadsRead_SpreadOverManyOwners(t *testing.T) {
 	t.Parallel()
-	rows := importedSliceRows(t, "il", `md5('ia' || ((g / 10) % 8))::uuid`)
+	rows := importedSliceRows(t, "il", "eight")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
 	t.Parallel()
-	rows := importedSliceRows(t, "ic", `CASE WHEN (g / 10) % 10 < 8 THEN md5('ia0')::uuid ELSE md5('ia' || ((g / 10) % 30))::uuid END`)
+	rows := importedSliceRows(t, "ic", "skewed")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
@@ -101,34 +101,20 @@ func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
 // planner's pick between a walk and a sort of the member's rows (which flipped with the stats sample under -shuffle).
 func TestImportedLeadsRead_ASmallBookWalksUnderAPage(t *testing.T) {
 	t.Parallel()
-	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 30) % 60))::uuid`)
+	rows := importedSliceRows(t, "is", "spread")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
-// importedSliceRows seeds six companies of 10,000 leads under tag, a tenth imported with owners by assignee (SQL over
-// g), and returns the SortGate rows of the company and the member-scoped imported reads of company 0 for member ia0.
-func importedSliceRows(t *testing.T, tag, assignee string) []pgtest.SortGateRow {
+// importedSliceRows seeds six companies of 10,000 leads under tag, a tenth imported with owners by owners (the SeedImportedSliceLeads selector), and returns the SortGate rows of the company and the member-scoped imported reads of company 0 for member ia0.
+func importedSliceRows(t *testing.T, tag, owners string) []pgtest.SortGateRow {
 	t.Helper()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, tag)
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, import_kind, operator_person_id, assignee_membership_id, created_at)
-		SELECT gen_random_uuid(), md5($1::text || (g % 6))::uuid,
-		       CASE WHEN g % 10 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 10 = 0 THEN NULL ELSE gen_random_uuid() END,
-		       CASE WHEN g % 10 = 0 THEN md5('ii' || (g % 6))::uuid END,
-		       CASE WHEN g % 10 = 0 THEN 'k' || g END,
-		       CASE WHEN g % 10 = 0 THEN 'leads' END,
-		       CASE WHEN g % 10 = 0 THEN md5('io')::uuid END,
-		       CASE WHEN g % 10 = 0 THEN `+assignee+` END,
-		       now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`, tag)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedImportedSliceLeads(ctx, seeddb.SeedImportedSliceLeadsParams{Tag: tag, Owners: owners}))
 	pgtest.SeedTail(t, owner, crmTail(tag, 6), "crm.crm_leads")
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	var tenantID, member uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5('ia0')::uuid`, tag).Scan(&tenantID, &member))
+	pgtest.Analyze(t, owner, "crm.crm_leads")
+	tenantID, member := crmtest.MD5UUID(tag+"0"), crmtest.MD5UUID("ia0")
 	g := leadWalkGates[0] // created:desc
 	return []pgtest.SortGateRow{
 		leadWalkRow(t, "imported company", g, tenantID, "idx_crm_leads_tenant_imported_created",
@@ -144,7 +130,7 @@ func TestLeadRepository_AKeyIsUniquePerImportKind(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	member := ids.NewV7().String()
 	origin := bulkimport.Origin{ImportID: uuid.New(), SourceKey: "17"}
 	cust, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Customer"}, origin, member, uuid.Nil, importedAt)
@@ -173,9 +159,9 @@ func TestLeadRepository_FilersOfNamesOwnerAndCreator(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	creator, owner := ids.NewV7().String(), ids.NewV7().String()
-	mk := func(tn tenant.ID, key string) *crmlead.CrmLead {
+	mk := func(tn tenancy.ID, key string) *crmlead.CrmLead {
 		l, err := crmlead.NewImportedLead(crmlead.ID(ids.NewV7().String()), tn, crmlead.Profile{ContactName: key},
 			bulkimport.Origin{ImportID: uuid.New(), SourceKey: key}, crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, creator, uuid.Nil, importedAt)
 		require.NoError(t, err)
@@ -202,7 +188,7 @@ func TestImportedLeadsRead_AMembersBookPagesNewestFirst(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	mine, other := ids.NewV7().String(), ids.NewV7().String()
 	var batch []*crmlead.CrmLead
 	var want []string
@@ -226,8 +212,7 @@ func TestImportedLeadsRead_AMembersBookPagesNewestFirst(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = created_by_membership_id WHERE tenant_id = $1`, tid.String())
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedImportedLeadsOwnedByCreator(ctx, tid.String()))
 
 	f := crmlead.ListFilter{Sources: []crmlead.Source{crmlead.SourceImported}, Owner: crmlead.OwnerFilter{Restricted: true, Members: []string{mine}}}
 	var got []string

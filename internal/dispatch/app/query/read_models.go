@@ -3,8 +3,8 @@ package query
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The read models the query handlers load consignment notes through (a one-method model is a …Loader).
@@ -13,10 +13,10 @@ import (
 
 // ConsignmentNoteLoader loads one consignment note.
 type ConsignmentNoteLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id consignmentnote.ID) (*consignmentnote.ConsignmentNote, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id consignmentnote.ID) (*consignmentnote.ConsignmentNote, error)
 }
 
 // OrderConsignmentNoteLoader loads the (zero or one) consignment note attached to an order.
 type OrderConsignmentNoteLoader interface {
-	GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID) (*consignmentnote.ConsignmentNote, error)
+	GetByOrderID(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID) (*consignmentnote.ConsignmentNote, error)
 }

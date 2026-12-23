@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxLines is how many product lines a plan carries.
@@ -40,7 +40,7 @@ var ErrVersionConflict = errors.New("targetplan: version conflict")
 // StaleError is a save the store refused because the member-month changed under it: a first
 // plan that a concurrent save stored first. It matches [ErrVersionConflict].
 type StaleError struct {
-	MembershipID   membership.ID
+	MembershipID   memberid.ID
 	Period         Period
 	CurrentVersion int
 }
@@ -99,28 +99,28 @@ type Line struct {
 // Change is who changed a plan and why: what the history row records. Actor is empty when
 // platform staff made the change (ActSub then names the operator's subject).
 type Change struct {
-	Actor  membership.ID
+	Actor  memberid.ID
 	ActSub string
 	Reason string
 }
 
 // Plan is one member's target for one month.
 type Plan struct {
-	tenantID     tenant.ID
+	tenantID     tenancy.ID
 	id           string
-	membershipID membership.ID
+	membershipID memberid.ID
 	period       Period
 	valuePaise   *int64
 	lines        []Line
 	version      int
-	updatedBy    membership.ID
+	updatedBy    memberid.ID
 	updatedAt    time.Time
 	pending      *Change
 	events       []SetEvent
 }
 
 // New is the empty plan of a member-month that has none yet (version 0, not yet stored).
-func New(tenantID tenant.ID, id string, member membership.ID, period Period) (*Plan, error) {
+func New(tenantID tenancy.ID, id string, member memberid.ID, period Period) (*Plan, error) {
 	if tenantID == "" || id == "" || member == "" {
 		return nil, fmt.Errorf("%w: tenant, id and member required", ErrInvalidPlan)
 	}
@@ -132,14 +132,14 @@ func New(tenantID tenant.ID, id string, member membership.ID, period Period) (*P
 
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	ID           string
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Period       Period
 	ValuePaise   *int64
 	Lines        []Line
 	Version      int
-	UpdatedBy    membership.ID
+	UpdatedBy    memberid.ID
 	UpdatedAt    time.Time
 }
 
@@ -224,9 +224,9 @@ func (p *Plan) Set(in SetInput) (bool, error) {
 // SetEvent is a plan's value or lines changing: the member whose month it is hears of it when
 // the money target changed to a value and they still work for the company.
 type SetEvent struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	PlanID       string
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Period       Period
 	ValuePaise   *int64
 	// PreviousValuePaise is the value before the change (nil when there was none): equal to
@@ -236,7 +236,7 @@ type SetEvent struct {
 	MemberActive bool
 	Version      int
 	// ChangedBy is empty when platform staff made the change.
-	ChangedBy membership.ID
+	ChangedBy memberid.ID
 	At        time.Time
 }
 
@@ -269,13 +269,13 @@ func equalValue(a, b *int64) bool {
 }
 
 // TenantID is the company.
-func (p *Plan) TenantID() tenant.ID { return p.tenantID }
+func (p *Plan) TenantID() tenancy.ID { return p.tenantID }
 
 // ID is the plan's identity.
 func (p *Plan) ID() string { return p.id }
 
 // MembershipID is the member the plan is for.
-func (p *Plan) MembershipID() membership.ID { return p.membershipID }
+func (p *Plan) MembershipID() memberid.ID { return p.membershipID }
 
 // Period is the month.
 func (p *Plan) Period() Period { return p.period }
@@ -290,7 +290,7 @@ func (p *Plan) Lines() []Line { return slices.Clone(p.lines) }
 func (p *Plan) Version() int { return p.version }
 
 // UpdatedBy is the member who last changed it (empty when platform staff did).
-func (p *Plan) UpdatedBy() membership.ID { return p.updatedBy }
+func (p *Plan) UpdatedBy() memberid.ID { return p.updatedBy }
 
 // UpdatedAt is when it last changed.
 func (p *Plan) UpdatedAt() time.Time { return p.updatedAt }
@@ -319,19 +319,19 @@ type Member struct {
 type MemberLister interface {
 	// Members returns the given members (any status), or every member of the company when
 	// all. A member that is not in the company is absent from the answer.
-	Members(ctx context.Context, tenantID tenant.ID, ids []string, all bool) ([]Member, error)
+	Members(ctx context.Context, tenantID tenancy.ID, ids []string, all bool) ([]Member, error)
 	// Sellers answers which of the members can own customers, the people a sales target is
 	// for (the order's credit goes to the customer lead's assignee): those whose roles hold
 	// the lead-working permission (crm.leads.manage), and anyone a lead is assigned to now.
 	// One bounded read per call, whatever the number of members.
-	Sellers(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]bool, error)
+	Sellers(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]bool, error)
 }
 
 // Products names catalogue products: Inventory's data, bound at the composition root.
 type Products interface {
 	// ProductNames answers the name of each product that exists, active or not.
-	ProductNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error)
+	ProductNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
 	// ActiveProducts answers which of the products are active (and not removed): the ones a
 	// target line may name.
-	ActiveProducts(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]bool, error)
+	ActiveProducts(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]bool, error)
 }

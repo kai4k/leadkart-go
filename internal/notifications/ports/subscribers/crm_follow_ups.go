@@ -9,10 +9,10 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
@@ -76,8 +76,8 @@ func (h *ReminderDueSubscriber) Handle(ctx context.Context, evt *crmevents.CrmRe
 	if evt.Responsible != uuid.Nil {
 		recipient = midString(evt.Responsible)
 	}
-	tid := tenant.ID(evt.TenantIDClaim.String())
-	active, err := h.members.IsActive(ctx, tid, membership.ID(recipient))
+	tid := tenancy.ID(evt.TenantIDClaim.String())
+	active, err := h.members.IsActive(ctx, tid, memberid.ID(recipient))
 	if err != nil {
 		return fmt.Errorf("notifications reminder-due: member: %w", err)
 	}
@@ -92,7 +92,7 @@ func (h *ReminderDueSubscriber) Handle(ctx context.Context, evt *crmevents.CrmRe
 	}
 	_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
 		TenantID:              tid,
-		RecipientMembershipID: membership.ID(recipient),
+		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryReminder,
 		Title:                 "A follow-up is due",
 		Body:                  followUpLabel(evt.Type) + " due " + localDue(evt.DueAt, offset) + ".",
@@ -125,9 +125,9 @@ func NewLeadConvertedSubscriber(create command.CreateNotificationHandler, recipi
 // Handle is the typed cqrs handler for crm.lead_converted.v1. A lead nobody owns tells nobody (retrying cannot make
 // an owner appear).
 func (h *LeadConvertedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmLeadConvertedV1) error {
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	lead := evt.LeadID.String()
-	people, err := h.recipients.LeadConvertedRecipients(ctx, tid, lead, membership.ID(midString(evt.ConvertedByMembershipID)))
+	people, err := h.recipients.LeadConvertedRecipients(ctx, tid, lead, memberid.ID(midString(evt.ConvertedByMembershipID)))
 	if err != nil {
 		return fmt.Errorf("notifications lead-converted: recipients: %w", err)
 	}
@@ -141,7 +141,7 @@ func (h *LeadConvertedSubscriber) Handle(ctx context.Context, evt *crmevents.Crm
 			SourceEntityType:      SourceLead,
 			SourceEntityID:        lead,
 			DeepLink:              "/crm/leads/" + lead,
-			CreatedByMembershipID: membership.ID(midString(evt.ConvertedByMembershipID)),
+			CreatedByMembershipID: memberid.ID(midString(evt.ConvertedByMembershipID)),
 		})
 		if err != nil {
 			return fmt.Errorf("notifications lead-converted: %w", err)

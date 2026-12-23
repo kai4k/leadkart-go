@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -52,11 +54,11 @@ var ErrActivationRequestInvalid = errors.New("activate_users: name 1 to 50 disti
 // MembershipIDs (1 to [ActivationBatchMax] distinct ids) or AllInactive (every switched-off member,
 // oldest first, [ActivationBatchMax] a call). Reason is optional.
 type ActivateUsersCommand struct {
-	TenantID      tenant.ID
-	MembershipIDs []membership.ID
+	TenantID      tenancy.ID
+	MembershipIDs []memberid.ID
 	AllInactive   bool
 	Reason        string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -64,7 +66,7 @@ type ActivateUsersCommand struct {
 // answer alone names everyone it activated). TemporaryPassword is this company's login's, shown
 // once (ADR 0079 amendment: every activated member gets one).
 type ActivatedUser struct {
-	MembershipID      membership.ID
+	MembershipID      memberid.ID
 	DisplayName       string
 	Email             string
 	TemporaryPassword string
@@ -73,7 +75,7 @@ type ActivatedUser struct {
 // SkippedUser is one named member the call did not activate, and why (the Skip* codes), named from
 // their person when the company has them (review M5; empty for [SkipNotFound]).
 type SkippedUser struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Code         string
 	DisplayName  string
 	Email        string
@@ -105,13 +107,13 @@ type ActivateUsersHandler struct {
 // (the company's password policy) and attempts (the per-acting-person budget, config
 // user_activation) are required, as for [NewReactivateUserHandler]. `now` nil → time.Now.
 func NewActivateUsersHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository,
-	logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
+	logins login.Repository, newStamp func() person.SecurityStamp, families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ActivateUsersHandler {
-	if logins == nil || families == nil || tenants == nil || attempts == nil {
+	if logins == nil || families == nil || tenants == nil || attempts == nil || newStamp == nil {
 		panic("command: NewActivateUsersHandler logins, families, tenants and the attempt budget required")
 	}
 	return ActivateUsersHandler{w: newAuthorityWriter("NewActivateUsersHandler", uow, lock, m, r, p, now),
-		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, joining: joiningCredentials{logins: logins, families: families}}
+		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, joining: joiningCredentials{logins: logins, families: families, newStamp: newStamp}}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
@@ -142,7 +144,7 @@ type activationPlan struct {
 	skipped    []SkippedUser
 	remaining  int
 	notAllowed int
-	persons    map[membership.ID]person.ID
+	persons    map[memberid.ID]person.ID
 }
 
 // Handle activates the members cmd names, all or nothing:
@@ -194,7 +196,7 @@ func (h ActivateUsersHandler) Handle(ctx context.Context, cmd ActivateUsersComma
 
 // nameSkipped names each skipped member the company has from their person (one read for all,
 // review M5), so the answer alone names everyone it reports.
-func (h ActivateUsersHandler) nameSkipped(ctx context.Context, skipped []SkippedUser, persons map[membership.ID]person.ID) ([]SkippedUser, error) {
+func (h ActivateUsersHandler) nameSkipped(ctx context.Context, skipped []SkippedUser, persons map[memberid.ID]person.ID) ([]SkippedUser, error) {
 	ids := make([]person.ID, 0, len(skipped))
 	for _, s := range skipped {
 		if id, ok := persons[s.MembershipID]; ok {
@@ -223,7 +225,7 @@ func validActivationRequest(cmd ActivateUsersCommand) error {
 	case cmd.AllInactive && n > 0, !cmd.AllInactive && n == 0, n > ActivationBatchMax:
 		return ErrActivationRequestInvalid
 	}
-	seen := make(map[membership.ID]struct{}, len(cmd.MembershipIDs))
+	seen := make(map[memberid.ID]struct{}, len(cmd.MembershipIDs))
 	for _, id := range cmd.MembershipIDs {
 		if _, dup := seen[id]; dup || id.IsZero() {
 			return ErrActivationRequestInvalid
@@ -242,7 +244,7 @@ func (h ActivateUsersHandler) precheck(ctx context.Context, cmd ActivateUsersCom
 	if err != nil {
 		return activationPlan{}, err
 	}
-	plan.persons = make(map[membership.ID]person.ID, len(candidates))
+	plan.persons = make(map[memberid.ID]person.ID, len(candidates))
 	for _, m := range candidates {
 		plan.persons[m.ID()] = m.PersonID()
 	}
@@ -289,7 +291,7 @@ func (h ActivateUsersHandler) candidates(ctx context.Context, cmd ActivateUsersC
 		if err != nil {
 			return nil, fmt.Errorf("activate_users: load members: %w", err)
 		}
-		byID := make(map[membership.ID]*membership.Membership, len(found))
+		byID := make(map[memberid.ID]*membership.Membership, len(found))
 		for _, m := range found {
 			byID[m.ID()] = m
 		}
@@ -354,7 +356,7 @@ func returnSkipCode(err error) (string, error) {
 
 // preparePasswords makes and hashes a temporary password for each taken member, before the
 // transaction: hashing holds no lock.
-func (h ActivateUsersHandler) preparePasswords(ctx context.Context, tenantID tenant.ID, taken []activationCandidate) error {
+func (h ActivateUsersHandler) preparePasswords(ctx context.Context, tenantID tenancy.ID, taken []activationCandidate) error {
 	if len(taken) == 0 {
 		return nil
 	}

@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — // puts a row on the dead-letter table directly — the state the replay job under
-// test consumes, which only a failed delivery produces.
 // arch-test:no-timeout-needed — every wait below is bounded by its own deadline.
 //
 // arch-test:no-synctest — the outbox, the dead-letter table and the inbox are read
@@ -438,12 +436,8 @@ func TestDeadLetterReplay_ConcurrentRunsReplayEachDeadLetterOnce(t *testing.T) {
 		msgID := uuid.NewString()
 		msgIDs[msgID] = true
 		// No router and no forwarder: the outbox rows the replay writes stay to be counted.
-		if _, err := pool.Exec(t.Context(), `
-			INSERT INTO common.dead_letter (id, topic, handler_name, message_id, reason, payload, metadata, dead_lettered_at)
-			VALUES ($1, 'test.events', $2, $3, $4, '{}', '{}', now() - interval '1 hour')`,
-			uuid.New(), handler, msgID, messaging.TimeoutReasonPrefix+" after 30s: stuck"); err != nil {
-			t.Fatalf("seed dead letter: %v", err)
-		}
+		messagingtest.SeedDeadLetterWith(t.Context(), t, pool, "test.events", handler, msgID,
+			messaging.TimeoutReasonPrefix+" after 30s: stuck", time.Now().Add(-time.Hour))
 	}
 	replayer := messaging.NewDeadLetterReplayer(pool, silentLog(), []string{handler})
 

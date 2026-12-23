@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
@@ -20,15 +20,15 @@ import (
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
-type fixedMarketplaceRecipients struct{ people []membership.ID }
+type fixedMarketplaceRecipients struct{ people []memberid.ID }
 
-func (f fixedMarketplaceRecipients) MarketplaceAlertRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+func (f fixedMarketplaceRecipients) MarketplaceAlertRecipients(context.Context, tenancy.ID) ([]memberid.ID, error) {
 	return f.people, nil
 }
 
 var _ command.MarketplaceAlertRecipientResolver = fixedMarketplaceRecipients{}
 
-func newMarketplaceSub(repo *notificationtest.FakeRepository, people ...membership.ID) *subscribers.MarketplaceAlertSubscriber {
+func newMarketplaceSub(repo *notificationtest.FakeRepository, people ...memberid.ID) *subscribers.MarketplaceAlertSubscriber {
 	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
 	return subscribers.NewMarketplaceAlertSubscriber(create, fixedMarketplaceRecipients{people: people}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
@@ -40,7 +40,7 @@ func charged(tid uuid.UUID, total, left int, dailyCap bool) *platformevents.Lead
 	}
 }
 
-func marketplaceNotices(t *testing.T, repo *notificationtest.FakeRepository, tid uuid.UUID, m membership.ID) []*notification.Notification {
+func marketplaceNotices(t *testing.T, repo *notificationtest.FakeRepository, tid uuid.UUID, m memberid.ID) []*notification.Notification {
 	t.Helper()
 	var out []*notification.Notification
 	for _, n := range inbox(t, repo, tid, m) {
@@ -57,7 +57,7 @@ func TestAllowanceAlert_FiresAtTwentyPercentOnce(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	buyer := membership.ID(ids.NewV7().String())
+	buyer := memberid.ID(ids.NewV7().String())
 	sub := newMarketplaceSub(repo, buyer)
 
 	for _, left := range []int{9, 5, 3} {
@@ -92,7 +92,7 @@ func TestAllowanceAlert_FiresAtZero(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	buyer := membership.ID(ids.NewV7().String())
+	buyer := memberid.ID(ids.NewV7().String())
 	sub := newMarketplaceSub(repo, buyer)
 
 	require.NoError(t, sub.Handle(t.Context(), charged(tid, 10, 2, false)))
@@ -109,7 +109,7 @@ func TestAllowanceAlert_DailyCap(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	buyer := membership.ID(ids.NewV7().String())
+	buyer := memberid.ID(ids.NewV7().String())
 	sub := newMarketplaceSub(repo, buyer)
 
 	require.NoError(t, sub.Handle(t.Context(), charged(tid, 100, 60, false)))
@@ -129,7 +129,7 @@ func TestAllowanceAlert_EveryRecipientIsTold(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	a, b := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	a, b := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	require.NoError(t, newMarketplaceSub(repo, a, b).Handle(t.Context(), charged(tid, 10, 0, false)))
 	require.Len(t, marketplaceNotices(t, repo, tid, a), 1)
 	require.Len(t, marketplaceNotices(t, repo, tid, b), 1)

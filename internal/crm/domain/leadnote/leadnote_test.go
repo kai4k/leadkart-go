@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
@@ -24,7 +24,7 @@ var at = time.Date(2026, 12, 25, 9, 30, 0, 0, time.UTC)
 
 func TestNew_CarriesTheNoteAndRaisesOneEvent(t *testing.T) {
 	t.Parallel()
-	n, err := leadnote.New(leadnote.ID(noteID), tenant.ID(tenantID), crmlead.ID(leadID), "  called, wants the price list  ", memberID, at)
+	n, err := leadnote.New(leadnote.ID(noteID), tenancy.ID(tenantID), crmlead.ID(leadID), "  called, wants the price list  ", memberID, at)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -46,19 +46,19 @@ func TestNew_CarriesTheNoteAndRaisesOneEvent(t *testing.T) {
 
 func TestNew_Refusals(t *testing.T) {
 	t.Parallel()
-	ok := func() (leadnote.ID, tenant.ID, crmlead.ID, string, string) {
-		return leadnote.ID(noteID), tenant.ID(tenantID), crmlead.ID(leadID), "text", memberID
+	ok := func() (leadnote.ID, tenancy.ID, crmlead.ID, string, string) {
+		return leadnote.ID(noteID), tenancy.ID(tenantID), crmlead.ID(leadID), "text", memberID
 	}
-	for name, mutate := range map[string]func(*leadnote.ID, *tenant.ID, *crmlead.ID, *string, *string){
-		"no id":            func(i *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, _, _ *string) { *i = "" },
-		"no tenant":        func(_ *leadnote.ID, ti *tenant.ID, _ *crmlead.ID, _, _ *string) { *ti = "" },
-		"no lead":          func(_ *leadnote.ID, _ *tenant.ID, l *crmlead.ID, _, _ *string) { *l = "" },
-		"an empty body":    func(_ *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, b, _ *string) { *b = "" },
-		"a blank body":     func(_ *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, b, _ *string) { *b = " \n\t " },
-		"a body of 2001":   func(_ *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, b, _ *string) { *b = strings.Repeat("a", 2001) },
-		"a NUL in a body":  func(_ *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, b, _ *string) { *b = "a\x00b" },
-		"no author":        func(_ *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, _, by *string) { *by = "" },
-		"an author no uid": func(_ *leadnote.ID, _ *tenant.ID, _ *crmlead.ID, _, by *string) { *by = "nobody" },
+	for name, mutate := range map[string]func(*leadnote.ID, *tenancy.ID, *crmlead.ID, *string, *string){
+		"no id":            func(i *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, _, _ *string) { *i = "" },
+		"no tenant":        func(_ *leadnote.ID, ti *tenancy.ID, _ *crmlead.ID, _, _ *string) { *ti = "" },
+		"no lead":          func(_ *leadnote.ID, _ *tenancy.ID, l *crmlead.ID, _, _ *string) { *l = "" },
+		"an empty body":    func(_ *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, b, _ *string) { *b = "" },
+		"a blank body":     func(_ *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, b, _ *string) { *b = " \n\t " },
+		"a body of 2001":   func(_ *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, b, _ *string) { *b = strings.Repeat("a", 2001) },
+		"a NUL in a body":  func(_ *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, b, _ *string) { *b = "a\x00b" },
+		"no author":        func(_ *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, _, by *string) { *by = "" },
+		"an author no uid": func(_ *leadnote.ID, _ *tenancy.ID, _ *crmlead.ID, _, by *string) { *by = "nobody" },
 	} {
 		id, ti, l, b, by := ok()
 		mutate(&id, &ti, &l, &b, &by)
@@ -66,17 +66,17 @@ func TestNew_Refusals(t *testing.T) {
 			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
 		}
 	}
-	if _, err := leadnote.New(leadnote.ID(noteID), tenant.ID(tenantID), crmlead.ID(leadID), strings.Repeat("a", 2000), memberID, at); err != nil {
+	if _, err := leadnote.New(leadnote.ID(noteID), tenancy.ID(tenantID), crmlead.ID(leadID), strings.Repeat("a", 2000), memberID, at); err != nil {
 		t.Errorf("a body of exactly 2000: %v", err)
 	}
-	if _, err := leadnote.New(leadnote.ID(noteID), tenant.ID(tenantID), crmlead.ID(leadID), "x", memberID, time.Time{}); !errors.Is(err, leadnote.ErrInvalid) {
+	if _, err := leadnote.New(leadnote.ID(noteID), tenancy.ID(tenantID), crmlead.ID(leadID), "x", memberID, time.Time{}); !errors.Is(err, leadnote.ErrInvalid) {
 		t.Errorf("no time: %v", err)
 	}
 }
 
 func TestNewImported_KeepsItsSourceAndTheAuthorsName(t *testing.T) {
 	t.Parallel()
-	n, err := leadnote.NewImported(leadnote.ID(noteID), tenant.ID(tenantID), crmlead.ID(leadID), "from the workbook", memberID, "Asha Rao", importID, "L-17", at)
+	n, err := leadnote.NewImported(leadnote.ID(noteID), tenancy.ID(tenantID), crmlead.ID(leadID), "from the workbook", memberID, "Asha Rao", importID, "L-17", at)
 	if err != nil {
 		t.Fatalf("NewImported: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestNewImported_KeepsItsSourceAndTheAuthorsName(t *testing.T) {
 		"no source key":   {importID, ""},
 		"a bad import id": {"x", "L-17"},
 	} {
-		if _, err := leadnote.NewImported(leadnote.ID(noteID), tenant.ID(tenantID), crmlead.ID(leadID), "b", memberID, "", c.importID, c.key, at); !errors.Is(err, leadnote.ErrInvalid) {
+		if _, err := leadnote.NewImported(leadnote.ID(noteID), tenancy.ID(tenantID), crmlead.ID(leadID), "b", memberID, "", c.importID, c.key, at); !errors.Is(err, leadnote.ErrInvalid) {
 			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
 		}
 	}

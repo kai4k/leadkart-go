@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -18,9 +18,9 @@ import (
 // through an explicit field, never via context smuggling. The adapter binds
 // the GUC from it at tx-begin; RLS remains the security backstop.
 type UpdateProductCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ProductID         product.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Name              *string
 	GSTRateID         *string
 	Manufacturer      *string

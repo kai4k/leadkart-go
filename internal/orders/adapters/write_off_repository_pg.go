@@ -10,11 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
@@ -40,7 +40,7 @@ func (r *WriteOffRepository) Add(ctx context.Context, w *writeoff.WriteOff) erro
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, w)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, w.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(w.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, w)
 	})
 }
@@ -84,7 +84,7 @@ func (r *WriteOffRepository) addOnTx(ctx context.Context, tx pgx.Tx, w *writeoff
 
 // ListByOrder satisfies [writeoff.Repository]: one keyset page of the order's write-offs, oldest
 // first, after the cursor (the first page when it is zero).
-func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error) {
+func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenancy.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error) {
 	tp, op, err := tenantAndID(tid, orderID)
 	if err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenant.ID, ord
 	}
 	n := int32(min(max(limit, 1), math.MaxInt32)) //nolint:gosec // bounded above
 	var out []*writeoff.WriteOff
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListWriteOffsByOrder(ctx, db.ListWriteOffsByOrderParams{
 			TenantID: tp, OrderID: op,
 			CursorIssuedAt: pgconv.PgRequiredTimestamp(cursorAt), CursorID: pgconv.PgUUID(cursorID), Limit: n,
@@ -111,7 +111,7 @@ func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenant.ID, ord
 				ID: writeoff.ID(stringFromPgUUID(row.ID)), TenantID: tid, OrderID: stringFromPgUUID(row.OrderID),
 				InvoiceID: stringFromPgUUID(row.InvoiceID), NumberSeq: row.NumberSeq, AmountPaise: row.AmountPaise,
 				Reason: row.Reason, ApprovalRequestID: stringFromPgUUID(row.ApprovalRequestID),
-				IssuedBy: membership.ID(stringFromPgUUID(row.CreatedByMembershipID)), IssuedAt: pgconv.TimeFromPg(row.IssuedAt),
+				IssuedBy: memberid.ID(stringFromPgUUID(row.CreatedByMembershipID)), IssuedAt: pgconv.TimeFromPg(row.IssuedAt),
 			}))
 		}
 		return nil
@@ -121,13 +121,13 @@ func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenant.ID, ord
 
 // CountByOrder satisfies [writeoff.Repository]: how many write-offs the order has, through the
 // transaction on ctx (the caller holds the order lock).
-func (r *WriteOffRepository) CountByOrder(ctx context.Context, tid tenant.ID, orderID string) (int, error) {
+func (r *WriteOffRepository) CountByOrder(ctx context.Context, tid tenancy.ID, orderID string) (int, error) {
 	tp, op, err := tenantAndID(tid, orderID)
 	if err != nil {
 		return 0, err
 	}
 	var n int32
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		got, qerr := r.q.WithTx(tx).CountWriteOffsByOrder(ctx, db.CountWriteOffsByOrderParams{TenantID: tp, OrderID: op})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: count write-offs: %w", qerr)

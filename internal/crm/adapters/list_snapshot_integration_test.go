@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — moves a lead's or reminder's owner between two reads of one page, which only a
-// concurrent writer does; the commands that change owners are tested elsewhere.
 
 package adapters_test
 
@@ -23,10 +21,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // moveTracer runs move once, right after the first statement of a page read that touches table has finished: the
@@ -72,7 +71,7 @@ func TestLeadList_OnePageReadsOneSnapshot(t *testing.T) {
 			t.Parallel()
 			base := crmRepoFixture(t)
 			admin := pg.NewTransactor(base)
-			tid := tenant.ID(ids.NewV7().String())
+			tid := tenancy.ID(ids.NewV7().String())
 			tctx := withTenantCtxFromString(t.Context(), tid.String())
 			members := []string{uuid.NewString(), uuid.NewString()}
 			now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
@@ -89,9 +88,8 @@ func TestLeadList_OnePageReadsOneSnapshot(t *testing.T) {
 				}
 			}
 			tr := &moveTracer{table: "crm_leads", move: func() {
-				require.NoError(t, admin.WithinTxPgxTenant(t.Context(), tid.String(), func(ctx context.Context, tx pgx.Tx) error {
-					_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $1 WHERE id = $2`, members[tc.to], moved[0])
-					return err
+				require.NoError(t, admin.WithinTxPgxTenant(t.Context(), tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
+					return seeddb.New(tx).SeedLeadAssignee(ctx, seeddb.SeedLeadAssigneeParams{Assignee: members[tc.to], ID: moved[0]})
 				}))
 			}}
 			tp := tracedPool(t, base, tr)
@@ -117,7 +115,7 @@ func TestFollowUps_OnePageReadsOneSnapshot(t *testing.T) {
 			t.Parallel()
 			base := crmRepoFixture(t)
 			admin := pg.NewTransactor(base)
-			tid := tenant.ID(ids.NewV7().String())
+			tid := tenancy.ID(ids.NewV7().String())
 			tctx := withTenantCtxFromString(t.Context(), tid.String())
 			members := []string{uuid.NewString(), uuid.NewString()}
 			now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
@@ -137,9 +135,8 @@ func TestFollowUps_OnePageReadsOneSnapshot(t *testing.T) {
 				}
 			}
 			tr := &moveTracer{table: "crm.reminders", move: func() {
-				require.NoError(t, admin.WithinTxPgxTenant(t.Context(), tid.String(), func(ctx context.Context, tx pgx.Tx) error {
-					_, err := tx.Exec(ctx, `UPDATE crm.reminders SET assigned_to_membership_id = $1 WHERE id = $2`, members[tc.to], moved)
-					return err
+				require.NoError(t, admin.WithinTxPgxTenant(t.Context(), tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
+					return seeddb.New(tx).SeedReminderAssignee(ctx, seeddb.SeedReminderAssigneeParams{Assignee: members[tc.to], ID: moved})
 				}))
 			}}
 			tp := tracedPool(t, base, tr)

@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; the 58 companies are seeded by two bulk statements
 // as the schema owner, on t.Context().
-// arch-test:raw-sql-reason — seeds 232,000 orders and quotations in two statements as the schema owner (FK
-// triggers off: the plan, not the quotation graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -24,7 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -36,7 +34,7 @@ func TestListReaders_PlanCustom(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	tr := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	reads := map[string]func(ctx context.Context) error{
 		"orders": func(ctx context.Context) error {
 			_, err := adapters.NewOrderReader(pool, tr).ListOrders(ctx, tid, query.OrderListFilter{}, pagination.Cursor{}, 51)
@@ -58,7 +56,7 @@ func TestListReaders_PlanCustom(t *testing.T) {
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) { // arch-test:serial — one shared pool, a read each
 			var mode string
-			if err := tr.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			if err := tr.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 				if err := read(ctx); err != nil {
 					return err
 				}
@@ -137,7 +135,7 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scope ids: %v", err)
 	}
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 
 	from, to := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 2, 10, 0, 0, 0, 0, time.UTC)
 	later := pagination.Cursor{SortValue: time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}
@@ -193,13 +191,13 @@ func quotationFilterOf(f query.OrderListFilter) query.QuotationListFilter {
 // parameters the reader builds, planned in a transaction bound the way the reader binds it
 // ([pg.SetTenantAndCustomPlansOnTx]: the tenant, and plan_cache_mode = force_custom_plan, so the
 // statement is planned with its values, a custom plan).
-func listPlan(t *testing.T, tenantID tenant.ID, file, name string, params any) string {
+func listPlan(t *testing.T, tenantID tenancy.ID, file, name string, params any) string {
 	t.Helper()
 	tx, err := sharedPG.Pool(t).Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	if err := pg.SetTenantAndCustomPlansOnTx(t.Context(), tx, tenantID.String()); err != nil {
+	if err := pg.SetTenantAndCustomPlansOnTx(t.Context(), tx, tenancy.ID(tenantID.String())); err != nil {
 		t.Fatalf("bind the tenant and custom plans: %v", err)
 	}
 	st := pgtest.ShippedStatement(t, file, name)
@@ -302,7 +300,7 @@ func TestOrdersList_StockShortReadsItsPartialIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scope ids: %v", err)
 	}
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 	later := pagination.Cursor{SortValue: time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}
 	for _, c := range []struct {
 		name   string

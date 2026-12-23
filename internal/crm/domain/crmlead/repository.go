@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ----- Sentinel errors ------------------------------------------------------
@@ -61,12 +61,12 @@ type Repository interface {
 	// when ctx carries one. A lead with events, an assignee, product ranges or dosage forms is refused
 	// (the statement would lose them). A phone the company already holds is
 	// [ErrPhoneTaken].
-	AddMany(ctx context.Context, tenantID tenant.ID, ls []*CrmLead) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, ls []*CrmLead) error
 
 	// ListIDsBySourceKeys answers, among keys, the records of import kind kind (customers or leads: one key space
 	// each) of tenantID that carry one as the key an import landed them under (design 2026-12-12 §4.2.1: the record
 	// is its own claim), each with its id and import.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]Keyed, error)
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]Keyed, error)
 
 	// UpdateByID loads the lead (scoped to tenantID), runs updateFn (which
 	// mutates state via aggregate methods), then persists + emits events —
@@ -77,24 +77,24 @@ type Repository interface {
 	//
 	// Returns [ErrNotFound] when the lead doesn't exist in the tenant
 	// (or RLS hides it).
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*CrmLead) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*CrmLead) (bool, error)) error
 
 	// GetByID returns the lead from the supplied tenant or [ErrNotFound].
 	// Read-only path; does not drain events or open a write transaction.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*CrmLead, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*CrmLead, error)
 
 	// GetBySourcePurchaseID returns the lead minted from the given
 	// Platform purchase event under the supplied tenant scope, or
 	// [ErrNotFound] when no such lead exists. The subscriber's
 	// idempotency check uses this.
-	GetBySourcePurchaseID(ctx context.Context, tenantID tenant.ID, purchaseID string) (*CrmLead, error)
+	GetBySourcePurchaseID(ctx context.Context, tenantID tenancy.ID, purchaseID string) (*CrmLead, error)
 
 	// ListPage is the cursor-paginated list endpoint per ADR 0038.
 	// Sort tuple is (created_at DESC, id DESC). filter narrows the
 	// returned set; all filter fields are optional (empty/zero means
 	// no filter). The returned [pagination.Page] carries HasMore +
 	// NextCursor for the next-page request.
-	ListPage(ctx context.Context, tenantID tenant.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*CrmLead], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*CrmLead], error)
 }
 
 // Keyed is a customer named by its source key: its id and the import that landed it (what ADR 0081 rule 2
@@ -116,11 +116,11 @@ type PhoneHolder struct {
 type PhoneFinder interface {
 	// FindByPhone returns the oldest lead of tenantID holding phone other than except (the lead being
 	// edited; "" when creating), or [ErrNotFound] when no lead holds it.
-	FindByPhone(ctx context.Context, tenantID tenant.ID, phone string, except ID) (PhoneHolder, error)
+	FindByPhone(ctx context.Context, tenantID tenancy.ID, phone string, except ID) (PhoneHolder, error)
 	// ListByPhones answers, for each of phones a lead of tenantID holds, the oldest such lead: every lead,
 	// purchased ones included (a workbook import never lands a second lead on a phone). A phone nobody
 	// holds, and "", are absent from the map.
-	ListByPhones(ctx context.Context, tenantID tenant.ID, phones []string) (map[string]ID, error)
+	ListByPhones(ctx context.Context, tenantID tenancy.ID, phones []string) (map[string]ID, error)
 }
 
 // TimeRange is a half-open range of instants [From, To); nil is an open end. The query handler builds it
@@ -271,5 +271,5 @@ type Filer struct {
 type FilerFinder interface {
 	// FilersOf answers, for each of ids that is a lead of tenantID, its [Filer]; an id that is no lead of the
 	// company is absent from the map.
-	FilersOf(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]Filer, error)
+	FilersOf(ctx context.Context, tenantID tenancy.ID, ids []ID) (map[ID]Filer, error)
 }

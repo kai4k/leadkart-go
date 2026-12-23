@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -15,7 +15,7 @@ import (
 // ReverseCreditApplicationCommand is the input of POST /credit-applications/{id}/reversals: undo one application of a
 // customer's credit with a reversing entry. Its day is the company's business day (the terms reader's, F19).
 type ReverseCreditApplicationCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who undoes it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author        creditapplication.Author
 	ApplicationID creditapplication.ID
@@ -103,7 +103,7 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 // checkNotSettling refuses (creditapplication.ErrOrderSettling, re-review N2) the reversal of apps when an invoice one
 // of them is in or out of belongs to an order whose cancel is not settled yet: read under the customer's money lock the
 // caller holds, which the settlement takes too. No invoice named reads nothing.
-func checkNotSettling(ctx context.Context, balances creditapplication.BalanceReader, tid tenant.ID, offset int, apps []*creditapplication.Application) error {
+func checkNotSettling(ctx context.Context, balances creditapplication.BalanceReader, tid tenancy.ID, offset int, apps []*creditapplication.Application) error {
 	refs := creditapplication.InvoiceRefs(apps)
 	if len(refs) == 0 {
 		return nil

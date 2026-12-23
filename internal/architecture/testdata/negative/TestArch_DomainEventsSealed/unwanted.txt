@@ -1,0 +1,1 @@
+internal/demo/domain/gadget/events.go:Event

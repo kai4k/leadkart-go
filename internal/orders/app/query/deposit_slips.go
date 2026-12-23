@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
@@ -60,14 +60,14 @@ func (f DepositSlipFilter) Empty() bool {
 // DepositSlipReader is the read side of the slips, declared with its consumer.
 type DepositSlipReader interface {
 	// ListPage returns the filtered slips newest first after cursor, at most limit, each with its cheque count and total.
-	ListPage(ctx context.Context, tenantID tenant.ID, filter DepositSlipFilter, cursor pagination.Cursor, limit int) ([]DepositSlipView, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, filter DepositSlipFilter, cursor pagination.Cursor, limit int) ([]DepositSlipView, error)
 	// Cheques returns the cheques of one slip, oldest cheque date first.
-	Cheques(ctx context.Context, tenantID tenant.ID, slipID depositslip.ID) ([]DepositSlipChequeView, error)
+	Cheques(ctx context.Context, tenantID tenancy.ID, slipID depositslip.ID) ([]DepositSlipChequeView, error)
 }
 
 // ListDepositSlipsPageQuery is the cursor-paginated list of slips.
 type ListDepositSlipsPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   DepositSlipFilter
@@ -131,7 +131,7 @@ func NewGetDepositSlipHandler(slips DepositSlipLoader, rows DepositSlipReader) G
 
 // GetDepositSlipQuery selects one slip.
 type GetDepositSlipQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	SlipID   depositslip.ID
 }
 

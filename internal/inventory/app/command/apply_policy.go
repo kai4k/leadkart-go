@@ -9,7 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // PolicyReplicaStore is the write side of Inventory' replica of the company
@@ -19,12 +19,12 @@ type PolicyReplicaStore interface {
 	// StoreIfNewer stores the policy only when its version is newer than the
 	// stored one (or nothing is stored) and reports whether it did. A duplicate
 	// or reordered event stores nothing: that is not an error.
-	StoreIfNewer(ctx context.Context, tenantID tenant.ID, policy commercepolicy.Versioned) (bool, error)
+	StoreIfNewer(ctx context.Context, tenantID tenancy.ID, policy commercepolicy.Versioned) (bool, error)
 }
 
 // ApplyPolicyCommand carries one companysettings.policy_changed.v1 event.
 type ApplyPolicyCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Version  int64
 	Policy   commercepolicy.Policy
 }
@@ -62,7 +62,7 @@ func (h ApplyPolicyHandler) Handle(ctx context.Context, cmd ApplyPolicyCommand) 
 		return ApplyPolicyResult{}, fmt.Errorf("apply policy: invalid policy: %w", errs.Err())
 	}
 	var out ApplyPolicyResult
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		stored, err := h.store.StoreIfNewer(ctx, cmd.TenantID, commercepolicy.Versioned{Version: cmd.Version, Policy: cmd.Policy})
 		out.Stored = stored
 		return err

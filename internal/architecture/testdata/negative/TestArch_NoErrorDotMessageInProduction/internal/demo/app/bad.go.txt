@@ -1,0 +1,5 @@
+package app
+
+func f(err error) bool {
+	return err.Error() == "x"
+}

@@ -9,12 +9,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // errReopenNeedsTx is a reopen record read or written outside a transaction: its callers hold the order's note lock
@@ -35,7 +35,7 @@ func NewOrderReopenRepository(pool *pgxpool.Pool) *OrderReopenRepository {
 var _ consignmentnote.ReopenRepository = (*OrderReopenRepository)(nil)
 
 // Add records a reopen at reopenedAt, keeping the later of it and the one recorded.
-func (r *OrderReopenRepository) Add(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, by membership.ID) error {
+func (r *OrderReopenRepository) Add(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, by memberid.ID) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errReopenNeedsTx
@@ -56,7 +56,7 @@ func (r *OrderReopenRepository) Add(ctx context.Context, tenantID tenant.ID, ord
 }
 
 // GetByOrderID returns the order's latest reopen (false: never reopened).
-func (r *OrderReopenRepository) GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
+func (r *OrderReopenRepository) GetByOrderID(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return time.Time{}, false, errReopenNeedsTx
@@ -79,7 +79,7 @@ func (r *OrderReopenRepository) GetByOrderID(ctx context.Context, tenantID tenan
 type orderKey struct{ tenantID, orderID pgtype.UUID }
 
 // orderKeyOf parses the company and order ids.
-func orderKeyOf(tenantID tenant.ID, orderID consignmentnote.OrderID) (orderKey, error) {
+func orderKeyOf(tenantID tenancy.ID, orderID consignmentnote.OrderID) (orderKey, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return orderKey{}, err

@@ -45,7 +45,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -118,7 +118,7 @@ func (r *FakeRepository) Add(_ context.Context, b *batch.Batch) error {
 
 // GetByProductAndNumber returns the batch the manufacturer's number names for the product in the
 // tenant, or [batch.ErrNotFound] — the unique (product_id, batch_number) lookup of the adapter.
-func (r *FakeRepository) GetByProductAndNumber(_ context.Context, tenantID tenant.ID, productID product.ID, batchNumber string) (*batch.Batch, error) {
+func (r *FakeRepository) GetByProductAndNumber(_ context.Context, tenantID tenancy.ID, productID product.ID, batchNumber string) (*batch.Batch, error) {
 	for _, b := range r.Batches {
 		if b.TenantID() == tenantID && b.ProductID() == productID && b.BatchNumber() == batchNumber {
 			return b, nil
@@ -141,7 +141,7 @@ func (r *FakeRepository) GetByProductAndNumber(_ context.Context, tenantID tenan
 // caller observes mutations even if it returns (false, nil). This
 // mirrors the pg adapter's behavior — both rely on the aggregate's
 // invariants being re-checked at persist time, not snapshot-rollback.
-func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id batch.ID, fn func(*batch.Batch) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id batch.ID, fn func(*batch.Batch) (bool, error)) error {
 
 	r.UpdateCalls++
 	if r.UpdateErr != nil {
@@ -195,7 +195,7 @@ func (r *FakeRepository) numberTaken(b *batch.Batch) bool {
 
 // GetByID returns the batch (scoped to tenantID) or
 // [batch.ErrNotFound]. Batches in other tenants are hidden — mirrors the SQL adapter's RLS-bound behavior.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id batch.ID) (*batch.Batch, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id batch.ID) (*batch.Batch, error) {
 
 	b, ok := r.Batches[id]
 	if !ok {
@@ -211,7 +211,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id batch
 // tests exercise the listing path against a real testcontainers DB).
 // The stub returns the zero page so the interface stays satisfied
 // without a list fake nobody exercises from the command layer.
-func (r *FakeRepository) ListByProductPage(_ context.Context, _ tenant.ID, _ product.ID, _ batch.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*batch.Batch], error) {
+func (r *FakeRepository) ListByProductPage(_ context.Context, _ tenancy.ID, _ product.ID, _ batch.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*batch.Batch], error) {
 	return pagination.Page[*batch.Batch]{Items: []*batch.Batch{}}, nil
 }
 
@@ -225,7 +225,7 @@ func (r *FakeRepository) ListByProductPage(_ context.Context, _ tenant.ID, _ pro
 // batch first. `now` is the wall-clock instant the caller threads in;
 // the fake compares strict greater-than (matches the SQL `expiry_date
 // > $2`).
-func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenancy.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
 	out := make([]*batch.Batch, 0)
 	for _, b := range r.Batches {
 		if b.TenantID() != tenantID {
@@ -263,7 +263,7 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.I
 // ListIncompleteForProduct returns the product's batches FEFO leaves out only for a gap (free
 // units; no expiry, or a sellable expiry and no MRP): a missing expiry first, then oldest first,
 // as the adapter's query.
-func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID tenancy.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
 	out := make([]*batch.Batch, 0)
 	for _, b := range r.Batches {
 		if b.TenantID() != tenantID || b.ProductID() != productID || b.AvailableQuantity() <= 0 {
@@ -299,7 +299,7 @@ func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID te
 // statement: a batch number the product (or the chunk) already has is
 // [batch.ErrBatchNumberTaken] and nothing is added; a batch of another tenant or with events is
 // refused.
-func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*batch.Batch) error {
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, bs []*batch.Batch) error {
 	type key struct {
 		product product.ID
 		number  string
@@ -347,7 +347,7 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*ba
 }
 
 // ListIDsByNumber answers the tenant's batches holding one of keys, as the adapter's read.
-func (r *FakeRepository) ListIDsByNumber(_ context.Context, tenantID tenant.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
+func (r *FakeRepository) ListIDsByNumber(_ context.Context, tenantID tenancy.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
 	want := make(map[batch.NumberKey]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
@@ -364,7 +364,7 @@ func (r *FakeRepository) ListIDsByNumber(_ context.Context, tenantID tenant.ID, 
 
 // ListIDsBySourceKeys answers the tenant's batches landed from one of keys, keyed by source key, as
 // the adapter's read.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]batch.Keyed, error) {
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string]batch.Keyed, error) {
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
@@ -379,7 +379,7 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 }
 
 // ListIDsByPendingMakerKeys answers the tenant's batches waiting on one of keys, by key, in id order.
-func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string][]batch.ID, error) {
+func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string][]batch.ID, error) {
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
@@ -399,7 +399,7 @@ func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID t
 }
 
 // ListPendingMakerKeys answers the distinct keys the batches ids still wait on.
-func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant.ID, ids []batch.ID) ([]string, error) {
+func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenancy.ID, ids []batch.ID) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, id := range ids {
@@ -414,7 +414,7 @@ func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant
 
 // UpdateByIDs runs updateFn on each of the tenant's batches in ids (id order), as the SQL adapter does
 // in one transaction; an error stops at once (the SQL adapter rolls all back, the fake keeps what ran).
-func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
+func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenancy.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
 	r.UpdateCalls++
 	if r.UpdateErr != nil {
 		return r.UpdateErr

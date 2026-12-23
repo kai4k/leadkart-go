@@ -6,10 +6,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // HandlerAssignRoutedLead is the CI-stable handler name of the assignment of a routed lead. DO NOT rename.
@@ -39,7 +39,7 @@ func batchOf(id uuid.UUID) string {
 // Handle is the typed handler for `crm.lead_routed.v1`.
 func (s *AssignRoutedLeadSubscriber) Handle(ctx context.Context, evt *integrationevents.CrmLeadRoutedV1) error {
 	if err := s.assign.Handle(ctx, command.AssignRoutedLeadCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadID: crmlead.ID(evt.LeadID.String()), Member: evt.Member.String(), RuleIndex: evt.RuleIndex, BatchID: batchOf(evt.BatchID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), LeadID: crmlead.ID(evt.LeadID.String()), Member: evt.Member.String(), RuleIndex: evt.RuleIndex, BatchID: batchOf(evt.BatchID),
 	}); err != nil {
 		return fmt.Errorf("crm subscribers: assign a routed lead: %w", err)
 	}

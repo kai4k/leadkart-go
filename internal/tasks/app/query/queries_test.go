@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -17,7 +17,7 @@ import (
 var clockNow = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 
 // seed adds one pending task assigned to assignee, due at due.
-func seed(t *testing.T, repo *workitemtest.FakeRepository, tid tenant.ID, assignee string, due time.Time) *workitem.WorkItem {
+func seed(t *testing.T, repo *workitemtest.FakeRepository, tid tenancy.ID, assignee string, due time.Time) *workitem.WorkItem {
 	t.Helper()
 	w, err := workitem.NewManual(workitem.NewParams{
 		ID: workitem.ID(uuid.NewString()), TenantID: tid, Type: workitem.TypeFollowUp, Priority: workitem.PriorityMedium, Title: "Call",
@@ -31,7 +31,7 @@ func seed(t *testing.T, repo *workitemtest.FakeRepository, tid tenant.ID, assign
 func TestGetWorkItemHandler_AnswersTheViewOrNotFound(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()
-	tid, me := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, me := tenancy.ID(uuid.NewString()), uuid.NewString()
 	w := seed(t, repo, tid, me, clockNow.Add(time.Hour))
 	h := query.NewGetWorkItemHandler(repo)
 
@@ -41,14 +41,14 @@ func TestGetWorkItemHandler_AnswersTheViewOrNotFound(t *testing.T) {
 
 	_, err = h.Handle(t.Context(), query.GetWorkItemQuery{TenantID: tid, WorkItemID: workitem.ID(uuid.NewString())})
 	require.ErrorIs(t, err, query.ErrWorkItemNotFound)
-	_, err = h.Handle(t.Context(), query.GetWorkItemQuery{TenantID: tenant.ID(uuid.NewString()), WorkItemID: w.ID()})
+	_, err = h.Handle(t.Context(), query.GetWorkItemQuery{TenantID: tenancy.ID(uuid.NewString()), WorkItemID: w.ID()})
 	require.ErrorIs(t, err, query.ErrWorkItemNotFound, "another company's task is not found")
 }
 
 func TestListWorkItemsHandler_PagesTheScope(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()
-	tid, me, other := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
+	tid, me, other := tenancy.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
 	seed(t, repo, tid, me, clockNow.Add(time.Hour))
 	seed(t, repo, tid, other, clockNow.Add(2*time.Hour))
 	h := query.NewListWorkItemsHandler(repo)
@@ -66,7 +66,7 @@ func TestListWorkItemsHandler_PagesTheScope(t *testing.T) {
 func TestDashboardHandler_CountsAsOfTheInjectedClock(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()
-	tid, me := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, me := tenancy.ID(uuid.NewString()), uuid.NewString()
 	seed(t, repo, tid, me, clockNow.Add(48*time.Hour))
 	h := query.NewDashboardHandler(repo, func() time.Time { return clockNow })
 

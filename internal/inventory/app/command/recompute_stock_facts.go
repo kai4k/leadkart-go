@@ -5,19 +5,19 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 // StockFactsStore writes the per-product stock facts from the live batches.
 type StockFactsStore interface {
-	Recompute(ctx context.Context, tenantID tenant.ID, productIDs []product.ID, batchIDs []batch.ID) error
+	Recompute(ctx context.Context, tenantID tenancy.ID, productIDs []product.ID, batchIDs []batch.ID) error
 }
 
 // RecomputeStockFactsCommand names what changed: products, or batches whose products changed.
 type RecomputeStockFactsCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ProductIDs []product.ID
 	BatchIDs   []batch.ID
 }

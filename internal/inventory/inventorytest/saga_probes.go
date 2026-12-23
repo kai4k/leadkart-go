@@ -19,7 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 )
 
@@ -83,7 +83,7 @@ type Movement = db.ListMovementsByProductPageRow
 
 // MovementsBySource is every ledger row a source (an order id) wrote, oldest first. The ledger is read
 // by product (ListProductsByTenantPage, ListMovementsByProductPage), as no shipped query reads it by source.
-func MovementsBySource(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, source string) ([]Movement, error) {
+func MovementsBySource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, source string) ([]Movement, error) {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return nil, err
@@ -126,7 +126,7 @@ func maxUUID() pgtype.UUID {
 
 // TamperMovement appends one ledger row shaped like the source's first reservation, with the type
 // and quantity given: a ledger no command could have written.
-func TamperMovement(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, source, typ string, qty int64) error {
+func TamperMovement(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, source, typ string, qty int64) error {
 	rows, err := MovementsBySource(ctx, tx, tenantID, source)
 	if err != nil {
 		return err
@@ -153,7 +153,7 @@ func TamperMovement(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, source, 
 }
 
 // StockRequestExists reports whether Inventory decided the request.
-func StockRequestExists(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, requestID string) (bool, error) {
+func StockRequestExists(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, requestID string) (bool, error) {
 	id, err := pgconv.ParseUUID("request id", requestID)
 	if err != nil {
 		return false, err
@@ -183,7 +183,7 @@ func CountBatchesOfProduct(ctx context.Context, tx pgx.Tx, productID string) (in
 }
 
 // CountMovementsOfProduct is how many ledger rows a product has.
-func CountMovementsOfProduct(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, productID string) (int, error) {
+func CountMovementsOfProduct(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, productID string) (int, error) {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return 0, err

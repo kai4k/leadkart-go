@@ -9,7 +9,11 @@ import (
 	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -20,14 +24,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
@@ -63,7 +65,7 @@ type orderedRequests struct {
 	writes *[]string
 }
 
-func (o orderedRequests) UpdateByID(ctx context.Context, tenantID tenant.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
+func (o orderedRequests) UpdateByID(ctx context.Context, tenantID tenancy.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
 	*o.writes = append(*o.writes, "request")
 	return o.FakeRepository.UpdateByID(ctx, tenantID, id, fn)
 }
@@ -74,7 +76,7 @@ func newCredWorld(t *testing.T) *credWorld {
 		families: refreshtokentest.NewFakeRepository(), requests: emailchangetest.NewFakeRepository(), writes: &[]string{}}
 	p := permission.IdentityPermissions
 	w.hr = w.customRole(t, "HR Manager", role.HierarchyLevelManager, p.Users.View, p.Users.Update)
-	w.guard = command.NewPersonChangeGuard(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, awClock)
+	w.guard = command.NewPersonChangeGuard(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, testNewStamp, awClock)
 	return w
 }
 
@@ -100,8 +102,8 @@ func (w *credWorld) got(t *testing.T, id person.ID) *person.Person {
 func (w *credWorld) elsewhere(t *testing.T, m *membership.Membership, s membership.Status) *membership.Membership {
 	t.Helper()
 	w.next++
-	other := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: m.PersonID(),
-		TenantID: tenant.ID(awID(8000)), Status: s, JoinedAt: testNow})
+	other := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(w.next)), PersonID: m.PersonID(),
+		TenantID: tenancy.ID(awID(8000)), Status: s, JoinedAt: testNow})
 	if err := w.members.Add(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ type loginState struct {
 }
 
 // loginOf is the state of membership id's login now (zero when it has none).
-func (w *credWorld) loginOf(t *testing.T, id membership.ID) loginState {
+func (w *credWorld) loginOf(t *testing.T, id memberid.ID) loginState {
 	t.Helper()
 	l, err := w.logins.GetByID(t.Context(), id)
 	if errors.Is(err, login.ErrNotFound) {
@@ -130,7 +132,7 @@ func (w *credWorld) loginOf(t *testing.T, id membership.ID) loginState {
 }
 
 // signsIn reports whether plain is the password of membership id's login.
-func (w *credWorld) signsIn(t *testing.T, id membership.ID, plain string) bool {
+func (w *credWorld) signsIn(t *testing.T, id memberid.ID, plain string) bool {
 	t.Helper()
 	h := w.loginOf(t, id).hash
 	return !h.IsZero() && argon2.Verify(plain, h.String()) == nil
@@ -212,9 +214,9 @@ func (w *credWorld) hrActor(t *testing.T, m *membership.Membership) authority.Ac
 func staffActor(t *testing.T, super bool, who person.ID) authority.Actor {
 	t.Helper()
 	r := authority.RankNone.Int()
-	a, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9001)), TenantID: tenant.ID(awID(9000)), Rank: &r,
+	a, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(awID(9001)), TenantID: tenancy.ID(awID(9000)), Rank: &r,
 		IsPlatformOperator: !super, IsSuperUser: super, EffectivePermissions: []string{permission.IdentityPermissions.Platform.UsersManage},
-		OperatorPersonID: who, PlatformTenantID: tenant.ID(awID(9000))})
+		OperatorPersonID: who, PlatformTenantID: tenancy.ID(awID(9000))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +237,7 @@ func (w *credWorld) resetter() command.AdminResetPasswordHandler {
 }
 
 func (w *credWorld) resetterWithin(attempts command.AttemptLimiter) command.AdminResetPasswordHandler {
-	return command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
+	return command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.logins, testNewStamp, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 // The helpers below are the handlers on a budget that allows every attempt (a test that is not
@@ -246,7 +248,7 @@ func (w *credWorld) staffResetter() command.PlatformResetPasswordHandler {
 }
 
 func (w *credWorld) staffResetterWithin(attempts command.AttemptLimiter) command.PlatformResetPasswordHandler {
-	return command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
+	return command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.logins, testNewStamp, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 func (w *credWorld) emailEditor() command.ChangeUserEmailHandler {
@@ -254,7 +256,7 @@ func (w *credWorld) emailEditor() command.ChangeUserEmailHandler {
 }
 
 func (w *credWorld) emailEditorWithin(attempts command.AttemptLimiter) command.ChangeUserEmailHandler {
-	return command.NewChangeUserEmailHandler(w.guard, w.following(), w.personsRepo(), w.logins, w.families, w.requestsRepo(), attempts, awClock, newTestPersonID)
+	return command.NewChangeUserEmailHandler(w.guard, w.following(), w.personsRepo(), w.logins, testNewStamp, w.families, w.requestsRepo(), attempts, awClock, newTestPersonID)
 }
 
 // followingLogins is the membership store whose login follows a membership that moves to another
@@ -264,7 +266,7 @@ type followingLogins struct {
 	logins *logintest.FakeRepository
 }
 
-func (f followingLogins) UpdateByID(ctx context.Context, tenantID tenant.ID, id membership.ID, fn func(*membership.Membership) (bool, error)) error {
+func (f followingLogins) UpdateByID(ctx context.Context, tenantID tenancy.ID, id memberid.ID, fn func(*membership.Membership) (bool, error)) error {
 	var written *membership.Membership
 	err := f.FakeRepository.UpdateByID(ctx, tenantID, id, func(m *membership.Membership) (bool, error) {
 		ok, err := fn(m)
@@ -289,7 +291,7 @@ func (w *credWorld) staffEmailEditor() command.ChangePersonEmailHandler {
 }
 
 func (w *credWorld) staffEmailEditorWithin(attempts command.AttemptLimiter) command.ChangePersonEmailHandler {
-	return command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.logins, w.families, w.requestsRepo(), attempts, awClock)
+	return command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.logins, testNewStamp, w.families, w.requestsRepo(), attempts, awClock)
 }
 
 // workflowRig is the email-change workflow with the caller's request on an unlimited budget.
@@ -299,7 +301,7 @@ type workflowRig struct {
 }
 
 func (w *credWorld) workflow() workflowRig {
-	wf := command.NewEmailChangeRequestHandlers(w.guard, fakeUoW{}, w.lock, w.following(), w.roles, w.personsRepo(), w.logins, w.families, w.requestsRepo(), awClock,
+	wf := command.NewEmailChangeRequestHandlers(w.guard, fakeUoW{}, w.lock, w.following(), w.roles, w.personsRepo(), w.logins, testNewStamp, w.families, w.requestsRepo(), awClock,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
 	return workflowRig{EmailChangeRequestHandlers: wf, Create: wf.NewCreate(unlimitedAttempts{})}
 }
@@ -468,7 +470,7 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 	}
 	limiter := &budget{allow: 100}
 	h := w.resetterWithin(limiter).WithArgonGate(saturatedGate(t))
-	reset := func(m membership.ID, a authority.Actor) error {
+	reset := func(m memberid.ID, a authority.Actor) error {
 		_, err := h.Handle(t.Context(), command.AdminResetPasswordCommand{TenantID: awTenant, MembershipID: m, Actor: a})
 		return err
 	}
@@ -485,7 +487,7 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 		{"without users.update", reset(exec.ID(), credActor(t, spanning, authority.RankUser)), authority.ErrNoAuthority},
 		{"an impersonation session", reset(exec.ID(), impersonating), authority.ErrImpersonationNotAllowed},
 		{"an inactive member", reset(inactive.ID(), adminActor), command.ErrCredentialsMemberInactive},
-		{"no such member", reset(membership.ID(awID(4444)), adminActor), command.ErrUserNotFound},
+		{"no such member", reset(memberid.ID(awID(4444)), adminActor), command.ErrUserNotFound},
 	}
 	for _, c := range cases {
 		if !errors.Is(c.err, c.want) {
@@ -585,8 +587,8 @@ func TestPlatformResetPassword_StaffResetsAnyoneButStaffOnlyBySuperUsers(t *test
 	if !w.loginOf(t, owner.ID()).mustChange {
 		t.Fatal("not applied")
 	}
-	staffer := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(9003)), PersonID: person.ID(awID(9004)),
-		TenantID: tenant.ID(awID(9000)), Status: membership.StatusActive, JoinedAt: testNow})
+	staffer := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(9003)), PersonID: person.ID(awID(9004)),
+		TenantID: tenancy.ID(awID(9000)), Status: membership.StatusActive, JoinedAt: testNow})
 	if err := w.members.Add(t.Context(), staffer); err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +626,7 @@ func TestPlatformResetPassword_SetsThePasswordOnTheTickedCompaniesOnly(t *testin
 	xFamily := seedFamilyIn(t, w.families, p.ID(), awTenant)
 	op := staffActor(t, false, person.ID(awID(9002)))
 
-	temp, err := w.staffResetter().Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: p.ID(), MembershipIDs: []membership.ID{exec.ID()}, Actor: op})
+	temp, err := w.staffResetter().Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: p.ID(), MembershipIDs: []memberid.ID{exec.ID()}, Actor: op})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +643,7 @@ func TestPlatformResetPassword_SetsThePasswordOnTheTickedCompaniesOnly(t *testin
 		t.Fatal("the session of the company not ticked ended")
 	}
 
-	if _, err := w.staffResetter().Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: p.ID(), MembershipIDs: []membership.ID{membership.ID(awID(4444))}, Actor: op}); !errors.Is(err, command.ErrUserNotFound) {
+	if _, err := w.staffResetter().Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: p.ID(), MembershipIDs: []memberid.ID{memberid.ID(awID(4444))}, Actor: op}); !errors.Is(err, command.ErrUserNotFound) {
 		t.Fatalf("a membership not the person's: %v, want ErrUserNotFound", err)
 	}
 	if w.loginOf(t, inY.ID()) != yBefore {
@@ -659,12 +661,12 @@ func TestPlatformResetPassword_SetsThePasswordOnTheTickedCompaniesOnly(t *testin
 // change's transaction, under the person lock, and every read after it see it.
 type becomesStaff struct {
 	*membershiptest.FakeRepository
-	platform tenant.ID
+	platform tenancy.ID
 	after    int
 	reads    *int
 }
 
-func newBecomesStaff(inner *membershiptest.FakeRepository, platform tenant.ID) becomesStaff {
+func newBecomesStaff(inner *membershiptest.FakeRepository, platform tenancy.ID) becomesStaff {
 	return becomesStaff{FakeRepository: inner, platform: platform, after: 2, reads: new(int)}
 }
 
@@ -675,14 +677,14 @@ func (s becomesStaff) ListAllForPerson(ctx context.Context, id person.ID) ([]*me
 	if err != nil || !staff {
 		return all, err
 	}
-	m, err := membership.New(membership.ID(awID(9050)), id, s.platform, membership.ID(""), awClock())
+	m, err := membership.New(memberid.ID(awID(9050)), id, s.platform, memberid.ID(""), awClock())
 	return append(all, m), err
 }
 
 func (s becomesStaff) ListCurrentRefsForPersonInTx(ctx context.Context, id person.ID) ([]membership.Ref, error) {
 	refs, err := s.FakeRepository.ListCurrentRefsForPersonInTx(ctx, id)
 	if *s.reads >= s.after {
-		refs = append(refs, membership.Ref{ID: membership.ID(awID(9050)), TenantID: s.platform, Status: membership.StatusActive})
+		refs = append(refs, membership.Ref{ID: memberid.ID(awID(9050)), TenantID: s.platform, Status: membership.StatusActive})
 	}
 	return refs, err
 }
@@ -699,28 +701,28 @@ func TestStaffCredentialChanges_DecideTheTargetIsStaffUnderThePersonLock(t *test
 	w.withPassword(t, exec)
 	loginBefore := w.loginOf(t, exec.ID())
 	id, err := w.workflow().Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
-		NewEmail: mustAddr(t, "asked@example.com"), Reason: "reason", Actor: credActor(t, exec, authority.RankUser)})
+		NewEmail: mustAddr(t, faketest.New(t).Email("asked")), Reason: "reason", Actor: credActor(t, exec, authority.RankUser)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	platform := tenant.ID(awID(9000))
+	platform := tenancy.ID(awID(9000))
 	guardOver := func(m becomesStaff) command.PersonChangeGuard {
-		return command.NewPersonChangeGuard(fakeUoW{}, w.lock, m, w.roles, w.personsRepo(), w.logins, awClock)
+		return command.NewPersonChangeGuard(fakeUoW{}, w.lock, m, w.roles, w.personsRepo(), w.logins, testNewStamp, awClock)
 	}
 	op := staffActor(t, false, person.ID(awID(9002)))
 
 	resetStore := newBecomesStaff(w.members, platform)
-	reset := command.NewPlatformResetPasswordHandler(guardOver(resetStore), resetStore, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
+	reset := command.NewPlatformResetPasswordHandler(guardOver(resetStore), resetStore, w.personsRepo(), w.logins, testNewStamp, w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 	if _, err := reset.Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: exec.PersonID(), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("reset: %v, want ErrInsufficientRank", err)
 	}
 	editStore := newBecomesStaff(w.members, platform)
-	edit := command.NewChangePersonEmailHandler(guardOver(editStore), editStore, w.personsRepo(), w.logins, w.families, w.requestsRepo(), unlimitedAttempts{}, awClock)
-	if err := edit.Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: exec.PersonID(), Email: mustAddr(t, "edited@example.com"), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
+	edit := command.NewChangePersonEmailHandler(guardOver(editStore), editStore, w.personsRepo(), w.logins, testNewStamp, w.families, w.requestsRepo(), unlimitedAttempts{}, awClock)
+	if err := edit.Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: exec.PersonID(), Email: mustAddr(t, faketest.New(t).Email("edited")), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("edit: %v, want ErrInsufficientRank", err)
 	}
 	decideStore := newBecomesStaff(w.members, platform)
-	decide := command.NewEmailChangeRequestHandlers(guardOver(decideStore), fakeUoW{}, w.lock, decideStore, w.roles, w.personsRepo(), w.logins, w.families, w.requestsRepo(), awClock,
+	decide := command.NewEmailChangeRequestHandlers(guardOver(decideStore), fakeUoW{}, w.lock, decideStore, w.roles, w.personsRepo(), w.logins, testNewStamp, w.families, w.requestsRepo(), awClock,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) }).DecideAsStaff
 	if err := decide.Handle(t.Context(), command.DecideAsStaffCommand{RequestID: id, Approve: true, Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("decide: %v, want ErrInsufficientRank", err)
@@ -754,7 +756,7 @@ func TestChangeUserEmail_MovesTheMembershipCancelsThePendingRequestAndEndsTheSes
 	stamp := w.loginOf(t, exec.ID()).stamp
 	fam := seedFamilyIn(t, w.families, from.ID(), awTenant)
 	if _, err := w.workflow().Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
-		NewEmail: mustAddr(t, "wish@example.com"), Reason: "new name", Actor: credActor(t, exec, authority.RankUser)}); err != nil {
+		NewEmail: mustAddr(t, faketest.New(t).Email("wish")), Reason: "new name", Actor: credActor(t, exec, authority.RankUser)}); err != nil {
 		t.Fatal(err)
 	}
 	adminActor := w.adminOf(t, admin)
@@ -804,11 +806,11 @@ func TestChangeUserEmail_MovesTheMembershipCancelsThePendingRequestAndEndsTheSes
 }
 
 // currentIn makes a person of their own, current (status s) only in company tid, and answers them.
-func (w *credWorld) currentIn(t *testing.T, tid tenant.ID, s membership.Status) *person.Person {
+func (w *credWorld) currentIn(t *testing.T, tid tenancy.ID, s membership.Status) *person.Person {
 	t.Helper()
 	p := personFor(t, w.persons, newTestPersonID())
 	w.next++
-	if err := w.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: p.ID(),
+	if err := w.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(w.next)), PersonID: p.ID(),
 		TenantID: tid, Status: s, JoinedAt: testNow})); err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +833,7 @@ func TestChangeUserEmail_RefusesAnAddressCurrentInAnotherCompany(t *testing.T) {
 	edit := func(addr email.Address) error {
 		return w.emailEditor().Handle(t.Context(), command.ChangeUserEmailCommand{TenantID: awTenant, MembershipID: exec.ID(), Email: addr, Actor: adminActor})
 	}
-	z := tenant.ID(awID(8100))
+	z := tenancy.ID(awID(8100))
 	for _, s := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
 		if err := edit(w.currentIn(t, z, s).Email()); !errors.Is(err, command.ErrEmailTaken) {
 			t.Fatalf("an address %s in another company: %v, want ErrEmailTaken", s, err)
@@ -873,7 +875,7 @@ func TestEmailChangeRequests_TheSecondApprovalOfOneAddressIsRefused(t *testing.T
 		t.Fatal(err)
 	}
 	// Another company approved the same address first: its member's person now holds it.
-	first := w.currentIn(t, tenant.ID(awID(8200)), membership.StatusActive)
+	first := w.currentIn(t, tenancy.ID(awID(8200)), membership.StatusActive)
 	if err := w.persons.UpdateByID(t.Context(), first.ID(), func(p *person.Person) (bool, error) {
 		return true, p.ChangeEmail(mustAddr(t, "shared@example.com"), person.EmailChange{By: admin.PersonID()}, testNow)
 	}); err != nil {
@@ -901,7 +903,7 @@ func TestEmailChangeRequests_ARequestForAnAddressCurrentElsewhereIsRefusedAtCrea
 		return wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
 			NewEmail: addr, Reason: "new address", Actor: credActor(t, exec, authority.RankUser)})
 	}
-	z := tenant.ID(awID(8300))
+	z := tenancy.ID(awID(8300))
 	for _, st := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
 		if _, err := create(w.currentIn(t, z, st).Email()); !errors.Is(err, command.ErrEmailTaken) {
 			t.Fatalf("an address %s in another company: %v, want ErrEmailTaken", st, err)
@@ -929,28 +931,28 @@ func TestChangeUserEmail_BudgetAndRefusals(t *testing.T) {
 	}
 	limiter := &budget{allow: 1}
 	h := w.emailEditorWithin(limiter)
-	edit := func(m membership.ID, a authority.Actor, addr string) error {
+	edit := func(m memberid.ID, a authority.Actor, addr string) error {
 		return h.Handle(t.Context(), command.ChangeUserEmailCommand{TenantID: awTenant, MembershipID: m, Email: mustAddr(t, addr), Actor: a})
 	}
-	if err := edit(exec.ID(), w.hrActor(t, hr), "hr@example.com"); !errors.Is(err, authority.ErrAdminTierOnly) {
+	if err := edit(exec.ID(), w.hrActor(t, hr), faketest.New(t).Email("hr")); !errors.Is(err, authority.ErrAdminTierOnly) {
 		t.Fatalf("HR Manager: %v, want ErrAdminTierOnly", err)
 	}
-	if err := edit(owner.ID(), w.adminOf(t, admin), "boss@example.com"); !errors.Is(err, authority.ErrCredentialsStaffOnly) {
+	if err := edit(owner.ID(), w.adminOf(t, admin), faketest.New(t).Email("boss")); !errors.Is(err, authority.ErrCredentialsStaffOnly) {
 		t.Fatalf("owner: %v, want ErrCredentialsStaffOnly", err)
 	}
 	if len(limiter.keys) != 0 {
 		t.Fatalf("refusals spent %d attempts", len(limiter.keys))
 	}
-	if err := edit(exec.ID(), w.adminOf(t, admin), "one@example.com"); err != nil {
+	if err := edit(exec.ID(), w.adminOf(t, admin), faketest.New(t).Email("one")); err != nil {
 		t.Fatal(err)
 	}
 	var tooMany *signin.TooManyAttemptsError
-	if err := edit(exec.ID(), w.adminOf(t, admin), "two@example.com"); !errors.As(err, &tooMany) {
+	if err := edit(exec.ID(), w.adminOf(t, admin), faketest.New(t).Email("two")); !errors.As(err, &tooMany) {
 		t.Fatalf("second edit: %v, want signin.TooManyAttemptsError", err)
 	}
 	staffLimiter := &budget{allow: 0}
 	err := w.staffEmailEditorWithin(staffLimiter).Handle(t.Context(), command.ChangePersonEmailCommand{
-		PersonID: exec.PersonID(), Email: mustAddr(t, "three@example.com"), Actor: staffActor(t, false, person.ID(awID(9002)))})
+		PersonID: exec.PersonID(), Email: mustAddr(t, faketest.New(t).Email("three")), Actor: staffActor(t, false, person.ID(awID(9002)))})
 	if !errors.As(err, &tooMany) || staffLimiter.keys[0] != awID(9002) {
 		t.Fatalf("staff edit over budget: %v %v", err, staffLimiter.keys)
 	}
@@ -964,12 +966,12 @@ func TestChangePersonEmail_CancelsAnyCompanysPendingRequest(t *testing.T) {
 	exec := w.member(t, w.exec)
 	personFor(t, w.persons, exec.PersonID())
 	if _, err := w.workflow().Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
-		NewEmail: mustAddr(t, "wish@example.com"), Reason: "new name", Actor: credActor(t, exec, authority.RankUser)}); err != nil {
+		NewEmail: mustAddr(t, faketest.New(t).Email("wish")), Reason: "new name", Actor: credActor(t, exec, authority.RankUser)}); err != nil {
 		t.Fatal(err)
 	}
 	*w.writes = nil
 	if err := w.staffEmailEditor().Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: exec.PersonID(),
-		Email: mustAddr(t, "staff@example.com"), Actor: staffActor(t, false, person.ID(awID(9002)))}); err != nil {
+		Email: mustAddr(t, faketest.New(t).Email("staff")), Actor: staffActor(t, false, person.ID(awID(9002)))}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*w.writes) == 0 || (*w.writes)[0] != "person" {
@@ -1002,7 +1004,7 @@ func TestEmailChangeRequests_CompanyWorkflow(t *testing.T) {
 		return wf.Decide.Handle(t.Context(), command.DecideEmailChangeRequestCommand{TenantID: awTenant, RequestID: id, Approve: true, Actor: a})
 	}
 
-	first, err := create(exec, execActor, "one@example.com")
+	first, err := create(exec, execActor, faketest.New(t).Email("one"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1057,7 +1059,7 @@ func TestEmailChangeRequests_CompanyWorkflow(t *testing.T) {
 	}
 
 	// a peer admin's request: no lateral decision, answered as no such request (ACR-M2)
-	peerReq, err := create(peer, w.adminOf(t, peer), "peer@example.com")
+	peerReq, err := create(peer, w.adminOf(t, peer), faketest.New(t).Email("peer"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1066,7 +1068,7 @@ func TestEmailChangeRequests_CompanyWorkflow(t *testing.T) {
 	}
 
 	// the owner's own request is LeadKart staff's; the company admin is answered 404 (ACR-M2)
-	ownerReq, err := create(owner, credActor(t, owner, authority.RankOwner, tenantAdminEffective()...), "boss@example.com")
+	ownerReq, err := create(owner, credActor(t, owner, authority.RankOwner, tenantAdminEffective()...), faketest.New(t).Email("boss"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1107,8 +1109,8 @@ func TestEmailChangeRequests_StaffDecisionRules(t *testing.T) {
 	w := newCredWorld(t)
 	exec := w.member(t, w.exec)
 	personFor(t, w.persons, exec.PersonID())
-	staffer := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(9003)), PersonID: person.ID(awID(9004)),
-		TenantID: tenant.ID(awID(9000)), Status: membership.StatusActive, JoinedAt: testNow})
+	staffer := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(9003)), PersonID: person.ID(awID(9004)),
+		TenantID: tenancy.ID(awID(9000)), Status: membership.StatusActive, JoinedAt: testNow})
 	if err := w.members.Add(t.Context(), staffer); err != nil {
 		t.Fatal(err)
 	}
@@ -1161,12 +1163,12 @@ func TestEmailChangeRequests_CreateRefusals(t *testing.T) {
 	if err := create(exec, p.Email(), "reason", actor); !errors.Is(err, emailchange.ErrSameEmail) {
 		t.Fatalf("same: %v", err)
 	}
-	if err := create(inactive, mustAddr(t, "gone@example.com"), "reason", credActor(t, inactive, authority.RankUser)); !errors.Is(err, command.ErrCredentialsMemberInactive) {
+	if err := create(inactive, mustAddr(t, faketest.New(t).Email("gone")), "reason", credActor(t, inactive, authority.RankUser)); !errors.Is(err, command.ErrCredentialsMemberInactive) {
 		t.Fatalf("inactive requester: %v", err)
 	}
 	r := authority.RankOwner.Int()
 	imp, _ := authority.NewActor(authority.ActorInput{MembershipID: exec.ID(), TenantID: awTenant, Rank: &r, IsImpersonation: true})
-	if err := create(exec, mustAddr(t, "x@example.com"), "reason", imp); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+	if err := create(exec, mustAddr(t, faketest.New(t).Email("x")), "reason", imp); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
 		t.Fatalf("impersonation: %v", err)
 	}
 }
@@ -1210,11 +1212,11 @@ func TestMarkMemberLeft_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *t
 		t.Fatal(err)
 	}
 	id, err := wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
-		NewEmail: mustAddr(t, "leaving@example.com"), Reason: "reason", Actor: credActor(t, exec, authority.RankUser)})
+		NewEmail: mustAddr(t, faketest.New(t).Email("leaving")), Reason: "reason", Actor: credActor(t, exec, authority.RankUser)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	deact := command.NewMarkMemberLeftHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, wf.Leavers, awClock)
+	deact := command.NewMarkMemberLeftHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, testNewStamp, wf.Leavers, awClock)
 	if err := deact.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "left", Actor: adminActor}); err != nil {
 		t.Fatal(err)
 	}
@@ -1239,11 +1241,11 @@ func TestAssignUserRole_APromotedRequesterSendsTheRequestToStaff(t *testing.T) {
 	personFor(t, w.persons, admin.PersonID())
 	wf := w.workflow()
 	id, err := wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: admin.ID(),
-		NewEmail: mustAddr(t, "promoted@example.com"), Reason: "reason", Actor: w.adminOf(t, admin)})
+		NewEmail: mustAddr(t, faketest.New(t).Email("promoted")), Reason: "reason", Actor: w.adminOf(t, admin)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assign := command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, wf.Rerouter, awClock)
+	assign := command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, testNewStamp, wf.Rerouter, awClock)
 	ownerActor := credActor(t, owner, authority.RankOwner, tenantAdminEffective()...)
 	approver := func() emailchange.Approver {
 		r, _ := w.requests.GetByID(t.Context(), awTenant, id)
@@ -1275,7 +1277,7 @@ func TestAssignUserRole_APromotedRequesterSendsTheRequestToStaff(t *testing.T) {
 // must-change temporary password living ttl, the person's session in the company (fam; none when
 // empty) ended joined_company, and the login's InitialPasswordIssuedEvent naming the membership
 // and the issuer.
-func wantInitialPassword(t *testing.T, logins *logintest.FakeRepository, id membership.ID, plain string, ttl time.Duration,
+func wantInitialPassword(t *testing.T, logins *logintest.FakeRepository, id memberid.ID, plain string, ttl time.Duration,
 	families *refreshtokentest.FakeRepository, fam refreshtoken.FamilyID, by person.ID,
 ) {
 	t.Helper()
@@ -1314,7 +1316,7 @@ func TestRegisterTenant_ReturningOwnersLoginIsTheNewCompanys(t *testing.T) {
 	if err := deps.persons.Add(t.Context(), existing); err != nil {
 		t.Fatal(err)
 	}
-	inY := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(7102)), PersonID: existing.ID(), TenantID: tenant.ID(awID(7103)),
+	inY := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(7102)), PersonID: existing.ID(), TenantID: tenancy.ID(awID(7103)),
 		Status: membership.StatusActive, JoinedAt: testNow})
 	if err := deps.memberships.Add(t.Context(), inY); err != nil {
 		t.Fatal(err)

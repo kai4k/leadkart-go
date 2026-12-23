@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"net/http/httptest"
+)
+
+func TestA(t *testing.T) {
+	_ = httptest.NewServer(nil)
+}

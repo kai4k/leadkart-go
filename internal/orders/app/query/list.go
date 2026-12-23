@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // OrderListFilter narrows the order list. Every field is off at its zero value.
@@ -74,12 +74,12 @@ type QuotationListFilter struct {
 // the implementation lives in orders/adapters. Rows come ordered
 // (created_at DESC, id DESC) per ADR 0038, after cursor, at most limit.
 type OrderReader interface {
-	ListOrders(ctx context.Context, tenantID tenant.ID, filter OrderListFilter, cursor pagination.Cursor, limit int) ([]OrderView, error)
+	ListOrders(ctx context.Context, tenantID tenancy.ID, filter OrderListFilter, cursor pagination.Cursor, limit int) ([]OrderView, error)
 }
 
 // QuotationReader is the read side of the quotation list.
 type QuotationReader interface {
-	ListQuotations(ctx context.Context, tenantID tenant.ID, filter QuotationListFilter, cursor pagination.Cursor, limit int) ([]QuotationView, error)
+	ListQuotations(ctx context.Context, tenantID tenancy.ID, filter QuotationListFilter, cursor pagination.Cursor, limit int) ([]QuotationView, error)
 }
 
 // PlacedDays is a placed-date filter in calendar days of the company's business day (RW2-3): From and
@@ -91,7 +91,7 @@ type PlacedDays struct {
 }
 
 // placedRange resolves days into [from, to) instants of the company's business day.
-func placedRange(ctx context.Context, policy PolicyReader, tid tenant.ID, days PlacedDays) (from, to *time.Time, err error) {
+func placedRange(ctx context.Context, policy PolicyReader, tid tenancy.ID, days PlacedDays) (from, to *time.Time, err error) {
 	if days.From == nil && days.To == nil {
 		return nil, nil, nil
 	}
@@ -116,7 +116,7 @@ func placedRange(ctx context.Context, policy PolicyReader, tid tenant.ID, days P
 
 // ListOrdersPageQuery is the cursor-paginated order list under tenant scope.
 type ListOrdersPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   OrderListFilter
@@ -184,7 +184,7 @@ func (l scopedListLog) start() time.Time { return l.now() }
 
 // record measures one scoped list; a whole-company list (restricted false) binds no ids and is not
 // measured.
-func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.ID, scope leadscope.Scope, restricted bool, leadIDsBound int, started time.Time) {
+func (l scopedListLog) record(ctx context.Context, list string, tenantID tenancy.ID, scope leadscope.Scope, restricted bool, leadIDsBound int, started time.Time) {
 	if !restricted {
 		return
 	}
@@ -275,7 +275,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 
 // ListQuotationsPageQuery is the cursor-paginated quotation list under tenant scope.
 type ListQuotationsPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   QuotationListFilter

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // PurchaseLink is a bought lead the company already held, attached to the lead that holds its number
@@ -19,7 +19,7 @@ type PurchaseLink struct {
 // PurchaseAttachedEvent fires when [CrmLead.AttachPurchase] links a bought lead to this one.
 type PurchaseAttachedEvent struct {
 	LeadID         ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	PurchaseID     string
 	PlatformLeadID string
 	At             time.Time

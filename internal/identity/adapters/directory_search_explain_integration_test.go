@@ -4,9 +4,6 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — seeds rows shared by every subtest.
-// arch-test:raw-sql-reason — seeds tens of thousands of rows in a few statements as the schema owner and
-// reads the plans of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
-// aggregate at a time.
 
 package adapters_test
 
@@ -21,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // C3-2: the directory search is bounded by the company's own members: under a custom and a generic plan the
@@ -71,7 +69,7 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 	} {
 		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)

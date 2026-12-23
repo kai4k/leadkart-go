@@ -8,9 +8,9 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
@@ -118,7 +118,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	// Register the attempt first, against each login it is tried on: the lock decision is read
 	// from the rows it wrote, and a lock blocks that login only (fix round 1, C1).
 	now := h.now()
-	ids := make([]membership.ID, len(tried))
+	ids := make([]memberid.ID, len(tried))
 	for i, c := range tried {
 		ids[i] = c.Company.MembershipID
 	}

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // A bill nothing settled can be cancelled: it owes nothing from then on, takes no payment and no debit,
@@ -38,7 +38,7 @@ var (
 // Cancellation is who cancelled the bill, when and why; the zero value of a live bill.
 type Cancellation struct {
 	Reason string
-	By     membership.ID
+	By     memberid.ID
 	At     time.Time
 }
 
@@ -55,7 +55,7 @@ type ReceiptRelease struct {
 }
 
 // Cancel cancels a bill nothing has settled.
-func (b *Bill) Cancel(reason string, by membership.ID, now time.Time) error {
+func (b *Bill) Cancel(reason string, by memberid.ID, now time.Time) error {
 	if b.status == StatusCancelled {
 		return ErrAlreadyCancelled
 	}

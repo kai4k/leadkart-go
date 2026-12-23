@@ -44,11 +44,14 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoInterfaceEmptyInStructFields(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoInterfaceEmptyInStructFields", checkNoInterfaceEmptyInStructFields)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoInterfaceEmptyInStructFields(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		if strings.Contains(slash, "/adapters/db/") {
 			return
@@ -73,7 +76,7 @@ func TestArch_NoInterfaceEmptyInStructFields(t *testing.T) {
 							strings.Contains(slash, "test") {
 							continue
 						}
-						bad = append(bad, slash+": "+ts.Name.Name+"."+fname.Name)
+						out = append(out, finding{key: fxaKey(root, path) + ":" + ts.Name.Name + "." + fname.Name, msg: "struct field typed any"})
 					}
 				}
 			}
@@ -81,10 +84,7 @@ func TestArch_NoInterfaceEmptyInStructFields(t *testing.T) {
 		})
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("struct field typed `any`/`interface{}` — use typed field or generics:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -99,8 +99,11 @@ func TestArch_NoInterfaceEmptyInStructFields(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TypeAssertionsUseCommaOk(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TypeAssertionsUseCommaOk", checkTypeAssertionsUseCommaOk)
+}
 
-	root := internalDir(t)
+func checkTypeAssertionsUseCommaOk(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	// Detect a `.(SomeType)` that's NOT in a `:= x.(T)` (comma-ok)
 	// AND not in a type-switch. Heuristic: line containing `.(`
 	// but lacking `,` near the assertion AND lacking `type)`.
@@ -110,10 +113,10 @@ func TestArch_TypeAssertionsUseCommaOk(t *testing.T) {
 	// substrings (e.g. a goleak ignore "pkg.(*Pool).method") don't
 	// false-positive — same rationale as stripping comments.
 	stringRE := regexp.MustCompile(`"[^"]*"`)
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
+		key := fxaKey(root, path)
 		body := stripGoComments(string(src))
 		lines := strings.Split(body, "\n")
 		for i, ln := range lines {
@@ -136,14 +139,10 @@ func TestArch_TypeAssertionsUseCommaOk(t *testing.T) {
 			if regexp.MustCompile(`\.\([A-Z]\)`).MatchString(ln) {
 				continue
 			}
-			bad = append(bad, slash+":"+itoa(i+1))
+			out = append(out, finding{key, "raw type-assertion x.(*T) (panics on miss) — use comma-ok or errors.As, line " + itoa(i+1)})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("raw type-assertion x.(*T) (panics on miss) — use comma-ok or errors.As:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -229,14 +228,17 @@ func checkNoUntypedNumericConstantsInBusiness(t *testing.T, root, ext string) []
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoHungarianNotation(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoHungarianNotation", checkNoHungarianNotation)
+}
 
-	root := internalDir(t)
+func checkNoHungarianNotation(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// Match exported type names beginning with I, T, C, S, E + a
 	// second uppercase letter. The most common Hungarian forms.
 	hunRE := regexp.MustCompile(`^type\s+(I[A-Z]\w+|T[A-Z]\w+|C[A-Z]\w+)\b`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		body := stripGoComments(string(src))
 		for _, ln := range strings.Split(body, "\n") {
 			m := hunRE.FindStringSubmatch(strings.TrimSpace(ln))
@@ -266,14 +268,11 @@ func TestArch_NoHungarianNotation(t *testing.T) {
 				strings.HasPrefix(name, "Inb") || strings.HasPrefix(name, "Inv") {
 				continue
 			}
-			bad = append(bad, pathToSlash(path)+": "+name)
+			out = append(out, finding{key: fxaKey(root, path) + ":" + name, msg: "Hungarian-notation type name"})
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("Hungarian-notation type name (Go uses bare names — Effective Go):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------

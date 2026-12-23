@@ -2,15 +2,12 @@
 
 // arch-test:no-timeout-needed — per-test clone database; seeding is a few short tenant-scoped txs.
 // arch-test:sql-contract — the Home read of the caller's reminders (home_reminders.sql), on real Postgres under RLS.
-// arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
-//   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test
 
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,9 +17,12 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -86,39 +86,16 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	companies := `(SELECT $1::uuid AS id, 2000 AS leads, 40 AS members UNION ALL SELECT md5('ho' || k)::uuid, 200, 2 FROM generate_series(1, 20) k)`
-	for _, stmt := range []string{
-		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
-		`INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, city, created_at)
-		 SELECT md5('hl' || c.id || g)::uuid, c.id, 'interested', 'warm', 'Store ' || g, '+9196' || lpad(g::text, 8, '0'), 'Pune', $2::timestamptz - interval '400 days'
-		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.leads) g`,
-		`INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, notes,
-		                           sent_at, marked_sent_by_membership_id, created_at)
-		 SELECT gen_random_uuid(), c.id, md5('hl' || c.id || (1 + (g * 7) % c.leads))::uuid, md5('hm' || c.id || m)::uuid, md5('hm' || c.id || m)::uuid,
-		        'manual', CASE WHEN g % 4 = 0 THEN 'pending' ELSE 'sent' END,
-		        CASE WHEN g % 4 = 0 THEN $2::timestamptz - interval '60 days' + (g / 4) * interval '21 hours 36 minutes'
-		             ELSE $2::timestamptz - interval '330 days' + g * interval '19 hours' END, 'call',
-		        CASE WHEN g % 4 <> 0 THEN $2::timestamptz - interval '1 day' END, CASE WHEN g % 4 <> 0 THEN md5('hm' || c.id || m)::uuid END,
-		        $2::timestamptz - interval '400 days'
-		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.members) m CROSS JOIN LATERAL generate_series(1, 400) g`,
-	} {
-		var args []any
-		if strings.Contains(stmt, "$1") {
-			args = append(args, tid, now)
-		}
-		_, err = owner.Exec(ctx, stmt, args...)
-		require.NoError(t, err, stmt)
-	}
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx)) // no foreign keys: the rows are the statistics, not the graph
+	at := pgconv.PgRequiredTimestamp(now)
+	require.NoError(t, q.SeedHomeLeads(ctx, seeddb.SeedHomeLeadsParams{Now: at, TenantID: tid}))
+	require.NoError(t, q.SeedHomeReminders(ctx, seeddb.SeedHomeRemindersParams{Now: at, TenantID: tid}))
 	// beside a long tail of 5,000 one-lead companies (md5('ho' || 21..5020)), each with one reminder
 	tail := pgtest.Tail{Seed: "ho", From: 21, To: 5020, Each: 1, Like: tid}
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.reminders")
-	for _, table := range []string{"crm.crm_leads", "crm.reminders"} {
-		_, err = owner.Exec(ctx, "ANALYZE "+table)
-		require.NoError(t, err)
-	}
-	var me string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hm' || $1::uuid || 1)::uuid::text`, tid).Scan(&me))
-	return me
+	pgtest.Analyze(t, owner, "crm.crm_leads", "crm.reminders")
+	return crmtest.MD5UUID("hm" + tid + "1").String()
 }
 
 // The Home statements as the application runs them, under RLS, planned custom (the mode the Home reader ships: JoinTxPgxTenantCustomPlans; a generic plan prices a
@@ -160,7 +137,7 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 			} {
 				tx, berr := pool.Begin(t.Context())
 				require.NoError(t, berr)
-				rlstest.SetSessionTenant(t, t.Context(), tx, tid)
+				rlstest.SetSessionTenant(t, t.Context(), tx, tenancy.ID(tid))
 				got, perr := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, perr)

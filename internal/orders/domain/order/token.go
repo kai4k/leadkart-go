@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // TokenKind names what paid an order's token: a receipt earmarked to it (the token saga) or a cleared cheque line.
@@ -45,7 +45,7 @@ func (o *Order) TokenRef() (TokenRef, bool) { return o.tokenRef, !o.tokenRef.IsZ
 // RecordToken takes ref as the order's token: quotation_approved → token_paid, remembering the ref. The same ref again
 // is a no-op (a redelivery); a token_paid order with another ref, or one taken by hand, is [ErrTokenAlreadyRecorded];
 // a cancelled order is [ErrCancelled]; any other state is [ErrNotAwaitingToken].
-func (o *Order) RecordToken(ref TokenRef, actor membership.ID, now time.Time) error {
+func (o *Order) RecordToken(ref TokenRef, actor memberid.ID, now time.Time) error {
 	if taken, err := tokenTaken(o.state, o.tokenRef, ref); taken || err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func tokenTaken(state State, held, ref TokenRef) (bool, error) {
 // ReopenToken takes the token ref paid back: token_paid → quotation_approved, clearing the ref, when the money that
 // paid it was returned (a cheque that bounced after it cleared). Any other state, or a token paid by other money, is
 // left alone and false is returned.
-func (o *Order) ReopenToken(ref TokenRef, actor membership.ID, now time.Time) (bool, error) {
+func (o *Order) ReopenToken(ref TokenRef, actor memberid.ID, now time.Time) (bool, error) {
 	if o.state != StateTokenPaid || ref.IsZero() || o.tokenRef != ref {
 		return false, nil
 	}
@@ -108,7 +108,7 @@ const ReopenReasonTokenWithdrawn = "token_withdrawn"
 //     request and the reservation the release voids if it has not run yet. The first confirm's facts go (F19): its
 //     times, its credit terms and any credit override, so a reconfirm runs the whole confirm again;
 //   - invoiced or later stays as it is (the invoice is issued; the token is the invoice's money now).
-func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor membership.ID, now time.Time) (bool, error) {
+func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor memberid.ID, now time.Time) (bool, error) {
 	if ref.IsZero() || o.tokenRef != ref {
 		return false, nil
 	}
@@ -160,7 +160,7 @@ func (o *Order) KeepWithoutToken(ref TokenRef) bool {
 }
 
 // requireActorAndTime is the author and the moment every order change names.
-func requireActorAndTime(actor membership.ID, now time.Time) error {
+func requireActorAndTime(actor memberid.ID, now time.Time) error {
 	if actor == "" {
 		return fmt.Errorf("%w: actor required", ErrInvalid)
 	}
@@ -173,7 +173,7 @@ func requireActorAndTime(actor membership.ID, now time.Time) error {
 // MoveToken hands the token from to other live money, to: the money that paid it was returned, but the order holds other
 // money that pays it, so it stays token_paid and only the ref changes. An order that is not token_paid with ref from
 // is left alone and false is returned (a redelivery, or a token paid by other money).
-func (o *Order) MoveToken(from, to TokenRef, actor membership.ID, now time.Time) (bool, error) {
+func (o *Order) MoveToken(from, to TokenRef, actor memberid.ID, now time.Time) (bool, error) {
 	if err := to.validate(); err != nil {
 		return false, err
 	}
@@ -197,7 +197,7 @@ type StockReleaseAsk struct {
 	PriorState           State
 	ReservationRequestID string
 	ReopenedAt           time.Time
-	By                   membership.ID
+	By                   memberid.ID
 }
 
 // ErrNoStockReleasePending is returned by [Order.ResendStockRelease] when no release waits for Inventory's answer.

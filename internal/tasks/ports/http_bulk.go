@@ -6,12 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
@@ -20,7 +20,7 @@ import (
 
 // bulkCommand turns the request body into the command, or the 400 that names what is malformed:
 // the shared bulktransfer parse, the same one the CRM bulk assignment uses.
-func bulkCommand(req BulkReassignWorkItemsRequest, tid tenant.ID, actedBy string) (command.BulkReassignWorkItemsCommand, bulktransfer.Request, *bulktransfer.Problem) {
+func bulkCommand(req BulkReassignWorkItemsRequest, tid tenancy.ID, actedBy string) (command.BulkReassignWorkItemsCommand, bulktransfer.Request, *bulktransfer.Problem) {
 	parsed, bad := bulktransfer.Parse(
 		bulktransfer.Request{To: req.ToAssigneeMembershipID, Reason: req.Reason, IDs: req.WorkItemIDs, From: req.FromAssigneeMembershipID},
 		authn.CanonicalID, bulktransfer.Codes{InvalidID: errCodeInvalidWorkItemID, TooMany: errCodeTooManyWorkItems})
@@ -55,7 +55,7 @@ func handleBulkReassignWorkItems(log *slog.Logger, a app.Application) http.Handl
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		cmd, parsed, bad := bulkCommand(req, tenant.ID(effTenant), c.MembershipID)
+		cmd, parsed, bad := bulkCommand(req, tenancy.ID(effTenant), c.MembershipID)
 		if bad != nil {
 			httpanswer.WriteProblem(w, bad.Status, bad.Code, bad.Message)
 			return
@@ -111,7 +111,7 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseWorkItemID(w, r)
 		if !ok {
 			return
@@ -176,7 +176,7 @@ func handleHandoverSummary(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, "assignee is outside your scope")
 			return
 		}
-		v, err := a.Queries.HandoverSummary.Handle(r.Context(), query.HandoverSummaryQuery{TenantID: tenant.ID(effTenant), Member: member})
+		v, err := a.Queries.HandoverSummary.Handle(r.Context(), query.HandoverSummaryQuery{TenantID: tenancy.ID(effTenant), Member: member})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: handover summary", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")

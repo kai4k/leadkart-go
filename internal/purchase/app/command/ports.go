@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 )
 
@@ -67,7 +67,7 @@ type ItemFacts struct {
 // ProductFinder answers what the Inventory catalogue says of a product. ErrProductNotFound when the
 // product is not the company's.
 type ProductFinder interface {
-	Product(ctx context.Context, tenantID tenant.ID, productID string) (ItemFacts, error)
+	Product(ctx context.Context, tenantID tenancy.ID, productID string) (ItemFacts, error)
 }
 
 // JudgedLine is one product line of a goods receipt about to be posted, as Inventory judges it: the batch it names, the
@@ -100,23 +100,23 @@ type LineVerdict struct {
 // read: it writes nothing, and runs before the receipt's transaction. The saga then refuses only what changed in
 // between. The answer is aligned with the lines asked.
 type ReceiptAssessor interface {
-	JudgeReceipt(ctx context.Context, tenantID tenant.ID, lines []JudgedLine) ([]LineVerdict, error)
+	JudgeReceipt(ctx context.Context, tenantID tenancy.ID, lines []JudgedLine) ([]LineVerdict, error)
 }
 
 // QuarantineReader answers how many units of a batch are in quarantine: [ErrBatchNotFound] when the batch is not
 // the company's. A read, before the debit note's transaction; Inventory decides again when it sends the units back.
 type QuarantineReader interface {
-	Quarantined(ctx context.Context, tenantID tenant.ID, batchID string) (int64, error)
+	Quarantined(ctx context.Context, tenantID tenancy.ID, batchID string) (int64, error)
 }
 
 // CompanyStateResolver answers the company's own GST facts (Identity's record).
 type CompanyStateResolver interface {
-	CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error)
+	CompanyGST(ctx context.Context, tenantID tenancy.ID) (company.GST, error)
 }
 
 // CashLedger answers how much cash a supplier was already paid on a day (Income Tax s.40A(3) warning).
 type CashLedger interface {
-	CashPaidOn(ctx context.Context, tenantID tenant.ID, supplierID string, day time.Time) (int64, error)
+	CashPaidOn(ctx context.Context, tenantID tenancy.ID, supplierID string, day time.Time) (int64, error)
 }
 
 // Tolerances are the company's receipt and billing tolerances: its commerce policy's purchase group
@@ -135,11 +135,11 @@ type Tolerances struct {
 // transaction on ctx when there is one: Purchase's own event-fed replica of the policy
 // (purchase.policy_replica, ADR 0070 D6 and its 2026-12-03 addendum G4); no module reads another's.
 type TolerancesReader interface {
-	PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (Tolerances, error)
+	PurchaseTolerances(ctx context.Context, tenantID tenancy.ID) (Tolerances, error)
 }
 
 // companyStateOf reads the company and answers its GST state ([company.GST.State]).
-func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenant.ID) (string, error) {
+func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenancy.ID) (string, error) {
 	c, err := r.CompanyGST(ctx, tenantID)
 	if err != nil {
 		return "", err
@@ -152,5 +152,5 @@ func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenant
 // held-row query (a read in its own transaction); [bulkimport.ErrHeldRowNotFound] ONLY for a row the inbox does not
 // hold (an unbound or failing reader answers another error: a route answers 500, a release is redelivered).
 type HeldRowReader interface {
-	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
+	HeldRow(ctx context.Context, tenantID tenancy.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
 }

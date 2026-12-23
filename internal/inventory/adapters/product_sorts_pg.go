@@ -11,7 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -19,14 +19,14 @@ import (
 
 // ListProductsSorted satisfies [query.ProductSortReader]: a budgeted walk of the sort's index answers the keys,
 // then one statement reads those medicines, in one snapshot.
-func (r *ProductReader) ListProductsSorted(ctx context.Context, tenantID tenant.ID, filter query.ProductListFilter, w batch.SaleWindow, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.ProductScan, error) {
+func (r *ProductReader) ListProductsSorted(ctx context.Context, tenantID tenancy.ID, filter query.ProductListFilter, w batch.SaleWindow, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.ProductScan, error) {
 	var none query.ProductScan
 	a, err := productWalkArgsOf(tenantID, filter, w, sort, cursor)
 	if err != nil {
 		return none, err
 	}
 	var scan query.ProductScan
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		keys, resume, werr := walkProducts(ctx, q, sort, cursor, a, limit)
 		if werr != nil {
@@ -53,7 +53,7 @@ type productWalkArgs struct {
 	residual   bool
 }
 
-func productWalkArgsOf(tenantID tenant.ID, filter query.ProductListFilter, w batch.SaleWindow, sort listquery.Sort, c pagination.Cursor) (productWalkArgs, error) {
+func productWalkArgsOf(tenantID tenancy.ID, filter query.ProductListFilter, w batch.SaleWindow, sort listquery.Sort, c pagination.Cursor) (productWalkArgs, error) {
 	a := productWalkArgs{
 		cursorID:   pgconv.PgUUID(uuid.Max),
 		cursorNum:  pagination.FirstPageNum(sort.Desc()),

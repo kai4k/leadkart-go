@@ -8,7 +8,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -55,7 +55,7 @@ func (r *FakeRepository) Add(_ context.Context, q *quotation.Quotation) error {
 
 // GetByID returns [quotation.ErrNotFound] when no row matches (tenant_id, id).
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id quotation.ID,
+	_ context.Context, tenantID tenancy.ID, id quotation.ID,
 ) (*quotation.Quotation, error) {
 	q, ok := r.Store[id]
 	if !ok {
@@ -70,7 +70,7 @@ func (r *FakeRepository) GetByID(
 
 // UpdateByID mutates in-place when the mutator returns (true, nil); drains events on commit.
 func (r *FakeRepository) UpdateByID(
-	ctx context.Context, tenantID tenant.ID, id quotation.ID,
+	ctx context.Context, tenantID tenancy.ID, id quotation.ID,
 	mutator func(*quotation.Quotation) (bool, error),
 ) error {
 	q, err := r.GetByID(ctx, tenantID, id)

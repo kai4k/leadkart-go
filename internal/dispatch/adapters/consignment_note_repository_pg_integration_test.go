@@ -17,14 +17,14 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-func newNote(t *testing.T, tenantID tenant.ID, orderID consignmentnote.OrderID) *consignmentnote.ConsignmentNote {
+func newNote(t *testing.T, tenantID tenancy.ID, orderID consignmentnote.OrderID) *consignmentnote.ConsignmentNote {
 	t.Helper()
 	cn, err := consignmentnote.New(consignmentnote.NewInput{
 		ID:                    consignmentnote.ID(ids.NewV7().String()),
@@ -34,7 +34,7 @@ func newNote(t *testing.T, tenantID tenant.ID, orderID consignmentnote.OrderID) 
 		CarrierName:           "BlueDart",
 		BoxCount:              3,
 		WeightGrams:           4500,
-		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
+		CreatedByMembershipID: memberid.ID(ids.NewV7().String()),
 		Now:                   nowUTC(),
 	})
 	if err != nil {
@@ -48,7 +48,7 @@ func TestConsignmentNoteRepository_AddGetRoundTrip(t *testing.T) {
 	pool := dispatchPool(t)
 	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
 
-	tenantID := tenant.ID(ids.NewV7().String())
+	tenantID := tenancy.ID(ids.NewV7().String())
 	orderID := consignmentnote.OrderID(ids.NewV7().String())
 	cn := newNote(t, tenantID, orderID)
 	if err := repo.Add(t.Context(), cn); err != nil {
@@ -76,13 +76,13 @@ func TestConsignmentNoteRepository_StatusTransitionPersists(t *testing.T) {
 	pool := dispatchPool(t)
 	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
 
-	tenantID := tenant.ID(ids.NewV7().String())
+	tenantID := tenancy.ID(ids.NewV7().String())
 	cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))
 	if err := repo.Add(t.Context(), cn); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 
-	actor, attempt := membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	actor, attempt := memberid.ID(ids.NewV7().String()), ids.NewV7().String()
 	err := repo.UpdateByID(t.Context(), tenantID, cn.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
 		return true, c.RequestDispatch(attempt, "BD-DOCKET-123", actor, nowUTC())
 	})
@@ -123,7 +123,7 @@ func TestConsignmentNoteRepository_DuplicateOrder_Rejected(t *testing.T) {
 	pool := dispatchPool(t)
 	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
 
-	tenantID := tenant.ID(ids.NewV7().String())
+	tenantID := tenancy.ID(ids.NewV7().String())
 	orderID := consignmentnote.OrderID(ids.NewV7().String())
 	if err := repo.Add(t.Context(), newNote(t, tenantID, orderID)); err != nil {
 		t.Fatalf("first add: %v", err)
@@ -139,7 +139,7 @@ func TestConsignmentNoteRepository_GetByID_NotFound(t *testing.T) {
 	t.Parallel()
 	pool := dispatchPool(t)
 	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
-	_, err := repo.GetByID(t.Context(), tenant.ID(ids.NewV7().String()), consignmentnote.ID(ids.NewV7().String()))
+	_, err := repo.GetByID(t.Context(), tenancy.ID(ids.NewV7().String()), consignmentnote.ID(ids.NewV7().String()))
 	if !errors.Is(err, consignmentnote.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
@@ -150,12 +150,12 @@ func TestConsignmentNoteRepository_FailedAttemptIsKeptAndTriedAgain(t *testing.T
 	t.Parallel()
 	pool := dispatchPool(t)
 	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
-	tenantID := tenant.ID(ids.NewV7().String())
+	tenantID := tenancy.ID(ids.NewV7().String())
 	cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))
 	if err := repo.Add(t.Context(), cn); err != nil {
 		t.Fatalf("add: %v", err)
 	}
-	actor, first, second := membership.ID(ids.NewV7().String()), ids.NewV7().String(), ids.NewV7().String()
+	actor, first, second := memberid.ID(ids.NewV7().String()), ids.NewV7().String(), ids.NewV7().String()
 	update := func(fn func(c *consignmentnote.ConsignmentNote) (bool, error)) {
 		t.Helper()
 		if err := repo.UpdateByID(t.Context(), tenantID, cn.ID(), fn); err != nil {
@@ -195,12 +195,12 @@ func TestConsignmentNoteRepository_APendingRepackRoundTripsAndIsCleared(t *testi
 	t.Parallel()
 	pool := dispatchPool(t)
 	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
-	tenantID := tenant.ID(ids.NewV7().String())
+	tenantID := tenancy.ID(ids.NewV7().String())
 	cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))
 	if err := repo.Add(t.Context(), cn); err != nil {
 		t.Fatalf("add: %v", err)
 	}
-	actor, attempt := membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	actor, attempt := memberid.ID(ids.NewV7().String()), ids.NewV7().String()
 	packedAt := cn.PackedAt().Add(2 * time.Hour)
 	eta := packedAt.Add(72 * time.Hour)
 	update := func(fn func(c *consignmentnote.ConsignmentNote) (bool, error)) {

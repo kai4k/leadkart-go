@@ -22,8 +22,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -40,7 +40,7 @@ func TestProductRepository_Add_DuplicateSKU_ReturnsErrSKUTaken(t *testing.T) {
 
 	tx := pg.NewTransactor(pool)
 	products := adapters.NewProductRepository(pool, tx)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 
 	spec := product.Spec{
 		SKU: "DUP-1", Name: "First",
@@ -69,7 +69,7 @@ func TestProductRepository_Add_SKUHeldByInactiveProduct_ReturnsErrSKUTakenByInac
 	defer cancel()
 
 	products := adapters.NewProductRepository(pool, pg.NewTransactor(pool))
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	spec := product.Spec{SKU: "OLD-1", Name: "First", DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateBps: 500}
 	first, _ := product.New(product.ID(ids.NewV7().String()), tid, actor, spec, fixedNow)
 	if err := products.Add(ctx, first); err != nil {

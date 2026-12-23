@@ -2,23 +2,21 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 1,200 receipts in one statement as the schema owner (foreign keys off: the walk, not the order
-// graph, is under test); the repository inserts one aggregate at a time.
 
 package adapters_test
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -30,25 +28,15 @@ func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-	        earmark, earmark_reason, created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, 5000 + g, md5('wide' || (g % 300))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 40), 100 + (g * 37) % 700,
-	          'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
-	   FROM generate_series(0, 1199) g`, tid)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
-	require.NoError(t, err)
+	owner, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedWideReceipts(ctx, tid.String()))
+	pgtest.Analyze(t, owner, "orders.receipts")
 
 	customers := func(n int) []string {
-		rows, qerr := owner.Query(ctx, `SELECT md5('wide' || k)::uuid::text FROM generate_series(0, $1::int - 1) k`, n)
-		require.NoError(t, qerr)
-		out, cerr := pgx.CollectRows(rows, pgx.RowTo[string])
-		require.NoError(t, cerr)
+		out := make([]string, 0, n)
+		for k := range n {
+			out = append(out, md5UUID("wide", k))
+		}
 		return out
 	}
 	type receipt struct {
@@ -58,14 +46,12 @@ func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 		receivedOn string
 	}
 	all := func(scope []string) []receipt {
-		rows, qerr := owner.Query(ctx, `SELECT id::text, customer_lead_id::text, amount_paise, received_on::text FROM orders.receipts
-			WHERE tenant_id = $1 AND customer_lead_id = ANY($2::uuid[])`, tid, scope)
+		rows, qerr := q.OrdersIZReadReceiptsOfCustomers(ctx, ownerseed.OrdersIZReadReceiptsOfCustomersParams{TenantID: tid.String(), Customers: scope})
 		require.NoError(t, qerr)
-		out, cerr := pgx.CollectRows(rows, func(r pgx.CollectableRow) (receipt, error) {
-			var x receipt
-			return x, r.Scan(&x.id, &x.customer, &x.amount, &x.receivedOn)
-		})
-		require.NoError(t, cerr)
+		out := make([]receipt, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, receipt{r.ID, r.CustomerLeadID, r.AmountPaise, r.ReceivedOn})
+		}
 		return out
 	}
 

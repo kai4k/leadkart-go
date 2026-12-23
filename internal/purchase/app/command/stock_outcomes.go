@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -24,7 +24,7 @@ import (
 
 // ConfirmReceiptCommand is Inventory's yes: every product line of the receipt came in, Batches names the batch of each.
 type ConfirmReceiptCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID goodsreceipt.ID
 	Batches   []goodsreceipt.BatchOfLine
 }
@@ -51,7 +51,7 @@ func NewConfirmReceiptHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, rece
 
 // Handle confirms the receipt. A receipt that is no longer pending is left as it is (a repeated answer).
 func (h ConfirmReceiptHandler) Handle(ctx context.Context, cmd ConfirmReceiptCommand) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		now := h.now().UTC()
 		if err := h.lockMaterialsOf(ctx, cmd); err != nil {
 			return fmt.Errorf("purchase confirm receipt: %w", err)
@@ -91,7 +91,7 @@ func (h ConfirmReceiptHandler) lockMaterialsOf(ctx context.Context, cmd ConfirmR
 
 // FailReceiptCommand is Inventory's no: nothing of the receipt came in, for the reason Failure names.
 type FailReceiptCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID goodsreceipt.ID
 	Failure   goodsreceipt.Failure
 }
@@ -115,7 +115,7 @@ func NewFailReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Reposi
 
 // Handle fails the receipt. A receipt that is no longer pending is left as it is (a repeated answer).
 func (h FailReceiptHandler) Handle(ctx context.Context, cmd FailReceiptCommand) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		now := h.now().UTC()
 		err := h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(g *goodsreceipt.GoodsReceipt) (bool, error) {
 			if g.Status() != goodsreceipt.StatusPending {
@@ -151,7 +151,7 @@ func (h FailReceiptHandler) reverseOrder(ctx context.Context, g *goodsreceipt.Go
 
 // IssueDebitNoteOnReturnCommand is Inventory's yes: the note's units went back to the maker.
 type IssueDebitNoteOnReturnCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	NoteID   debitnote.ID
 }
 
@@ -176,7 +176,7 @@ func NewIssueDebitNoteOnReturnHandler(uow pg.TenantUnitOfWork, money MoneyLocker
 
 // Handle issues the note. A note that is no longer pending is left as it is (a repeated answer).
 func (h IssueDebitNoteOnReturnHandler) Handle(ctx context.Context, cmd IssueDebitNoteOnReturnCommand) error {
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := lockMoneyOfNote(ctx, h.money, h.notes, cmd.TenantID, cmd.NoteID); err != nil {
 			return err
 		}
@@ -195,7 +195,7 @@ func (h IssueDebitNoteOnReturnHandler) Handle(ctx context.Context, cmd IssueDebi
 
 // lockMoneyOfNote takes the money lock of the note's supplier, read unlocked first (a note's supplier never changes):
 // the first lock of a write that moves the note's money or its bill's ([creditSettlement]).
-func lockMoneyOfNote(ctx context.Context, money MoneyLocker, notes debitnote.Repository, tid tenant.ID, id debitnote.ID) error {
+func lockMoneyOfNote(ctx context.Context, money MoneyLocker, notes debitnote.Repository, tid tenancy.ID, id debitnote.ID) error {
 	seen, err := notes.GetByID(ctx, tid, id)
 	if err != nil {
 		return err
@@ -207,7 +207,7 @@ func lockMoneyOfNote(ctx context.Context, money MoneyLocker, notes debitnote.Rep
 
 // FailDebitNoteCommand is Inventory's no: nothing was sent back, for the reason Failure names.
 type FailDebitNoteCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	NoteID   debitnote.ID
 	Failure  debitnote.Failure
 }
@@ -234,7 +234,7 @@ func NewFailDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes d
 
 // Handle fails the note. A note that is no longer pending is left as it is (a repeated answer).
 func (h FailDebitNoteHandler) Handle(ctx context.Context, cmd FailDebitNoteCommand) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		now := h.now().UTC()
 		if err := lockMoneyOfNote(ctx, h.money, h.notes, cmd.TenantID, cmd.NoteID); err != nil {
 			return fmt.Errorf("purchase fail debit note: %w", err)
@@ -265,7 +265,7 @@ func (h FailDebitNoteHandler) Handle(ctx context.Context, cmd FailDebitNoteComma
 // ResendStockRequestCommand names the document whose request to Inventory is sent again: exactly one of Receipt and
 // Note.
 type ResendStockRequestCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Receipt  goodsreceipt.ID
 	Note     debitnote.ID
 }

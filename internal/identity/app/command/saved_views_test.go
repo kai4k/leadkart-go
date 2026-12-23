@@ -12,12 +12,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview/savedviewtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const savedViewMember = "0190a000-0000-7000-8000-0000000000a1"
@@ -159,7 +158,7 @@ func TestSavedViews_OneLiveNamePerList(t *testing.T) {
 	commands := savedViewCommands(views, &savedviewtest.FakeDefaultRepository{})
 	create := func(actor, name string) (savedview.ID, error) {
 		c := createSavedView(`{"v":1,"layout":"list"}`)
-		c.Actor, c.Name = membership.ID(actor), name
+		c.Actor, c.Name = memberid.ID(actor), name
 		return commands.Create(t.Context(), c)
 	}
 	rename := func(id savedview.ID, name string) error {
@@ -208,12 +207,12 @@ type txSpyViews struct {
 	spy *txSpy
 }
 
-func (s txSpyViews) LockOwnerList(ctx context.Context, _ tenant.ID, _ membership.ID, _ string) error {
+func (s txSpyViews) LockOwnerList(ctx context.Context, _ tenancy.ID, _ memberid.ID, _ string) error {
 	s.spy.note(ctx, "lock")
 	return nil
 }
 
-func (s txSpyViews) GetByID(ctx context.Context, tenantID tenant.ID, id savedview.ID) (*savedview.View, error) {
+func (s txSpyViews) GetByID(ctx context.Context, tenantID tenancy.ID, id savedview.ID) (*savedview.View, error) {
 	s.spy.note(ctx, "see")
 	return s.FakeRepository.GetByID(ctx, tenantID, id)
 }
@@ -228,12 +227,12 @@ func (s txSpyDefaults) Add(ctx context.Context, d *savedview.Default) error {
 	return s.FakeDefaultRepository.Add(ctx, d)
 }
 
-func (s txSpyDefaults) GetByList(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string) (*savedview.Default, error) {
+func (s txSpyDefaults) GetByList(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string) (*savedview.Default, error) {
 	return s.FakeDefaultRepository.GetByList(ctx, tenantID, owner, listKey)
 }
 
 func (s txSpyDefaults) UpdateByKeys(
-	ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string, mutator func(*savedview.Default) (bool, error),
+	ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string, mutator func(*savedview.Default) (bool, error),
 ) error {
 	s.spy.note(ctx, "update")
 	return s.FakeDefaultRepository.UpdateByKeys(ctx, tenantID, owner, listKey, mutator)

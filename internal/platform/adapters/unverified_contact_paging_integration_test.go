@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-reason — seeds thousands of contacts in a statement as the schema owner (ties in created_at, a state mix, busy
-//   callbacks, the holders of one number) and reads the whole list in one statement as the reference; the repository writes one contact at a time.
 
 package adapters_test
 
@@ -11,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
@@ -60,23 +61,40 @@ func pagedIDs(t *testing.T, reader *adapters.UnverifiedContactReader, sort listq
 	return nil, pages
 }
 
-// unpaged is the reference: every id the statement answers, in its order (the statement is the same filter as plain SQL).
-func unpaged(t *testing.T, sql string, args ...any) []string {
+// refOwner is the schema owner's typed queries: the seeds, the forced states and the unpaged references of this file's walks.
+func refOwner(t *testing.T) *ownerseed.Queries { t.Helper(); return ownerseed.New(ownerConn(t)) }
+
+// unpaged is the reference: every id the statement answers, in its order (the statement is the same filter as one unpaged read).
+func unpaged(t *testing.T, ids []string, err error) []string {
 	t.Helper()
-	rows, err := ownerConn(t).Query(t.Context(), sql, args...)
 	if err != nil {
-		t.Fatalf("reference read: %v\n%s", err, sql)
+		t.Fatalf("reference read: %v", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, id)
+	return ids
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func dueAt(at time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: at, Valid: true} }
+
+// createdIDs is the unpaged read of a created_at walk in dir, narrowed by states, a name prefix, a mobile and a due instant.
+func createdIDs(t *testing.T, dir listquery.Dir, states []string, name, mobile *string, due pgtype.Timestamptz) []string {
+	t.Helper()
+	if dir == listquery.Asc {
+		ids, err := refOwner(t).ContactIDsByCreatedAsc(t.Context(), ownerseed.ContactIDsByCreatedAscParams{States: states, NamePrefix: name, Mobile: mobile, DueAt: due})
+		return unpaged(t, ids, err)
 	}
-	return out
+	ids, err := refOwner(t).ContactIDsByCreatedDesc(t.Context(), ownerseed.ContactIDsByCreatedDescParams{States: states, NamePrefix: name, Mobile: mobile, DueAt: due})
+	return unpaged(t, ids, err)
+}
+
+func pgUUID(t *testing.T, s string) pgtype.UUID {
+	t.Helper()
+	var u pgtype.UUID
+	if err := u.Scan(s); err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
 
 func sortOf(key string, dir listquery.Dir) listquery.Sort { return listquery.Sort{Key: key, Dir: dir} }
@@ -85,12 +103,11 @@ func sortOf(key string, dir listquery.Dir) listquery.Sort { return listquery.Sor
 // Contact" but at the rare positions "Rare Pharma", in the states verified and rejected three to one.
 func seedTied(t *testing.T, n int, rare []int) {
 	t.Helper()
-	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
-			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END, CASE WHEN g = ANY($2::int[]) THEN 'Rare Pharma' ELSE 'Plain Contact' END,
-		       '+9166' || lpad(g::text, 8, '0'), '411001', 'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
-		       timestamptz '2026-06-01' + ((g / 7) || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(1, $1::int) g`, n, rare); err != nil {
+	r := make([]int32, len(rare))
+	for i, v := range rare {
+		r[i] = int32(v)
+	}
+	if err := refOwner(t).SeedTiedContacts(t.Context(), ownerseed.SeedTiedContactsParams{Rare: r, N: int32(n)}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	sharedPG.Analyze(t, "platform.unverified_contacts")
@@ -109,25 +126,38 @@ func TestContactList_PagedWalkEqualsOneUnpagedReadAcrossTiesAndTheBudget(t *test
 		name  string
 		sort  listquery.Sort
 		f     query.ContactFilter
-		sql   string
+		ref   func(t *testing.T) []string
 		pages int // at least: the budget forces short pages
 	}{
 		{"oldest first", sortOf(query.SortContactCreatedAt, listquery.Asc), query.ContactFilter{QName: "rare"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE contact_name_key LIKE 'rare%' ORDER BY created_at, id`, 3},
+			func(t *testing.T) []string {
+				return createdIDs(t, listquery.Asc, nil, ptr("rare"), nil, pgtype.Timestamptz{})
+			}, 3},
 		{"newest first", sortOf(query.SortContactCreatedAt, listquery.Desc), query.ContactFilter{QName: "rare"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE contact_name_key LIKE 'rare%' ORDER BY created_at DESC, id DESC`, 3},
+			func(t *testing.T) []string {
+				return createdIDs(t, listquery.Desc, nil, ptr("rare"), nil, pgtype.Timestamptz{})
+			}, 3},
 		{"name order", sortOf(query.SortContactName, listquery.Asc), query.ContactFilter{QName: "plain"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE contact_name_key LIKE 'plain%' ORDER BY contact_name_key, id`, 1},
+			func(t *testing.T) []string {
+				ids, err := refOwner(t).ContactIDsByName(t.Context(), "plain")
+				return unpaged(t, ids, err)
+			}, 1},
 		{"one state, oldest first", sortOf(query.SortContactCreatedAt, listquery.Asc), query.ContactFilter{States: []string{"rejected"}, QName: "rare"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE state = 'rejected' AND contact_name_key LIKE 'rare%' ORDER BY created_at, id`, 1},
+			func(t *testing.T) []string {
+				return createdIDs(t, listquery.Asc, []string{"rejected"}, ptr("rare"), nil, pgtype.Timestamptz{})
+			}, 1},
 		{"two states merge their walks, oldest first", sortOf(query.SortContactCreatedAt, listquery.Asc), query.ContactFilter{States: []string{"verified", "rejected"}, QName: "rare"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE state IN ('verified','rejected') AND contact_name_key LIKE 'rare%' ORDER BY created_at, id`, 3},
+			func(t *testing.T) []string {
+				return createdIDs(t, listquery.Asc, []string{"verified", "rejected"}, ptr("rare"), nil, pgtype.Timestamptz{})
+			}, 3},
 		{"two states merge their walks, newest first", sortOf(query.SortContactCreatedAt, listquery.Desc), query.ContactFilter{States: []string{"verified", "rejected"}, QName: "rare"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE state IN ('verified','rejected') AND contact_name_key LIKE 'rare%' ORDER BY created_at DESC, id DESC`, 3},
+			func(t *testing.T) []string {
+				return createdIDs(t, listquery.Desc, []string{"verified", "rejected"}, ptr("rare"), nil, pgtype.Timestamptz{})
+			}, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			want := unpaged(t, tc.sql)
+			want := tc.ref(t)
 			if len(want) == 0 {
 				t.Fatal("the reference found nothing: the test proves nothing")
 			}
@@ -147,8 +177,7 @@ func TestContactList_PagedWalkEqualsOneUnpagedReadAcrossTiesAndTheBudget(t *test
 func TestContactList_TheCallbackQueueWalksPastItsBudget(t *testing.T) {
 	t.Parallel()
 	seedBudgetContacts(t, 2200, []int{100, 1200, 2100})
-	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET state = 'busy', busy_callback_at = created_at + interval '1 day',
-			busy_callback_end_at = created_at + interval '1 day 1 hour'`); err != nil {
+	if err := refOwner(t).MakeAllContactsBusyADayAfterCreation(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	sharedPG.Analyze(t, "platform.unverified_contacts")
@@ -159,18 +188,24 @@ func TestContactList_TheCallbackQueueWalksPastItsBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		f    query.ContactFilter
-		sql  string
-		args []any
+		ref  func(t *testing.T) []string
 	}{
-		{"a name", query.ContactFilter{QName: "rare"},
-			`SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' AND contact_name_key LIKE 'rare%' ORDER BY busy_callback_at, id`, nil},
-		{"a name and callback_due", query.ContactFilter{QName: "rare", CallbackDue: true, NowAt: cutoff},
-			`SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' AND contact_name_key LIKE 'rare%' AND busy_callback_at <= $1 ORDER BY busy_callback_at, id`, []any{cutoff}},
-		{"every busy contact", query.ContactFilter{}, `SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' ORDER BY busy_callback_at, id`, nil},
+		{"a name", query.ContactFilter{QName: "rare"}, func(t *testing.T) []string {
+			ids, err := refOwner(t).BusyContactIDsByCallback(t.Context(), ownerseed.BusyContactIDsByCallbackParams{NamePrefix: ptr("rare")})
+			return unpaged(t, ids, err)
+		}},
+		{"a name and callback_due", query.ContactFilter{QName: "rare", CallbackDue: true, NowAt: cutoff}, func(t *testing.T) []string {
+			ids, err := refOwner(t).BusyContactIDsByCallback(t.Context(), ownerseed.BusyContactIDsByCallbackParams{NamePrefix: ptr("rare"), DueAt: dueAt(cutoff)})
+			return unpaged(t, ids, err)
+		}},
+		{"every busy contact", query.ContactFilter{}, func(t *testing.T) []string {
+			ids, err := refOwner(t).BusyContactIDsByCallback(t.Context(), ownerseed.BusyContactIDsByCallbackParams{})
+			return unpaged(t, ids, err)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			want := unpaged(t, tc.sql, tc.args...)
+			want := tc.ref(t)
 			f := tc.f
 			if f.NowAt.IsZero() {
 				f.NowAt = nowUTC()
@@ -191,16 +226,14 @@ func TestContactList_TheCallbackQueueWalksPastItsBudget(t *testing.T) {
 func TestContactList_CallbackDueIsAResidualOfTheCreatedWalk(t *testing.T) {
 	t.Parallel()
 	seedBudgetContacts(t, 2400, nil)
-	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET state = 'busy', busy_callback_at = timestamptz '2026-05-01',
-			busy_callback_end_at = timestamptz '2026-05-01 01:00' WHERE mobile_e164 IN ('+916600001500', '+916600001501', '+916600002300')`); err != nil {
+	if err := refOwner(t).MakeContactsOfMobilesBusyLongAgo(t.Context(), []string{"+916600001500", "+916600001501", "+916600002300"}); err != nil {
 		t.Fatal(err)
 	}
 	sharedPG.Analyze(t, "platform.unverified_contacts")
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
-		order := map[listquery.Dir]string{listquery.Asc: "created_at, id", listquery.Desc: "created_at DESC, id DESC"}[dir]
-		want := unpaged(t, `SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' AND busy_callback_at <= now() ORDER BY `+order)
+		want := createdIDs(t, dir, nil, nil, nil, dueAt(time.Now()))
 		got, _ := pagedIDs(t, reader, sortOf(query.SortContactCreatedAt, dir), query.ContactFilter{CallbackDue: true, NowAt: nowUTC()}, 51)
 		if len(want) != 3 || !slices.Equal(got, want) {
 			t.Errorf("%s: paged = %v, unpaged = %v; want the three due contacts, the same", dir, got, want)
@@ -216,14 +249,13 @@ func TestContactList_TheHoldersOfANumberPageInEitherOrder(t *testing.T) {
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
-		order := map[listquery.Dir]string{listquery.Asc: "created_at, id", listquery.Desc: "created_at DESC, id DESC"}[dir]
-		want := unpaged(t, `SELECT id::text FROM platform.unverified_contacts WHERE mobile_e164 = $1 ORDER BY `+order, gateSixtyHolders)
+		want := createdIDs(t, dir, nil, nil, ptr(gateSixtyHolders), pgtype.Timestamptz{})
 		got, pages := pagedIDs(t, reader, sortOf(query.SortContactCreatedAt, dir), query.ContactFilter{QMobile: gateSixtyHolders, NowAt: nowUTC()}, 25)
 		if len(want) != 60 || !slices.Equal(got, want) || pages != 3 {
 			t.Errorf("%s: paged %d ids in %d pages, unpaged %d; want the 60 holders in 3 pages, the same order", dir, len(got), pages, len(want))
 		}
-		var live string
-		if err := ownerConn(t).QueryRow(t.Context(), `SELECT id::text FROM platform.unverified_contacts WHERE mobile_e164 = $1 AND state = 'verified'`, gateSixtyHolders).Scan(&live); err != nil {
+		live, err := refOwner(t).LiveHolderOfMobile(t.Context(), gateSixtyHolders)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if at := slices.Index(got, live); at < 0 || (dir == listquery.Asc && at != 59) || (dir == listquery.Desc && at != 0) {
@@ -246,7 +278,10 @@ func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *tes
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	handler := query.NewListUnverifiedContactsHandler(reader, nowUTC)
 	byCallback := sortOf(query.SortContactCallbackAt, listquery.Asc)
-	want := unpaged(t, `SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' ORDER BY busy_callback_at, id`)
+	want, err := refOwner(t).BusyContactIDsByCallback(t.Context(), ownerseed.BusyContactIDsByCallbackParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	first, err := handler.Handle(t.Context(), query.ListUnverifiedContactsQuery{Sort: byCallback, Filter: query.ContactFilter{}, PageSize: 50})
 	if err != nil || len(first.Items) != 50 || !first.HasMore {
 		t.Fatalf("first page = %d items, more %v, %v", len(first.Items), first.HasMore, err)
@@ -256,10 +291,10 @@ func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *tes
 		t.Fatalf("the page ends at %s, want %s", last, want[49])
 	}
 	// a call is logged on the last row (it is verified, its callback cleared) and another row's callback is moved a day on
-	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET state = 'verified', busy_callback_at = NULL, busy_callback_end_at = NULL WHERE id = $1`, last); err != nil {
+	if err := refOwner(t).VerifyContactClearingItsCallback(t.Context(), pgUUID(t, last)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET busy_callback_at = busy_callback_at + interval '1 day', busy_callback_end_at = busy_callback_end_at + interval '1 day' WHERE id = $1`, want[10]); err != nil {
+	if err := refOwner(t).PostponeContactCallbackADay(t.Context(), pgUUID(t, want[10])); err != nil {
 		t.Fatal(err)
 	}
 	cursor, err := pagination.DecodeFor(first.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), byCallback.String(), pagination.ValueTime)
@@ -293,8 +328,8 @@ func TestContactDetail_TheHoldersOfANumberAreCapped(t *testing.T) {
 	seedMobileHolders(t, gateSixtyHolders, 60)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
-	var id string
-	if err := ownerConn(t).QueryRow(t.Context(), `SELECT id::text FROM platform.unverified_contacts WHERE mobile_e164 = $1 AND state = 'verified'`, gateSixtyHolders).Scan(&id); err != nil {
+	id, err := refOwner(t).LiveHolderOfMobile(t.Context(), gateSixtyHolders)
+	if err != nil {
 		t.Fatal(err)
 	}
 	d, err := reader.GetContact(t.Context(), unverifiedcontact.ID(id))

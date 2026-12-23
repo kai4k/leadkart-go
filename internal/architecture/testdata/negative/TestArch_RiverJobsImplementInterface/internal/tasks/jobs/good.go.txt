@@ -1,0 +1,5 @@
+package jobs
+
+var _ river.Worker[X]
+
+func (X) Kind() string { return "x" }

@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — holds the order's row lock from the test's own connection so the cancel's
-// lock order (order, then customer) can be proved by what queues behind it; no generated query takes
-// and holds a lock.
 // arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — an order's cancel with money on it on real Postgres: the cancel reads the money under the
 // order's lock and the customer's (O then P), the settlement moves it under P once (the cancellation note, the released
@@ -22,10 +19,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -42,6 +39,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	"github.com/leadkart/leadkart-go/internal/orders/orderstest"
 )
 
 // cancelOrder cancels the order by the books' member in the unit of work, with the money choice and refund given.
@@ -78,7 +76,7 @@ func (b moneyBooks) cancelledStep(o *order.Order) command.SettleOrderCancellatio
 	require.Len(b.t, found, 1, "one order_cancelled for the order")
 	e := found[0]
 	cmd := command.SettleOrderCancellationCommand{TenantID: b.tid, OrderID: o.ID(), PriorState: order.State(e.PriorState), Reason: e.Reason,
-		Money: order.MoneyChoice(e.Money), By: membership.ID(e.CancelledByMembership), OperatorPersonID: e.CancelledByOperatorPersonID}
+		Money: order.MoneyChoice(e.Money), By: memberid.ID(e.CancelledByMembership), OperatorPersonID: e.CancelledByOperatorPersonID}
 	if r := e.Refund; r != nil {
 		cmd.Refund = &order.RefundInstruction{Method: r.Method, Reference: r.Reference, RefundedOn: r.RefundedOn}
 	}
@@ -944,8 +942,7 @@ func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
 	holder, err := owner.Begin(b.ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = holder.Rollback(context.WithoutCancel(b.ctx)) })
-	_, err = holder.Exec(b.ctx, `SELECT 1 FROM orders.orders WHERE id = $1 FOR UPDATE`, o.ID().String())
-	require.NoError(t, err)
+	require.NoError(t, orderstest.LockOrder(b.ctx, holder, o.ID().String()))
 
 	ctx, cancel := context.WithTimeout(b.ctx, 3*time.Second)
 	defer cancel()

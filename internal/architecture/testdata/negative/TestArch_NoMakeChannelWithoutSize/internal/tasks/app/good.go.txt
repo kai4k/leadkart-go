@@ -1,0 +1,6 @@
+package app
+
+func Run() {
+	_ = make(chan int, 4)
+	_ = make(chan struct{}) // arch-test:signal-channel
+}

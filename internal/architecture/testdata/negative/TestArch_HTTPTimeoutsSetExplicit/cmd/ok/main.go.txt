@@ -1,0 +1,5 @@
+package main
+
+import "net/http"
+
+var _ = &http.Server{ReadHeaderTimeout: 1, ReadTimeout: 1, WriteTimeout: 1, IdleTimeout: 1}

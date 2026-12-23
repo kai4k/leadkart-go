@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
-// arch-test:raw-sql-reason — the plan gate seeds the order money tables in bulk (no typed helper writes 30,000 rows a table
-// beside a 5,000-company tail) and plans the shipped statements over them.
 // arch-test:sql-contract — undoing an application, cancelling a receipt (and its order's step), refunding an advance
 // and undoing a refund on real Postgres under the customer's money lock (and the order's, for the order's step): each
 // write commits or rolls back whole, two writers of one receipt's money queue, a reversal is written once, the order's
@@ -18,13 +16,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -364,7 +361,7 @@ func TestApplyReceiptCancel_CancelOrderOnRealBooks(t *testing.T) {
 	cleared := b.chequeOf(lead, true, 5_000, o)
 	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: cleared, By: b.actor}))
 	person := uuid.NewString()
-	session := membership.ID(uuid.NewString())
+	session := memberid.ID(uuid.NewString())
 
 	require.NoError(t, b.cancelReceipt(b.tx).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: session,
 		Author: creditapplication.Author{OperatorPersonID: person}, ReceiptID: token, Reason: "entered by mistake", Order: receipt.OrderCancel,
@@ -382,7 +379,7 @@ func TestApplyReceiptCancel_CancelOrderOnRealBooks(t *testing.T) {
 	require.Equal(t, "keep_as_advance", ev.Money)
 	require.EqualValues(t, 5_000, ev.MoneySeenPaise)
 
-	cmd := command.ApplyReceiptCancelCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: ev.Reason, By: membership.ID(ev.ByMembershipID),
+	cmd := command.ApplyReceiptCancelCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: ev.Reason, By: memberid.ID(ev.ByMembershipID),
 		OperatorPersonID: ev.CancelledByOperatorPersonID, ForOrder: receipt.ForOrder{Choice: receipt.OrderChoice(ev.OrderChoice),
 			Money: order.MoneyChoice(ev.Money), MoneySeenPaise: ev.MoneySeenPaise}}
 	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, cmd))
@@ -451,85 +448,23 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 	t.Parallel()
 	ctx := t.Context()
 	const seed = "omr"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	owner, q := replicaOwner(t)
 	tables := []string{"orders.orders", "orders.receivables", "orders.receipts", "orders.payments", "orders.credit_applications", "orders.cheques",
 		"orders.cheque_allocations", "orders.receipt_order_effects"}
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	// order g is company g % 5's, of customer md5(seed || 'c' || g % 400), invoiced by md5(seed || 'inv' || g)
-	for _, s := range []string{
-		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise,
-		        grand_total_paise, number_seq, invoice_id, confirmed_at, packed_at, invoiced_at, created_at, created_by_membership_id,
-		        seller_membership_id, company_state_code, place_of_supply, round_off_rule)
-		   SELECT md5($1::text || 'ord' || g)::uuid, md5($1::text || (g % 5))::uuid, gen_random_uuid(), md5($1::text || 'c' || (g % 400))::uuid,
-		          'invoiced', '[]'::jsonb, 1000, 0, 1000, g + 1, md5($1::text || 'inv' || g)::uuid, now() - interval '3 days',
-		          now() - interval '2 days', now() - interval '1 day', now() - interval '4 days', gen_random_uuid(), gen_random_uuid(), '29', '29', false
-		   FROM generate_series(0, 29999) g`,
-		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise,
-		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'inv' || g)::uuid, md5($1::text || 'ord' || g)::uuid,
-		          md5($1::text || 'c' || (g % 400))::uuid, 'INV/' || g, now(), 1000, 0, 0, 1000, now(), gen_random_uuid(), current_date + 30
-		   FROM generate_series(0, 29999) g`,
-		// receipt g: a third with no order, a third applied to theirs, a third pending, held or released by turns
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
-		        earmark, earmark_reason, created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
-		          current_date - (g % 300), 100,
-		          CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'ord' || (g % 30000))::uuid END,
-		          CASE WHEN g % 3 = 0 THEN 'none' WHEN g % 3 = 1 THEN 'applied' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
-		          CASE WHEN g % 3 = 2 AND (g / 3) % 3 = 2 THEN 'order_cancelled' ELSE '' END,
-		          now() - (g || ' minutes')::interval, gen_random_uuid()
-		   FROM generate_series(0, 89999) g`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
-		        cheque_id, cheque_presentation, external_reference, customer_lead_id)
-		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid,
-		          CASE WHEN g % 33 = 0 THEN 'cheque_return' WHEN g % 7 = 0 AND g % 3 <> 0 THEN 'refund' ELSE 'full' END,
-		          CASE WHEN g % 3 = 0 THEN 'cheque' ELSE 'neft' END, 100, now() - (g || ' minutes')::interval, now(), gen_random_uuid(),
-		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'pchq' || (g / 33))::uuid
-		               WHEN g % 7 <> 0 THEN md5($1::text || 'pchq-line' || g)::uuid END,
-		          CASE WHEN g % 3 = 0 OR g % 7 <> 0 THEN 1 END,
-		          CASE WHEN g % 3 <> 0 AND g % 2 = 0 THEN 'UTR-' || g ELSE '' END,
-		          md5($1::text || 'c' || ((g % 30000) % 400))::uuid
-		   FROM generate_series(0, 59999) g`,
-		`INSERT INTO orders.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
-		        created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'ca' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'c' || (g % 400))::uuid, 'receipt',
-		          md5($1::text || 'r' || g)::uuid, 'invoice', md5($1::text || 'inv' || (g % 30000))::uuid, 100, current_date - (g % 30),
-		          now() - (g || ' minutes')::interval, gen_random_uuid()
-		   FROM generate_series(0, 59999) g`,
-		`INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name, amount_paise, cheque_date,
-		        received_on, state, deposited_on, cleared_on, created_by_membership_id, recorded_at, updated_at)
-		   SELECT md5($1::text || 'chq' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'c' || (g % 400))::uuid, '123456', 'Bank', 'bank' || g,
-		          'Drawer', 100, current_date, current_date, (ARRAY['in_hand', 'deposited', 'cleared'])[1 + g % 3],
-		          CASE WHEN g % 3 > 0 THEN current_date END, CASE WHEN g % 3 = 2 THEN current_date END, gen_random_uuid(), now(), now()
-		   FROM generate_series(0, 29999) g`,
-		`INSERT INTO orders.cheque_allocations (tenant_id, cheque_id, order_id, amount_paise, created_by_membership_id)
-		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'chq' || g)::uuid, md5($1::text || 'ord' || g)::uuid, 100, gen_random_uuid()
-		   FROM generate_series(0, 29999) g`,
-		`INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)
-		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'r' || g)::uuid, md5($1::text || 'ord' || (g % 30000))::uuid,
-		          CASE WHEN g % 10 = 0 THEN 'failed' ELSE 'applied' END, CASE WHEN g % 10 = 0 THEN 'order_moved_on' ELSE '' END, 'invoiced', now(),
-		          gen_random_uuid()
-		   FROM generate_series(0, 89999, 5) g`,
+	// order g is company g % 5's, of customer md5(seed || 'c' || g % 400), invoiced by md5(seed || 'inv' || g); receipt g: a third with
+	// no order, a third applied to theirs, a third pending, held or released by turns
+	for _, seedRows := range []func(context.Context, string) error{
+		q.OrdersIZSeedOmrOrders, q.OrdersIZSeedOmrReceivables, q.OrdersIZSeedOmrReceipts, q.OrdersIZSeedOmrPayments,
+		q.OrdersIZSeedOmrCreditApplications, q.OrdersIZSeedOmrCheques, q.OrdersIZSeedOmrChequeAllocations, q.OrdersIZSeedOmrReceiptOrderEffects,
 	} {
-		_, err = owner.Exec(ctx, s, seed)
-		require.NoError(t, err)
+		require.NoError(t, seedRows(ctx, seed))
 	}
-	for _, table := range tables {
-		_, err = owner.Exec(ctx, `ANALYZE `+table)
-		require.NoError(t, err)
-	}
+	pgtest.Analyze(t, owner, tables...)
 	pgtest.SeedTail(t, owner, tail, tables...) // and analysed
 
 	tid := pgtest.Company(seed, 0)
-	key := func(tag string, g int) string {
-		var id string
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || $2::text || $3::int)::uuid::text`, seed, tag, g).Scan(&id))
-		return id
-	}
+	key := func(tag string, g int) string { return md5UUID(seed, tag, g) }
 	plans := func(name string, named map[string]any) map[string]string {
 		st := pgtest.ShippedStatement(t, "sql/"+map[bool]string{true: "receipt_order_effects.sql", false: "order_money.sql"}[name == "GetReceiptOrderEffect"], name)
 		return st.PlanBoth(t, ordersPool(t), tid, st.Args(t, nil, named)...)
@@ -600,7 +535,7 @@ func (b moneyBooks) stepOf() command.ApplyReceiptCancelCommand {
 	require.Len(b.t, events, 1)
 	ev := events[0]
 	return command.ApplyReceiptCancelCommand{TenantID: b.tid, OrderID: order.ID(ev.OrderID), ReceiptID: receipt.ID(ev.ReceiptID), Reason: ev.Reason,
-		By: membership.ID(ev.ByMembershipID), OperatorPersonID: ev.CancelledByOperatorPersonID, ForOrder: receipt.ForOrder{
+		By: memberid.ID(ev.ByMembershipID), OperatorPersonID: ev.CancelledByOperatorPersonID, ForOrder: receipt.ForOrder{
 			Choice: receipt.OrderChoice(ev.OrderChoice), OrderStateSeen: order.State(ev.OrderStateSeen), Money: order.MoneyChoice(ev.Money),
 			MoneySeenPaise: ev.MoneySeenPaise}}
 }

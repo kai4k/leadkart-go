@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — reads the projection columns and moves a reminder between leads as the schema owner; the repositories have no read of the projections and no move.
-
 package adapters_test
 
 import (
@@ -15,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -27,8 +27,9 @@ func projectionOf(t *testing.T, lead string) (last, next *time.Time) {
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT last_contacted_at, next_follow_up_at FROM crm.crm_leads WHERE id = $1::uuid`, lead).Scan(&last, &next))
-	return last, next
+	row, err := seeddb.New(owner).SeedLeadReadsOf(t.Context(), lead)
+	require.NoError(t, err)
+	return pgconv.TimePtrFromPg(row.LastContactedAt), pgconv.TimePtrFromPg(row.NextFollowUpAt)
 }
 
 func TestLastContacted_KeepsTheLatest(t *testing.T) {
@@ -93,10 +94,9 @@ func TestNextFollowUp_ReminderMovedRecomputesBothLeadsInState(t *testing.T) {
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
-	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(t.Context(), `UPDATE crm.reminders SET lead_id = $1::uuid WHERE id = $2::uuid`, b.String(), r.ID().String())
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(t.Context()))
+	require.NoError(t, q.SeedMoveReminderToLead(t.Context(), seeddb.SeedMoveReminderToLeadParams{LeadID: b.String(), ID: r.ID().String()}))
 	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, a))
 	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, b))
 
@@ -129,10 +129,9 @@ func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
-	_, err = owner.Exec(t.Context(), `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE id = $1::uuid`, lost.String())
-	require.NoError(t, err)
-	_, err = owner.Exec(t.Context(), `UPDATE crm.crm_leads SET stage = 'converted', converted_at = now(), converted_by_membership_id = $2::uuid WHERE id = $1::uuid`, converted.String(), assignee)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedLeadLost(t.Context(), lost.String()))
+	require.NoError(t, q.SeedLeadConverted(t.Context(), seeddb.SeedLeadConvertedParams{By: assignee, ID: converted.String()}))
 
 	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, lost))
 	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, converted))

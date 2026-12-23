@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type orderNumbers struct {
@@ -86,11 +85,11 @@ func TestNotes_NameTheirOrderAndCustomerInOneReadPerPage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), cn))
 	single := query.WithNames(&orderNumbers{byOrder: map[string]string{"0190a000-0000-7000-8000-0000000000b1": "SO-0007"}}, &leadNames{byLead: map[string]string{leadMe: "Sai Chemist"}})
-	got, err := query.NewGetConsignmentNoteHandler(repo, single).Handle(t.Context(), query.GetConsignmentNoteQuery{TenantID: tenant.ID(tidT), ConsignmentNoteID: cn.ID()})
+	got, err := query.NewGetConsignmentNoteHandler(repo, single).Handle(t.Context(), query.GetConsignmentNoteQuery{TenantID: tenancy.ID(tidT), ConsignmentNoteID: cn.ID()})
 	require.NoError(t, err)
 	require.Equal(t, "SO-0007", got.OrderNumberDisplay)
 	require.Equal(t, "Sai Chemist", got.CustomerName)
-	byOrder, err := query.NewGetConsignmentNoteByOrderHandler(repo, single).Handle(t.Context(), query.GetConsignmentNoteByOrderQuery{TenantID: tenant.ID(tidT), OrderID: cn.OrderID()})
+	byOrder, err := query.NewGetConsignmentNoteByOrderHandler(repo, single).Handle(t.Context(), query.GetConsignmentNoteByOrderQuery{TenantID: tenancy.ID(tidT), OrderID: cn.OrderID()})
 	require.NoError(t, err)
 	require.Equal(t, "SO-0007", byOrder.OrderNumberDisplay)
 }

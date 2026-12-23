@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
@@ -25,7 +25,7 @@ func NewFakeRepository() *FakeRepository {
 }
 
 // AddMany satisfies [openingpayable.Repository]: all or nothing, like the one insert it stands for.
-func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
+func (f *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ps []*openingpayable.OpeningPayable) error {
 	seen := map[openingpayable.ID]bool{}
 	keys := f.keys(tenantID)
 	sourceKeys := map[string]bool{}
@@ -57,7 +57,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*op
 }
 
 // keys is the set of natural keys tenantID's entries hold.
-func (f *FakeRepository) keys(tenantID tenant.ID) map[openingpayable.Key]bool {
+func (f *FakeRepository) keys(tenantID tenancy.ID) map[openingpayable.Key]bool {
 	out := map[openingpayable.Key]bool{}
 	for _, p := range f.Store {
 		if p.TenantID() == tenantID && p.Key().Unique() {
@@ -68,7 +68,7 @@ func (f *FakeRepository) keys(tenantID tenant.ID) map[openingpayable.Key]bool {
 }
 
 // GetByID satisfies [openingpayable.Repository].
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error) {
 	p, ok := f.Store[id]
 	if !ok || p.TenantID() != tenantID {
 		return nil, openingpayable.ErrNotFound
@@ -77,7 +77,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id openi
 }
 
 // ListIDsByKey satisfies [openingpayable.Repository].
-func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {
+func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenancy.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {
 	asked := make(map[openingpayable.Key]bool, len(keys))
 	for _, k := range keys {
 		asked[k] = true
@@ -93,7 +93,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, key
 
 // UpdateByID satisfies [openingpayable.Repository]. The mutator runs on a copy, stored only when it
 // asks to persist, so a refusal leaves the stored entry as it was (a rollback).
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
 	p, ok := f.Store[id]
 	if !ok || p.TenantID() != tenantID {
 		return openingpayable.ErrNotFound
@@ -113,7 +113,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id op
 }
 
 // sourceKeys is the set of source keys tenantID's entries carry.
-func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]openingpayable.Keyed {
+func (f *FakeRepository) sourceKeys(tenantID tenancy.ID) map[string]openingpayable.Keyed {
 	out := map[string]openingpayable.Keyed{}
 	for id, p := range f.Store {
 		if o := p.Origin(); o != nil && p.TenantID() == tenantID {
@@ -124,7 +124,7 @@ func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]openingpayabl
 }
 
 // ListIDsBySourceKeys satisfies [openingpayable.Repository].
-func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.Keyed, error) {
+func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string]openingpayable.Keyed, error) {
 	all := f.sourceKeys(tenantID)
 	out := make(map[string]openingpayable.Keyed, len(keys))
 	for _, k := range keys {

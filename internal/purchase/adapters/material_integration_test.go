@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
@@ -24,8 +24,8 @@ import (
 func TestMaterialRepository_StoresTheFortyPercentSlab(t *testing.T) {
 	t.Parallel()
 	repo := adapters.NewMaterialRepository(purchasePool(t), pg.NewTransactor(purchasePool(t)))
-	tid := tenant.ID(ids.NewV7().String())
-	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: membership.ID(ids.NewV7().String()),
+	tid := tenancy.ID(ids.NewV7().String())
+	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
 		Details: material.Details{Name: "Gift tin", Unit: "nos", HSN: "7310", GSTRateBps: 4000}, Now: time.Now().UTC()})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), m))

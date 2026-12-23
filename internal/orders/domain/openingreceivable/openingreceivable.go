@@ -28,9 +28,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is the sentinel of a constructor refusal (422).
@@ -74,7 +74,7 @@ func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k 
 // NewInput is the constructor input.
 type NewInput struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	Kind           Kind
 	Number         string
@@ -91,7 +91,7 @@ type NewInput struct {
 	// Actor is the member who posted it; OperatorPersonID the LeadKart operator's person instead, when
 	// staff import inside the company's operator scope without a membership there (ADR 0080). Exactly
 	// one is set.
-	Actor            membership.ID
+	Actor            memberid.ID
 	OperatorPersonID string
 	Now              time.Time
 }
@@ -99,7 +99,7 @@ type NewInput struct {
 // OpeningReceivable is the aggregate root. Immutable: it has no mutators.
 type OpeningReceivable struct {
 	id              ID
-	tenantID        tenant.ID
+	tenantID        tenancy.ID
 	customerLeadID  string
 	kind            Kind
 	number          string
@@ -110,7 +110,7 @@ type OpeningReceivable struct {
 	openPaise       int64
 	importID        string
 	createdAt       time.Time
-	createdBy       membership.ID
+	createdBy       memberid.ID
 	operatorPerson  string
 	origin          bulkimport.Origin
 	events          []Registered
@@ -214,7 +214,7 @@ func checkOnAccount(in NewInput) error {
 }
 
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
-func checkAuthor(actor membership.ID, operatorPersonID string) error {
+func checkAuthor(actor memberid.ID, operatorPersonID string) error {
 	author := actor.String()
 	if (author == "") == (operatorPersonID == "") {
 		return fmt.Errorf("%w: exactly one of the actor and the operator person", ErrInvalid)
@@ -231,7 +231,7 @@ func checkAuthor(actor membership.ID, operatorPersonID string) error {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID              ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	CustomerLeadID  string
 	Kind            Kind
 	Number          string
@@ -242,7 +242,7 @@ type Snapshot struct {
 	OpenPaise       int64
 	ImportID        string
 	CreatedAt       time.Time
-	CreatedBy       membership.ID
+	CreatedBy       memberid.ID
 	OperatorPerson  string
 	Origin          bulkimport.Origin
 }
@@ -264,7 +264,7 @@ func (o *OpeningReceivable) IsCredit() bool { return o.openPaise < 0 }
 func (o *OpeningReceivable) ID() ID { return o.id }
 
 // TenantID returns the owning company.
-func (o *OpeningReceivable) TenantID() tenant.ID { return o.tenantID }
+func (o *OpeningReceivable) TenantID() tenancy.ID { return o.tenantID }
 
 // CustomerLeadID returns the customer (a CRM lead) who owes it.
 func (o *OpeningReceivable) CustomerLeadID() string { return o.customerLeadID }
@@ -303,7 +303,7 @@ func (o *OpeningReceivable) ImportID() string { return o.importID }
 func (o *OpeningReceivable) CreatedAt() time.Time { return o.createdAt }
 
 // CreatedBy returns the member who posted it ("" when an operator did).
-func (o *OpeningReceivable) CreatedBy() membership.ID { return o.createdBy }
+func (o *OpeningReceivable) CreatedBy() memberid.ID { return o.createdBy }
 
 // OperatorPersonID returns the LeadKart operator's person who posted it ("" when a member did).
 func (o *OpeningReceivable) OperatorPersonID() string { return o.operatorPerson }

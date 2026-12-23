@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MarkReminderSentCommand carries a mark-sent request.
@@ -16,7 +16,7 @@ import (
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062 — flows
 // through as an explicit value, not via ctx-tenancy).
 type MarkReminderSentCommand struct {
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	ReminderID           reminder.ID
 	MarkedByMembershipID string
 	// OnlyAssignedTo, when set, limits the command to reminders on leads assigned
@@ -78,7 +78,7 @@ func (h MarkReminderSentHandler) Handle(ctx context.Context, cmd MarkReminderSen
 // when its LEAD is, so the caller's OnlyAssignedTo must name the lead's current assignee, whoever
 // the reminder reminds. A reminder outside the scope is [reminder.ErrNotFound]. nil is
 // unrestricted and reads nothing beyond the reminder.
-func reminderInLeadScope(ctx context.Context, reminders reminder.Repository, leads crmlead.Repository, tenantID tenant.ID, id reminder.ID, onlyAssignedTo []string) error {
+func reminderInLeadScope(ctx context.Context, reminders reminder.Repository, leads crmlead.Repository, tenantID tenancy.ID, id reminder.ID, onlyAssignedTo []string) error {
 	rem, err := reminders.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

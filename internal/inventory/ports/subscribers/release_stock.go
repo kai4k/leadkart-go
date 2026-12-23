@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -51,9 +51,9 @@ func NewReleaseStockSubscriber(release command.ReleaseOrderStockHandler, reopene
 // Handle is the typed cqrs handler for orders.order_cancelled.v1.
 func (h *ReleaseStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderCancelledV1) error {
 	_, err := h.release.Handle(ctx, command.ReleaseOrderStockCommand{
-		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:          tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:           evt.OrderID,
-		ActorMembershipID: membership.ID(evt.CancelledByMembership),
+		ActorMembershipID: memberid.ID(evt.CancelledByMembership),
 		Reason:            evt.Reason,
 	})
 	if err != nil {
@@ -78,8 +78,8 @@ func (h *ReleaseStockSubscriber) HandleReopened(ctx context.Context, evt *orders
 			evt.OrderID, evt.ReleaseRequestID, evt.ReservationRequestID))
 	}
 	if err := h.reopened.Handle(ctx, command.ReleaseReopenedOrderStockCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: orderID, ReleaseRequestID: releaseID, ReservationRequestID: reservationID,
-		Actor: membership.ID(evt.ByMembershipID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: orderID, ReleaseRequestID: releaseID, ReservationRequestID: reservationID,
+		Actor: memberid.ID(evt.ByMembershipID),
 	}); err != nil {
 		return fmt.Errorf("inventory release-on-reopen: %w", err)
 	}

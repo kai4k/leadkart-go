@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fakeUoW runs fn synchronously — minimum pg.UnitOfWork impl for
@@ -30,13 +30,13 @@ func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC)
 
 func sampleCreateCmd() command.CreateConsignmentNoteCommand {
 	return command.CreateConsignmentNoteCommand{
-		TenantID:              tenant.ID(ids.NewV7().String()),
+		TenantID:              tenancy.ID(ids.NewV7().String()),
 		OrderID:               consignmentnote.OrderID(ids.NewV7().String()),
 		CustomerLeadID:        consignmentnote.LeadID(ids.NewV7().String()),
 		CarrierName:           "BlueDart",
 		BoxCount:              3,
 		WeightGrams:           7500,
-		CreatedByMembershipID: membership.ID(ids.NewV7().String()),
+		CreatedByMembershipID: memberid.ID(ids.NewV7().String()),
 	}
 }
 

@@ -17,13 +17,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
 	meM    = "0190a000-0000-7000-8000-00000000000a"
 	peerM  = "0190a000-0000-7000-8000-00000000000c"
-	tidT   = tenant.ID("0190a000-0000-7000-8000-0000000000ff")
+	tidT   = tenancy.ID("0190a000-0000-7000-8000-0000000000ff")
 	leadMe = "0190a000-0000-7000-8000-0000000000a1"
 )
 
@@ -35,7 +34,7 @@ type fakeNotes struct {
 	called bool
 }
 
-func (f *fakeNotes) ListNotes(_ context.Context, _ tenant.ID, flt query.NoteListFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.NoteScan, error) {
+func (f *fakeNotes) ListNotes(_ context.Context, _ tenancy.ID, flt query.NoteListFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.NoteScan, error) {
 	f.called, f.gotF, f.gotLim = true, flt, limit
 	return query.NoteScan{Rows: f.rows}, f.err
 }
@@ -150,7 +149,7 @@ func (c *customersNamed) SearchByNameAssignedTo(_ context.Context, _ tenancy.ID,
 
 type istDay struct{}
 
-func (istDay) OffsetMinutes(context.Context, tenant.ID) (int, error) { return 330, nil }
+func (istDay) OffsetMinutes(context.Context, tenancy.ID) (int, error) { return 330, nil }
 
 func newList(r query.NoteReader, leads query.LeadSource) query.ListConsignmentNotesPageHandler {
 	return newListWith(r, leads, teamOf{}, &customersNamed{})

@@ -26,12 +26,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
@@ -49,7 +48,7 @@ func newRepo(t *testing.T) (*adapters.ImportLogRepository, *pg.Transactor) {
 	return adapters.NewImportLogRepository(p, tx), tx
 }
 
-func newEntry(t *testing.T, tid tenant.ID, kind string, started time.Time, actor importlog.Actor) *importlog.Entry {
+func newEntry(t *testing.T, tid tenancy.ID, kind string, started time.Time, actor importlog.Actor) *importlog.Entry {
 	t.Helper()
 	e, err := importlog.New(tid, importlog.ID(uuid.NewString()), kind, kind+".xlsx", actor,
 		importlog.Chunk{ID: uuid.NewString(), Committed: true, Created: 5, At: started})
@@ -62,10 +61,10 @@ var errProbe = errors.New("probe: roll back")
 
 // ledgerHolds reports whether the tenant's ledger holds the chunk: the shipped insert, in a
 // transaction rolled back, writes nothing for a chunk id already there.
-func ledgerHolds(t *testing.T, tx *pg.Transactor, tid tenant.ID, id importlog.ID, chunk string) bool {
+func ledgerHolds(t *testing.T, tx *pg.Transactor, tid tenancy.ID, id importlog.ID, chunk string) bool {
 	t.Helper()
 	var n int64
-	err := tx.WithinTxPgxTenant(t.Context(), tid.String(), func(ctx context.Context, q pgx.Tx) error {
+	err := tx.WithinTxPgxTenant(t.Context(), tenancy.ID(tid), func(ctx context.Context, q pgx.Tx) error {
 		var qerr error
 		n, qerr = db.New(importsPool(t)).WithTx(q).InsertImportChunk(ctx, db.InsertImportChunkParams{
 			ChunkID: pgUUID(t, chunk), ImportID: pgUUID(t, id.String()), TenantID: pgUUID(t, tid.String()),
@@ -90,8 +89,8 @@ func pgUUID(t *testing.T, s string) pgtype.UUID {
 func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
-	a, b := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	member := importlog.Actor{MembershipID: membership.ID(uuid.NewString())}
+	a, b := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	member := importlog.Actor{MembershipID: memberid.ID(uuid.NewString())}
 	staff := importlog.Actor{OperatorPersonID: importlog.PersonID(uuid.NewString())}
 
 	// three users imports a minute apart, one customers import, all of A; one users import of B
@@ -125,7 +124,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 	require.ErrorIs(t, err, importlog.ErrNotFound)
 	// inside B's transaction, the shipped read naming A's tenant explicitly still finds nothing:
 	// row-level security, not only the tenant predicate, keeps A's line from B
-	err = tx.WithinTxPgxTenant(t.Context(), b.String(), func(ctx context.Context, q pgx.Tx) error {
+	err = tx.WithinTxPgxTenant(t.Context(), tenancy.ID(b), func(ctx context.Context, q pgx.Tx) error {
 		_, qerr := db.New(importsPool(t)).WithTx(q).GetImportLog(ctx, db.GetImportLogParams{
 			TenantID: pgUUID(t, a.String()), ID: pgUUID(t, users[0].ID().String()),
 		})
@@ -151,7 +150,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 func TestImportLogRepository_UpdateStoresTheLine(t *testing.T) {
 	t.Parallel()
 	repo, _ := newRepo(t)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	e := newEntry(t, tid, "users", t0, importlog.Actor{})
 	require.NoError(t, repo.Add(t.Context(), e))
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, e.ID(), func(e *importlog.Entry) (bool, error) {
@@ -175,11 +174,11 @@ func TestImportLogRepository_UpdateStoresTheLine(t *testing.T) {
 func TestImportLogRepository_TheLedgerRecordsAChunkOnce(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	e := newEntry(t, tid, "users", t0, importlog.Actor{})
 	c := importlog.Chunk{ID: uuid.NewString(), Failed: 2, At: t0}
 	var first, again bool
-	require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+	require.NoError(t, tx.WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 		var err error
 		if first, err = repo.Chunks().Add(ctx, tid, e.ID(), c); err != nil {
 			return err
@@ -203,7 +202,7 @@ func TestImportLogRepository_TheLedgerRecordsAChunkOnce(t *testing.T) {
 func TestRecordChunk_AnotherCompanysImportIDOpensItsOwnLine(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
-	a, b := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	a, b := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	e := newEntry(t, a, "users", t0, importlog.Actor{})
 	require.NoError(t, repo.Add(t.Context(), e))
 
@@ -236,7 +235,7 @@ func (failingLines) Add(context.Context, *importlog.Entry) error { return errLin
 func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	importID, chunk := uuid.New(), uuid.New()
 	o := command.ChunkOutcome{TenantID: tid, Committed: true, Facts: bulkimport.ChunkFacts{
 		ImportID: importID, ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "team.csv", Created: 4, At: t0,
@@ -279,12 +278,12 @@ func TestImportLogSubscriber_FromIdentityEvents(t *testing.T) {
 	require.NoError(t, sub.HandleMemberImportRefused(ctx, refused))
 	require.NoError(t, sub.HandleMemberImportRefused(ctx, retried), "the retried refusal")
 
-	got, err := repo.GetByID(t.Context(), tenant.ID(tid.String()), importlog.ID(importID.String()))
+	got, err := repo.GetByID(t.Context(), tenancy.ID(tid.String()), importlog.ID(importID.String()))
 	require.NoError(t, err)
 	require.Equal(t, 2*n, got.Created())
 	require.Equal(t, 3, got.Failed(), "the retried refusal counted twice")
 	require.Equal(t, importlog.StatusStopped, got.Status())
 	require.True(t, got.StartedAt().Equal(t0))
 	require.True(t, got.UpdatedAt().Equal(t0.Add(2*time.Minute)), "the retried refusal moved the line")
-	require.Equal(t, membership.ID(actor.String()), got.Actor().MembershipID)
+	require.Equal(t, memberid.ID(actor.String()), got.Actor().MembershipID)
 }

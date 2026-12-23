@@ -6,9 +6,6 @@
 // payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS; applying
 // credit in one locked transaction (a second money writer of one supplier queues on its money lock; a refused line
 // writes nothing).
-// arch-test:raw-sql-reason — the plan gate seeds thousands of applications in one statement as the schema owner
-// (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text; a
-// refused payment is proved unwritten by counting its rows directly.
 
 package adapters_test
 
@@ -25,14 +22,15 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -138,9 +136,9 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 
 	_, err = repo.GetByID(ctx, b.tid, newApplicationID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound)
-	_, err = repo.GetByID(ctx, tenant.ID(ids.NewV7().String()), written[1].ID())
+	_, err = repo.GetByID(ctx, tenancy.ID(ids.NewV7().String()), written[1].ID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound, "another company never reads it")
-	other, err := repo.ListLiveBySource(ctx, tenant.ID(ids.NewV7().String()), source)
+	other, err := repo.ListLiveBySource(ctx, tenancy.ID(ids.NewV7().String()), source)
 	require.NoError(t, err)
 	require.Empty(t, other)
 }
@@ -201,7 +199,7 @@ func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
 }
 
 // creditEventsOf decodes the outbox rows of E's topic that belong to tid.
-func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenant.ID) []E {
+func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenancy.ID) []E {
 	t.Helper()
 	var zero E
 	var out []E
@@ -234,7 +232,7 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, stored.CancelledAt())
 
-	by := creditapplication.Author{MembershipID: membership.ID(ids.NewV7().String())}
+	by := creditapplication.Author{MembershipID: memberid.ID(ids.NewV7().String())}
 	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
 		return payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) { return true, p.Cancel("keyed twice", by, now) })
 	}))
@@ -349,27 +347,14 @@ func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testin
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	seed := ownerseed.New(owner)
+	require.NoError(t, seed.SetSessionReplicaRole(ctx))
+	require.NoError(t, seed.SeedCreditApplications(ctx))
+	require.NoError(t, seed.SeedCreditApplicationReversals(ctx))
+	pgtest.Analyze(t, owner, "purchase.credit_applications")
+	keys, err := seed.CreditApplicationKeys(ctx)
 	require.NoError(t, err)
-	for _, s := range []string{
-		// source md5('src' || (g % 3000)) keeps g % 5, so each source is one company's, with ten applications
-		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
-		        created_at, created_by_membership_id)
-		   SELECT md5('ca' || g)::uuid, md5('cpk' || (g % 5))::uuid, md5('sup' || (1 + g % 200))::uuid, 'payment', md5('src' || (g % 3000))::uuid,
-		          'bill', md5('tgt' || g)::uuid, 100, current_date, now() - (g || ' minutes')::interval, gen_random_uuid()
-		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, reverses_id,
-		        reason, applied_on, created_at, created_by_membership_id)
-		   SELECT md5('rev' || g)::uuid, md5('cpk' || (g % 5))::uuid, md5('sup' || (1 + g % 200))::uuid, 'payment', md5('src' || (g % 3000))::uuid,
-		          'bill', md5('tgt' || g)::uuid, 100, md5('ca' || g)::uuid, 'undone', current_date, now() - (g || ' seconds')::interval, gen_random_uuid()
-		   FROM generate_series(10, 30000, 10) g`,
-		`ANALYZE purchase.credit_applications`,
-	} {
-		_, err = owner.Exec(ctx, s)
-		require.NoError(t, err)
-	}
-	var tid, app, source string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cpk0')::uuid::text, md5('ca10')::uuid::text, md5('src10')::uuid::text`).Scan(&tid, &app, &source))
+	tid, app, source := keys.TenantID, keys.ApplicationID, keys.SourceID
 	byID := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "id")
 	reversal := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "reverses_id")
 
@@ -481,7 +466,7 @@ type holdingUoW struct {
 	release <-chan struct{}
 }
 
-func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error {
 	return u.tx.WithinTenantTx(ctx, tenantID, func(ctx context.Context) error {
 		if err := fn(ctx); err != nil {
 			return err
@@ -652,7 +637,7 @@ type pausingBills struct {
 	resume <-chan struct{}
 }
 
-func (r pausingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
+func (r pausingBills) UpdateByID(ctx context.Context, tid tenancy.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errors.New("pausingBills: no transaction on the context")

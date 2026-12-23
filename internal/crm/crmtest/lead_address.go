@@ -10,18 +10,18 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SetLeadAddress forces a lead's first address line and pincode, as a profile edit would leave
 // them (empty strings blank them). Like [MarkConverted] it copies the loaded row column for
 // column, so nothing else moves.
-func SetLeadAddress(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID, address, pincode string) {
+func SetLeadAddress(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID, address, pincode string) {
 	t.Helper()
 	id, err := pgconv.ParseUUID("lead id", leadID)
 	require.NoError(t, err)
-	require.NoErrorf(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, q pgx.Tx) error {
+	require.NoErrorf(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, q pgx.Tx) error {
 		queries := db.New(q)
 		row, err := queries.GetCrmLeadByIDForUpdate(ctx, id)
 		if err != nil {

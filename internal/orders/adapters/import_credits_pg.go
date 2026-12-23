@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
@@ -36,13 +36,13 @@ var _ creditapplication.ImportReader = (*ImportCredits)(nil)
 
 // ImportDocuments satisfies [creditapplication.ImportReader]: the import's credits and open bills of every party; an
 // import with no opening in the company is [settlement.ErrImportNotFound].
-func (r *ImportCredits) ImportDocuments(ctx context.Context, tid tenant.ID, importID string) ([]settlement.ImportDocument, error) {
+func (r *ImportCredits) ImportDocuments(ctx context.Context, tid tenancy.ID, importID string) ([]settlement.ImportDocument, error) {
 	tp, ip, err := tenantAndID(tid, importID)
 	if err != nil {
 		return nil, err
 	}
 	var out []settlement.ImportDocument
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, qerr := q.ImportCreditDocuments(ctx, db.ImportCreditDocumentsParams{TenantID: tp, ImportID: ip})
 		if qerr != nil {
@@ -67,7 +67,7 @@ func (r *ImportCredits) ImportDocuments(ctx context.Context, tid tenant.ID, impo
 }
 
 // ImportPartyDocuments satisfies [creditapplication.ImportReader]: one customer's documents of the import.
-func (r *ImportCredits) ImportPartyDocuments(ctx context.Context, tid tenant.ID, importID, partyID string) ([]settlement.ImportDocument, error) {
+func (r *ImportCredits) ImportPartyDocuments(ctx context.Context, tid tenancy.ID, importID, partyID string) ([]settlement.ImportDocument, error) {
 	tp, ip, err := tenantAndID(tid, importID)
 	if err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func (r *ImportCredits) ImportPartyDocuments(ctx context.Context, tid tenant.ID,
 		return nil, err
 	}
 	var out []settlement.ImportDocument
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ImportPartyCreditDocuments(ctx, db.ImportPartyCreditDocumentsParams{TenantID: tp, CustomerLeadID: pp})
 		if qerr != nil {
 			return fmt.Errorf("orders import credits: read the customer's documents: %w", qerr)

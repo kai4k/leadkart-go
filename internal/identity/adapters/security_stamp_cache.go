@@ -7,9 +7,9 @@ import (
 	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PersonStampReader reads a person's [SessionGuard] on a cache miss ([LoginRepository]).
@@ -155,7 +155,7 @@ func (v *SecurityStampValidator) WithImpersonationSessions(s impersonation.Store
 // at tenantID. The store is Postgres (identity.impersonation_sessions): one read by
 // primary key per impersonation request, shared by every replica, with no cache to invalidate.
 // Implements [authn.SessionValidator].
-func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, operatorID string, tenantID tenant.ID) (bool, error) {
+func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, operatorID string, tenantID tenancy.ID) (bool, error) {
 	if v.sessions == nil || sessionID == "" {
 		return false, nil
 	}
@@ -181,11 +181,11 @@ func (v *SecurityStampValidator) WithSessionEnder(end func(context.Context, stri
 // rotated or the operator signed in elsewhere: the session is taken out of the store and its end
 // written with why, once. An end that fails is logged and leaves the session to the next request (the
 // gate refuses its token meanwhile) or the janitor. Implements [authn.SessionValidator].
-func (v *SecurityStampValidator) EndSession(ctx context.Context, sessionID string, why impersonation.EndReason) {
+func (v *SecurityStampValidator) EndSession(ctx context.Context, sessionID string, why string) {
 	if v.end == nil || sessionID == "" {
 		return
 	}
-	if _, err := v.end(ctx, sessionID, why); err != nil {
-		slog.ErrorContext(ctx, "impersonation session not ended", "session_id", sessionID, "end_reason", string(why), "err", err)
+	if _, err := v.end(ctx, sessionID, impersonation.EndReason(why)); err != nil {
+		slog.ErrorContext(ctx, "impersonation session not ended", "session_id", sessionID, "end_reason", why, "err", err)
 	}
 }

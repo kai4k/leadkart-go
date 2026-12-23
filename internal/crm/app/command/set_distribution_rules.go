@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxRulesReason is the longest reason staff give for a change of the rules.
@@ -18,7 +17,7 @@ const MaxRulesReason = 500
 
 // SetDistributionRulesCommand is a company's new rule set, written by one of its members.
 type SetDistributionRulesCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	By       string
 	Input    distribution.Input
 	Reason   string

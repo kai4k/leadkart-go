@@ -2,25 +2,29 @@ package product_test
 
 import (
 	"errors"
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 // fixedNow is the deterministic clock value passed to all product factories and mutators.
 var fixedNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 
 // freshIDs returns a fresh random Product ID, Tenant ID, and Actor ID.
-func freshIDs(t *testing.T) (product.ID, tenant.ID, membership.ID) {
+func freshIDs(t *testing.T) (product.ID, tenancy.ID, memberid.ID) {
 	t.Helper()
 	return product.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
-		membership.ID(ids.NewV7().String())
+		tenancy.ID(ids.NewV7().String()),
+		memberid.ID(ids.NewV7().String())
 }
 
 // validSpec returns a baseline-valid Spec for tests that do not exercise validation.
@@ -149,10 +153,10 @@ func TestNew_InvalidInputs(t *testing.T) {
 				id = product.ID("")
 			}
 			if tc.zeroT {
-				tid = tenant.ID("")
+				tid = tenancy.ID("")
 			}
 			if tc.zeroA {
-				a = membership.ID("")
+				a = memberid.ID("")
 			}
 			if _, err := product.New(id, tid, a, spec, fixedNow); !errors.Is(err, product.ErrInvalid) {
 				t.Fatalf("want ErrInvalid, got %v", err)
@@ -165,7 +169,7 @@ func TestUpdate_PartialUpdate_EmitsUpdatedEventWithChangedFields(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
 	createdAt := p.CreatedAt()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	if err := p.Update(actor, product.UpdateSpec{
 		Name:       strPtr("Amoxicillin 500 mg Capsules"),
 		GSTRateBps: intPtr(1800),
@@ -207,7 +211,7 @@ func TestUpdate_PartialUpdate_EmitsUpdatedEventWithChangedFields(t *testing.T) {
 func TestUpdate_NoOp_NoEvent(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	// All-nil spec = no-op.
 	if err := p.Update(actor, product.UpdateSpec{}, fixedNow); err != nil {
 		t.Fatalf("Update: %v", err)
@@ -220,7 +224,7 @@ func TestUpdate_NoOp_NoEvent(t *testing.T) {
 func TestUpdate_SameValue_NoEvent(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	same := p.Name()
 	if err := p.Update(actor, product.UpdateSpec{Name: &same}, fixedNow); err != nil {
 		t.Fatalf("Update: %v", err)
@@ -233,7 +237,7 @@ func TestUpdate_SameValue_NoEvent(t *testing.T) {
 func TestUpdate_RejectsInvalidField(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	bad := ""
 	if err := p.Update(actor, product.UpdateSpec{Name: &bad}, fixedNow); !errors.Is(err, product.ErrInvalid) {
 		t.Fatalf("want ErrInvalid, got %v", err)
@@ -252,7 +256,7 @@ func TestUpdate_RejectsZeroActor(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
 	n := "X"
-	if err := p.Update(membership.ID(""), product.UpdateSpec{Name: &n}, fixedNow); !errors.Is(err, product.ErrInvalid) {
+	if err := p.Update(memberid.ID(""), product.UpdateSpec{Name: &n}, fixedNow); !errors.Is(err, product.ErrInvalid) {
 		t.Fatalf("want ErrInvalid, got %v", err)
 	}
 }
@@ -262,7 +266,7 @@ func TestUpdate_RejectsZeroActor(t *testing.T) {
 func TestDeactivate_EmitsDeactivatedEventOnce(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	if err := p.Deactivate(actor, fixedNow); err != nil {
 		t.Fatalf("Deactivate: %v", err)
 	}
@@ -287,7 +291,7 @@ func TestDeactivate_EmitsDeactivatedEventOnce(t *testing.T) {
 func TestActivate_EmitsActivatedEventOnceAndIsANoOpWhenActive(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	if err := p.Activate(actor, fixedNow); err != nil {
 		t.Fatalf("Activate on an active product: %v", err)
 	}
@@ -316,10 +320,10 @@ func TestActivate_EmitsActivatedEventOnceAndIsANoOpWhenActive(t *testing.T) {
 func TestDeactivateAndActivate_RequireAnActor(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	if err := p.Deactivate(membership.ID(""), fixedNow); !errors.Is(err, product.ErrInvalid) {
+	if err := p.Deactivate(memberid.ID(""), fixedNow); !errors.Is(err, product.ErrInvalid) {
 		t.Fatalf("Deactivate without actor: %v, want ErrInvalid", err)
 	}
-	if err := p.Activate(membership.ID(""), fixedNow); !errors.Is(err, product.ErrInvalid) {
+	if err := p.Activate(memberid.ID(""), fixedNow); !errors.Is(err, product.ErrInvalid) {
 		t.Fatalf("Activate without actor: %v, want ErrInvalid", err)
 	}
 }
@@ -329,7 +333,7 @@ func TestDeactivateAndActivate_RequireAnActor(t *testing.T) {
 func TestUpdate_StillWorksOnAnInactiveProduct(t *testing.T) {
 	t.Parallel()
 	p := freshProduct(t)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	if err := p.Deactivate(actor, fixedNow); err != nil {
 		t.Fatalf("Deactivate: %v", err)
 	}
@@ -341,7 +345,7 @@ func TestUpdate_StillWorksOnAnInactiveProduct(t *testing.T) {
 
 func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	pid := product.ID(ids.NewV7().String())
 	p := product.UnmarshalFromDB(product.Snapshot{
 		ID:       pid,
@@ -437,4 +441,238 @@ func TestNewAndUpdate_ReorderLevelAndThresholdCeilings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// dev is n Devanagari letters: n characters, 3n bytes of UTF-8.
+func dev(n int) string { return strings.Repeat("क", n) }
+
+// M2: the product columns are limited by a CHECK on length(), which counts
+// CHARACTERS. The domain used to count BYTES, so a Hindi name of 67 letters (201
+// bytes) was refused although the column takes 200 letters. Every field accepts
+// a Devanagari value AT its limit and refuses one character more.
+func TestProduct_LimitsCountCharactersNotBytes(t *testing.T) {
+	t.Parallel()
+	for field, c := range map[string]struct {
+		max  int
+		edit func(*product.Spec, string)
+	}{
+		"sku":              {product.SKUMaxLength, func(s *product.Spec, v string) { s.SKU = v }},
+		"name":             {product.NameMaxLength, func(s *product.Spec, v string) { s.Name = v }},
+		"dosage_form":      {product.DosageFormMaxLength, func(s *product.Spec, v string) { s.DosageForm = v }},
+		"pack_size":        {product.PackSizeMaxLength, func(s *product.Spec, v string) { s.PackSize = v }},
+		"manufacturer":     {product.ManufacturerMaxLen, func(s *product.Spec, v string) { s.Manufacturer = v }},
+		"product_category": {product.ProductCategoryMaxLength, func(s *product.Spec, v string) { s.ProductCategory = v }},
+	} {
+		pid, tid, actor := freshIDs(t)
+		spec := validSpec()
+		c.edit(&spec, dev(c.max))
+		if _, err := product.New(pid, tid, actor, spec, fixedNow); err != nil {
+			t.Errorf("%s: %d Devanagari characters (%d bytes) must be accepted: %v", field, c.max, 3*c.max, err)
+		}
+		c.edit(&spec, dev(c.max+1))
+		_, err := product.New(pid, tid, actor, spec, fixedNow)
+		te, ok := textlimit.Of(err)
+		if !errors.Is(err, product.ErrInvalid) || !ok || te.Field != field || te.Unit != textlimit.UnitChars || te.Max != c.max {
+			t.Errorf("%s: %d characters must be refused as too long in characters, got %v", field, c.max+1, err)
+		}
+	}
+
+	// The partial update applies the same unit.
+	for field, c := range map[string]struct {
+		max  int
+		spec func(string) product.UpdateSpec
+	}{
+		"name":             {product.NameMaxLength, func(v string) product.UpdateSpec { return product.UpdateSpec{Name: &v} }},
+		"manufacturer":     {product.ManufacturerMaxLen, func(v string) product.UpdateSpec { return product.UpdateSpec{Manufacturer: &v} }},
+		"product_category": {product.ProductCategoryMaxLength, func(v string) product.UpdateSpec { return product.UpdateSpec{ProductCategory: &v} }},
+	} {
+		_, _, actor := freshIDs(t)
+		if err := freshProduct(t).Update(actor, c.spec(dev(c.max)), fixedNow); err != nil {
+			t.Errorf("update %s: %d Devanagari characters must be accepted: %v", field, c.max, err)
+		}
+		err := freshProduct(t).Update(actor, c.spec(dev(c.max+1)), fixedNow)
+		if te, ok := textlimit.Of(err); !errors.Is(err, product.ErrInvalid) || !ok || te.Field != field || te.Unit != textlimit.UnitChars {
+			t.Errorf("update %s: %d characters must be refused, got %v", field, c.max+1, err)
+		}
+	}
+}
+
+// A blank field is filled (Fill), never corrected: a correction naming one is refused whole.
+func TestProduct_Correct_RefusesUnsetFields(t *testing.T) {
+	t.Parallel()
+	id, tid, actor := freshIDs(t)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil,
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k1"}, product.ImportSpec{SKU: "IMP-1", Name: "Imported"}, fixedNow)
+	require.NoError(t, err)
+	p.PullEvents()
+	text, hsn := "10x10", "3004"
+
+	err = p.Correct(actor, product.Correction{HSNCode: &hsn, PackSize: &text, DosageForm: &text}, "typed wrong", fixedNow)
+
+	require.ErrorIs(t, err, completeness.ErrNotSet)
+	var unset *completeness.NotSetError
+	require.ErrorAs(t, err, &unset)
+	require.Equal(t, completeness.KindProduct, unset.Kind)
+	require.ElementsMatch(t, []string{product.FieldDosageForm, product.FieldPackSize, product.FieldHSNCode}, unset.Fields)
+	require.Empty(t, p.HSNCode())
+	require.Empty(t, p.PullEvents())
+}
+
+func importedNaming(t *testing.T, key, printed string) *product.Product {
+	t.Helper()
+	id, tid, actor := freshIDs(t)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(),
+		product.ImportSpec{SKU: "1001", Name: "X", Manufacturer: printed, PendingMakerKey: key}, fixedNow)
+	require.NoError(t, err)
+	_ = p.PullEvents()
+	return p
+}
+
+func TestLinkMaker_LinksWhenTheKeyIsPending(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "")
+	require.Equal(t, "SUP-1", p.PendingMakerKey())
+	_, _, by := freshIDs(t)
+	changed, err := p.LinkMaker("SUP-1", "  Acme Labs ", by, fixedNow)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "Acme Labs", p.Manufacturer())
+	require.Empty(t, p.PendingMakerKey())
+	evs := p.PullEvents()
+	require.Len(t, evs, 1)
+	ev := evs[0].(product.UpdatedEvent)
+	require.Equal(t, []string{"manufacturer"}, ev.ChangedFields)
+	require.Equal(t, by, ev.ActorID)
+}
+
+func TestLinkMaker_TakesTheSupplierNameOverThePrintedText(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "acme")
+	changed, err := p.LinkMaker("SUP-1", "Acme Labs", "", fixedNow)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "Acme Labs", p.Manufacturer())
+}
+
+func TestLinkMaker_IsIdempotent(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "")
+	_, err := p.LinkMaker("SUP-1", "Acme Labs", "", fixedNow)
+	require.NoError(t, err)
+	_ = p.PullEvents()
+	changed, err := p.LinkMaker("SUP-1", "Acme Labs", "", fixedNow)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Empty(t, p.PullEvents(), "a redelivery changes and records nothing")
+}
+
+func TestLinkMaker_AWrongKeyIsANoOp(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "printed")
+	changed, err := p.LinkMaker("SUP-2", "Other", "", fixedNow)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, "printed", p.Manufacturer())
+	require.Equal(t, "SUP-1", p.PendingMakerKey())
+	require.Empty(t, p.PullEvents())
+}
+
+func TestLinkMaker_NeverOverwritesAMakerSetByHand(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "")
+	_, _, editor := freshIDs(t)
+	require.NoError(t, p.Update(editor, product.UpdateSpec{Manufacturer: ptr("Hand Made Pharma")}, fixedNow))
+	require.Empty(t, p.PendingMakerKey(), "a hand edit settles the maker for good")
+	_ = p.PullEvents()
+	changed, err := p.LinkMaker("SUP-1", "Acme Labs", "", fixedNow)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, "Hand Made Pharma", p.Manufacturer())
+}
+
+func TestLinkMaker_AProductMadeByHandHasNoPendingKey(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "", "")
+	changed, err := p.LinkMaker("SUP-1", "Acme", "", fixedNow)
+	require.NoError(t, err)
+	require.False(t, changed)
+}
+
+func TestLinkMaker_RefusesANameTooLong(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "")
+	_, err := p.LinkMaker("SUP-1", repeat("a", product.ManufacturerMaxLen+1), "", fixedNow)
+	require.ErrorIs(t, err, product.ErrInvalid)
+	require.Equal(t, "SUP-1", p.PendingMakerKey())
+}
+
+func TestImport_PendingMakerKeyIsBounded(t *testing.T) {
+	t.Parallel()
+	id, tid, actor := freshIDs(t)
+	_, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(),
+		product.ImportSpec{SKU: "1001", Name: "X", PendingMakerKey: repeat("k", 201)}, fixedNow)
+	require.ErrorIs(t, err, product.ErrInvalid)
+}
+
+func repeat(s string, n int) string { return strings.Repeat(s, n) }
+
+func TestUpdate_AnEditThatLeavesTheMakerAloneKeepsTheWait(t *testing.T) {
+	t.Parallel()
+	p := importedNaming(t, "SUP-1", "")
+	_, _, editor := freshIDs(t)
+	require.NoError(t, p.Update(editor, product.UpdateSpec{Name: ptr("Renamed"), Manufacturer: ptr("")}, fixedNow))
+	require.Equal(t, "SUP-1", p.PendingMakerKey(), "a form that sends the maker unchanged is no hand edit of it")
+}
+
+func TestNormaliseImport_AMakerKeyThatNamesNoSupplierIsDroppedSilently(t *testing.T) {
+	t.Parallel()
+	spec, notes := product.NormaliseImport(product.ImportSpec{SKU: "1", Name: "X", PendingMakerKey: repeat("k", 201)})
+	require.Empty(t, spec.PendingMakerKey)
+	require.Empty(t, notes)
+	spec, _ = product.NormaliseImport(product.ImportSpec{SKU: "1", Name: "X", PendingMakerKey: " S1 "})
+	require.Equal(t, "S1", spec.PendingMakerKey)
+}
+
+// M1: every text field of a product refuses U+0000 (a text column cannot hold
+// it; the insert used to fail as a 500). The refusal is ErrInvalid, which the
+// route answers as 422 validation_failed, and it names the field.
+func TestProduct_NULInTextIsRefused(t *testing.T) {
+	t.Parallel()
+	const nul = "bad\x00value"
+	for field, edit := range map[string]func(*product.Spec){
+		"sku":          func(s *product.Spec) { s.SKU = nul },
+		"name":         func(s *product.Spec) { s.Name = nul },
+		"dosage_form":  func(s *product.Spec) { s.DosageForm = nul },
+		"pack_size":    func(s *product.Spec) { s.PackSize = nul },
+		"manufacturer": func(s *product.Spec) { s.Manufacturer = nul },
+	} {
+		pid, tid, actor := freshIDs(t)
+		spec := validSpec()
+		edit(&spec)
+		_, err := product.New(pid, tid, actor, spec, fixedNow)
+		te, ok := textlimit.Of(err)
+		if !errors.Is(err, product.ErrInvalid) || !ok || te.Field != field || !te.NUL {
+			t.Fatalf("%s: want ErrInvalid naming the field, got %v", field, err)
+		}
+	}
+	for field, spec := range map[string]product.UpdateSpec{
+		"name":         {Name: strPtr(nul)},
+		"manufacturer": {Manufacturer: strPtr(nul)},
+	} {
+		p := freshProduct(t)
+		_, _, actor := freshIDs(t)
+		err := p.Update(actor, spec, fixedNow)
+		te, ok := textlimit.Of(err)
+		if !errors.Is(err, product.ErrInvalid) || !ok || te.Field != field || !te.NUL {
+			t.Fatalf("update %s: want ErrInvalid naming the field, got %v", field, err)
+		}
+		if len(p.PullEvents()) != 0 {
+			t.Fatalf("update %s: a refused update emitted an event", field)
+		}
+	}
+}
+
+// testOrigin is the provenance of one imported record: a fresh import and a source key of its own.
+func testOrigin() bulkimport.Origin {
+	return bulkimport.Origin{ImportID: uuid.New(), SourceKey: uuid.NewString()}
 }

@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
@@ -24,14 +24,14 @@ import (
 // ApplyReceiptCancelCommand is a receipt's cancel reaching the order it was earmarked to
 // (orders.receipt_cancelled.v1 with an order_id).
 type ApplyReceiptCancelCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	ReceiptID receipt.ID
 	// Reason is the receipt cancel's; a cancel of the order names it ("token receipt cancelled: <reason>").
 	Reason string
 	// By is the membership the step moves the order with (the event's by_membership_id: an operator's session membership
 	// included, F8); OperatorPersonID is LeadKart's operator person who cancelled, else "" (the order cancel's author).
-	By               membership.ID
+	By               memberid.ID
 	OperatorPersonID string
 	// ForOrder is the person's word to the order: the choice and, for cancel_order, its money fields and the money they
 	// were shown.
@@ -160,7 +160,7 @@ func movedSince(f receipt.ForOrder, now order.State) bool {
 // token_paid) goes back to quotation_approved, as when the money that paid its token is returned
 // ([order.Order.ReopenToken]: it holds no stock); any other order only drops its ref ([order.Order.ClearToken]). The
 // order never keeps a token that is gone.
-func dropToken(o *order.Order, ref order.TokenRef, by membership.ID, now time.Time) error {
+func dropToken(o *order.Order, ref order.TokenRef, by memberid.ID, now time.Time) error {
 	if o.State() == order.StateTokenPaid {
 		_, err := o.ReopenToken(ref, by, now)
 		return err

@@ -9,16 +9,16 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
 type fakeRetryReads struct{ ho *command.HandoverToRetry }
 
-func (f fakeRetryReads) LatestForRetry(context.Context, tenant.ID, membership.ID) (*command.HandoverToRetry, error) {
+func (f fakeRetryReads) LatestForRetry(context.Context, tenancy.ID, memberid.ID) (*command.HandoverToRetry, error) {
 	return f.ho, nil
 }
 

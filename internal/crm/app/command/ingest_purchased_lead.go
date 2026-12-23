@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrPurchaseAlreadyIngested surfaces when the subscriber receives a
@@ -38,7 +37,7 @@ var ErrPurchaseAlreadyIngested = errors.New("crm ingest: purchase already ingest
 // non-nil lead, leaving the existing row untouched.
 type IngestPurchasedLeadCommand struct {
 	PurchaseID              string
-	TenantID                tenant.ID
+	TenantID                tenancy.ID
 	PlatformLeadID          string
 	PurchasedByMembershipID string
 	// AssignToMembershipID is the member the buyer handed the lead to at checkout (empty: none). It takes effect only for a lead the
@@ -183,7 +182,7 @@ func (h IngestPurchasedLeadHandler) create(ctx context.Context, cmd IngestPurcha
 	if err != nil {
 		return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: history factory: %w", err)
 	}
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.leads.Add(ctx, lead); err != nil {
 			return fmt.Errorf("crm ingest: persist: %w", err)
 		}
@@ -199,7 +198,7 @@ func (h IngestPurchasedLeadHandler) create(ctx context.Context, cmd IngestPurcha
 }
 
 // assignee is who the new lead is handed to: the buyer's pick when they are still a member of the company, else nobody.
-func (h IngestPurchasedLeadHandler) assignee(ctx context.Context, tid tenant.ID, pick string) (string, error) {
+func (h IngestPurchasedLeadHandler) assignee(ctx context.Context, tid tenancy.ID, pick string) (string, error) {
 	if pick == "" {
 		return "", nil
 	}

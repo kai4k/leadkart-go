@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -113,7 +113,7 @@ func (s *StockFactsSubscriber) run(ctx context.Context, tenantID uuid.UUID, cmd 
 	if err := checkEnvelope(ctx, "stock facts", tenantID); err != nil {
 		return err
 	}
-	cmd.TenantID = tenant.ID(tenantID.String())
+	cmd.TenantID = tenancy.ID(tenantID.String())
 	if err := s.recompute.Handle(ctx, cmd); err != nil {
 		return fmt.Errorf("inventory stock facts: %w", err)
 	}

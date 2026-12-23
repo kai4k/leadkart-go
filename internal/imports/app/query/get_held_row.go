@@ -8,13 +8,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
 // GetHeldRowQuery asks for one held row of the company's inbox, as the owning module's retry reads it.
 type GetHeldRowQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	RowID    inbox.ID
 }
 

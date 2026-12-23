@@ -1,0 +1,7 @@
+package domain
+
+import "time"
+
+func f(now time.Time) time.Time {
+	return now
+}

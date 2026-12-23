@@ -1,7 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-reason — takes advisory locks on owner connections: the lock waits under test.
 
 package pgtest_test
 
@@ -21,10 +20,17 @@ import (
 func lockTx(t *testing.T, key int64, marker string) pgx.Tx {
 	t.Helper()
 	tx := beginOwnerTx(t)
-	if _, err := tx.Exec(t.Context(), "SELECT /* "+marker+" */ pg_advisory_xact_lock($1)", key); err != nil {
+	if _, err := tx.Exec(t.Context(), markedLock(t, marker), key); err != nil {
 		t.Fatalf("lock %d: %v", key, err)
 	}
 	return tx
+}
+
+// markedLock is the shipped advisory-lock statement (pgtest's sqlc file) with marker as a leading comment: the text
+// RequireQueued matches in pg_stat_activity.
+func markedLock(t testing.TB, marker string) string {
+	t.Helper()
+	return "/* " + marker + " */ " + pgtest.ShippedStatement(t, "sql/tailtest.sql", "LockAdvisoryXact").SQL
 }
 
 func ownerConn(t *testing.T) *pgx.Conn {
@@ -56,9 +62,10 @@ func queueBehind(t *testing.T, key int64, marker string) <-chan struct{} {
 	// A failed test ends with the writer still queued: the canceled test context ends its wait, and
 	// its connection is rolled back and closed only after that (cleanups run last-first).
 	t.Cleanup(func() { <-proceeded })
+	lock := markedLock(t, marker)
 	go func() {
 		defer close(proceeded)
-		_, _ = tx.Exec(t.Context(), "SELECT /* "+marker+" */ pg_advisory_xact_lock($1)", key)
+		_, _ = tx.Exec(t.Context(), lock, key)
 	}()
 	return proceeded
 }

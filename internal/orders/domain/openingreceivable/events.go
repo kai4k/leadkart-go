@@ -2,7 +2,7 @@ package openingreceivable
 
 import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Source is how an entry came to be posted: the closed list of the Registered events.
@@ -20,7 +20,7 @@ const (
 // one of a transaction into one batched integration event ([OpeningReceivable.PullEvents]). Its
 // integration event is named for what happened to the books: opening receivables posted.
 type Registered struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	ReceivableID ID
 	LeadID       string
 	OpenPaise    int64

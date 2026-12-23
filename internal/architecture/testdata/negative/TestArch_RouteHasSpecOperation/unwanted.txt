@@ -1,0 +1,2 @@
+code:GET /api/v1/gadgets
+spec:GET /api/v1/gadgets

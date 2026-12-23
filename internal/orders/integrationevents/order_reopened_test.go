@@ -6,8 +6,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -18,8 +18,8 @@ func TestFromDomainEvent_Reopened(t *testing.T) {
 	t.Parallel()
 	tid, oid, by, reserve, release := uuid.New(), newUUID(), newUUID(), newUUID(), newUUID()
 	ev, err := integrationevents.FromDomainEvent(order.ReopenedEvent{
-		OrderID: order.ID(oid), TenantID: tenant.ID(tid.String()), PriorState: order.StatePacked, ReservationRequestID: reserve,
-		ReleaseRequestID: release, Reason: order.ReopenReasonTokenWithdrawn, ReopenedAt: creditAt, ReopenedByMembership: membership.ID(by),
+		OrderID: order.ID(oid), TenantID: tenancy.ID(tid.String()), PriorState: order.StatePacked, ReservationRequestID: reserve,
+		ReleaseRequestID: release, Reason: order.ReopenReasonTokenWithdrawn, ReopenedAt: creditAt, ReopenedByMembership: memberid.ID(by),
 	})
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.OrderReopenedV1{
@@ -29,7 +29,7 @@ func TestFromDomainEvent_Reopened(t *testing.T) {
 	require.Equal(t, "orders.order_reopened.v1", ev.Topic())
 	require.Equal(t, creditAt, ev.OccurredAt())
 
-	_, err = integrationevents.FromDomainEvent(order.ReopenedEvent{OrderID: "not-a-uuid", TenantID: tenant.ID(tid.String())})
+	_, err = integrationevents.FromDomainEvent(order.ReopenedEvent{OrderID: "not-a-uuid", TenantID: tenancy.ID(tid.String())})
 	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID)
 }
 

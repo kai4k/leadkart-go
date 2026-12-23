@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -47,7 +47,7 @@ func (r *FakeRepository) Add(_ context.Context, rc *receipt.Receipt) error {
 }
 
 // GetByID returns the tenant's receipt or receipt.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id receipt.ID) (*receipt.Receipt, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id receipt.ID) (*receipt.Receipt, error) {
 	rc, ok := r.Receipts[id]
 	if !ok || rc.TenantID() != tenantID {
 		return nil, receipt.ErrNotFound
@@ -56,7 +56,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id recei
 }
 
 // GetByIDs returns the tenant's receipts named that are there, in id order.
-func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []receipt.ID) ([]*receipt.Receipt, error) {
+func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenancy.ID, ids []receipt.ID) ([]*receipt.Receipt, error) {
 	sorted := slices.Clone(ids)
 	slices.Sort(sorted)
 	out := make([]*receipt.Receipt, 0, len(sorted))
@@ -69,7 +69,7 @@ func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []r
 }
 
 // UpdateByID runs the mutator on the stored receipt and drains its events when it persists.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id receipt.ID, mutator func(*receipt.Receipt) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id receipt.ID, mutator func(*receipt.Receipt) (bool, error)) error {
 	rc, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err
@@ -83,7 +83,7 @@ func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 }
 
 // ListEarmarkedByOrder returns the ids of the order's pending or held, not cancelled receipts, in id order.
-func (r *FakeRepository) ListEarmarkedByOrder(_ context.Context, tenantID tenant.ID, orderID string) ([]receipt.ID, error) {
+func (r *FakeRepository) ListEarmarkedByOrder(_ context.Context, tenantID tenancy.ID, orderID string) ([]receipt.ID, error) {
 	out := []receipt.ID{}
 	for _, rc := range r.Receipts {
 		if rc.TenantID() == tenantID && rc.OrderID() == orderID && !rc.IsCancelled() &&
@@ -96,7 +96,7 @@ func (r *FakeRepository) ListEarmarkedByOrder(_ context.Context, tenantID tenant
 }
 
 // GetHeldPaiseOfOrder is the sum of the amounts of the order's held, not cancelled receipts.
-func (r *FakeRepository) GetHeldPaiseOfOrder(_ context.Context, tenantID tenant.ID, orderID string) (int64, error) {
+func (r *FakeRepository) GetHeldPaiseOfOrder(_ context.Context, tenantID tenancy.ID, orderID string) (int64, error) {
 	var sum int64
 	for _, rc := range r.Receipts {
 		if rc.TenantID() == tenantID && rc.OrderID() == orderID && !rc.IsCancelled() && rc.Earmark() == receipt.EarmarkHeld {

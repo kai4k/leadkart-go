@@ -341,6 +341,22 @@ func ClampPageSize(supplied int) int {
 	return supplied
 }
 
+// FirstPage bounds a read whose whole answer is already in hand (a closed domain set: a person's
+// sessions, a tenant's roles, the GST rate list) to one response page: the first ClampPageSize(size)
+// items, HasMore when more were cut. No cursor: the reads this serves have no next-page query, so
+// the page is the bound. A size of 0 (page_size absent) is [MaxPageSize], not [DefaultPageSize], so
+// a set that fits today answers whole.
+func FirstPage[T any](items []T, size int) Page[T] { // arch-test:bare-any-generic — pure container builder.
+	if size == 0 {
+		size = MaxPageSize
+	}
+	n := ClampPageSize(size)
+	if len(items) <= n {
+		return Page[T]{Items: items}
+	}
+	return Page[T]{Items: items[:n], HasMore: true}
+}
+
 // ErrInvalidPageSize surfaces when a client supplies a page_size that is not a positive integer.
 // HTTP handlers map it to 400 invalid_page_size.
 var ErrInvalidPageSize = errors.New("pagination: page_size must be a positive integer")

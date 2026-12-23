@@ -11,6 +11,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -18,7 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -40,8 +41,8 @@ type RefreshResult struct {
 	RefreshTokenPlain    string
 	AccessTokenExpiresAt time.Time
 	PersonID             person.ID
-	TenantID             tenant.ID
-	MembershipID         membership.ID
+	TenantID             tenancy.ID
+	MembershipID         memberid.ID
 	// MustChangePassword mirrors the claim minted into AccessToken.
 	MustChangePassword bool
 }
@@ -97,6 +98,7 @@ type RefreshHandler struct {
 	resolver    *permissions.Resolver
 	jwt         *jwt.Issuer
 	now         func() time.Time
+	newTokenID  func() refreshtoken.TokenID
 	// refreshTTL is Refresh.AbsoluteTTL: the absolute lifetime of a family counted
 	// from its creation (a rotation never extends a session past it, see
 	// Family.RotateWithGrace).
@@ -162,6 +164,7 @@ func NewRefreshHandler(
 	idleTTL time.Duration,
 	graceWindow time.Duration,
 	successorKey []byte,
+	newTokenID func() refreshtoken.TokenID,
 ) RefreshHandler {
 	if len(successorKey) < refreshmint.SuccessorKeyLen {
 		panic("command: NewRefreshHandler requires a successor key of at least 32 bytes")
@@ -172,8 +175,8 @@ func NewRefreshHandler(
 	if logins == nil {
 		panic("command: NewRefreshHandler requires the logins")
 	}
-	if now == nil {
-		panic("command: NewRefreshHandler now required")
+	if now == nil || newTokenID == nil {
+		panic("command: NewRefreshHandler now and newTokenID required")
 	}
 	bindingKey, err := refreshmint.DeriveClientBindingKey(successorKey)
 	if err != nil {
@@ -196,6 +199,7 @@ func NewRefreshHandler(
 		jwt:          jwtIssuer,
 		attempts:     attempts,
 		now:          now,
+		newTokenID:   newTokenID,
 		refreshTTL:   refreshTTL,
 		idleTTL:      idleTTL,
 		graceWindow:  graceWindow,
@@ -248,7 +252,7 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 	var rotateErr error
 	var graceOutcome refreshtoken.RotationOutcome
 	uerr := h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-		outcome, err := f.RotateWithGrace(refreshtoken.RotationParams{
+		outcome, err := f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: h.newTokenID(),
 			Presented:   presentedHash,
 			Candidate:   mintPair.Hash,
 			TTL:         idleLifetime(h.idleTTL, h.refreshTTL),
@@ -359,7 +363,7 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		TenantSlug:    tn.Slug().String(),
 		MembershipID:  m.ID().String(),
 		SecurityStamp: l.SecurityStamp().String(),
-		IsPlatform:    tn.Slug().String() == tenant.PlatformSlug, // match login.go — platform scope must survive refresh
+		IsPlatform:    tn.Slug().String() == tenancy.PlatformSlug, // match login.go — platform scope must survive refresh
 		IsSuperUser:   authClaims.IsSuperUser,
 		Permissions:   permission.ClaimNames(authClaims.Permissions, tn.Slug().String()),
 		Rank:          rankClaim(authClaims.Rank),

@@ -4,25 +4,28 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
-
 	"github.com/google/uuid"
-
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/imports/app"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox/inboxtest"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 var (
@@ -33,7 +36,7 @@ var (
 
 type inlineUoW struct{}
 
-func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (inlineUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
@@ -45,7 +48,7 @@ func holdInbox(t *testing.T, rows *inboxtest.FakeRepository, id inbox.ID, kind, 
 	if waitingFor != nil {
 		reasons = []inbox.Reason{{Code: "waiting_for", Field: "product_key", Ref: waitingFor}}
 	}
-	r, err := inbox.NewRow(inbox.NewRowInput{ID: id, TenantID: tenant.ID(httpTenant), ImportID: uuid.NewString(), Kind: kind,
+	r, err := inbox.NewRow(inbox.NewRowInput{ID: id, TenantID: tenancy.ID(httpTenant), ImportID: uuid.NewString(), Kind: kind,
 		SourceKey: key, Payload: []byte(payload), Fingerprint: sum[:], Reasons: reasons, WaitingFor: waitingFor,
 		Actor: importlog.Actor{MembershipID: httpActor}, Now: httpNow})
 	if err != nil {
@@ -206,7 +209,7 @@ func TestInboxHTTP_Dismiss(t *testing.T) {
 	if d := decodeRow(t, rec); rec.Code != http.StatusOK || d.Status != "dismissed" || d.DismissReason != "Duplicate of NEMOCIN 500" {
 		t.Fatalf("dismiss = %d %s", rec.Code, rec.Body.String())
 	}
-	child, err := rows.GetByID(t.Context(), tenant.ID(httpTenant), batchRow)
+	child, err := rows.GetByID(t.Context(), tenancy.ID(httpTenant), batchRow)
 	if err != nil || child.Reasons()[0].Code != inbox.CodeParentDismissed {
 		t.Fatalf("child = %+v, %v; want parent_dismissed", child, err)
 	}
@@ -235,7 +238,7 @@ func TestInboxHTTP_TheRowNamesItsLastEditor(t *testing.T) {
 	staff := importlog.PersonID(uuid.NewString())
 	payload := []byte(`{"name":"NEMOCIN 250","sku":"NEM500-B","source_key":"P9"}`)
 	sum := sha256.Sum256(payload)
-	if err := rows.UpdateByID(t.Context(), tenant.ID(httpTenant), productRow, func(r *inbox.Row) (bool, error) {
+	if err := rows.UpdateByID(t.Context(), tenancy.ID(httpTenant), productRow, func(r *inbox.Row) (bool, error) {
 		return true, r.Edit(payload, sum[:], "P9", importlog.Actor{OperatorPersonID: staff}, httpNow.Add(time.Minute))
 	}); err != nil {
 		t.Fatal(err)
@@ -250,5 +253,95 @@ func TestInboxHTTP_TheRowNamesItsLastEditor(t *testing.T) {
 	rec = serveInbox(t, a, op, http.MethodGet, target, "", "")
 	if d := decodeRow(t, rec); rec.Code != http.StatusOK || !d.EditedBySupport || d.EditedByOperatorPersonID != staff.String() {
 		t.Fatalf("operator read of a staff edit = %d %s, want the staff person", rec.Code, rec.Body.String())
+	}
+}
+
+// M4: one source for the gate. The imports routes admit a caller holding the import permission of any
+// kind, and that set is exactly authn.ImportPermission's over the kinds (the handlers' own rule). The gate's permissions are
+// written out in AddRoutes (the route-gate table reads them there), so this pins them to the map.
+func TestImportsGate_AdmitsExactlyTheKindsImportPermissions(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "http.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gate []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if sel, isSel := callName(call, ok); isSel && sel == "RequireAnyPermission" {
+			for _, a := range call.Args[2:] {
+				gate = append(gate, permissionAt(t, a))
+			}
+		}
+		return true
+	})
+	var want []string
+	for _, k := range bulkimport.Kinds() {
+		perm, _ := authn.ImportPermission(k)
+		want = append(want, perm)
+	}
+	slices.Sort(want)
+	slices.Sort(gate)
+	if !slices.Equal(slices.Compact(want), gate) {
+		t.Fatalf("the imports gate admits %v; ImportPermission holds %v", gate, slices.Compact(want))
+	}
+}
+
+func callName(call *ast.CallExpr, ok bool) (string, bool) {
+	if !ok {
+		return "", false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", false
+	}
+	return sel.Sel.Name, true
+}
+
+// permissionAt resolves `p.A.B` (p = permission.IdentityPermissions) to its permission name.
+func permissionAt(t *testing.T, e ast.Expr) string {
+	t.Helper()
+	var path []string
+	for {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok {
+			break
+		}
+		path = append([]string{sel.Sel.Name}, path...)
+		e = sel.X
+	}
+	v := reflect.ValueOf(permission.IdentityPermissions)
+	for _, field := range path {
+		v = v.FieldByName(field)
+		if !v.IsValid() {
+			t.Fatalf("cannot resolve the gate permission p.%s", strings.Join(path, "."))
+		}
+	}
+	return v.String()
+}
+
+// M3: an edit that repeats another open row is refused naming that row (twin_row_id), so the web can
+// open it.
+func TestInboxHTTP_PatchNamesTheTwin(t *testing.T) {
+	t.Parallel()
+	a, rows := inboxApp(t)
+	twin := inbox.ID("0190d000-0000-7000-8000-0000000000f9")
+	holdInbox(t, rows, twin, "products", "P9", `{"name":"NEMOCIN","sku":"NEM500-B","source_key":"P9"}`, nil)
+	rec := serveInbox(t, a, importer(permission.IdentityPermissions.Inventory.Catalog.Import), http.MethodPatch,
+		"/api/v1/imports/inbox/"+productRow.String(), "", `{"version":0,"payload":{"source_key":"P9","name":"NEMOCIN","sku":"NEM500-B"}}`)
+	wantProblem(t, rec, http.StatusConflict, ErrCodeInboxRowDuplicate)
+	if !strings.Contains(rec.Body.String(), `"twin_row_id":"`+twin.String()+`"`) {
+		t.Fatalf("body = %s, want twin_row_id %s", rec.Body.String(), twin)
+	}
+}
+
+// Design D5 (review L0 round 1): every import kind reads by the permission that runs it, so no kind
+// answers import_kind_unavailable (the table itself is authn.ImportPermission's, pinned in authn).
+func TestKindPermission_EveryKindReadsByItsImportPermission(t *testing.T) {
+	t.Parallel()
+	for _, k := range bulkimport.Kinds() {
+		if _, ok := authn.ImportPermission(k); !ok {
+			t.Errorf("kind %s has no read permission", k)
+		}
 	}
 }

@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — reads pg_stat_activity to prove a writer actually queued behind a lock.
-// That is a read of the server's own state; no generated query expresses it.
 package pgtest
 
 import (
@@ -11,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 const (
@@ -70,11 +70,8 @@ func RequireQueued(ctx context.Context, ownerDSN, queryLike string, holder uint3
 // queuedBehind is one look at Postgres: whether a backend whose current statement matches queryLike
 // waits on a lock that holder holds.
 func queuedBehind(ctx context.Context, conn *pgx.Conn, queryLike string, holder uint32) (bool, error) {
-	var queued bool
-	if err := conn.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM pg_stat_activity
-		WHERE wait_event_type = 'Lock' AND query LIKE $1 AND $2::int = ANY (pg_blocking_pids(pid)))`,
-		queryLike, int64(holder)).Scan(&queued); err != nil {
+	queued, err := queries(conn).BackendQueuedBehind(ctx, pgtestdb.BackendQueuedBehindParams{QueryLike: queryLike, Holder: int32(holder)}) //nolint:gosec // a pid
+	if err != nil {
 		return false, fmt.Errorf("pgtest: read pg_stat_activity: %w", err)
 	}
 	return queued, nil

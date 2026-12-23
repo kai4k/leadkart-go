@@ -1,26 +1,24 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped txs.
-// arch-test:raw-sql-reason — seeds a few orders as the schema owner (FK triggers off): an invoiced or dispatched
-// order otherwise takes the whole fulfilment flow.
 
 package adapters_test
 
 import (
 	"cmp"
-	"context"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -32,12 +30,8 @@ func TestOrderSorts_OrderAndPagesAgree(t *testing.T) {
 	ctx := t.Context()
 	pool := ordersPool(t)
 	reader := adapters.NewOrderReader(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(uuid.NewString())
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
+	tid := tenancy.ID(uuid.NewString())
+	_, oq := replicaOwner(t)
 
 	var docs []sortedDoc
 	states := []string{"confirmed", "packed", "delivered"}
@@ -49,18 +43,17 @@ func TestOrderSorts_OrderAndPagesAgree(t *testing.T) {
 			id: uuid.NewString(), at: time.Date(2026, 11, seed.day, 10, 0, 0, 0, time.UTC),
 			amount: seed.amount, number: int64(i + 1),
 		}
-		var invoice, dispatched any
+		var invoice *string
+		var dispatched pgtype.Timestamptz
 		if i < 3 {
-			invoice = uuid.NewString()
+			inv := uuid.NewString()
+			invoice = &inv
 		}
 		if i < 2 {
-			dispatched = d.at
+			dispatched = pgtype.Timestamptz{Time: d.at, Valid: true}
 		}
-		_, err := owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at,
-				created_by_membership_id, number_seq, seller_membership_id, company_state_code, place_of_supply, round_off_rule,
-				grand_total_paise, subtotal_paise, invoice_id, dispatched_at)
-			VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), $3, $4, gen_random_uuid(), $5, gen_random_uuid(), '29', '29', false, $6, $6, $7, $8)`,
-			d.id, tid.String(), states[i%3], d.at, d.number, d.amount, invoice, dispatched)
+		err := oq.OrdersIZSeedSortedOrder(ctx, ownerseed.OrdersIZSeedSortedOrderParams{ID: d.id, TenantID: tid.String(), State: states[i%3],
+			CreatedAt: pgtype.Timestamptz{Time: d.at, Valid: true}, NumberSeq: d.number, Amount: d.amount, InvoiceID: invoice, DispatchedAt: dispatched})
 		require.NoError(t, err)
 		docs = append(docs, d)
 	}

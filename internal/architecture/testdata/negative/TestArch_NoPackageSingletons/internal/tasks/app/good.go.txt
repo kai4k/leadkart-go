@@ -1,0 +1,11 @@
+package app
+
+import (
+	"errors"
+
+	"github.com/leadkart/leadkart-go/internal/tasks/app/svc"
+)
+
+var ErrX = errors.New("x")
+
+var _ = svc.Name

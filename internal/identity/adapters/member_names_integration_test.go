@@ -16,13 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestMemberNames_StatusOfEachState(t *testing.T) {
@@ -35,13 +35,13 @@ func TestMemberNames_StatusOfEachState(t *testing.T) {
 	tnA, tnB := seedTenant(t, tenants).ID(), seedTenant(t, tenants).ID()
 	ctxA := tenancy.WithID(t.Context(), tenancy.ID(tnA.String()))
 
-	seed := func(tn tenant.ID, first, last string, move func(*membership.Membership) error) membership.ID {
+	seed := func(tn tenancy.ID, first, last string, move func(*membership.Membership) error) memberid.ID {
 		t.Helper()
 		base := newPerson(t, "nm-"+ids.NewV7().String()+"@example.test")
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: first, LastName: last,
 			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		if move != nil {
 			require.NoError(t, move(m))
@@ -55,9 +55,9 @@ func TestMemberNames_StatusOfEachState(t *testing.T) {
 		return m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	})
 	foreign := seed(tnB, "Eve", "Elsewhere", nil)
-	unknown := membership.ID(ids.NewV7().String())
+	unknown := memberid.ID(ids.NewV7().String())
 
-	got, err := names.NamesOf(ctxA, tnA, []membership.ID{live, off, left, foreign, unknown})
+	got, err := names.NamesOf(ctxA, tnA, []memberid.ID{live, off, left, foreign, unknown})
 	require.NoError(t, err)
 	byID := map[string]query.MemberName{}
 	for _, n := range got {

@@ -20,7 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -59,7 +59,7 @@ type receiptsListArgs struct {
 
 // receiptsListArgsOf binds a receipts list read. The first page starts at the sort's bound: above every row for a descending
 // walk, below every row for an ascending one (never a NULL arm, ADR 0089 §2); a later page, after the cursor's row.
-func receiptsListArgsOf(tenantID tenant.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (receiptsListArgs, error) {
+func receiptsListArgsOf(tenantID tenancy.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (receiptsListArgs, error) {
 	var a receiptsListArgs
 	var err error
 	if a.tenant, err = pgconv.ParseUUID("orders receipts: tenant id", tenantID.String()); err != nil {
@@ -177,7 +177,7 @@ func hasResidual(a receiptsListArgs, w receiptWalk, sort listquery.Sort) bool {
 // A rep's scope (a team's) is the one read that picks its walk by who asks: its leads are reduced to the customers that have paid (one probe a lead
 // of the scope, [scopeCustomers]), and [scopePathOf] picks one of three ways to read them (receipt_scope_pg.go): one statement, a batch of customer
 // walks, or the company's walk with the scope as a residual.
-func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.ReceiptScan, error) {
+func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenancy.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	a, err := receiptsListArgsOf(tenantID, f, sort, cursor, limit)
 	if err != nil {
 		return query.ReceiptScan{}, err
@@ -187,7 +187,7 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 		return query.ReceiptScan{Rows: []query.ReceiptRow{}}, nil
 	}
 	var scan query.ReceiptScan
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		var keys []query.ReceiptRow
 		var stop *query.ReceiptRow

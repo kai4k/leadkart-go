@@ -32,12 +32,16 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_DeferCloseAfterOpen(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DeferCloseAfterOpen", checkDeferCloseAfterOpen)
+}
 
+func checkDeferCloseAfterOpen(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	openRE := regexp.MustCompile(`(\w+),\s*(?:err\s*:?=|_\s*:?=)\s*os\.(?:Open|Create|OpenFile)\(`)
-	root := internalDir(t)
-	var bad []string
+	base := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, base, false, func(path string, src []byte) {
 		body := string(src)
 		lines := strings.Split(body, "\n")
 		for i, ln := range lines {
@@ -55,15 +59,12 @@ func TestArch_DeferCloseAfterOpen(t *testing.T) {
 				}
 			}
 			if !found {
-				bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+				out = append(out, finding{fxaKey(root, path), pathToSlash(path) + ":" + itoa(i+1) + " os.Open/Create without defer Close() within 8 lines"})
 			}
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("os.Open/Create without defer Close() within 8 lines (handle leak):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -80,14 +81,17 @@ func TestArch_DeferCloseAfterOpen(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RowsCloseErrorChecked(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RowsCloseErrorChecked", checkRowsCloseErrorChecked)
+}
+
+func checkRowsCloseErrorChecked(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	queryRE := regexp.MustCompile(`(\w+),\s*err\s*:?=\s*\w+\.Query\(`)
-	root := internalDir(t)
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if strings.Contains(slash, "/adapters/db/") {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.Contains(rel, "/adapters/db/") {
 			return // sqlc-generated; uses its own DBTX shape
 		}
 		body := string(src)
@@ -110,15 +114,12 @@ func TestArch_RowsCloseErrorChecked(t *testing.T) {
 				}
 			}
 			if !found {
-				bad = append(bad, slash+":"+itoa(i+1))
+				out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": .Query(...) without defer rows.Close() within 6 lines"})
 			}
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf(".Query(...) without defer rows.Close() within 6 lines (connection leak):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -135,16 +136,19 @@ func TestArch_RowsCloseErrorChecked(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TxRollbackInErrorPath(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TxRollbackInErrorPath", checkTxRollbackInErrorPath)
+}
+
+func checkTxRollbackInErrorPath(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	beginRE := regexp.MustCompile(`(\w+),\s*err\s*:?=\s*\w+\.Begin(?:Tx)?\(`)
-	root := internalDir(t)
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		// The Transactor substrate is allowed to manage its own
 		// rollback explicitly (commit-or-rollback branch).
-		if strings.Contains(slash, "/common/pg/") {
+		if strings.Contains(rel, "/common/pg/") {
 			return
 		}
 		body := string(src)
@@ -164,15 +168,12 @@ func TestArch_TxRollbackInErrorPath(t *testing.T) {
 				}
 			}
 			if !found {
-				bad = append(bad, slash+":"+itoa(i+1))
+				out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": manual Begin without defer Rollback within 6 lines"})
 			}
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("manual tx.Begin() without defer tx.Rollback() within 6 lines:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -190,12 +191,16 @@ func TestArch_TxRollbackInErrorPath(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoLeakedFileHandles(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoLeakedFileHandles", checkNoLeakedFileHandles)
+}
+
+func checkNoLeakedFileHandles(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	writeOpenRE := regexp.MustCompile(`(\w+),\s*err\s*:?=\s*os\.OpenFile\(.*O_(?:WRONLY|RDWR|CREATE|APPEND)`)
-	root := internalDir(t)
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
 		lines := strings.Split(body, "\n")
 		for i, ln := range lines {
@@ -213,15 +218,12 @@ func TestArch_NoLeakedFileHandles(t *testing.T) {
 				}
 			}
 			if !found {
-				bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+				out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": os.OpenFile (write mode) without defer Close"})
 			}
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("os.OpenFile (write mode) without defer Close — file lock leak:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -235,12 +237,16 @@ func TestArch_NoLeakedFileHandles(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoSyncOnceLeaksGoroutines(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSyncOnceLeaksGoroutines", checkNoSyncOnceLeaksGoroutines)
+}
 
-	root := internalDir(t)
+func checkNoSyncOnceLeaksGoroutines(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
 	doceRE := regexp.MustCompile(`\.Do\(\s*func\s*\(\s*\)`)
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
 		idx := doceRE.FindAllStringIndex(body, -1)
 		for _, loc := range idx {
@@ -252,16 +258,13 @@ func TestArch_NoSyncOnceLeaksGoroutines(t *testing.T) {
 			window := body[loc[1]:end]
 			if strings.Contains(window, "go func") || strings.Contains(window, "\tgo ") {
 				if !strings.Contains(window, "arch-test:once-spawns-goroutine") {
-					bad = append(bad, pathToSlash(path)+":"+itoa(lineNumberAt(body, loc[0])))
+					out = append(out, finding{key: rel, msg: "line " + itoa(lineNumberAt(body, loc[0])) + ": sync.Once.Do body spawns a goroutine"})
 				}
 			}
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("sync.Once.Do body spawns goroutine (forever-running; opt out via arch-test:once-spawns-goroutine):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // (compile-anchor for filepath import)

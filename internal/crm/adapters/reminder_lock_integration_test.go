@@ -20,17 +20,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type reminderLockFixture struct {
 	leads     *adapters.CrmLeadRepository
 	reminders *adapters.ReminderRepository
 	tx        *pg.Transactor
-	tid       tenant.ID
+	tid       tenancy.ID
 	now       time.Time
 }
 
@@ -40,7 +40,7 @@ func newReminderLockFixture(t *testing.T) reminderLockFixture {
 	tx := pg.NewTransactor(pool)
 	return reminderLockFixture{
 		leads: adapters.NewCrmLeadRepository(pool, tx), reminders: adapters.NewReminderRepository(pool, tx), tx: tx,
-		tid: tenant.ID(ids.NewV7().String()), now: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
+		tid: tenancy.ID(ids.NewV7().String()), now: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -71,7 +71,7 @@ func TestReminderRepository_ListPagePendingJoinsTheAmbientTransaction(t *testing
 	assignee := uuid.NewString()
 	const total = pagination.MaxPageSize + 25
 
-	err := f.tx.WithinTenantTx(ctx, f.tid.String(), func(ctx context.Context) error {
+	err := f.tx.WithinTenantTx(ctx, tenancy.ID(f.tid), func(ctx context.Context) error {
 		lead := f.lead(t, ctx)
 		for range total {
 			f.reminder(t, ctx, lead, assignee)
@@ -113,7 +113,7 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	holder := make(chan uint32, 1)
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- f.tx.WithinTenantTx(ctx, f.tid.String(), func(ctx context.Context) error {
+		firstDone <- f.tx.WithinTenantTx(ctx, tenancy.ID(f.tid), func(ctx context.Context) error {
 			tx, _ := pg.TxFromContext(ctx)
 			holder <- tx.Conn().PgConn().PID()
 			return f.reminders.UpdateByID(ctx, f.tid, rem.ID(), func(r *reminder.Reminder) (bool, error) {

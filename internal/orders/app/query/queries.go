@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -254,7 +253,7 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 // [ErrOrderNotFound], exactly as an order that does not exist. The zero Scope
 // sees nothing.
 type GetOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	Scope    leadscope.Scope
 }
@@ -314,7 +313,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 
 // judgeGate fills the view's advance and dispatch gate from the order's money; without a facts reader, or before the
 // order has either, they stay nil.
-func (h GetOrderHandler) judgeGate(ctx context.Context, tid tenant.ID, o *order.Order, v *OrderView) error {
+func (h GetOrderHandler) judgeGate(ctx context.Context, tid tenancy.ID, o *order.Order, v *OrderView) error {
 	cancelledUnconfirmed := o.State() == order.StateCancelled && o.ConfirmedAt() == nil
 	if h.gate == nil || o.State() == order.StateQuotationDraft || cancelledUnconfirmed {
 		return nil
@@ -339,7 +338,7 @@ func (h GetOrderHandler) judgeGate(ctx context.Context, tid tenant.ID, o *order.
 // GetQuotationQuery selects a single quotation by ID under tenant scope. Scope
 // is the caller's lead scope, as for [GetOrderQuery].
 type GetQuotationQuery struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	QuotationID quotation.ID
 	Scope       leadscope.Scope
 }
@@ -393,7 +392,7 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 
 // GetInvoiceByOrderQuery selects the invoice attached to an order.
 type GetInvoiceByOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	// Scope is the caller's lead scope for the order (ADR 0075): an order outside it is
 	// [ErrOrderNotFound], as one that does not exist. The zero Scope sees nothing.
@@ -402,7 +401,7 @@ type GetInvoiceByOrderQuery struct {
 
 // orderVisible is the one check every order sub-resource read starts with: the order
 // exists and its lead is in scope, else [ErrOrderNotFound].
-func orderVisible(ctx context.Context, orders OrderLoader, leads LeadSource, tid tenant.ID, id order.ID, scope leadscope.Scope) error {
+func orderVisible(ctx context.Context, orders OrderLoader, leads LeadSource, tid tenancy.ID, id order.ID, scope leadscope.Scope) error {
 	o, err := orders.GetByID(ctx, tid, id)
 	if err != nil {
 		if errors.Is(err, order.ErrNotFound) {
@@ -474,7 +473,7 @@ func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
 
 // ListPaymentsByOrderQuery selects an order's payments in receipt order.
 type ListPaymentsByOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	// Scope is the caller's lead scope for the order, as for [GetInvoiceByOrderQuery].
 	Scope leadscope.Scope

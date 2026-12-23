@@ -4,7 +4,7 @@ package stockrequesttest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
 
@@ -30,7 +30,7 @@ func (f *FakeRepository) Add(_ context.Context, r *stockrequest.Request) error {
 }
 
 // GetByID returns the request of the tenant, or [stockrequest.ErrNotFound].
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id stockrequest.ID) (*stockrequest.Request, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id stockrequest.ID) (*stockrequest.Request, error) {
 	if r, ok := f.Requests[id]; ok && r.TenantID() == tenantID {
 		return r, nil
 	}

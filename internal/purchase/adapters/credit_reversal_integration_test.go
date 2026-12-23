@@ -20,7 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -210,7 +210,7 @@ func TestCancelPayment_RefusalWritesNothing(t *testing.T) {
 }
 
 // tenantEventTypes is the event types of tid's purchase outbox rows, in outbox order.
-func tenantEventTypes(t *testing.T, tid tenant.ID) []string {
+func tenantEventTypes(t *testing.T, tid tenancy.ID) []string {
 	t.Helper()
 	var out []string
 	for _, r := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, purchasePool(t)), integrationevents.Topic) {

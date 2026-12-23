@@ -15,11 +15,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -27,13 +26,13 @@ import (
 
 type itc04Rows struct{ query.JobWorkReader }
 
-func (itc04Rows) Itc04(_ context.Context, _ tenant.ID, from, to time.Time, _ int) (query.Itc04, error) {
+func (itc04Rows) Itc04(_ context.Context, _ tenancy.ID, from, to time.Time, _ int) (query.Itc04, error) {
 	return query.Itc04{From: from, To: to}, nil
 }
 
 type gstCompany struct{}
 
-func (gstCompany) CompanyGST(context.Context, tenant.ID) (company.GST, error) {
+func (gstCompany) CompanyGST(context.Context, tenancy.ID) (company.GST, error) {
 	return company.GST{ID: "c-1", Name: "Acme", StateCode: "29"}, nil
 }
 
@@ -78,7 +77,7 @@ type held struct {
 	entered, release chan struct{}
 }
 
-func (h held) Itc04(ctx context.Context, _ tenant.ID, from, to time.Time, _ int) (query.Itc04, error) {
+func (h held) Itc04(ctx context.Context, _ tenancy.ID, from, to time.Time, _ int) (query.Itc04, error) {
 	h.reads.Add(1)
 	if _, ok := ctx.Deadline(); !ok {
 		return query.Itc04{}, errors.New("read outside the export deadline")

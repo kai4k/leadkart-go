@@ -8,10 +8,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderCreator creates a reminder; [CreateReminderHandler] is the one that does.
@@ -21,7 +21,7 @@ type ReminderCreator interface {
 
 // PendingReminderChecker says whether a lead holds a pending reminder of any type.
 type PendingReminderChecker interface {
-	HasPendingForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (bool, error)
+	HasPendingForLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (bool, error)
 }
 
 // firstCallNamespace derives a first-call reminder's id from the assignment it follows, so a redelivery meets its primary key.
@@ -29,7 +29,7 @@ var firstCallNamespace = uuid.MustParse("8f4c6d52-3b0a-5e51-9b87-0c1f6a9f2d44") 
 
 // CreateFirstCallReminderCommand is an assignment of a lead: its fencing version and when it happened.
 type CreateFirstCallReminderCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	LeadID            crmlead.ID
 	Assignee          string
 	AssignmentVersion int64

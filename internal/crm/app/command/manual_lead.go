@@ -8,9 +8,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrDuplicatePhone is matched (errors.Is) by [DuplicatePhoneError]: the phone is already held by
@@ -35,7 +35,7 @@ func duplicateOf(h crmlead.PhoneHolder) DuplicatePhoneError {
 
 // refuseTakenPhone is nil when no other lead of the company holds phone, else the
 // [DuplicatePhoneError] naming the holder.
-func refuseTakenPhone(ctx context.Context, phones crmlead.PhoneFinder, tid tenant.ID, phone string, except crmlead.ID) error {
+func refuseTakenPhone(ctx context.Context, phones crmlead.PhoneFinder, tid tenancy.ID, phone string, except crmlead.ID) error {
 	holder, err := phones.FindByPhone(ctx, tid, phone, except)
 	switch {
 	case errors.Is(err, crmlead.ErrNotFound):
@@ -52,7 +52,7 @@ func refuseTakenPhone(ctx context.Context, phones crmlead.PhoneFinder, tid tenan
 // CreateLeadCommand is a lead a person typed in (LB-3). It starts in `new`, manual, assigned to its
 // creator unless AssigneeMembershipID names someone else.
 type CreateLeadCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	Profile               crmlead.Profile
 	CreatedByMembershipID string
 	// AssigneeMembershipID, when set to someone other than the creator, is who receives the lead; it
@@ -124,7 +124,7 @@ func (h CreateLeadHandler) Handle(ctx context.Context, cmd CreateLeadCommand) (c
 	if err != nil {
 		return "", fmt.Errorf("crm create_lead: history factory: %w", err)
 	}
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := refuseTakenPhone(ctx, h.phones, cmd.TenantID, l.Profile().PhoneE164, ""); err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ func (h CreateLeadHandler) Handle(ctx context.Context, cmd CreateLeadCommand) (c
 // UpdateLeadProfileCommand is a partial edit of a lead's contact and profile (LB-4). Stage,
 // temperature and owner keep their own commands.
 type UpdateLeadProfileCommand struct {
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	LeadID                crmlead.ID
 	Patch                 crmlead.ProfilePatch
 	ChangedByMembershipID string
@@ -184,7 +184,7 @@ func (h UpdateLeadProfileHandler) Handle(ctx context.Context, cmd UpdateLeadProf
 		return errors.New("crm update_lead_profile: changed-by membership id required")
 	}
 	now := h.now()
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		return h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound

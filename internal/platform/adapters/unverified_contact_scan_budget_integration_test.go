@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-reason — seeds a few thousand contacts in one statement as the schema owner, so the scan budget is spent by
-//   real index rows; the repository writes one contact at a time.
 
 package adapters_test
 
@@ -13,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 )
@@ -21,12 +20,11 @@ import (
 // the positions in rare, named "Rare Pharma". Position g has mobile +9166 + g.
 func seedBudgetContacts(t *testing.T, n int, rare []int) {
 	t.Helper()
-	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
-			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), 'verified', CASE WHEN g = ANY($2::int[]) THEN 'Rare Pharma' ELSE 'Plain Contact' END,
-		       '+9166' || lpad(g::text, 8, '0'), '411001', 'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
-		       timestamptz '2026-06-01' + (g || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(1, $1::int) g`, n, rare); err != nil {
+	r := make([]int32, len(rare))
+	for i, v := range rare {
+		r[i] = int32(v)
+	}
+	if err := ownerseed.New(ownerConn(t)).SeedBudgetContacts(t.Context(), ownerseed.SeedBudgetContactsParams{Rare: r, N: int32(n)}); err != nil {
 		t.Fatalf("seed the contacts: %v", err)
 	}
 	sharedPG.Analyze(t, "platform.unverified_contacts")
@@ -88,8 +86,8 @@ func TestContactList_TheResumeKeyIsTheLastRowScannedNotTheLastReturned(t *testin
 	if err != nil || len(scan.Rows) != 1 || scan.Resume == nil {
 		t.Fatalf("first read = %d rows, resume %v, %v; want the one match and a resume key", len(scan.Rows), scan.Resume, err)
 	}
-	var thousandth string
-	if err := ownerConn(t).QueryRow(t.Context(), `SELECT id::text FROM platform.unverified_contacts ORDER BY created_at, id OFFSET 999 LIMIT 1`).Scan(&thousandth); err != nil {
+	thousandth, err := ownerseed.New(ownerConn(t)).ThousandthContactByCreated(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
 	if scan.Resume.ID != thousandth {
@@ -102,11 +100,11 @@ func TestContactList_TheResumeKeyIsTheLastRowScannedNotTheLastReturned(t *testin
 func TestContactList_AMobileIsALookupOfItsHolders(t *testing.T) {
 	t.Parallel()
 	seedBudgetContacts(t, 1500, nil)
-	owner := ownerConn(t)
-	if _, err := owner.Exec(t.Context(), `UPDATE platform.unverified_contacts SET mobile_e164 = '+919000000001', state = 'rejected' WHERE mobile_e164 = '+916600000100'`); err != nil {
+	owner := ownerseed.New(ownerConn(t))
+	if err := owner.RejectContactAndMoveItToMobile(t.Context(), ownerseed.RejectContactAndMoveItToMobileParams{ToMobile: "+919000000001", FromMobile: "+916600000100"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.Exec(t.Context(), `UPDATE platform.unverified_contacts SET mobile_e164 = '+919000000001' WHERE mobile_e164 = '+916600001400'`); err != nil {
+	if err := owner.MoveContactToMobile(t.Context(), ownerseed.MoveContactToMobileParams{ToMobile: "+919000000001", FromMobile: "+916600001400"}); err != nil {
 		t.Fatal(err)
 	}
 	pool := platformPool(t)

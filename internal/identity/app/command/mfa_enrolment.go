@@ -7,9 +7,9 @@ import (
 	"io"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
@@ -218,7 +218,7 @@ func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolment
 // revoked meanwhile is [ErrMfaChallengeExpired], and a live factor still held (the slot taken) is
 // [mfa.ErrLiveFactorExists]. notify is the login whose inbox is told of an enrolment from Security
 // (empty at sign-in: the person is there and nobody is told).
-func (h LoginHandler) confirmFactor(ctx context.Context, id, code string, now time.Time, notify membership.ID) ([]string, error) {
+func (h LoginHandler) confirmFactor(ctx context.Context, id, code string, now time.Time, notify memberid.ID) ([]string, error) {
 	plain, keyID, hashed, err := mfa.NewRecoveryCodes(h.mfa.Rand, h.mfa.Box)
 	if err != nil {
 		return nil, fmt.Errorf("mfa: recovery codes: %w", err)

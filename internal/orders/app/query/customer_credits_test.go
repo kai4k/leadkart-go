@@ -11,7 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
@@ -22,7 +22,7 @@ type customerCredits struct {
 	reads   int
 }
 
-func (c *customerCredits) CustomerCredits(context.Context, tenant.ID, string) ([]query.CustomerCredit, error) {
+func (c *customerCredits) CustomerCredits(context.Context, tenancy.ID, string) ([]query.CustomerCredit, error) {
 	c.reads++
 	return append([]query.CustomerCredit(nil), c.credits...), nil
 }
@@ -33,7 +33,7 @@ type countedPolicy struct {
 	reads *int
 }
 
-func (p countedPolicy) ReadPolicy(ctx context.Context, tid tenant.ID) (commercepolicy.Versioned, error) {
+func (p countedPolicy) ReadPolicy(ctx context.Context, tid tenancy.ID) (commercepolicy.Versioned, error) {
 	*p.reads++
 	return p.policyAt.ReadPolicy(ctx, tid)
 }
@@ -54,7 +54,7 @@ func TestGetCustomerCredits_OldestFirstAndTheirSum(t *testing.T) {
 	reads := 0
 	h := query.NewGetCustomerCreditsHandler(reader, leads, query.WithPolicy(countedPolicy{policyAt{offsetMinutes: 330}, &reads}))
 
-	got, err := h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenant.ID(scopeTenant), CustomerLeadID: lead, Scope: leadscope.All()})
+	got, err := h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenancy.ID(scopeTenant), CustomerLeadID: lead, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, int64(4_000+2_500+700), got.CreditToApplyPaise)
 	invoice.Date = d("2026-12-15")
@@ -63,13 +63,13 @@ func TestGetCustomerCredits_OldestFirstAndTheirSum(t *testing.T) {
 
 	reads = 0
 	reader.credits = []query.CustomerCredit{receipt, opening}
-	got, err = h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenant.ID(scopeTenant), CustomerLeadID: lead, Scope: leadscope.All()})
+	got, err = h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenancy.ID(scopeTenant), CustomerLeadID: lead, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, []query.CustomerCredit{opening, receipt}, got.Credits)
 	require.Zero(t, reads, "no invoice, no policy read")
 
 	reader.credits = nil
-	got, err = h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenant.ID(scopeTenant), CustomerLeadID: lead, Scope: leadscope.All()})
+	got, err = h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenancy.ID(scopeTenant), CustomerLeadID: lead, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Zero(t, got.CreditToApplyPaise)
 	require.NotNil(t, got.Credits, "no credit is an empty list")
@@ -85,7 +85,7 @@ func TestGetCustomerCredits_OutsideTheScopeIsNotFound(t *testing.T) {
 	h := query.NewGetCustomerCreditsHandler(reader, leads, query.WithPolicy(policyAt{offsetMinutes: 330}))
 	me := scopeOf(t, leadscope.Input{MembershipID: scopeMe})
 	ask := func(lead string, scope leadscope.Scope) error {
-		_, err := h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenant.ID(scopeTenant), CustomerLeadID: lead, Scope: scope})
+		_, err := h.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenancy.ID(scopeTenant), CustomerLeadID: lead, Scope: scope})
 		return err
 	}
 
@@ -98,7 +98,7 @@ func TestGetCustomerCredits_OutsideTheScopeIsNotFound(t *testing.T) {
 	require.Equal(t, 2, reader.reads, "never read outside the scope")
 
 	failing := query.NewGetCustomerCreditsHandler(reader, &leadsFake{err: errors.New("the directory is down")}, query.WithPolicy(policyAt{}))
-	_, err := failing.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenant.ID(scopeTenant), CustomerLeadID: mine, Scope: leadscope.All()})
+	_, err := failing.Handle(t.Context(), query.GetCustomerCreditsQuery{TenantID: tenancy.ID(scopeTenant), CustomerLeadID: mine, Scope: leadscope.All()})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, query.ErrCustomerNotFound)
 }

@@ -17,11 +17,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -38,8 +38,8 @@ import (
 type openingBooks struct {
 	t        *testing.T
 	tx       *pg.Transactor
-	tid      tenant.ID
-	actor    membership.ID
+	tid      tenancy.ID
+	actor    memberid.ID
 	supplier supplier.ID
 	openings *adapters.OpeningPayableRepository
 	reader   *adapters.Reader
@@ -48,7 +48,7 @@ type openingBooks struct {
 func newOpeningBooks(t *testing.T) openingBooks {
 	t.Helper()
 	pool := purchasePool(t)
-	b := openingBooks{t: t, tx: pg.NewTransactor(pool), tid: tenant.ID(ids.NewV7().String()), actor: membership.ID(ids.NewV7().String())}
+	b := openingBooks{t: t, tx: pg.NewTransactor(pool), tid: tenancy.ID(ids.NewV7().String()), actor: memberid.ID(ids.NewV7().String())}
 	b.openings, b.reader = adapters.NewOpeningPayableRepository(pool, b.tx), adapters.NewReader(pool, b.tx)
 	b.supplier = b.newSupplier()
 	return b
@@ -259,7 +259,7 @@ func TestOpeningPayables_AStaffImportNamesTheOperator(t *testing.T) {
 	require.Empty(t, got.CreatedBy())
 	require.Equal(t, operator, got.OperatorPersonID())
 	require.Equal(t, "2026-04-16", got.DueOn().Format(time.DateOnly))
-	_, err = b.openings.GetByID(t.Context(), tenant.ID(ids.NewV7().String()), o.ID())
+	_, err = b.openings.GetByID(t.Context(), tenancy.ID(ids.NewV7().String()), o.ID())
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 }
 
@@ -352,7 +352,7 @@ func TestOpeningPayables_ANaturalKeyIsPostedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[openingpayable.Key]openingpayable.ID{billKey: bill, diffKey: advance}, got)
 
-	none, err := b.openings.ListIDsByKey(b.t.Context(), tenant.ID(ids.NewV7().String()), []openingpayable.Key{billKey})
+	none, err := b.openings.ListIDsByKey(b.t.Context(), tenancy.ID(ids.NewV7().String()), []openingpayable.Key{billKey})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company holds none of them")
 
@@ -392,7 +392,7 @@ func (b openingBooks) landed(sup supplier.ID, imp uuid.UUID, key, number string)
 }
 
 // postedOf is the opening_payables_posted events of one company in the outbox, in order.
-func postedOf(t *testing.T, tid tenant.ID) []integrationevents.OpeningPayablesPostedV1 {
+func postedOf(t *testing.T, tid tenancy.ID) []integrationevents.OpeningPayablesPostedV1 {
 	t.Helper()
 	var out []integrationevents.OpeningPayablesPostedV1
 	for _, r := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, purchasePool(t)), integrationevents.Topic) {
@@ -423,7 +423,7 @@ func TestOpeningPayableRepository_SourceKeyAndNaturalKeyUnique(t *testing.T) {
 	byKey, err := b.openings.ListIDsBySourceKeys(ctx, b.tid, []string{"B1", "B2", "B3"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]openingpayable.Keyed{"B1": {ID: a.ID(), ImportID: imp}, "B2": {ID: c.ID(), ImportID: imp}}, byKey)
-	none, err := b.openings.ListIDsBySourceKeys(ctx, tenant.ID(ids.NewV7().String()), []string{"B1"})
+	none, err := b.openings.ListIDsBySourceKeys(ctx, tenancy.ID(ids.NewV7().String()), []string{"B1"})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company's keys are not this one's")
 

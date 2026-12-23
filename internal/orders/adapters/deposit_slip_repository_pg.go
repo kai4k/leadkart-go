@@ -15,11 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -49,16 +49,16 @@ var (
 )
 
 // runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one.
-func (r *DepositSlipRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *DepositSlipRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // OpenSlipOf satisfies [command.OpenSlipReader]: the draft slip a cheque is on (its DS number), if any.
 // Joins the transaction on ctx.
-func (r *DepositSlipRepository) OpenSlipOf(ctx context.Context, tenantID tenant.ID, chequeID cheque.ID) (string, bool, error) {
+func (r *DepositSlipRepository) OpenSlipOf(ctx context.Context, tenantID tenancy.ID, chequeID cheque.ID) (string, bool, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return "", false, err
@@ -96,10 +96,10 @@ func (r *DepositSlipRepository) loadLines(ctx context.Context, q *db.Queries, ti
 
 func rowToSlip(row db.OrdersDepositSlip, lines []depositslip.Line) *depositslip.Slip {
 	return depositslip.UnmarshalFromDB(depositslip.Snapshot{
-		ID: depositslip.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: depositslip.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, BankAccountID: pgconv.UUIDFromPg(row.BankAccountID).String(), BankLabel: row.BankLabel,
 		State: depositslip.State(row.State), DepositOn: dateOut(row.DepositOn), Lines: lines,
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 	})
 }
@@ -160,7 +160,7 @@ func (r *DepositSlipRepository) Add(ctx context.Context, s *depositslip.Slip) er
 }
 
 // GetByID returns the slip with its cheques, or [depositslip.ErrNotFound].
-func (r *DepositSlipRepository) GetByID(ctx context.Context, tenantID tenant.ID, id depositslip.ID) (*depositslip.Slip, error) {
+func (r *DepositSlipRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id depositslip.ID) (*depositslip.Slip, error) {
 	tid, sid, err := parseSlipKey(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -192,7 +192,7 @@ func slipDate(s *depositslip.Slip) pgtype.Date {
 	return pgconv.PgDate(*s.DepositOn())
 }
 
-func parseSlipKey(tenantID tenant.ID, id depositslip.ID) (uuid.UUID, uuid.UUID, error) {
+func parseSlipKey(tenantID tenancy.ID, id depositslip.ID) (uuid.UUID, uuid.UUID, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return uuid.Nil, uuid.Nil, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
@@ -205,7 +205,7 @@ func parseSlipKey(tenantID tenant.ID, id depositslip.ID) (uuid.UUID, uuid.UUID, 
 }
 
 // UpdateByID runs fn against a row-locked slip and stores it with its cheques.
-func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id depositslip.ID, fn func(*depositslip.Slip) (bool, error)) error {
+func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id depositslip.ID, fn func(*depositslip.Slip) (bool, error)) error {
 	tid, sid, err := parseSlipKey(tenantID, id)
 	if err != nil {
 		return err
@@ -240,7 +240,7 @@ func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenant.
 }
 
 // ListPage returns the filtered slips newest first after the cursor, each with its cheque count and total.
-func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID, filter query.DepositSlipFilter, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenancy.ID, filter query.DepositSlipFilter, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
@@ -266,8 +266,8 @@ func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID
 	// the filtered statement is planned custom; the plain page keeps the cached plan
 	run := r.runInTx
 	if !filter.Empty() {
-		run = func(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
-			return r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), fn)
+		run = func(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+			return r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), fn)
 		}
 	}
 	err = run(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -307,7 +307,7 @@ func (r *DepositSlipRepository) slipRows(ctx context.Context, tx pgx.Tx, plain b
 }
 
 // Cheques returns the cheques of one slip with what a printed slip shows of each.
-func (r *DepositSlipRepository) Cheques(ctx context.Context, tenantID tenant.ID, slipID depositslip.ID) ([]query.DepositSlipChequeView, error) {
+func (r *DepositSlipRepository) Cheques(ctx context.Context, tenantID tenancy.ID, slipID depositslip.ID) ([]query.DepositSlipChequeView, error) {
 	tid, sid, err := parseSlipKey(tenantID, slipID)
 	if err != nil {
 		return nil, err

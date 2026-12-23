@@ -3,8 +3,8 @@ package notification
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every domain event satisfies.
@@ -14,8 +14,8 @@ type Event interface{ isNotificationEvent() }
 // event (subscriber writes to coder/websocket per ADR 0016).
 type CreatedEvent struct {
 	NotificationID        ID
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	Category              Category
 	SourceModule          string
 	SourceEntityType      string
@@ -29,8 +29,8 @@ func (CreatedEvent) isNotificationEvent() {}
 // the recipient's open connections.
 type MarkedReadEvent struct {
 	NotificationID        ID
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	ReadAt                time.Time
 }
 
@@ -40,8 +40,8 @@ func (MarkedReadEvent) isNotificationEvent() {}
 // recipient dismissed before or after reading.
 type DismissedEvent struct {
 	NotificationID        ID
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	PriorState            State
 	DismissedAt           time.Time
 }

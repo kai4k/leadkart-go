@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The three handlers below end a dispatch attempt (design X4E §2). Each is one UpdateByID on the note (the failure's
@@ -18,7 +18,7 @@ import (
 
 // CompleteDispatchCommand is Orders' answer that the goods left: the order is dispatched and the stock shipped.
 type CompleteDispatchCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ConsignmentNoteID consignmentnote.ID
 	AttemptID         string
 }
@@ -50,7 +50,7 @@ func (h CompleteDispatchHandler) Handle(ctx context.Context, cmd CompleteDispatc
 
 // FailDispatchCommand is Orders' answer that the attempt was refused, with the refusing module's code.
 type FailDispatchCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ConsignmentNoteID consignmentnote.ID
 	AttemptID         string
 	Code              consignmentnote.FailureCode
@@ -118,10 +118,10 @@ func (h FailDispatchHandler) Handle(ctx context.Context, cmd FailDispatchCommand
 
 // CancelForOrderCommand fails the note of an order that was cancelled.
 type CancelForOrderCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	OrderID     consignmentnote.OrderID
 	Reason      string
-	CancelledBy membership.ID
+	CancelledBy memberid.ID
 	// CancelledAt is the cancel's moment (orders.order_cancelled.v1); zero means now.
 	CancelledAt time.Time
 	// NoteExpected says the order was cancelled at a state whose note exists or is being made (packed or later): a note

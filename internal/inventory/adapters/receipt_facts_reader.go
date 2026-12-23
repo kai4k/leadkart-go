@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -32,7 +32,7 @@ var _ query.ReceiptFactsReader = (*ReceiptFactsReader)(nil)
 
 // ReceiptFacts answers the facts of each line, in the order asked. A product that is not the company's is a
 // fact (ProductFound false), not an error.
-func (r *ReceiptFactsReader) ReceiptFacts(ctx context.Context, tenantID tenant.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error) {
+func (r *ReceiptFactsReader) ReceiptFacts(ctx context.Context, tenantID tenancy.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error) {
 	var out []receiving.LineFacts
 	read := func(ctx context.Context) error {
 		facts, err := r.read(ctx, tenantID, lines)
@@ -43,7 +43,7 @@ func (r *ReceiptFactsReader) ReceiptFacts(ctx context.Context, tenantID tenant.I
 	if _, inTx := pg.TxFromContext(ctx); inTx {
 		err = read(ctx)
 	} else {
-		err = r.uow.WithinTenantTx(ctx, tenantID.String(), read)
+		err = r.uow.WithinTenantTx(ctx, tenancy.ID(tenantID), read)
 	}
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ func (r *ReceiptFactsReader) ReceiptFacts(ctx context.Context, tenantID tenant.I
 	return out, nil
 }
 
-func (r *ReceiptFactsReader) read(ctx context.Context, tenantID tenant.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error) {
+func (r *ReceiptFactsReader) read(ctx context.Context, tenantID tenancy.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error) {
 	out := make([]receiving.LineFacts, 0, len(lines))
 	products := map[product.ID]*product.Product{} // a receipt names a product on several lines
 	for _, l := range lines {

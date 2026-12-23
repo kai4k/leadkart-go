@@ -8,9 +8,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -20,9 +20,9 @@ import (
 
 // RecordReceiptCommand is the input of POST /receipts: customer money received, with or without bills.
 type RecordReceiptCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// By is the member who records it: the receipt's creator (created_by_membership_id, as every orders document).
-	By membership.ID
+	By memberid.ID
 	// Author authors the applications made at entry: a member, or LeadKart's operator person inside the company's
 	// operator scope (the real author). Required when Applications are given.
 	Author         creditapplication.Author

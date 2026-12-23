@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — reads the definition of the phone index from pg_indexes (the predicate is
-// the contract under test, preflight m7), seeds 60,000 leads in one statement as the schema owner and
-// plans the SHIPPED statement text, and writes a row the domain would refuse to prove the CHECK.
 
 package adapters_test
 
@@ -26,10 +23,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var importedAt = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -42,7 +42,7 @@ func importedLeadRepo(t *testing.T) *adapters.CrmLeadRepository {
 
 // importedCustomer is a customer of import importID with profile p; an operator writes it when
 // operator is set, else the member membership.
-func importedCustomer(t *testing.T, tid tenant.ID, p crmlead.Profile, importID, membership string, operator uuid.UUID) *crmlead.CrmLead {
+func importedCustomer(t *testing.T, tid tenancy.ID, p crmlead.Profile, importID, membership string, operator uuid.UUID) *crmlead.CrmLead {
 	t.Helper()
 	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, p, bulkimport.Origin{ImportID: uuid.MustParse(importID), SourceKey: ids.NewV7().String()}, membership, operator, importedAt)
 	require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	importID, operator := ids.NewV7().String(), uuid.New()
 	a := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals", City: "Pune", GSTIN: "27ABCDE1234F1Z5",
 		AddressLine1: "Shop 4", AddressLine2: "MG Road", DrugLicenceNumbers: "20B-1", ContactPerson: "Ravi"}, importID, "", operator)
@@ -77,9 +77,8 @@ func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
 	_, err = repo.GetByID(ctx, tid, b.ID())
 	require.NoError(t, err)
 
-	var def string
-	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx,
-		`SELECT indexdef FROM pg_indexes WHERE schemaname = 'crm' AND indexname = 'uq_crm_leads_tenant_manual_phone'`).Scan(&def))
+	def, err := seeddb.New(sharedPG.Pool(t)).PgIndexDef(ctx, "uq_crm_leads_tenant_manual_phone")
+	require.NoError(t, err)
 	require.Contains(t, def, "UNIQUE")
 	require.Contains(t, def, "source_purchase_id IS NULL")
 	require.Contains(t, def, "phone_e164 IS NOT NULL")
@@ -91,7 +90,7 @@ func TestLeadRepository_OnePhonePerCompanyStillHolds(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	member := uuid.NewString()
 	held, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Held", PhoneE164: "+919876500001"}, member, importedAt)
 	require.NoError(t, err)
@@ -114,7 +113,7 @@ func TestListLeads_MissingFilter(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	member := uuid.NewString()
 	noPhone := importedCustomer(t, tid, crmlead.Profile{ContactName: "No Phone", Pincode: "411001", AddressLine1: "Shop 1", StateCode: "27"},
 		ids.NewV7().String(), member, uuid.Nil)
@@ -151,23 +150,10 @@ func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "cu")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, source_key, import_kind, operator_person_id, created_at)
-		SELECT gen_random_uuid(), md5('cu' || (g % 6))::uuid,
-		       CASE WHEN g > 59400 THEN 'converted' ELSE 'new' END, 'warm', 'Lead ' || g,
-		       CASE WHEN g > 59400 AND g % 2 = 0 THEN NULL ELSE '+9196' || lpad(g::text, 8, '0') END,
-		       CASE WHEN g > 59400 THEN md5('ci' || (g % 6))::uuid END,
-		       CASE WHEN g > 59400 THEN 'k' || g END,
-		       CASE WHEN g > 59400 THEN 'customers' END,
-		       CASE WHEN g > 59400 THEN md5('co')::uuid END,
-		       now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedCustomerLeads(ctx))
 	pgtest.SeedTail(t, owner, crmTail("cu", 6), "crm.crm_leads")
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	pgtest.Seeded(t, owner, "crm.crm_leads")
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cu0')::uuid`).Scan(&tenantID))
+	pgtest.Analyze(t, owner, "crm.crm_leads")
+	tenantID := crmtest.MD5UUID("cu0")
 
 	customers := "idx_crm_leads_tenant_customers_created"
 	var rows []pgtest.SortGateRow
@@ -188,9 +174,8 @@ func TestLeadRepository_ANonImportedLeadWithoutAPhoneIsRefusedByTheDatabase(t *t
 	tx, err := sharedPG.Pool(t).Begin(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
-	rlstest.SetSessionTenant(t, ctx, tx, tid)
-	_, err = tx.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, created_at)
-		VALUES ($1, $2, 'new', 'warm', 'No Phone', now())`, ids.NewV7().String(), tid)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid))
+	err = seeddb.New(tx).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{ID: ids.NewV7().String(), TenantID: tid, Stage: "new", Temperature: "warm", ContactName: "No Phone", CreatedAt: pgconv.PgRequiredTimestamp(time.Now())})
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
 	require.Equal(t, "23514", pgErr.Code)
@@ -203,7 +188,7 @@ func TestLeadRepository_OneChunkWithOnePhoneTwiceWritesNothing(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	importID, member := ids.NewV7().String(), uuid.NewString()
 	a := importedCustomer(t, tid, crmlead.Profile{ContactName: "First", PhoneE164: "+919876500009"}, importID, member, uuid.Nil)
 	b := importedCustomer(t, tid, crmlead.Profile{ContactName: "Second", PhoneE164: "+919876500009"}, importID, member, uuid.Nil)
@@ -220,7 +205,7 @@ func TestLeadRepository_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testin
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	snap := newSnapshot(t, ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String())
 	snap.MobileE164 = "+919829012345"
 	bought, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tid, snap, importedAt.Add(-time.Hour))
@@ -234,7 +219,7 @@ func TestLeadRepository_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testin
 	require.NoError(t, err)
 	require.Equal(t, map[string]crmlead.ID{"+919829012345": bought.ID()}, held, "the oldest holder, the purchased lead")
 
-	other := tenant.ID(ids.NewV7().String())
+	other := tenancy.ID(ids.NewV7().String())
 	held, err = repo.ListByPhones(ctx, other, []string{"+919829012345"})
 	require.NoError(t, err)
 	require.Empty(t, held, "another company's leads are not named")
@@ -246,7 +231,7 @@ func TestLeadRepository_APhoneAnEarlierChunkLandedIsTaken(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	member := uuid.NewString()
 	first := importedCustomer(t, tid, crmlead.Profile{ContactName: "First", PhoneE164: "+919829012346"}, ids.NewV7().String(), member, uuid.Nil)
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{first}))
@@ -263,7 +248,7 @@ func TestLeadRepository_AnImportedCustomerKeepsItsPANAndEmail(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	c := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals",
 		Extra: crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}}, ids.NewV7().String(), uuid.NewString(), uuid.Nil)
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{c}))
@@ -278,16 +263,10 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "hp")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
-		SELECT gen_random_uuid(), md5('hp' || (g % 6))::uuid, 'new', 'warm', 'Phone Lead ' || g,
-		       '+9197' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedPhoneLeads(ctx, "hp"))
 	pgtest.SeedTail(t, owner, crmTail("hp", 6), "crm.crm_leads")
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hp0')::uuid`).Scan(&tenantID))
+	pgtest.Analyze(t, owner, "crm.crm_leads")
+	tenantID := crmtest.MD5UUID("hp0")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadsHoldingPhones")
 	phones := make([]string, 0, 500) // a chunk's worth
@@ -301,7 +280,7 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 	} {
 		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
@@ -316,9 +295,9 @@ func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
 	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	member := uuid.NewString()
-	withKey := func(tid tenant.ID, importID uuid.UUID, key, name string) *crmlead.CrmLead {
+	withKey := func(tid tenancy.ID, importID uuid.UUID, key, name string) *crmlead.CrmLead {
 		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name},
 			bulkimport.Origin{ImportID: importID, SourceKey: key}, member, uuid.Nil, importedAt)
 		require.NoError(t, err)
@@ -342,7 +321,7 @@ func TestCrmLeadRepository_AddMany_OneRegisteredEventPerChunk(t *testing.T) {
 	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	imp := uuid.New()
 	var ls []*crmlead.CrmLead
 	for i := range 3 {

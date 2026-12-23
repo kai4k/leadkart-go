@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -22,9 +22,9 @@ import (
 // TenantID is the caller's tenant scope; per ADR 0062 (TDL canon) it flows
 // through an explicit field, never via context smuggling.
 type LogStockMovementCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	BatchID           batch.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Type              batch.MovementType
 	Quantity          int64
 	// Direction says which way an adjustment goes (C-6). Required for [batch.MovementAdjustment],

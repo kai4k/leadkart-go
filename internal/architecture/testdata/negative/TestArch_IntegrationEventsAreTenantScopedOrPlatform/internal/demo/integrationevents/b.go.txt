@@ -1,0 +1,5 @@
+package integrationevents
+
+type GadgetCreatedV1 struct{}
+
+var _ TenantScoped = GadgetCreatedV1{}

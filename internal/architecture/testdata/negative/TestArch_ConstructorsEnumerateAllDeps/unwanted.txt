@@ -1,0 +1,1 @@
+internal/demo/app/good.go:NewGood

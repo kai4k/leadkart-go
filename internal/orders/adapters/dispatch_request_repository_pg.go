@@ -10,10 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -42,7 +42,7 @@ func (r *DispatchRequestRepository) Add(ctx context.Context, req *dispatchreques
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, params)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, req.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(req.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, params)
 	})
 }
@@ -59,13 +59,13 @@ func (r *DispatchRequestRepository) addOnTx(ctx context.Context, tx pgx.Tx, para
 }
 
 // GetByID returns the request or [dispatchrequest.ErrNotFound].
-func (r *DispatchRequestRepository) GetByID(ctx context.Context, tenantID tenant.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
+func (r *DispatchRequestRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
 	tp, ip, err := tenantAndID(tenantID, id.String())
 	if err != nil {
 		return nil, err
 	}
 	var out *dispatchrequest.Request
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, gerr := r.q.WithTx(tx).GetDispatchRequest(ctx, db.GetDispatchRequestParams{TenantID: tp, ID: ip})
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {
@@ -80,7 +80,7 @@ func (r *DispatchRequestRepository) GetByID(ctx context.Context, tenantID tenant
 }
 
 // UpdateByID runs mutator against the row-locked request.
-func (r *DispatchRequestRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id dispatchrequest.ID,
+func (r *DispatchRequestRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id dispatchrequest.ID,
 	mutator func(*dispatchrequest.Request) (bool, error),
 ) error {
 	tp, ip, err := tenantAndID(tenantID, id.String())
@@ -115,7 +115,7 @@ func (r *DispatchRequestRepository) UpdateByID(ctx context.Context, tenantID ten
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 func insertDispatchRequestParams(req *dispatchrequest.Request) (db.InsertDispatchRequestParams, error) {
@@ -152,10 +152,10 @@ func dispatchRequestFromRow(row db.OrdersDispatchRequest) (*dispatchrequest.Requ
 		return nil, fmt.Errorf("orders repo: unmarshal dispatch items: %w", err)
 	}
 	return dispatchrequest.UnmarshalFromDB(dispatchrequest.Snapshot{
-		ID: dispatchrequest.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: dispatchrequest.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID: order.ID(pgconv.UUIDFromPg(row.OrderID).String()), ConsignmentNoteID: pgconv.UUIDFromPg(row.ConsignmentNoteID).String(),
 		Status: dispatchrequest.Status(row.Status), Reason: dispatchrequest.Reason(row.Reason), Items: items,
-		RequestedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), DecidedAt: pgconv.TimePtrFromPg(row.DecidedAt),
+		RequestedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), DecidedAt: pgconv.TimePtrFromPg(row.DecidedAt),
 		UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil
 }

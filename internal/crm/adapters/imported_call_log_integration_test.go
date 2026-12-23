@@ -15,10 +15,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Imported calls land in one statement under their source keys, read back with who and when; a key taken
@@ -29,7 +29,7 @@ func TestCallLogRepository_ImportedCallsKeepTheirKeyAndRefuseARepeat(t *testing.
 	tx := pg.NewTransactor(pool)
 	leads, calls := adapters.NewCrmLeadRepository(pool, tx), adapters.NewCallLogRepository(pool, tx)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	member, importID := ids.NewV7().String(), uuid.New()
 	lead := importedCustomer(t, tid, crmlead.Profile{ContactName: "Asha Pharma", Pincode: "302001"}, importID.String(), member, uuid.Nil)
 	require.NoError(t, leads.Add(ctx, lead))

@@ -1,0 +1,7 @@
+package httpmw
+
+func PublicChain() {
+	Recover()
+	RequestLog()
+	Middleware()
+}

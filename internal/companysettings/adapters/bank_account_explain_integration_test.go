@@ -6,8 +6,6 @@
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-reason — seeds 50,000 accounts as the schema owner (FK triggers off: the plan, not the tenant
-//   graph, is under test) and plans the SHIPPED list statement.
 
 package adapters_test
 
@@ -22,6 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The list walks idx_companysettings_bank_accounts_tenant in order (no sort, no scan) under a custom and a
@@ -57,7 +56,7 @@ func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) 
 	} {
 		dbtx, err := pool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

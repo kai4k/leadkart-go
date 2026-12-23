@@ -3,8 +3,8 @@ package permissionrequest
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the SEALED marker interface for Request domain events.
@@ -27,8 +27,8 @@ type Event interface {
 // aggregate.
 type RequestedEvent struct {
 	RequestID             ID
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	Permission            string // wire-stable constant (e.g. "identity.users.create")
 	DurationDays          int
 	Reason                string
@@ -42,8 +42,8 @@ func (RequestedEvent) isPermissionRequestEvent() {}
 // timestamp written to the requester's membership overlay.
 type ApprovedEvent struct {
 	RequestID            ID
-	TenantID             tenant.ID
-	ApproverMembershipID membership.ID
+	TenantID             tenancy.ID
+	ApproverMembershipID memberid.ID
 	ExpiresAt            time.Time
 	At                   time.Time
 }
@@ -55,8 +55,8 @@ func (ApprovedEvent) isPermissionRequestEvent() {}
 // carry context so the requester + audit trail know WHY).
 type DeniedEvent struct {
 	RequestID            ID
-	TenantID             tenant.ID
-	ApproverMembershipID membership.ID
+	TenantID             tenancy.ID
+	ApproverMembershipID memberid.ID
 	Reason               string
 	At                   time.Time
 }
@@ -67,14 +67,14 @@ func (DeniedEvent) isPermissionRequestEvent() {}
 // request. No approver involved (the requester is the sole caller).
 type CancelledEvent struct {
 	RequestID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	At        time.Time
 	// Cause is empty when the requester withdrew the request; for a cancellation made by their
 	// deactivation it is [CancelCauseRequesterLeft], with the hand-over that made it and the admin who
 	// deactivated (CancelledBy, zero when platform staff did): ADR 0077, LVR-M8.
 	Cause       CancelCause
 	HandoverID  string
-	CancelledBy membership.ID
+	CancelledBy memberid.ID
 }
 
 func (CancelledEvent) isPermissionRequestEvent() {}

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fixedNow pins the wall-clock so emitted-event timestamps are
@@ -26,7 +26,7 @@ const (
 	tidMember1 = "01923400-0000-7000-8000-cccccccc0001"
 )
 
-var tenantID1 = tenant.ID(tidTenant1)
+var tenantID1 = tenancy.ID(tidTenant1)
 
 func TestNew_HappyPath(t *testing.T) {
 	t.Parallel()
@@ -56,7 +56,7 @@ func TestNew_Invariants(t *testing.T) {
 	tests := []struct {
 		name string
 		id   calllog.ID
-		tid  tenant.ID
+		tid  tenancy.ID
 		lid  string
 		out  calllog.Outcome
 		not  string
@@ -65,8 +65,8 @@ func TestNew_Invariants(t *testing.T) {
 	}{
 		{name: "missing id", id: "", tid: tenantID1, lid: tidLead1, out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
 		{name: "non-uuid id", id: calllog.ID("not-a-uuid"), tid: tenantID1, lid: tidLead1, out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
-		{name: "missing tenant", id: calllog.ID(tidCallI), tid: tenant.ID(""), lid: tidLead1, out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
-		{name: "non-uuid tenant", id: calllog.ID(tidCallI), tid: tenant.ID("not-a-uuid"), lid: tidLead1, out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
+		{name: "missing tenant", id: calllog.ID(tidCallI), tid: tenancy.ID(""), lid: tidLead1, out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
+		{name: "non-uuid tenant", id: calllog.ID(tidCallI), tid: tenancy.ID("not-a-uuid"), lid: tidLead1, out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
 		{name: "missing lead", id: calllog.ID(tidCallI), tid: tenantID1, lid: "", out: calllog.OutcomeConnected, by: tidMember1, at: fixedNow},
 		{name: "bad outcome", id: calllog.ID(tidCallI), tid: tenantID1, lid: tidLead1, out: calllog.Outcome("rude"), by: tidMember1, at: fixedNow},
 		{name: "missing by", id: calllog.ID(tidCallI), tid: tenantID1, lid: tidLead1, out: calllog.OutcomeBusy, by: "", at: fixedNow},
@@ -101,7 +101,7 @@ func TestParseOutcome(t *testing.T) {
 func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
 	t.Parallel()
 	snap := calllog.Snapshot{
-		ID: "c-1", TenantID: tenant.ID("t"), LeadID: "l", Outcome: calllog.OutcomeInterested,
+		ID: "c-1", TenantID: tenancy.ID("t"), LeadID: "l", Outcome: calllog.OutcomeInterested,
 		Notes: "hot", LoggedByMembershipID: "m", LoggedAt: fixedNow, CreatedAt: fixedNow,
 	}
 	c := calllog.UnmarshalFromDB(snap)

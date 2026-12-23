@@ -14,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
@@ -49,7 +50,7 @@ func (u holdingTx) WithinTx(ctx context.Context, scope pg.TxScope, fn func(ctx c
 	return u.tx.WithinTx(ctx, scope, u.hold(fn))
 }
 
-func (u holdingTx) WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+func (u holdingTx) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error {
 	return u.tx.WithinTenantTx(ctx, tenantID, u.hold(fn))
 }
 

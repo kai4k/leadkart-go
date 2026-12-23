@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — counts the rows a gate's own statement returns by wrapping that statement: the statement under
-//   test is the input, so it cannot itself be a generated query.
-
 package pgtest
 
 import (
@@ -18,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // PlanMode is the plan a statement is gated under: the custom plan a parameterised pgx query gets on
@@ -373,7 +371,7 @@ func planWith(t testing.TB, db Beginner, tenantID string, mode PlanMode, args []
 		t.Fatalf("pgtest: plan: begin: %v", err)
 		return ""
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
 	plan := custom
 	if mode == Generic {
 		plan = generic
@@ -425,20 +423,24 @@ func unboundedReads(root, s PlanNode) []string {
 // rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns. A failure
 // comes back as an error (the transaction is rolled back on every path, with no deferred Fatalf), so the row that asked for
 // the count reports it and the plan checks still run.
-func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any, where string) (int, error) {
+func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any, matched bool) (int, error) {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin: %w", err)
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
-	var n int
-	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted"+where, args...).Scan(&n)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
+	q := typedOver(tx, args, "lk_statement", "("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+")")
+	count := q.CountStatementRows
+	if matched {
+		count = q.CountStatementMatchedRows
+	}
+	n, qerr := count(ctx)
 	if rerr := tx.Rollback(ctx); rerr != nil && qerr == nil {
 		qerr = fmt.Errorf("rollback: %w", rerr)
 	}
-	return n, qerr
+	return int(n), qerr
 }
 
 // checkMinRows reports a row whose statement returns fewer rows (or fewer rows flagged matched) than the row asks for, or fails when run (none
@@ -446,14 +448,14 @@ func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []a
 func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	t.Helper()
 	for _, c := range []struct {
-		want  int
-		where string
-		what  string
-	}{{row.MinRows, "", "row(s)"}, {row.MinMatched, " WHERE matched", "matched row(s)"}} {
+		want    int
+		matched bool
+		what    string
+	}{{row.MinRows, false, "row(s)"}, {row.MinMatched, true, "matched row(s)"}} {
 		if c.want == 0 {
 			continue
 		}
-		got, err := rowsUnder(t, db, row.Tenant, row.Statement, args, c.where)
+		got, err := rowsUnder(t, db, row.Tenant, row.Statement, args, c.matched)
 		if err != nil {
 			t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
 			return
@@ -474,7 +476,7 @@ func AnalyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s S
 		t.Fatalf("pgtest: analyze: begin: %v", err)
 		return ""
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
 	analyze := s.Analyze
 	if mode == Generic {
 		analyze = s.GenericAnalyze

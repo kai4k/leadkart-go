@@ -11,8 +11,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
@@ -47,7 +47,7 @@ type tokenLedger struct {
 	refreshed int
 }
 
-func (l *tokenLedger) RefreshReceivable(ctx context.Context, tid tenant.ID, oid order.ID) error {
+func (l *tokenLedger) RefreshReceivable(ctx context.Context, tid tenancy.ID, oid order.ID) error {
 	inv, err := l.invoices.GetByOrderID(ctx, tid, oid)
 	if errors.Is(err, invoice.ErrNotFound) {
 		return nil
@@ -60,7 +60,7 @@ func (l *tokenLedger) RefreshReceivable(ctx context.Context, tid tenant.ID, oid 
 	return nil
 }
 
-func (l *tokenLedger) Balances(ctx context.Context, tid tenant.ID, offset int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+func (l *tokenLedger) Balances(ctx context.Context, tid tenancy.ID, offset int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	out := map[creditapplication.DocRef]creditapplication.Balance{}
 	for _, ref := range refs {
 		if ref.Kind != creditapplication.TargetInvoice {
@@ -343,17 +343,17 @@ func TestAcceptTokenReceipt_RefusesWithTheReason(t *testing.T) {
 	cheque := order.TokenRef{Kind: order.TokenChequePayment, ID: uuid.NewString()}
 	for _, tc := range []struct {
 		name   string
-		before func(*order.Order, membership.ID) error
+		before func(*order.Order, memberid.ID) error
 		want   receipt.ReleaseReason
 		state  order.State
 	}{
-		{"cancelled", func(o *order.Order, by membership.ID) error {
+		{"cancelled", func(o *order.Order, by memberid.ID) error {
 			return o.Cancel("customer changed mind", "", nil, by, "", now())
 		},
 			receipt.ReleaseOrderCancelled, order.StateCancelled},
-		{"token paid by a cheque", func(o *order.Order, by membership.ID) error { return o.RecordToken(cheque, by, now()) },
+		{"token paid by a cheque", func(o *order.Order, by memberid.ID) error { return o.RecordToken(cheque, by, now()) },
 			receipt.ReleaseTokenAlreadyRecorded, order.StateTokenPaid},
-		{"confirmed on a cheque token", func(o *order.Order, by membership.ID) error {
+		{"confirmed on a cheque token", func(o *order.Order, by memberid.ID) error {
 			if err := o.RecordToken(cheque, by, now()); err != nil {
 				return err
 			}
@@ -624,7 +624,7 @@ func TestResendTokenReceipt(t *testing.T) {
 	id := r.record(t, 30_000)
 	r.receipts.Events = nil
 
-	actor := membership.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	require.NoError(t, resend.Handle(t.Context(), command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: actor}))
 	require.Len(t, r.receipts.Events, 1)
 	sent := r.receipts.Events[0].(receipt.Recorded)
@@ -690,7 +690,7 @@ func TestResendTokenReceipt_HeldAtTheInvoiceRunsTheInvoiceStep(t *testing.T) {
 	r := newTokenRig(t)
 	resend := r.resendHandler()
 	cmd := func(id receipt.ID) command.ResendTokenReceiptCommand {
-		return command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: membership.ID(uuid.NewString())}
+		return command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: memberid.ID(uuid.NewString())}
 	}
 	id := r.record(t, 30_000)
 	r.accept(t, id)

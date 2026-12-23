@@ -1,0 +1,5 @@
+package app
+
+func f(ids []string) {
+	repo.GetByIDs(ids)
+}

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
@@ -44,8 +44,8 @@ type DebitNoteLine struct {
 
 // IssueDebitNoteCommand is the input of POST /purchase/debit-notes.
 type IssueDebitNoteCommand struct {
-	TenantID   tenant.ID
-	Actor      membership.ID
+	TenantID   tenancy.ID
+	Actor      memberid.ID
 	SupplierID string
 	// BillID is the bill whose outstanding amount the note lowers; empty for none (a goods return only).
 	BillID string
@@ -109,7 +109,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		return IssueDebitNoteResult{}, err
 	}
 	var out IssueDebitNoteResult
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.SupplierID); err != nil {
 			return err
 		}
@@ -306,7 +306,7 @@ func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebi
 
 // RecordCreditNoteCommand is the input of POST /debit-notes/{id}/credit-notes.
 type RecordCreditNoteCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	NoteID    debitnote.ID
 	CreditRef string
 }

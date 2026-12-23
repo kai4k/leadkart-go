@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
@@ -21,9 +21,9 @@ import (
 // keeps one outcome per receipt.
 func TestEffect_OnePerReceipt(t *testing.T) {
 	t.Parallel()
-	in := receipteffect.NewInput{TenantID: tenant.ID(uuid.NewString()), ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
+	in := receipteffect.NewInput{TenantID: tenancy.ID(uuid.NewString()), ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
 		Status: receipteffect.Failed, Reason: receipteffect.ReasonOrderMovedOn, OrderState: order.StateInvoiced,
-		By: membership.ID(uuid.NewString()), At: time.Date(2026, 6, 1, 12, 0, 0, 123456789, time.UTC)}
+		By: memberid.ID(uuid.NewString()), At: time.Date(2026, 6, 1, 12, 0, 0, 123456789, time.UTC)}
 	failed, err := receipteffect.New(in)
 	require.NoError(t, err)
 	require.Equal(t, receipteffect.Failed, failed.Status())
@@ -66,13 +66,13 @@ func TestEffect_OnePerReceipt(t *testing.T) {
 // dismissed, has no notice to dismiss.
 func TestDismiss(t *testing.T) {
 	t.Parallel()
-	in := receipteffect.NewInput{TenantID: tenant.ID(uuid.NewString()), ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
+	in := receipteffect.NewInput{TenantID: tenancy.ID(uuid.NewString()), ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
 		Status: receipteffect.Failed, Reason: receipteffect.ReasonMoneyChanged, OrderState: order.StateConfirmed,
-		By: membership.ID(uuid.NewString()), At: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+		By: memberid.ID(uuid.NewString()), At: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
 	failed, err := receipteffect.New(in)
 	require.NoError(t, err)
 	at := time.Date(2026, 6, 2, 9, 30, 0, 123456789, time.UTC)
-	member := creditapplication.Author{MembershipID: membership.ID(uuid.NewString())}
+	member := creditapplication.Author{MembershipID: memberid.ID(uuid.NewString())}
 	person := creditapplication.Author{OperatorPersonID: uuid.NewString()}
 
 	d, err := receipteffect.Dismiss(failed, receipteffect.DismissInput{By: member, Reason: "  The order was fixed by hand.  ", At: at})

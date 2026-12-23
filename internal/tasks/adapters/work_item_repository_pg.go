@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -48,7 +48,7 @@ func (r *WorkItemRepository) Add(ctx context.Context, w *workitem.WorkItem) erro
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, w)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, w.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(w.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, w)
 	})
 }
@@ -65,14 +65,14 @@ func (r *WorkItemRepository) addOnTx(ctx context.Context, tx pgx.Tx, w *workitem
 // pattern. Load → updateFn → persist (if shouldPersist) → drain events.
 func (r *WorkItemRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id workitem.ID,
 	updateFn func(*workitem.WorkItem) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, tenantID, id, updateFn)
 	})
 }
@@ -80,7 +80,7 @@ func (r *WorkItemRepository) UpdateByID(
 func (r *WorkItemRepository) updateOnTx(
 	ctx context.Context,
 	tx pgx.Tx,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id workitem.ID,
 	updateFn func(*workitem.WorkItem) (bool, error),
 ) error {
@@ -104,9 +104,9 @@ func (r *WorkItemRepository) updateOnTx(
 }
 
 // GetByID satisfies [workitem.Repository]. Tenant-scoped read.
-func (r *WorkItemRepository) GetByID(ctx context.Context, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error) {
+func (r *WorkItemRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id workitem.ID) (*workitem.WorkItem, error) {
 	var out *workitem.WorkItem
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		got, err := loadWorkItem(ctx, q, tenantID, id)
 		if err != nil {
@@ -123,12 +123,12 @@ func (r *WorkItemRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 
 // GetOpenBySource satisfies [workitem.Repository] — subscriber-flow
 // idempotency lookup.
-func (r *WorkItemRepository) GetOpenBySource(ctx context.Context, tenantID tenant.ID, entityType, entityID string) (*workitem.WorkItem, error) {
+func (r *WorkItemRepository) GetOpenBySource(ctx context.Context, tenantID tenancy.ID, entityType, entityID string) (*workitem.WorkItem, error) {
 	if entityType == "" || entityID == "" {
 		return nil, workitem.ErrNotFound
 	}
 	var out *workitem.WorkItem
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.GetOpenWorkItemBySource(ctx, db.GetOpenWorkItemBySourceParams{
 			SourceEntityType: pgconv.ZeroToNil(entityType),
@@ -156,7 +156,7 @@ func (r *WorkItemRepository) GetOpenBySource(ctx context.Context, tenantID tenan
 // ListPage satisfies [workitem.Repository] — cursor-paginated list.
 func (r *WorkItemRepository) ListPage(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	filter workitem.ListFilter,
 	cursor pagination.Cursor,
 	pageSize int,
@@ -214,7 +214,7 @@ func (r *WorkItemRepository) ListPage(
 	}
 
 	var rows []db.ListWorkItemsPageRow
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := read(ctx, r.q.WithTx(tx))
 		if err != nil {
 			return fmt.Errorf("tasks repo: list page: %w", err)
@@ -257,7 +257,7 @@ func (r *WorkItemRepository) ListPage(
 
 // ListOverdueCandidates satisfies [workitem.Repository] — cross-tenant
 // scan for the periodic overdue-scan job. Platform scope.
-func (r *WorkItemRepository) ListOverdueCandidates(ctx context.Context, tenantID tenant.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error) {
+func (r *WorkItemRepository) ListOverdueCandidates(ctx context.Context, tenantID tenancy.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -297,7 +297,7 @@ func (r *WorkItemRepository) ListOverdueCandidates(ctx context.Context, tenantID
 }
 
 // CountDashboard satisfies [workitem.Repository].
-func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error) {
+func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenancy.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return workitem.DashboardCounts{}, fmt.Errorf("tasks repo: parse tenant id %q: %w", tenantID, err)
@@ -315,7 +315,7 @@ func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant
 	}
 
 	var out workitem.DashboardCounts
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.DashboardCounts(ctx, db.DashboardCountsParams{
 			TenantID:             pgconv.PgUUID(tid),
@@ -342,13 +342,13 @@ func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenant
 }
 
 // CountOpenByState satisfies [workitem.Repository].
-func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tenant.ID, assignee string) (workitem.OpenCounts, error) {
+func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tenancy.ID, assignee string) (workitem.OpenCounts, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return workitem.OpenCounts{}, fmt.Errorf("tasks repo: parse tenant id %q: %w", tenantID, err)
 	}
 	var out workitem.OpenCounts
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).CountOpenByAssignee(ctx, db.CountOpenByAssigneeParams{
 			TenantID:               pgconv.PgUUID(tid),
 			AssignedToMembershipID: pgUUIDOpt(assignee),
@@ -373,7 +373,7 @@ func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tena
 
 // ----- Helpers --------------------------------------------------------------
 
-func loadWorkItem(ctx context.Context, q *db.Queries, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error) {
+func loadWorkItem(ctx context.Context, q *db.Queries, tenantID tenancy.ID, id workitem.ID) (*workitem.WorkItem, error) {
 	tid, lid, err := parseTenantAndID(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -390,7 +390,7 @@ func loadWorkItem(ctx context.Context, q *db.Queries, tenantID tenant.ID, id wor
 
 // loadWorkItemForUpdate is the UpdateByID load path: the row is locked FOR UPDATE until the
 // transaction ends.
-func loadWorkItemForUpdate(ctx context.Context, q *db.Queries, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error) {
+func loadWorkItemForUpdate(ctx context.Context, q *db.Queries, tenantID tenancy.ID, id workitem.ID) (*workitem.WorkItem, error) {
 	tid, lid, err := parseTenantAndID(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -405,7 +405,7 @@ func loadWorkItemForUpdate(ctx context.Context, q *db.Queries, tenantID tenant.I
 	return getByIDForUpdateRowToWorkItem(row)
 }
 
-func parseTenantAndID(tenantID tenant.ID, id workitem.ID) (uuid.UUID, uuid.UUID, error) {
+func parseTenantAndID(tenantID tenancy.ID, id workitem.ID) (uuid.UUID, uuid.UUID, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return uuid.Nil, uuid.Nil, fmt.Errorf("tasks repo: parse tenant id %q: %w", tenantID, err)

@@ -1,9 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — plan gate: seeds tens of thousands of notifications straight into the
-// table to give the planner realistic statistics (a recipient who dismissed nearly everything), which
-// no typed helper can do at that size.
-//
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 // `task ci:test:int -timeout=15m` bound execution.
 
@@ -19,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans (GOR-I5): the default inbox of a
@@ -64,7 +61,7 @@ func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *test
 	} {
 		dbtx, err := pool.Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

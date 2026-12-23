@@ -3,7 +3,7 @@ package orderstest
 import (
 	"context"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,7 +13,7 @@ import (
 
 // OutstandingOfOrder is what the order's invoice still owes, as the receivables projection keeps it
 // (the shipped OutstandingOfOrder).
-func OutstandingOfOrder(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, orderID string) (int64, error) {
+func OutstandingOfOrder(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, orderID string) (int64, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return 0, err
@@ -31,7 +31,7 @@ func OutstandingOfOrder(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, orde
 
 // ReceiptEffectDismissed is whether the receipt's failed order step has its dismissal (the shipped
 // GetReceiptOrderEffect joins it); the dismissal's primary key makes it at most one.
-func ReceiptEffectDismissed(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, receiptID string) (bool, error) {
+func ReceiptEffectDismissed(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, receiptID string) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, err

@@ -12,18 +12,18 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LetterheadReader reads what the issuing company prints at the head of a document.
 type LetterheadReader interface {
-	CompanyProfile(ctx context.Context, tenantID tenant.ID) (query.CompanyFacts, error)
+	CompanyProfile(ctx context.Context, tenantID tenancy.ID) (query.CompanyFacts, error)
 	// ValidLicences answers the drug licences valid on day.
-	ValidLicences(ctx context.Context, tenantID tenant.ID, day time.Time) ([]query.LicenceFacts, error)
-	PrintSettings(ctx context.Context, tenantID tenant.ID) (query.PrintFacts, error)
+	ValidLicences(ctx context.Context, tenantID tenancy.ID, day time.Time) ([]query.LicenceFacts, error)
+	PrintSettings(ctx context.Context, tenantID tenancy.ID) (query.PrintFacts, error)
 }
 
 // FileOpener opens a stored file's bytes.
@@ -47,7 +47,7 @@ func NewLetterheads(r LetterheadReader, files FileOpener) Letterheads {
 
 // Letterhead merges the company's profile, the licences valid on day and its print settings, with
 // the logo and the signature when they are set.
-func (l Letterheads) Letterhead(ctx context.Context, tenantID tenant.ID, day time.Time) (printdoc.Letterhead, error) {
+func (l Letterheads) Letterhead(ctx context.Context, tenantID tenancy.ID, day time.Time) (printdoc.Letterhead, error) {
 	company, err := l.reader.CompanyProfile(ctx, tenantID)
 	if err != nil {
 		return printdoc.Letterhead{}, fmt.Errorf("company profile: %w", err)
@@ -80,7 +80,7 @@ func (l Letterheads) Letterhead(ctx context.Context, tenantID tenant.ID, day tim
 	return head, nil
 }
 
-func (l Letterheads) picture(ctx context.Context, tenantID tenant.ID, id string) (_ *printdoc.Image, err error) {
+func (l Letterheads) picture(ctx context.Context, tenantID tenancy.ID, id string) (_ *printdoc.Image, err error) {
 	if id == "" {
 		return nil, nil //nolint:nilnil // no picture set is a letterhead without one
 	}
@@ -152,7 +152,7 @@ func dateText(t *time.Time) string {
 }
 
 // load answers one record, turning a record that is not there into [printdoc.ErrSourceNotFound].
-func load[T any](ctx context.Context, q printdoc.LoadQuery, read func(context.Context, tenant.ID, string) (T, error)) (T, error) {
+func load[T any](ctx context.Context, q printdoc.LoadQuery, read func(context.Context, tenancy.ID, string) (T, error)) (T, error) {
 	facts, err := read(ctx, q.TenantID, q.SourceID)
 	if errors.Is(err, query.ErrFactsNotFound) {
 		return facts, printdoc.ErrSourceNotFound

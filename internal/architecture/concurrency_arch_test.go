@@ -7,6 +7,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"io/fs"
@@ -22,42 +23,33 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoNakedGoroutinesInHandlers(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoNakedGoroutinesInHandlers", checkNoNakedGoroutinesInHandlers)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		for _, sub := range []string{"command", "query"} {
-			dir := filepath.Join(internalDir(t), mod, "app", sub)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
-				fset, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					gs, ok := n.(*ast.GoStmt)
-					if !ok {
-						return true
-					}
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(gs.Pos()).Line,
-					})
-					return true
-				})
-			})
+func checkNoNakedGoroutinesInHandlers(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" || !(under(rest, "app/command") || under(rest, "app/query")) {
+			return
 		}
-	}
-
-	if len(violations) > 0 {
-		t.Logf("NAKED GOROUTINE-IN-HANDLER VIOLATIONS — %d", len(violations))
-		t.Logf("Per Bryan Mills GopherCon 2018: fire-and-forget goroutines")
-		t.Logf("from request paths leak when the request cancels. Background")
-		t.Logf("work goes through outbox + subscriber.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — `go ...` inside command/query handler", v.file, v.line)
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
 		}
-	}
+		hit := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if _, ok := n.(*ast.GoStmt); ok {
+				hit = true
+			}
+			return !hit
+		})
+		if hit {
+			out = append(out, finding{key: rel, msg: "`go ...` inside a command/query handler; background work goes through outbox + subscriber"})
+		}
+	})
+	return out
 }
 
 // TestArch_BoundedChannelBuffers asserts make(chan T, N) with N > 1024 or a
@@ -65,7 +57,12 @@ func TestArch_NoNakedGoroutinesInHandlers(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_BoundedChannelBuffers(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_BoundedChannelBuffers", checkBoundedChannelBuffers)
+}
 
+func checkBoundedChannelBuffers(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -73,7 +70,7 @@ func TestArch_BoundedChannelBuffers(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -125,15 +122,10 @@ func TestArch_BoundedChannelBuffers(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("UNBOUNDED CHANNEL-BUFFER VIOLATIONS — %d", len(violations))
-		t.Logf("Buffers > 1024 or non-literal sizes need an inline justification")
-		t.Logf("comment `// arch-test:bounded-justified` so reviewers see the")
-		t.Logf("memory-pressure rationale.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s", v.file, v.line, v.got)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d — %s", v.file, v.line, v.got)})
 	}
+	return out
 }
 
 // TestArch_GoleakInIntegrationTests asserts every package with
@@ -141,18 +133,23 @@ func TestArch_BoundedChannelBuffers(t *testing.T) {
 // goleak.Find. ADR 0019 + uber-go/goleak README.
 func TestArch_GoleakInIntegrationTests(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_GoleakInIntegrationTests", checkGoleakInIntegrationTests)
+}
 
+func checkGoleakInIntegrationTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		dir string
 	}
 	var violations []violation
 
 	seenDirs := map[string]bool{}
-	_ = filepath.WalkDir(internalDir(t), func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if !strings.HasSuffix(path, "_integration_test.go") {
+		if !strings.HasSuffix(path, "_integration_test"+ext) {
 			return nil
 		}
 		seenDirs[filepath.Dir(path)] = true
@@ -166,7 +163,7 @@ func TestArch_GoleakInIntegrationTests(t *testing.T) {
 			continue
 		}
 		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".go") {
+			if !strings.HasSuffix(e.Name(), ext) {
 				continue
 			}
 			raw, rerr := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -185,12 +182,10 @@ func TestArch_GoleakInIntegrationTests(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Errorf("integration-test package does not wire goleak — add goleak.VerifyTestMain (or goleak.Find after a custom wrapper like pgtest.RunMain) per Uber goleak README + ADR 0019:")
-		for _, v := range violations {
-			t.Logf("  %s", v.dir)
-		}
+	for _, v := range violations {
+		out = append(out, finding{fxaKey(root, v.dir), v.dir + ": integration-test package does not wire goleak (goleak.VerifyTestMain; ADR 0019)"})
 	}
+	return out
 }
 
 // TestArch_NoTimeSleepInRequestPath asserts app/ and ports/ don't call
@@ -198,44 +193,35 @@ func TestArch_GoleakInIntegrationTests(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoTimeSleepInRequestPath(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTimeSleepInRequestPath", checkNoTimeSleepInRequestPath)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		for _, sub := range []string{"app", "ports"} {
-			dir := filepath.Join(internalDir(t), mod, sub)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
-				fset, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					pkg, name := callPkgAndName(call.Fun)
-					if pkg == "time" && name == "Sleep" {
-						violations = append(violations, violation{
-							file: path,
-							line: fset.Position(call.Pos()).Line,
-						})
-					}
-					return true
-				})
-			})
+func checkNoTimeSleepInRequestPath(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" || !(under(rest, "app") || under(rest, "ports")) {
+			return
 		}
-	}
-
-	if len(violations) > 0 {
-		t.Logf("time.Sleep IN REQUEST PATH VIOLATIONS — %d", len(violations))
-		t.Logf("Use ctx-aware backoff (ticker + select on ctx.Done) so")
-		t.Logf("cancellation short-circuits the wait.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — time.Sleep in request path", v.file, v.line)
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
 		}
-	}
+		hit := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if pkg, name := callPkgAndName(call.Fun); pkg == "time" && name == "Sleep" {
+					hit = true
+				}
+			}
+			return !hit
+		})
+		if hit {
+			out = append(out, finding{key: rel, msg: "time.Sleep in the request path; use a ctx-aware backoff (ticker + select on ctx.Done)"})
+		}
+	})
+	return out
 }
 
 // TestArch_NoGooseGlobalSettersInTests asserts no test opens its database with

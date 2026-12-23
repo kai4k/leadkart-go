@@ -12,10 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer"
 )
@@ -68,13 +68,13 @@ func (r *TokenAnswerRepository) Add(ctx context.Context, a *tokenanswer.Answer) 
 
 // GetByID satisfies [tokenanswer.Repository]: the answer to the receipt, or [tokenanswer.ErrNotFound]. Joins a
 // surrounding transaction.
-func (r *TokenAnswerRepository) GetByID(ctx context.Context, tenantID tenant.ID, receiptID tokenanswer.ID) (*tokenanswer.Answer, error) {
+func (r *TokenAnswerRepository) GetByID(ctx context.Context, tenantID tenancy.ID, receiptID tokenanswer.ID) (*tokenanswer.Answer, error) {
 	tid, rid, err := tenantAndID(tenantID, receiptID.String())
 	if err != nil {
 		return nil, tokenanswer.ErrNotFound
 	}
 	var out *tokenanswer.Answer
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetTokenAnswer(ctx, db.GetTokenAnswerParams{TenantID: tid, ReceiptID: rid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return tokenanswer.ErrNotFound
@@ -84,7 +84,7 @@ func (r *TokenAnswerRepository) GetByID(ctx context.Context, tenantID tenant.ID,
 		}
 		out = tokenanswer.UnmarshalFromDB(tokenanswer.Snapshot{ReceiptID: receiptID, TenantID: tenantID,
 			OrderID: pgconv.UUIDFromPg(row.OrderID).String(), Outcome: tokenanswer.Outcome(row.Outcome), Reason: tokenanswer.Reason(row.Reason),
-			AnsweredAt: pgconv.TimeFromPg(row.AnsweredAt), By: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())})
+			AnsweredAt: pgconv.TimeFromPg(row.AnsweredAt), By: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())})
 		return nil
 	})
 	return out, err

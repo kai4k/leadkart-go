@@ -4,15 +4,15 @@ import (
 	"context"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type fixedMemberRoles []query.MemberWithRoles
 
-func (f fixedMemberRoles) ListMembersWithRoles(context.Context, tenant.ID, []membership.ID, bool) ([]query.MemberWithRoles, error) {
+func (f fixedMemberRoles) ListMembersWithRoles(context.Context, tenancy.ID, []memberid.ID, bool) ([]query.MemberWithRoles, error) {
 	return f, nil
 }
 

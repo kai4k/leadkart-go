@@ -9,12 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SavedViewRepository is the pgx/sqlc [savedview.Repository] and, through [SavedViewRepository.Defaults],
@@ -48,7 +48,7 @@ func pgID(what, id string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(u), nil
 }
 
-func ownerIDs(tenantID tenant.ID, owner membership.ID) (tid, oid pgtype.UUID, err error) {
+func ownerIDs(tenantID tenancy.ID, owner memberid.ID) (tid, oid pgtype.UUID, err error) {
 	if tid, err = pgID("tenant", tenantID.String()); err != nil {
 		return tid, oid, err
 	}
@@ -58,7 +58,7 @@ func ownerIDs(tenantID tenant.ID, owner membership.ID) (tid, oid pgtype.UUID, er
 
 // LockOwnerList satisfies [savedview.Repository]; it needs an ambient transaction, without which
 // the lock would be released at once.
-func (r *SavedViewRepository) LockOwnerList(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string) error {
+func (r *SavedViewRepository) LockOwnerList(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errors.New("saved view repo: the lock requires an ambient UnitOfWork transaction")
@@ -74,7 +74,7 @@ func (r *SavedViewRepository) LockOwnerList(ctx context.Context, tenantID tenant
 }
 
 // CountLive satisfies [savedview.Repository].
-func (r *SavedViewRepository) CountLive(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string) (int, error) {
+func (r *SavedViewRepository) CountLive(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string) (int, error) {
 	tid, oid, err := ownerIDs(tenantID, owner)
 	if err != nil {
 		return 0, err
@@ -119,7 +119,7 @@ func (r *SavedViewRepository) Add(ctx context.Context, v *savedview.View) error 
 }
 
 // GetByID satisfies [savedview.Repository].
-func (r *SavedViewRepository) GetByID(ctx context.Context, tenantID tenant.ID, id savedview.ID) (*savedview.View, error) {
+func (r *SavedViewRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id savedview.ID) (*savedview.View, error) {
 	tid, err := pgID("tenant", tenantID.String())
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func (r *SavedViewRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 }
 
 // ListVisible satisfies [savedview.Repository].
-func (r *SavedViewRepository) ListVisible(ctx context.Context, tenantID tenant.ID, owner membership.ID, managers []membership.ID, listKey string) ([]*savedview.View, error) {
+func (r *SavedViewRepository) ListVisible(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, managers []memberid.ID, listKey string) ([]*savedview.View, error) {
 	tid, oid, err := ownerIDs(tenantID, owner)
 	if err != nil {
 		return nil, err
@@ -175,7 +175,7 @@ func (r *SavedViewRepository) ListVisible(ctx context.Context, tenantID tenant.I
 }
 
 // UpdateByID satisfies [savedview.Repository] (row-locked UpdateFn).
-func (r *SavedViewRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id savedview.ID, mutator func(*savedview.View) (bool, error)) error {
+func (r *SavedViewRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id savedview.ID, mutator func(*savedview.View) (bool, error)) error {
 	tid, err := pgID("tenant", tenantID.String())
 	if err != nil {
 		return err
@@ -253,7 +253,7 @@ func (r *SavedViewDefaultRepository) Add(ctx context.Context, d *savedview.Defau
 }
 
 // GetByList satisfies [savedview.DefaultRepository].
-func (r *SavedViewDefaultRepository) GetByList(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string) (*savedview.Default, error) {
+func (r *SavedViewDefaultRepository) GetByList(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string) (*savedview.Default, error) {
 	tid, oid, err := ownerIDs(tenantID, owner)
 	if err != nil {
 		return nil, err
@@ -274,7 +274,7 @@ func (r *SavedViewDefaultRepository) GetByList(ctx context.Context, tenantID ten
 }
 
 // UpdateByKeys satisfies [savedview.DefaultRepository] (row-locked UpdateFn).
-func (r *SavedViewDefaultRepository) UpdateByKeys(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string, mutator func(*savedview.Default) (bool, error)) error {
+func (r *SavedViewDefaultRepository) UpdateByKeys(ctx context.Context, tenantID tenancy.ID, owner memberid.ID, listKey string, mutator func(*savedview.Default) (bool, error)) error {
 	tid, oid, err := ownerIDs(tenantID, owner)
 	if err != nil {
 		return err
@@ -309,8 +309,8 @@ func (r *SavedViewDefaultRepository) UpdateByKeys(ctx context.Context, tenantID 
 func savedViewFromRow(row db.IdentitySavedView) *savedview.View {
 	return savedview.UnmarshalFromDB(savedview.Snapshot{
 		ID:         savedview.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:   tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		Owner:      membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		TenantID:   tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		Owner:      memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		ListKey:    row.ListKey,
 		Name:       row.Name,
 		Visibility: savedview.Visibility(row.Visibility),
@@ -327,8 +327,8 @@ func savedViewDefaultFromRow(row db.IdentitySavedViewDefault) *savedview.Default
 		view = savedview.ID(pgconv.UUIDFromPg(row.ViewID).String())
 	}
 	return savedview.UnmarshalDefaultFromDB(
-		tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		row.ListKey, view, pgconv.TimeFromPg(row.UpdatedAt),
 	)
 }

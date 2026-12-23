@@ -14,11 +14,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
@@ -51,7 +51,7 @@ func (r *NotificationRepository) Add(ctx context.Context, n *notification.Notifi
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, n)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, n.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(n.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, n)
 	})
 }
@@ -120,9 +120,9 @@ func (r *NotificationRepository) addOnTx(ctx context.Context, tx pgx.Tx, n *noti
 }
 
 // GetByID satisfies [notification.Repository]. GUC bound from tenantID.
-func (r *NotificationRepository) GetByID(ctx context.Context, tenantID tenant.ID, id notification.ID) (*notification.Notification, error) {
+func (r *NotificationRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id notification.ID) (*notification.Notification, error) {
 	var out *notification.Notification
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := loadNotification(ctx, r.q.WithTx(tx), tenantID, id)
 		if err != nil {
 			return err
@@ -138,16 +138,16 @@ func (r *NotificationRepository) GetByID(ctx context.Context, tenantID tenant.ID
 
 // UpdateByID satisfies [notification.Repository]. Loads, mutates, persists the
 // state transition. Joins the ambient UoW tx when present.
-func (r *NotificationRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id notification.ID, mutator func(*notification.Notification) (bool, error)) error {
+func (r *NotificationRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id notification.ID, mutator func(*notification.Notification) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, tenantID, id, mutator)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, tenantID, id, mutator)
 	})
 }
 
-func (r *NotificationRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, id notification.ID, mutator func(*notification.Notification) (bool, error)) error {
+func (r *NotificationRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, id notification.ID, mutator func(*notification.Notification) (bool, error)) error {
 	q := r.q.WithTx(tx)
 	n, err := loadNotification(ctx, q, tenantID, id)
 	if err != nil {
@@ -178,7 +178,7 @@ func (r *NotificationRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tena
 
 // ListPageForRecipient satisfies [notification.Repository]. Keyset on
 // (created_at DESC, id DESC). GUC bound from tenantID.
-func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenantID tenant.ID, recipient membership.ID, filter notification.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*notification.Notification], error) {
+func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID, filter notification.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*notification.Notification], error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return pagination.Page[*notification.Notification]{}, fmt.Errorf("notification repo: parse tenant id: %w", err)
@@ -202,7 +202,7 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 	var out []*notification.Notification
 	//nolint:gosec // pageSize clamped to MaxPageSize by the caller
 	limit := int32(pageSize + 1)
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		var (
 			rows []db.NotificationsNotification
@@ -247,7 +247,7 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 }
 
 // CountUnreadForRecipient satisfies [notification.Repository]. GUC bound from tenantID.
-func (r *NotificationRepository) CountUnreadForRecipient(ctx context.Context, tenantID tenant.ID, recipient membership.ID) (int64, error) {
+func (r *NotificationRepository) CountUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (int64, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return 0, fmt.Errorf("notification repo: parse tenant id: %w", err)
@@ -257,7 +257,7 @@ func (r *NotificationRepository) CountUnreadForRecipient(ctx context.Context, te
 		return 0, fmt.Errorf("notification repo: parse recipient id: %w", err)
 	}
 	var n int64
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, qerr := r.q.WithTx(tx).CountUnreadForRecipient(ctx, db.CountUnreadForRecipientParams{
 			TenantID:              pgconv.PgUUID(tid),
 			RecipientMembershipID: pgconv.PgUUID(rid),
@@ -274,7 +274,7 @@ func (r *NotificationRepository) CountUnreadForRecipient(ctx context.Context, te
 // UpdateAllUnreadForRecipient satisfies [notification.Repository]. Bulk-flips
 // unread → read. readAt is unix-nano (the canonical wire form for the bulk
 // path); returns rows affected. GUC bound from tenantID.
-func (r *NotificationRepository) UpdateAllUnreadForRecipient(ctx context.Context, tenantID tenant.ID, recipient membership.ID, readAt int64) (int64, error) {
+func (r *NotificationRepository) UpdateAllUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID, readAt int64) (int64, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return 0, fmt.Errorf("notification repo: parse tenant id: %w", err)
@@ -294,7 +294,7 @@ func (r *NotificationRepository) UpdateAllUnreadForRecipient(ctx context.Context
 		return run(ctx, tx)
 	}
 	var affected int64
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		got, qerr := run(ctx, tx)
 		if qerr != nil {
 			return fmt.Errorf("notification repo: mark all read: %w", qerr)
@@ -307,7 +307,7 @@ func (r *NotificationRepository) UpdateAllUnreadForRecipient(ctx context.Context
 
 // ----- Helpers ---------------------------------------------------------------
 
-func loadNotification(ctx context.Context, q *db.Queries, tenantID tenant.ID, id notification.ID) (*notification.Notification, error) {
+func loadNotification(ctx context.Context, q *db.Queries, tenantID tenancy.ID, id notification.ID) (*notification.Notification, error) {
 	nid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("notification repo: parse id: %w", err)
@@ -329,14 +329,14 @@ func loadNotification(ctx context.Context, q *db.Queries, tenantID tenant.ID, id
 }
 
 func rowToNotification(row db.NotificationsNotification) *notification.Notification {
-	createdBy := membership.ID("")
+	createdBy := memberid.ID("")
 	if row.CreatedByMembershipID.Valid {
-		createdBy = membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())
+		createdBy = memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())
 	}
 	return notification.UnmarshalFromDB(notification.Snapshot{
 		ID:                    notification.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:              tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		RecipientMembershipID: membership.ID(pgconv.UUIDFromPg(row.RecipientMembershipID).String()),
+		TenantID:              tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		RecipientMembershipID: memberid.ID(pgconv.UUIDFromPg(row.RecipientMembershipID).String()),
 		Category:              notification.Category(row.Category),
 		Title:                 row.Title,
 		Body:                  row.Body,
@@ -354,7 +354,7 @@ func rowToNotification(row db.NotificationsNotification) *notification.Notificat
 
 // membershipToPgUUID maps an optional membership id to a nullable pg uuid —
 // zero/empty (system/cron source) → NULL.
-func membershipToPgUUID(m membership.ID) pgtype.UUID {
+func membershipToPgUUID(m memberid.ID) pgtype.UUID {
 	if m.String() == "" {
 		return pgconv.PgUUIDOrNull(uuid.Nil)
 	}

@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:sql-contract — the Due list's sorts and filters on real Postgres under RLS.
-// arch-test:raw-sql-reason — seeds receivables as the schema owner (FK triggers off: the list's order, not the
-// invoice graph, is under test) and spreads the plan gate's amounts and issue dates.
 
 package adapters_test
 
@@ -21,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -32,7 +29,7 @@ func TestReceivableSorts_OrderAndPagesAgree(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	store := adapters.NewReceivableStore(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -153,12 +150,12 @@ func TestReceivableSorts_ReadTheirIndex(t *testing.T) {
 		} {
 			f := c.filter
 			f.Sort = sort.sort
-			params, err := adapters.ReceivablesPageParams(tenant.ID(tid), f, cursor, 51)
+			params, err := adapters.ReceivablesPageParams(tenancy.ID(tid), f, cursor, 51)
 			require.NoError(t, err)
 			name := sort.sort.String() + "/" + c.name
 			if c.sorts {
 				t.Run(name, func(t *testing.T) { // arch-test:serial — shares one seeded table
-					plan := listPlan(t, tenant.ID(tid), "sql/receivables_list.sql", sort.statement, params)
+					plan := listPlan(t, tenancy.ID(tid), "sql/receivables_list.sql", sort.statement, params)
 					requireIndexWalk(t, plan, "idx_orders_receivables_customer", "", true)
 				})
 				continue

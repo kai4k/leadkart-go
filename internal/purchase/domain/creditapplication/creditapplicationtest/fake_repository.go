@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
@@ -55,7 +55,7 @@ func (r *FakeRepository) Add(_ context.Context, b *creditapplication.Batch) erro
 }
 
 // GetByID returns the tenant's entry with its ReversedByID, or creditapplication.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id creditapplication.ID) (*creditapplication.Application, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id creditapplication.ID) (*creditapplication.Application, error) {
 	a, ok := r.Rows[id]
 	if !ok || a.TenantID() != tenantID {
 		return nil, creditapplication.ErrNotFound
@@ -64,7 +64,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id credi
 }
 
 // ListLiveBySource returns the source's applications neither reversals nor reversed, in id order.
-func (r *FakeRepository) ListLiveBySource(_ context.Context, tenantID tenant.ID, sourceID string) ([]*creditapplication.Application, error) {
+func (r *FakeRepository) ListLiveBySource(_ context.Context, tenantID tenancy.ID, sourceID string) ([]*creditapplication.Application, error) {
 	out := []*creditapplication.Application{}
 	for _, a := range r.Rows {
 		if a.TenantID() == tenantID && a.SourceID() == sourceID && a.ReversesID() == "" && r.reversalOf(tenantID, a.ID()) == "" {
@@ -76,7 +76,7 @@ func (r *FakeRepository) ListLiveBySource(_ context.Context, tenantID tenant.ID,
 }
 
 // reversalOf is the id of the entry reversing id, or "".
-func (r *FakeRepository) reversalOf(tenantID tenant.ID, id creditapplication.ID) creditapplication.ID {
+func (r *FakeRepository) reversalOf(tenantID tenancy.ID, id creditapplication.ID) creditapplication.ID {
 	for _, a := range r.Rows {
 		if a.TenantID() == tenantID && a.ReversesID() == id {
 			return a.ID()

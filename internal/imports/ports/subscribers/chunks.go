@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 )
 
@@ -46,8 +45,8 @@ func (s chunkRecorder) chunk(ctx context.Context, f bulkimport.ChunkFacts, paylo
 	if !ok || envelope.String() != payloadTenant {
 		return messaging.NonRetryable(fmt.Errorf("imports: envelope tenant %q does not match payload tenant %s", envelope, payloadTenant))
 	}
-	tid := tenant.ID(payloadTenant)
-	err := s.ingest.uow.WithinTenantTx(ctx, payloadTenant, func(ctx context.Context) error {
+	tid := tenancy.ID(payloadTenant)
+	err := s.ingest.uow.WithinTenantTx(ctx, tenancy.ID(payloadTenant), func(ctx context.Context) error {
 		held, err := s.ingest.apply.Handle(ctx, command.ApplyChunk{TenantID: tid, Kind: f.Kind, Facts: f})
 		if err != nil {
 			return err

@@ -1,0 +1,5 @@
+package app
+
+func TestB(t *testing.T) {
+	_ = doThing() // arch-test:ignore-err
+}

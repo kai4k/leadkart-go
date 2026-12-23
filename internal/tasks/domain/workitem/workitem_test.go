@@ -1,16 +1,14 @@
 package workitem_test
 
 import (
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
+	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
 // fixedNow is the deterministic instant test fixtures pass to domain
@@ -30,7 +28,7 @@ func sampleParams(t *testing.T, now time.Time) workitem.NewParams {
 	t.Helper()
 	return workitem.NewParams{
 		ID:                     workitem.ID(newID(t)),
-		TenantID:               tenant.ID(newID(t)),
+		TenantID:               tenancy.ID(newID(t)),
 		Type:                   workitem.TypeManual,
 		Priority:               workitem.PriorityMedium,
 		Title:                  "Follow up with Pharma X",
@@ -113,7 +111,7 @@ func TestNewAutoCreated_RequiresSource(t *testing.T) {
 	now := fixedNow
 	p := workitem.AutoCreateParams{
 		ID:                     workitem.ID(newID(t)),
-		TenantID:               tenant.ID(newID(t)),
+		TenantID:               tenancy.ID(newID(t)),
 		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		Title:                  "Callback: Pharma Y",
@@ -133,7 +131,7 @@ func TestNewAutoCreated_Valid(t *testing.T) {
 	now := fixedNow
 	p := workitem.AutoCreateParams{
 		ID:                     workitem.ID(newID(t)),
-		TenantID:               tenant.ID(newID(t)),
+		TenantID:               tenancy.ID(newID(t)),
 		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		Title:                  "Callback: Pharma Y",
@@ -160,7 +158,7 @@ func TestNewAutoCreated_CarriesTheLeadLink(t *testing.T) {
 	t.Parallel()
 	lead := newID(t)
 	p := workitem.AutoCreateParams{
-		ID: workitem.ID(newID(t)), TenantID: tenant.ID(newID(t)), Type: workitem.TypeFollowUp,
+		ID: workitem.ID(newID(t)), TenantID: tenancy.ID(newID(t)), Type: workitem.TypeFollowUp,
 		Title: "Callback", AssignedToMembershipID: newID(t), AssignedByMembershipID: newID(t),
 		CreatedByMembershipID: newID(t), DueAt: fixedNow.Add(time.Hour), Now: fixedNow,
 		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: newID(t)},
@@ -456,7 +454,7 @@ func TestUnmarshalFromDB_PreservesFields(t *testing.T) {
 	now := fixedNow
 	snap := workitem.Snapshot{
 		ID:                     workitem.ID(newID(t)),
-		TenantID:               tenant.ID(newID(t)),
+		TenantID:               tenancy.ID(newID(t)),
 		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		State:                  workitem.StateInProgress,
@@ -480,7 +478,7 @@ func TestSource_ValidateMixed(t *testing.T) {
 	// partial source → invalid
 	p := workitem.AutoCreateParams{
 		ID:                     workitem.ID(newID(t)),
-		TenantID:               tenant.ID(newID(t)),
+		TenantID:               tenancy.ID(newID(t)),
 		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		Title:                  "X",
@@ -525,4 +523,23 @@ func mustNewManual(t *testing.T, now time.Time) *workitem.WorkItem {
 	w, err := workitem.NewManual(sampleParams(t, now))
 	require.NoError(t, err)
 	return w
+}
+
+// ADR 0077: a task moved by platform staff names the operator and no member, and keeps its assigner
+// (staff is nobody of the company, so nobody becomes "the one who assigned it").
+func TestReassignInBatchAs_StaffNamesTheOperatorAndKeepsTheAssigner(t *testing.T) {
+	t.Parallel()
+	w := mustNewManual(t, fixedNow)
+	_ = w.PullEvents()
+	assigner := w.AssignedByMembershipID()
+	operator := newID(t)
+	require.NoError(t, w.ReassignInBatchAs(newID(t), "", operator, "Left the company", newID(t), fixedNow))
+	ev, ok := w.PullEvents()[0].(workitem.ReassignedEvent)
+	require.True(t, ok)
+	require.Empty(t, ev.ReassignedByMembershipID)
+	require.Equal(t, operator, ev.ActOperatorID)
+	require.Equal(t, assigner, w.AssignedByMembershipID())
+
+	require.ErrorIs(t, w.ReassignInBatchAs(newID(t), "", "", "", "", fixedNow), workitem.ErrInvalid)
+	require.ErrorIs(t, w.ReassignInBatchAs(newID(t), newID(t), newID(t), "", "", fixedNow), workitem.ErrInvalid)
 }

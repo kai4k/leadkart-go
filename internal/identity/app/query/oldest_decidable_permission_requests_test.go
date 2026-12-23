@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type noUoW struct{}
@@ -21,7 +21,7 @@ func (noUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context
 
 type noOldest struct{}
 
-func (noOldest) ListOldestPending(context.Context, tenant.ID, permissionrequest.PendingFilter, int, int) (permissionrequest.OldestPending, error) {
+func (noOldest) ListOldestPending(context.Context, tenancy.ID, permissionrequest.PendingFilter, int, int) (permissionrequest.OldestPending, error) {
 	return permissionrequest.OldestPending{}, errors.New("must not be read")
 }
 

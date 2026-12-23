@@ -1,0 +1,5 @@
+package integrationevents
+
+func (E) Topic() string {
+	return "tasks.task_created.v1"
+}

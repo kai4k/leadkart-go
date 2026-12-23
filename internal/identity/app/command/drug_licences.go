@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AddDrugLicenceCommand records one of a company's drug licences.
 type AddDrugLicenceCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Fields   companylicence.Fields
 	By       companylicence.Author
 }
@@ -46,7 +46,7 @@ func (h AddDrugLicenceHandler) Handle(ctx context.Context, cmd AddDrugLicenceCom
 
 // EditDrugLicenceCommand replaces what a licence states.
 type EditDrugLicenceCommand struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	LicenceID       companylicence.ID
 	ExpectedVersion int64
 	Fields          companylicence.Fields
@@ -89,7 +89,7 @@ func (h EditDrugLicenceHandler) Handle(ctx context.Context, cmd EditDrugLicenceC
 
 // SetDrugLicenceActiveCommand puts a licence in or out of use.
 type SetDrugLicenceActiveCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	LicenceID companylicence.ID
 	Active    bool
 }

@@ -4,10 +4,10 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -62,10 +62,10 @@ func handleBulkProductState(log *slog.Logger, a app.Application, active bool) ht
 			return
 		}
 		out, err := a.Commands.BulkProductState.Handle(r.Context(), command.BulkProductStateCommand{
-			TenantID:          tenant.ID(effTenant),
+			TenantID:          tenancy.ID(effTenant),
 			ProductIDs:        ids,
 			Active:            active,
-			ActorMembershipID: membership.ID(c.MembershipID),
+			ActorMembershipID: memberid.ID(c.MembershipID),
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "bulk product state failed", "err", err, "changed", out.Changed)

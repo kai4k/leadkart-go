@@ -11,12 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const constraintDrugLicenceNumber = "uq_identity_company_drug_licences_number"
@@ -37,11 +37,11 @@ func NewCompanyLicenceRepository(tx *pg.Transactor) *CompanyLicenceRepository {
 var _ companylicence.Repository = (*CompanyLicenceRepository)(nil)
 
 // runInTx joins the transaction on ctx, else runs fn in a fresh tenant-scoped one (TxScopeTenant).
-func (r *CompanyLicenceRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries) error) error {
+func (r *CompanyLicenceRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, q *db.Queries) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, db.New(tx))
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, db.New(tx))
 	})
 }
@@ -84,7 +84,7 @@ func (r *CompanyLicenceRepository) Add(ctx context.Context, l *companylicence.Li
 }
 
 // UpdateByID applies updateFn under a lock of the row and stores the licence when it reports true.
-func (r *CompanyLicenceRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id companylicence.ID, updateFn func(*companylicence.Licence) (bool, error)) error {
+func (r *CompanyLicenceRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id companylicence.ID, updateFn func(*companylicence.Licence) (bool, error)) error {
 	ids, err := parseLicenceIDs(tenantID.String(), id.String())
 	if err != nil {
 		return err
@@ -116,7 +116,7 @@ func (r *CompanyLicenceRepository) UpdateByID(ctx context.Context, tenantID tena
 }
 
 // GetByID answers the company's licence or [companylicence.ErrNotFound].
-func (r *CompanyLicenceRepository) GetByID(ctx context.Context, tenantID tenant.ID, id companylicence.ID) (*companylicence.Licence, error) {
+func (r *CompanyLicenceRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id companylicence.ID) (*companylicence.Licence, error) {
 	ids, err := parseLicenceIDs(tenantID.String(), id.String())
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (r *CompanyLicenceRepository) GetByID(ctx context.Context, tenantID tenant.
 }
 
 // ListByTenant answers the company's licences, oldest first.
-func (r *CompanyLicenceRepository) ListByTenant(ctx context.Context, tenantID tenant.ID) ([]*companylicence.Licence, error) {
+func (r *CompanyLicenceRepository) ListByTenant(ctx context.Context, tenantID tenancy.ID) ([]*companylicence.Licence, error) {
 	ids, err := parseLicenceIDs(tenantID.String())
 	if err != nil {
 		return nil, err
@@ -213,7 +213,7 @@ func oneLicence(row db.IdentityCompanyDrugLicence, err error) (*companylicence.L
 	}
 	s := companylicence.Snapshot{
 		ID:       companylicence.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Forms:    row.Forms, Number: row.Number, IssuingStateCode: row.IssuingStateCode,
 		ValidFrom: pgconv.TimeFromPgDate(row.ValidFrom), Active: row.Active, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
@@ -223,7 +223,7 @@ func oneLicence(row db.IdentityCompanyDrugLicence, err error) (*companylicence.L
 		s.ValidTo = &end
 	}
 	if row.CreatedByMembershipID.Valid {
-		s.CreatedBy.MembershipID = membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())
+		s.CreatedBy.MembershipID = memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())
 	}
 	if row.CreatedByOperatorPersonID.Valid {
 		s.CreatedBy.OperatorPersonID = pgconv.UUIDFromPg(row.CreatedByOperatorPersonID).String()
@@ -233,7 +233,7 @@ func oneLicence(row db.IdentityCompanyDrugLicence, err error) (*companylicence.L
 
 // LicensedCompanies answers which of the companies hold an active licence in force on day. It reads
 // across companies, for the operator's list.
-func (r *CompanyLicenceRepository) LicensedCompanies(ctx context.Context, tenantIDs []tenant.ID, day time.Time) (map[tenant.ID]bool, error) {
+func (r *CompanyLicenceRepository) LicensedCompanies(ctx context.Context, tenantIDs []tenancy.ID, day time.Time) (map[tenancy.ID]bool, error) {
 	raw := make([]string, len(tenantIDs))
 	for i, t := range tenantIDs {
 		raw[i] = t.String()
@@ -242,14 +242,14 @@ func (r *CompanyLicenceRepository) LicensedCompanies(ctx context.Context, tenant
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[tenant.ID]bool, len(tenantIDs))
+	out := make(map[tenancy.ID]bool, len(tenantIDs))
 	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := db.New(tx).ListCompaniesLicensedOn(ctx, db.ListCompaniesLicensedOnParams{TenantIds: ids, Day: pgconv.PgDate(day)})
 		if err != nil {
 			return fmt.Errorf("drug licence repo: licensed companies: %w", err)
 		}
 		for _, id := range rows {
-			out[tenant.ID(pgconv.UUIDFromPg(id).String())] = true
+			out[tenancy.ID(pgconv.UUIDFromPg(id).String())] = true
 		}
 		return nil
 	})

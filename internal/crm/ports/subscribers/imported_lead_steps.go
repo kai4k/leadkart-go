@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // HandlerImportedLeadSteps is the CI-stable handler name of the imported leads' next steps. DO NOT rename.
@@ -40,7 +40,7 @@ func (s *ImportedLeadStepsSubscriber) Handle(ctx context.Context, evt *integrati
 	if err := checkOwnerEnvelope(ctx, "imported lead steps", evt.TenantIDClaim); err != nil {
 		return err
 	}
-	if err := s.apply.Handle(ctx, command.ApplyImportedLeadStepsCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadIDs: evt.LeadIDs}); err != nil {
+	if err := s.apply.Handle(ctx, command.ApplyImportedLeadStepsCommand{TenantID: tenancy.ID(evt.TenantIDClaim.String()), LeadIDs: evt.LeadIDs}); err != nil {
 		return fmt.Errorf("crm subscribers: imported lead steps: %w", err)
 	}
 	return nil
@@ -59,7 +59,7 @@ func (s *ImportedLeadStepsSubscriber) HandleAssigned(ctx context.Context, evt *i
 	if err := checkOwnerEnvelope(ctx, "imported lead steps (owner)", evt.TenantIDClaim); err != nil {
 		return err
 	}
-	if err := s.apply.Handle(ctx, command.ApplyImportedLeadStepsCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadIDs: []uuid.UUID{evt.LeadID}}); err != nil {
+	if err := s.apply.Handle(ctx, command.ApplyImportedLeadStepsCommand{TenantID: tenancy.ID(evt.TenantIDClaim.String()), LeadIDs: []uuid.UUID{evt.LeadID}}); err != nil {
 		return fmt.Errorf("crm subscribers: imported lead steps (owner): %w", err)
 	}
 	return nil

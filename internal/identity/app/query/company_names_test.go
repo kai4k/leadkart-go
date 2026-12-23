@@ -9,22 +9,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fakeCompanies is a [query.CompanyNamer] over fixed companies; it records every ask so a test
 // can prove a page costs one lookup.
 type fakeCompanies struct {
-	byID map[tenant.ID]query.CompanyRef
-	asks [][]tenant.ID
+	byID map[tenancy.ID]query.CompanyRef
+	asks [][]tenancy.ID
 	err  error
 }
 
-func (f *fakeCompanies) Companies(_ context.Context, ids []tenant.ID) ([]query.CompanyRef, error) {
+func (f *fakeCompanies) Companies(_ context.Context, ids []tenancy.ID) ([]query.CompanyRef, error) {
 	f.asks = append(f.asks, ids)
 	var out []query.CompanyRef
 	for _, id := range ids {
@@ -46,9 +47,9 @@ func TestListPlatformAccess_NamesTheCompaniesInOneLookup(t *testing.T) {
 		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: b, OccurredAtUTC: auditAt},
 		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: gone, OccurredAtUTC: auditAt},
 	}}
-	companies := &fakeCompanies{byID: map[tenant.ID]query.CompanyRef{
-		tenant.ID(a.String()): {ID: tenant.ID(a.String()), Slug: "acme", DisplayName: "Acme Pharma"},
-		tenant.ID(b.String()): {ID: tenant.ID(b.String()), Slug: "bolt", DisplayName: "Bolt Labs"},
+	companies := &fakeCompanies{byID: map[tenancy.ID]query.CompanyRef{
+		tenancy.ID(a.String()): {ID: tenancy.ID(a.String()), Slug: "acme", DisplayName: "Acme Pharma"},
+		tenancy.ID(b.String()): {ID: tenancy.ID(b.String()), Slug: "bolt", DisplayName: "Bolt Labs"},
 	}}
 	page, err := query.NewListPlatformAccessHandler(reader, query.WithCompanies(companies)).Handle(t.Context(), query.ListPlatformAccessQuery{})
 	require.NoError(t, err)
@@ -72,16 +73,16 @@ func TestListPlatformAccess_CompanyLookupFailureFailsTheRead(t *testing.T) {
 func TestListPersonMemberships_NamesTheCompaniesInOneLookup(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
-	tnA, tnB := testTenantID, tenant.ID("99999999-9999-9999-9999-999999999999")
-	m1 := newMembership(t, membership.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), tnA)
-	m2 := newMembership(t, membership.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tnB)
+	tnA, tnB := testTenantID, tenancy.ID("99999999-9999-9999-9999-999999999999")
+	m1 := newMembership(t, memberid.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), tnA)
+	m2 := newMembership(t, memberid.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tnB)
 	require.NoError(t, m2.MarkLeft("seed for test", membership.HandoverPlan{}, testNow))
 	persons := persontest.NewFakeRepository()
 	require.NoError(t, persons.Add(t.Context(), p))
 	mems := membershiptest.NewFakeRepository()
 	require.NoError(t, mems.Add(t.Context(), m1))
 	require.NoError(t, mems.Add(t.Context(), m2))
-	companies := &fakeCompanies{byID: map[tenant.ID]query.CompanyRef{
+	companies := &fakeCompanies{byID: map[tenancy.ID]query.CompanyRef{
 		tnA: {ID: tnA, Slug: "acme", DisplayName: "Acme Pharma"},
 		tnB: {ID: tnB, Slug: "bolt", DisplayName: "Bolt Labs"},
 	}}

@@ -6,20 +6,21 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ChangeUserEmailCommand sets the sign-in email of member MembershipID of TenantID
 // directly, decided by Actor from inside that company (ADR 0078).
 type ChangeUserEmailCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	Email        email.Address
 	Actor        authority.Actor
 }
@@ -52,7 +53,7 @@ type ChangeUserEmailHandler struct {
 // (config email_change) and is required (re-review 4 R4): without it `email_taken` would be an
 // unlimited address oracle, so the handler is never built.
 // newPersonID mints the person the membership moves to when the new address has none.
-func NewChangeUserEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
+func NewChangeUserEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository, newStamp func() person.SecurityStamp,
 	families refreshtoken.Repository, requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time, newPersonID func() person.ID,
 ) ChangeUserEmailHandler {
 	if memberships == nil || persons == nil || logins == nil || families == nil || requests == nil || attempts == nil || newPersonID == nil {
@@ -62,7 +63,7 @@ func NewChangeUserEmailHandler(guard PersonChangeGuard, memberships membership.R
 		panic("command: NewChangeUserEmailHandler now required")
 	}
 	w := newAuthorityWriter("NewChangeUserEmailHandler", guard.w.uow, guard.w.lock, memberships, guard.w.facts.roles, persons, now)
-	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, logins, families, requests).moving(w, newPersonID),
+	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, logins, families, requests, newStamp).moving(w, newPersonID),
 		attempts: attempts, now: now}
 }
 
@@ -110,7 +111,7 @@ type ChangePersonEmailHandler struct {
 
 // NewChangePersonEmailHandler wires the handler. attempts bounds the edits per acting person and
 // is required (re-review 4 R4), as for [NewChangeUserEmailHandler].
-func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
+func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository, newStamp func() person.SecurityStamp,
 	families refreshtoken.Repository, requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ChangePersonEmailHandler {
 	if memberships == nil || persons == nil || logins == nil || families == nil || requests == nil || attempts == nil {
@@ -120,7 +121,7 @@ func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership
 		panic("command: NewChangePersonEmailHandler now required")
 	}
 	return ChangePersonEmailHandler{staff: staffScope{memberships: memberships, guard: guard},
-		store: newCredentialStore(persons, logins, families, requests), attempts: attempts, now: now}
+		store: newCredentialStore(persons, logins, families, requests, newStamp), attempts: attempts, now: now}
 }
 
 // Handle changes the person's email.

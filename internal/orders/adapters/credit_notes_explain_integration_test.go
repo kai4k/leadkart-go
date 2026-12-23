@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-reason — seeds 30,000 credit notes in one statement as the schema owner (FK triggers
-// off: the plan, not the invoice graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -17,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // RG2-M11: the credit notes of one invoice (LB-9, and the mint's cap check) name their company and are
@@ -52,7 +51,7 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 	} {
 		dbtx, err := ordersPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

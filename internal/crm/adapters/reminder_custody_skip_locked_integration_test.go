@@ -2,9 +2,6 @@
 
 // arch-test:no-synctest — the busy row is a real Postgres row lock held by another connection, which a virtual
 // clock cannot advance.
-// arch-test:raw-sql-reason — takes a row lock the way an in-flight assignment does, which no repository
-// method exposes.
-
 package adapters_test
 
 import (
@@ -18,10 +15,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Review G4 final M-7: the custody write is a projection refresh, so it skips a reminder another
@@ -37,7 +35,7 @@ func TestReminderCustody_SkipsAReminderThatIsBusyInAnotherTransaction(t *testing
 	reminders := adapters.NewReminderRepository(pool, tx)
 	store := adapters.NewReminderCustodyPG(pool, tx)
 
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	leaver, manager := uuid.NewString(), uuid.NewString()
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
@@ -57,8 +55,7 @@ func TestReminderCustody_SkipsAReminderThatIsBusyInAnotherTransaction(t *testing
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	lock, err := owner.Begin(ctx)
 	require.NoError(t, err)
-	_, err = lock.Exec(ctx, `SELECT 1 FROM crm.reminders WHERE id = $1 FOR UPDATE`, busy.ID().String())
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(lock).SeedLockReminder(ctx, busy.ID().String()))
 
 	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

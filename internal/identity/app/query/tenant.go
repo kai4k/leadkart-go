@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -16,7 +17,7 @@ import (
 // GetTenantQuery returns the full Tenant view by ID.
 // HTTP layer enforces same-tenant-or-platform gate; handler trusts the caller.
 type GetTenantQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // TenantView is the wire-shape of a Tenant for read endpoints.

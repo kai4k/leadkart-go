@@ -7,8 +7,8 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -35,7 +35,7 @@ func NewTenantRegisteredSubscriber(seed command.SeedSettingsHandler) *TenantRegi
 // Handle is the typed cqrs handler for `identity.tenant_registered.v1`. Returns
 // nil on a replay (the policy already exists).
 func (h *TenantRegisteredSubscriber) Handle(ctx context.Context, evt *identityevents.TenantRegisteredV1) error {
-	_, err := h.seed.Handle(ctx, command.SeedSettingsCommand{TenantID: tenant.ID(evt.TenantID.String())})
+	_, err := h.seed.Handle(ctx, command.SeedSettingsCommand{TenantID: tenancy.ID(evt.TenantID.String())})
 	if err != nil {
 		return fmt.Errorf("companysettings tenant registered: %w", err)
 	}

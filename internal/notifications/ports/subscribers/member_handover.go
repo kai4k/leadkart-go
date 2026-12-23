@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -59,8 +59,8 @@ type handoverNotice struct{ to, source, title, body, link string }
 func (h *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityevents.MemberHandoverCompletedV1) error {
 	for _, n := range handoverNotices(evt) {
 		if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-			TenantID:              tenant.ID(evt.TenantIDClaim.String()),
-			RecipientMembershipID: membership.ID(n.to),
+			TenantID:              tenancy.ID(evt.TenantIDClaim.String()),
+			RecipientMembershipID: memberid.ID(n.to),
 			Category:              notification.CategoryMemberHandover,
 			Title:                 n.title,
 			Body:                  n.body,
@@ -68,7 +68,7 @@ func (h *MemberHandoverSubscriber) Handle(ctx context.Context, evt *identityeven
 			SourceEntityType:      n.source,
 			SourceEntityID:        evt.HandoverID.String(),
 			DeepLink:              n.link,
-			CreatedByMembershipID: membership.ID(midString(evt.RequestedBy)),
+			CreatedByMembershipID: memberid.ID(midString(evt.RequestedBy)),
 		}); err != nil {
 			return fmt.Errorf("notifications member-handover (%s): %w", n.source, err)
 		}

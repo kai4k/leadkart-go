@@ -1,0 +1,14 @@
+package note
+
+type Note struct{ body string }
+
+func validateBody(s string) error { return nil }
+
+func New(body string) (*Note, error) {
+	if err := validateBody(body); err != nil {
+		return nil, err
+	}
+	return &Note{body: body}, nil
+}
+
+func UnmarshalNoteFromDB(body string) *Note { return &Note{body: body} }

@@ -5,7 +5,7 @@ package commandtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
@@ -22,7 +22,7 @@ type FakeTargetParties struct {
 var _ command.TargetReader = FakeTargetParties{}
 
 // TargetParties satisfies [command.TargetPartyReader]: the supplier of each named row the fakes hold.
-func (f FakeTargetParties) TargetParties(_ context.Context, _ tenant.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
+func (f FakeTargetParties) TargetParties(_ context.Context, _ tenancy.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
 	bills, openings := map[string]string{}, map[string]string{}
 	for _, id := range billIDs {
 		if b, ok := f.Bills.Bills[bill.ID(id)]; ok {
@@ -38,7 +38,7 @@ func (f FakeTargetParties) TargetParties(_ context.Context, _ tenant.ID, billIDs
 }
 
 // TargetBalances satisfies [command.TargetBalanceReader]: the balance of each named row the fakes hold, as it stands.
-func (f FakeTargetParties) TargetBalances(_ context.Context, _ tenant.ID, billIDs, openingIDs []string) (map[string]bill.Balance, map[string]openingpayable.Balance, error) {
+func (f FakeTargetParties) TargetBalances(_ context.Context, _ tenancy.ID, billIDs, openingIDs []string) (map[string]bill.Balance, map[string]openingpayable.Balance, error) {
 	bills, openings := map[string]bill.Balance{}, map[string]openingpayable.Balance{}
 	for _, id := range billIDs {
 		if b, ok := f.Bills.Bills[bill.ID(id)]; ok {

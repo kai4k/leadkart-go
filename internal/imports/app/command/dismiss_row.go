@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
@@ -16,7 +16,7 @@ import (
 // the version the caller read. May reports whether the caller may import a kind: a row of any other
 // kind is not theirs (not found).
 type DismissRow struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Actor    bulkimport.Actor
 	May      func(bulkimport.Kind) bool
 	RowID    inbox.ID
@@ -46,7 +46,7 @@ func NewDismissRowHandler(uow pg.TenantUnitOfWork, rows inbox.Repository, now fu
 // inbox.ErrInvalid wrapping a *humantext.Error for a reason that is blank, too long or holds a refused
 // character.
 func (h DismissRowHandler) Handle(ctx context.Context, cmd DismissRow) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		now := h.now()
 		by := logActor(cmd.Actor.MembershipID, cmd.Actor.OperatorPersonID)
 		var parent inbox.Ref
@@ -71,7 +71,7 @@ func (h DismissRowHandler) Handle(ctx context.Context, cmd DismissRow) error {
 // bulkimport.MaxRows rows. Children of every kind are told, the caller's import permissions aside: the
 // parent they wait for is gone whoever may land them (a retry, by contrast, lands only the kinds the
 // caller may import).
-func (h DismissRowHandler) tellChildren(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, now time.Time) error {
+func (h DismissRowHandler) tellChildren(ctx context.Context, tenantID tenancy.ID, parent inbox.Ref, now time.Time) error {
 	children, err := h.rows.ListOpenWaitingOn(ctx, tenantID, parent.Kind, []string{parent.SourceKey})
 	if err != nil {
 		return fmt.Errorf("dismiss inbox row: children: %w", err)

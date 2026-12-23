@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 )
 
@@ -23,7 +23,7 @@ func posted(t *testing.T, lines ...bill.LineInput) *bill.Bill {
 
 func TestBill_Cancel_OnlyWithoutSettlements(t *testing.T) {
 	t.Parallel()
-	by := membership.ID(ids.NewV7().String())
+	by := memberid.ID(ids.NewV7().String())
 
 	paid := posted(t)
 	require.NoError(t, paid.ApplyPayment(100, now))
@@ -62,7 +62,7 @@ func TestBill_Cancel_OnlyWithoutSettlements(t *testing.T) {
 
 func TestBill_Cancel_Twice(t *testing.T) {
 	t.Parallel()
-	by := membership.ID(ids.NewV7().String())
+	by := memberid.ID(ids.NewV7().String())
 	b := posted(t)
 	require.NoError(t, b.Cancel("wrong supplier", by, now))
 	require.ErrorIs(t, b.Cancel("again", by, now), bill.ErrAlreadyCancelled)
@@ -70,7 +70,7 @@ func TestBill_Cancel_Twice(t *testing.T) {
 
 func TestBill_ApplyPaymentOnCancelledBill(t *testing.T) {
 	t.Parallel()
-	by := membership.ID(ids.NewV7().String())
+	by := memberid.ID(ids.NewV7().String())
 	b := posted(t)
 	require.NoError(t, b.Cancel("wrong supplier", by, now))
 	require.ErrorIs(t, b.ApplyPayment(1, now), bill.ErrCancelled)

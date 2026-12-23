@@ -7,13 +7,13 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
 // ImportCreditPreviewQuery is the input of GET /purchase/imports/{importId}/credit-application-proposals.
 type ImportCreditPreviewQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ImportID string
 	// Today is the company's business day: documents dated after it are left out of the proposal, as the confirm leaves them out.
 	Today time.Time

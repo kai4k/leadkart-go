@@ -1,0 +1,7 @@
+package app
+
+func f(ids []string) {
+	for _, id := range ids {
+		repo.GetByID(id)
+	}
+}

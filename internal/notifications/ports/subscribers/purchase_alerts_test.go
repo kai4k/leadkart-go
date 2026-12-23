@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
@@ -20,17 +20,17 @@ import (
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
-type fixedPurchaseRecipients struct{ people []membership.ID }
+type fixedPurchaseRecipients struct{ people []memberid.ID }
 
-func (f fixedPurchaseRecipients) OrderAlertRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+func (f fixedPurchaseRecipients) OrderAlertRecipients(context.Context, tenancy.ID) ([]memberid.ID, error) {
 	return f.people, nil
 }
 
-func (f fixedPurchaseRecipients) PaymentAlertRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+func (f fixedPurchaseRecipients) PaymentAlertRecipients(context.Context, tenancy.ID) ([]memberid.ID, error) {
 	return f.people, nil
 }
 
-func (f fixedPurchaseRecipients) JobWorkAlertRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+func (f fixedPurchaseRecipients) JobWorkAlertRecipients(context.Context, tenancy.ID) ([]memberid.ID, error) {
 	return f.people, nil
 }
 
@@ -40,9 +40,9 @@ func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableItself(t *testing.T) 
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct := membership.ID(ids.NewV7().String())
+	acct := memberid.ID(ids.NewV7().String())
 	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
-	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []membership.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []memberid.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	bill := uuid.New()
 	opening := uuid.New()
@@ -77,9 +77,9 @@ func TestPurchaseAlerts_AnOpeningBillWithoutANumberAndMoneyPaidOnAccount(t *test
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct := membership.ID(ids.NewV7().String())
+	acct := memberid.ID(ids.NewV7().String())
 	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
-	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []membership.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []memberid.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	require.NoError(t, sub.HandleBillDue(t.Context(), &purchaseevents.BillDueV1{Kind: purchaseevents.PayableOpeningBill, OpeningPayableID: uuid.New(),
 		OpeningKind: "bill", BillDate: time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), TenantIDClaim: tid, SupplierName: "Carton Co",
@@ -102,9 +102,9 @@ func TestPurchaseAlerts_JobWorkReachesJobWorkReaders(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	acct := membership.ID(ids.NewV7().String())
+	acct := memberid.ID(ids.NewV7().String())
 	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
-	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []membership.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []memberid.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	soon, late := uuid.New(), uuid.New()
 	due := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)

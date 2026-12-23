@@ -8,7 +8,7 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
@@ -70,7 +70,7 @@ func (h *MarketplaceAlertSubscriber) Handle(ctx context.Context, evt *platformev
 	if len(notices) == 0 {
 		return nil
 	}
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	people, err := h.recipients.MarketplaceAlertRecipients(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("notifications marketplace alert: recipients: %w", err)

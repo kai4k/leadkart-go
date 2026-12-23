@@ -11,11 +11,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 // owners is the company's members by the keys an import names an owner by: member id → keys.
 type owners map[string]crmlead.OwnerKeys
 
-func (o owners) MembersByOwnerKeys(_ context.Context, _ tenant.ID, keys crmlead.OwnerKeySet) (command.OwnerMatches, error) {
+func (o owners) MembersByOwnerKeys(_ context.Context, _ tenancy.ID, keys crmlead.OwnerKeySet) (command.OwnerMatches, error) {
 	m := command.OwnerMatches{ByMobile: map[string]string{}, ByEmail: map[string]string{}}
 	for member, k := range o {
 		for _, mobile := range keys.Mobiles {
@@ -43,7 +43,7 @@ func (o owners) MembersByOwnerKeys(_ context.Context, _ tenant.ID, keys crmlead.
 	return m, nil
 }
 
-func (o owners) OwnerKeysOf(_ context.Context, _ tenant.ID, members []string) (map[string]crmlead.OwnerKeys, error) {
+func (o owners) OwnerKeysOf(_ context.Context, _ tenancy.ID, members []string) (map[string]crmlead.OwnerKeys, error) {
 	out := map[string]crmlead.OwnerKeys{}
 	for _, m := range members {
 		if k, ok := o[m]; ok {
@@ -180,7 +180,7 @@ func TestClaimOwners(t *testing.T) {
 // longer include them.
 type leftMeanwhile struct{ owners }
 
-func (leftMeanwhile) MembersByOwnerKeys(context.Context, tenant.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
+func (leftMeanwhile) MembersByOwnerKeys(context.Context, tenancy.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
 	return command.OwnerMatches{ByMobile: map[string]string{}, ByEmail: map[string]string{}}, nil
 }
 
@@ -188,7 +188,7 @@ func (leftMeanwhile) MembersByOwnerKeys(context.Context, tenant.ID, crmlead.Owne
 // rolled back.
 type failingCommit struct{}
 
-func (failingCommit) WithinTenantTx(ctx context.Context, _ string, fn func(ctx context.Context) error) error {
+func (failingCommit) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(ctx context.Context) error) error {
 	if err := fn(ctx); err != nil {
 		return err
 	}
@@ -247,9 +247,9 @@ func TestClaimOwners_AFailedRoundClaimsNothing(t *testing.T) {
 }
 
 // personMemberships is Identity's answer to a person's current memberships, by company.
-type personMemberships map[string]map[tenant.ID][]string
+type personMemberships map[string]map[tenancy.ID][]string
 
-func (p personMemberships) CurrentMembershipsOf(_ context.Context, personID string) (map[tenant.ID][]string, error) {
+func (p personMemberships) CurrentMembershipsOf(_ context.Context, personID string) (map[tenancy.ID][]string, error) {
 	return p[personID], nil
 }
 

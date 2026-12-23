@@ -14,10 +14,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MemberSearchPG implements [query.MemberSearcher] under the TENANT scope (TxScopeTenant:
@@ -41,7 +41,7 @@ func NewMemberSearchPG(pool *pgxpool.Pool, tx *pg.Transactor) *MemberSearchPG {
 var _ query.MemberSearcher = (*MemberSearchPG)(nil)
 
 // SearchCurrentMembers satisfies [query.MemberSearcher].
-func (s *MemberSearchPG) SearchCurrentMembers(ctx context.Context, tenantID tenant.ID, text string, limit int, within query.Within) ([]query.MemberHit, error) {
+func (s *MemberSearchPG) SearchCurrentMembers(ctx context.Context, tenantID tenancy.ID, text string, limit int, within query.Within) ([]query.MemberHit, error) {
 	// LIKE metacharacters are escaped so a typed "%" or "_" matches itself.
 	likeEscaper := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	tid, err := uuid.Parse(tenantID.String())
@@ -57,7 +57,7 @@ func (s *MemberSearchPG) SearchCurrentMembers(ctx context.Context, tenantID tena
 		bound = append(bound, pgconv.PgUUID(id))
 	}
 	var hits []query.MemberHit
-	err = s.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := s.q.WithTx(tx).SearchCurrentMembersByName(ctx, db.SearchCurrentMembersByNameParams{
 			TenantID:   pgconv.PgUUID(tid),
 			Pattern:    "%" + likeEscaper.Replace(text) + "%",

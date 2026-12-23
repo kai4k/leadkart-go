@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
@@ -20,7 +20,7 @@ type fakeLedger struct {
 	reminders       []command.ReminderEntry
 }
 
-func (f *fakeLedger) DueDateOf(context.Context, tenant.ID, string) (time.Time, time.Time, error) {
+func (f *fakeLedger) DueDateOf(context.Context, tenancy.ID, string) (time.Time, time.Time, error) {
 	if f.missing {
 		return time.Time{}, time.Time{}, receivable.ErrNotFound
 	}
@@ -42,7 +42,7 @@ func ledgerNow() time.Time { return time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC
 
 func TestChangeDueDate(t *testing.T) {
 	t.Parallel()
-	tid, actor := tenant.ID("t1"), membership.ID("m1")
+	tid, actor := tenancy.ID("t1"), memberid.ID("m1")
 	newLedger := func() *fakeLedger {
 		return &fakeLedger{issuedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC), dueOn: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)}
 	}

@@ -12,10 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -72,13 +72,13 @@ func (r *ReceiptOrderEffectRepository) Add(ctx context.Context, e *receipteffect
 
 // GetByID satisfies [receipteffect.Repository]: the outcome of the receipt's cancel, or [receipteffect.ErrNotFound].
 // Joins a surrounding transaction.
-func (r *ReceiptOrderEffectRepository) GetByID(ctx context.Context, tenantID tenant.ID, receiptID receipteffect.ID) (*receipteffect.Effect, error) {
+func (r *ReceiptOrderEffectRepository) GetByID(ctx context.Context, tenantID tenancy.ID, receiptID receipteffect.ID) (*receipteffect.Effect, error) {
 	tid, rid, err := tenantAndID(tenantID, receiptID.String())
 	if err != nil {
 		return nil, receipteffect.ErrNotFound
 	}
 	var out *receipteffect.Effect
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetReceiptOrderEffect(ctx, db.GetReceiptOrderEffectParams{TenantID: tid, ReceiptID: rid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return receipteffect.ErrNotFound
@@ -89,7 +89,7 @@ func (r *ReceiptOrderEffectRepository) GetByID(ctx context.Context, tenantID ten
 		out = receipteffect.UnmarshalFromDB(receipteffect.Snapshot{ReceiptID: receiptID, TenantID: tenantID,
 			OrderID: pgconv.UUIDFromPg(row.OrderID).String(), Status: receipteffect.Status(row.Status), Reason: receipteffect.Reason(row.Reason),
 			OrderState: order.State(row.OrderState), OccurredAt: pgconv.TimeFromPg(row.OccurredAt),
-			By:        membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+			By:        memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 			Dismissal: dismissalFromRow(tenantID, receiptID, row)})
 		return nil
 	})
@@ -100,13 +100,13 @@ var _ query.ReceiptEffectReader = (*ReceiptOrderEffectRepository)(nil)
 
 // ListFailedByOrder satisfies [query.ReceiptEffectReader]: the failed outcomes of the order's receipt cancels, oldest
 // first, each with its receipt's number. A malformed order id names nothing: none.
-func (r *ReceiptOrderEffectRepository) ListFailedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]query.ReceiptEffectView, error) {
+func (r *ReceiptOrderEffectRepository) ListFailedByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]query.ReceiptEffectView, error) {
 	tid, oid, err := tenantAndID(tenantID, orderID)
 	if err != nil {
 		return []query.ReceiptEffectView{}, nil //nolint:nilerr // a malformed id names no order: no effects
 	}
 	out := []query.ReceiptEffectView{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListFailedReceiptEffectsByOrder(ctx, db.ListFailedReceiptEffectsByOrderParams{TenantID: tid, OrderID: oid})
 		if qerr != nil {
 			return fmt.Errorf("orders receipt effects: list failed: %w", qerr)
@@ -164,13 +164,13 @@ func (r *ReceiptEffectDismissalRepository) Add(ctx context.Context, d receipteff
 }
 
 // dismissalFromRow is the dismissal the joined row carries, nil when the notice was not dismissed.
-func dismissalFromRow(tenantID tenant.ID, receiptID receipteffect.ID, row db.GetReceiptOrderEffectRow) *receipteffect.Dismissal {
+func dismissalFromRow(tenantID tenancy.ID, receiptID receipteffect.ID, row db.GetReceiptOrderEffectRow) *receipteffect.Dismissal {
 	if !row.DismissedAt.Valid {
 		return nil
 	}
 	d := receipteffect.UnmarshalDismissal(receipteffect.DismissalSnapshot{ReceiptID: receiptID, TenantID: tenantID,
 		At: pgconv.TimeFromPg(row.DismissedAt), Reason: strFromPtr(row.DismissedReason),
-		By: creditapplication.Author{MembershipID: membership.ID(optionalID(row.DismissedByMembershipID)),
+		By: creditapplication.Author{MembershipID: memberid.ID(optionalID(row.DismissedByMembershipID)),
 			OperatorPersonID: optionalID(row.DismissedByOperatorPersonID)}})
 	return &d
 }

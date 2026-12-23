@@ -8,19 +8,18 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // AddRoutes registers Dispatch HTTP handlers on mux per Mat Ryer 2024
@@ -72,7 +71,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		var req CreateConsignmentNoteRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
@@ -112,7 +111,7 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 			BoxCount:              req.BoxCount,
 			WeightGrams:           req.WeightGrams,
 			ExpectedDeliveryAt:    req.ExpectedDeliveryAt,
-			CreatedByMembershipID: membership.ID(c.MembershipID),
+			CreatedByMembershipID: memberid.ID(c.MembershipID),
 		})
 		switch {
 		case err == nil:
@@ -140,7 +139,7 @@ func handleGet(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseConsignmentNoteID(w, r)
 		if !ok {
 			return
@@ -160,7 +159,7 @@ func handleGet(log *slog.Logger, a app.Application) http.Handler {
 
 // readNoteDto is the single-note read shared by GET /dispatch/consignment-notes/{id}
 // and every note write's answer (ADR 0074).
-func readNoteDto(ctx context.Context, a app.Application, tid tenant.ID, id consignmentnote.ID) (ConsignmentNoteDto, error) {
+func readNoteDto(ctx context.Context, a app.Application, tid tenancy.ID, id consignmentnote.ID) (ConsignmentNoteDto, error) {
 	got, err := a.Queries.GetConsignmentNote.Handle(ctx, query.GetConsignmentNoteQuery{TenantID: tid, ConsignmentNoteID: id})
 	if err != nil {
 		return ConsignmentNoteDto{}, err
@@ -183,7 +182,7 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		rawOrderID := r.URL.Query().Get("order_id")
 		if rawOrderID == "" {
 			listNotes(w, r, log, a, tid) // C-3: without order_id the same path is the list
@@ -319,9 +318,9 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 // actorTenantID resolves the actor membership + tenant + path id common
 // to every transition handler, writing the appropriate error response +
 // returning ok=false when any precondition fails. It deliberately returns
-// the membership.ID (not the JWT claims struct) so this port does not
+// the memberid.ID (not the JWT claims struct) so this port does not
 // import identity's private app/jwt layer (TestArch_NoCrossModuleImports).
-func actorTenantID(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, consignmentnote.ID, bool) {
+func actorTenantID(w http.ResponseWriter, r *http.Request) (memberid.ID, tenancy.ID, consignmentnote.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
@@ -332,12 +331,12 @@ func actorTenantID(w http.ResponseWriter, r *http.Request) (membership.ID, tenan
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", "", false
 	}
-	tid := tenant.ID(effTenant)
+	tid := tenancy.ID(effTenant)
 	id, ok := parseConsignmentNoteID(w, r)
 	if !ok {
 		return "", "", "", false
 	}
-	return membership.ID(c.MembershipID), tid, id, true
+	return memberid.ID(c.MembershipID), tid, id, true
 }
 
 func parseConsignmentNoteID(w http.ResponseWriter, r *http.Request) (consignmentnote.ID, bool) {
@@ -368,7 +367,7 @@ func writeInvalid(w http.ResponseWriter, err error) {
 // writeNoteResult answers a consignment-note write (ADR 0074): the note as GET
 // /dispatch/consignment-notes/{id} returns it, to a caller who holds
 // dispatch.consignment_notes.read; otherwise 204 once the write committed.
-func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id consignmentnote.ID, op string, err error) {
+func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id consignmentnote.ID, op string, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[ConsignmentNoteDto]{
 		Log: log, What: "dispatch: read consignment note after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapMutationErr(w, log, r, err, op) },

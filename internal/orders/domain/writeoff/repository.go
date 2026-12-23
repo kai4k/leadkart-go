@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Repository persists [WriteOff] vouchers. APPEND-ONLY — no UpdateByID: a write-off is posted once
@@ -19,9 +19,9 @@ type Repository interface {
 
 	// CountByOrder counts the order's write-offs, through the transaction on ctx (the caller holds
 	// the order lock, so the count is final).
-	CountByOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int, error)
+	CountByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (int, error)
 
 	// ListByOrder returns one keyset page of the order's write-offs, oldest first: the rows after
 	// the cursor (the first page when it is zero), at most limit.
-	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*WriteOff, error)
+	ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID string, after pagination.Cursor, limit int) ([]*WriteOff, error)
 }

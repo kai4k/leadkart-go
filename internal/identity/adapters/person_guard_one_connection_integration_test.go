@@ -1,10 +1,5 @@
 //go:build integration
 
-//
-// arch-test:raw-sql-reason — the forced-error test runs `SELECT 1/0` inside the
-// savepoint (no repository method fails on demand) and reads the app.is_platform
-// setting directly: it is the setting, not a row, that the test is about.
-
 // Identity fix round 2, I2: the person change guard (global suspension)
 // holds the tenant authority lock and the person row while it
 // re-reads the person's memberships. That read used to take a SECOND pooled
@@ -25,9 +20,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -60,10 +57,10 @@ func newGuardWorld(t *testing.T) *guardWorld {
 }
 
 // member adds a new person with an ACTIVE membership of the tenant, holding roles.
-func (w *guardWorld) member(t *testing.T, tid tenant.ID, roles ...role.ID) (*person.Person, *membership.Membership) {
+func (w *guardWorld) member(t *testing.T, tid tenancy.ID, roles ...role.ID) (*person.Person, *membership.Membership) {
 	t.Helper()
 	p := seedPerson(t, w.persons, "guard-"+ids.NewV7().String()+"@example.test")
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
@@ -79,7 +76,7 @@ func (w *guardWorld) member(t *testing.T, tid tenant.ID, roles ...role.ID) (*per
 }
 
 // ownerRole seeds the tenant's Company Owner role.
-func (w *guardWorld) ownerRole(t *testing.T, tid tenant.ID) role.ID {
+func (w *guardWorld) ownerRole(t *testing.T, tid tenancy.ID) role.ID {
 	t.Helper()
 	r, err := role.New(role.ID(ids.NewV7().String()), tid, role.SystemRoles.Tenant.CompanyOwner, true, role.HierarchyLevelOwner, false, testNow)
 	if err != nil {
@@ -115,10 +112,10 @@ func newSmallPool(t *testing.T, n int32) smallPool {
 	tx := pg.NewTransactor(pool)
 	members, persons := adapters.NewMembershipRepository(pool, tx), adapters.NewPersonRepository(pool, tx)
 	return smallPool{tx: tx, members: members, persons: persons,
-		guard: command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), members, adapters.NewRoleRepository(pool, tx), persons, adapters.NewLoginRepository(pool, tx), func() time.Time { return testNow })}
+		guard: command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), members, adapters.NewRoleRepository(pool, tx), persons, adapters.NewLoginRepository(pool, tx), testNewStamp, func() time.Time { return testNow })}
 }
 
-func inTenant(ctx context.Context, tid tenant.ID) context.Context {
+func inTenant(ctx context.Context, tid tenancy.ID) context.Context {
 	return tenancy.WithID(ctx, tenancy.ID(tid.String()))
 }
 
@@ -231,22 +228,18 @@ func TestMembershipRepository_PlatformReadOnTx_AFailedReadRestoresTenantScope(t 
 	defer cancel()
 
 	isPlatform := func(ctx context.Context, q pgx.Tx) string {
-		var v *string
-		if err := q.QueryRow(ctx, `SELECT current_setting($1, true)`, pg.GUCIsPlatform).Scan(&v); err != nil {
+		v, err := seedtest.GUC(ctx, q, pg.GUCIsPlatform)
+		if err != nil {
 			t.Fatalf("read %s: %v", pg.GUCIsPlatform, err)
 		}
-		if v == nil {
-			return ""
-		}
-		return *v
+		return v
 	}
 	err := sp.tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		tx, _ := pg.TxFromContext(ctx)
 		inside := ""
 		failed := adapters.ReadAsPlatformOnTxForTest(ctx, tx, func(q pgx.Tx) error {
 			inside = isPlatform(ctx, q)
-			_, err := q.Exec(ctx, `SELECT 1/0`)
-			return err
+			return seedtest.FailDividingByZero(ctx, q)
 		})
 		if failed == nil {
 			t.Error("the failing read reported no error")

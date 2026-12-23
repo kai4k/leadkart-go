@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — uses the per-test clone database; package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
-//
-// arch-test:raw-sql-reason — the plan gate bulk-seeds a realistic queue (thousands of rows) as the
-//   schema owner, set-based, and gathers its statistics as the owner does.
 // arch-test:serial — the subtest reads the rows the test seeded.
 //
 // Serial on purpose: the plan gate seeds a realistic queue and runs ANALYZE as the owner; rows are
@@ -13,7 +10,6 @@
 package adapters_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -22,13 +18,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Reviews FG-I1 and FA-I4: the Home reads the requests ONE decider may decide as one bounded read
@@ -45,64 +42,19 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 	company := uuid.NewSHA1(uuid.NameSpaceOID, []byte("oldest-pending-company"))
 	manager := uuid.NewSHA1(uuid.NameSpaceOID, []byte("oldest-pending-manager"))
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	owner := replicaOwner(t)
 	// Each company's catalogue: the Company Owner (0), Administrator (10), Sales Manager (20),
-	// Team Lead (30), Sales Executive (50) and a custom role (60). Role (t, k) is md5('opr'||t||'-'||k)
-	// where t is 'c' for the company and 0..19 for the others.
-	for _, sql := range []string{
-		`SET session_replication_role = replica`,
-		// the company: 3,300 requests, a tenth of them decided, one per member
-		`INSERT INTO identity.permission_requests (id, tenant_id, requester_membership_id, permission_constant, duration_days, reason, state, created_at, updated_at)
-		   SELECT md5('opc' || g)::uuid, '` + company.String() + `', md5('opcm' || g)::uuid, 'crm.leads.read', 7, 'needed for the quarterly close',
-		          CASE WHEN g % 10 = 0 THEN 'approved' ELSE 'pending' END, now() - (g || ' minutes')::interval, now()
-		   FROM generate_series(1, 3300) g`,
-		// twenty other companies of 3,000
-		`INSERT INTO identity.permission_requests (id, tenant_id, requester_membership_id, permission_constant, duration_days, reason, state, created_at, updated_at)
-		   SELECT md5('opo' || g)::uuid, md5('opot' || (g % 20))::uuid, md5('opom' || g)::uuid, 'crm.leads.read', 7, 'needed for the quarterly close',
-		          'pending', now() - (g || ' minutes')::interval, now()
-		   FROM generate_series(1, 60000) g`,
-		// the company's people: 3,000 members, 40 of them report to the manager
-		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at, reports_to)
-		   SELECT md5('opcm' || g)::uuid, md5('opcp' || g)::uuid, '` + company.String() + `', 'active', now(),
-		          CASE WHEN g <= 40 THEN '` + manager.String() + `'::uuid END
-		   FROM generate_series(1, 3000) g`,
-		// the roles of the company and of the twenty others, each carrying a permission array of the
-		// size the seeded roles carry (a few dozen names), so the catalogue's pages are real ones
-		`INSERT INTO identity.roles (id, tenant_id, name, is_system_default, is_super_admin, hierarchy_level, permissions, created_at, is_active)
-		   SELECT md5('opr' || t || '-' || k)::uuid,
-		          CASE WHEN t = 'c' THEN '` + company.String() + `'::uuid ELSE md5('opot' || t)::uuid END,
-		          (ARRAY['Company Owner', 'Administrator', 'Sales Manager', 'Team Lead', 'Sales Executive', 'Field Trainee'])[k],
-		          k = 1, false, (ARRAY[0, 10, 20, 30, 50, 60])[k],
-		          (SELECT jsonb_agg(m || '.' || a) FROM unnest(ARRAY['crm.leads', 'crm.calls', 'crm.reminders', 'orders.orders', 'orders.payments',
-		                  'orders.invoices', 'inventory.catalog', 'inventory.stock', 'dispatch.notes', 'tasks.work_items']) m,
-		                  unnest(ARRAY['read', 'read_all', 'create', 'update']) a),
-		          now(), true
-		   FROM (SELECT 'c' AS t UNION ALL SELECT g::text FROM generate_series(0, 19) g) ts, generate_series(1, 6) k`,
-		// every company member holds one role: one in a hundred is an Administrator (g % 100 = 1),
-		// the rest Sales Executives; every requester of the others holds a Sales Executive role
-		`INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
-		   SELECT md5('opcm' || g)::uuid, md5('opr' || 'c' || '-' || CASE WHEN g % 100 = 1 THEN 2 ELSE 5 END)::uuid, '` + company.String() + `', now()
-		   FROM generate_series(1, 3000) g`,
-		`INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
-		   SELECT md5('opom' || g)::uuid, md5('opr' || (g % 20) || '-' || 5)::uuid, md5('opot' || (g % 20))::uuid, now()
-		   FROM generate_series(1, 60000) g`,
-		`ANALYZE identity.permission_requests`,
-		`ANALYZE identity.tenant_memberships`,
-		`ANALYZE identity.roles`,
-		`ANALYZE identity.role_assignments`,
-	} {
-		_, err = owner.Exec(ctx, sql)
-		require.NoError(t, err)
-	}
+	// Team Lead (30), Sales Executive (50) and a custom role (60). The company: 3,300 requests, a tenth
+	// of them decided, one per member; 20 others of 3,000 members and 60,000 requests.
+	seedtest.OldestPending(ctx, t, owner, company.String(), manager.String())
+	pgtest.Analyze(t, owner, "identity.permission_requests", "identity.tenant_memberships", "identity.roles", "identity.role_assignments")
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from the company
 	tail := pgtest.Tail{Seed: "opx", From: 1, To: 5000, Each: 1, Like: company.String()}
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
 	pgtest.SeedTail(t, owner, tail, "identity.permission_requests", "identity.tenant_memberships", "identity.roles", "identity.role_assignments")
 
-	tid := tenant.ID(company.String())
+	tid := tenancy.ID(company.String())
 	reqs := adapters.NewPermissionRequestRepository(pool, pg.NewTransactor(pool))
 	read := func(t *testing.T, f permissionrequest.PendingFilter, rows, window int) permissionrequest.OldestPending {
 		t.Helper()
@@ -125,17 +77,16 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		require.Equal(t, 101, none.Waiting, "counted even when no row is wanted")
 		require.Empty(t, none.Requests)
 
-		mine := read(t, permissionrequest.PendingFilter{ReportsTo: membership.ID(manager.String()), RankBound: true, RankFloor: 20}, 5000, 101)
+		mine := read(t, permissionrequest.PendingFilter{ReportsTo: memberid.ID(manager.String()), RankBound: true, RankFloor: 20}, 5000, 101)
 		require.LessOrEqual(t, mine.Waiting, 40, "only the manager's reports")
 		require.NotZero(t, mine.Waiting)
 		require.Len(t, mine.Requests, mine.Waiting)
 	})
 
 	t.Run("never the caller's own request, never a member the caller does not outrank", func(t *testing.T) { // arch-test:serial — reads the rows this test seeded
-		var one uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('opcm' || 2)::uuid`).Scan(&one))
+		one := uuid.MustParse(pgtest.Company("opcm", 2))
 		unbound := read(t, permissionrequest.PendingFilter{}, 0, 5000).Waiting
-		mineOut := read(t, permissionrequest.PendingFilter{Excluding: membership.ID(one.String())}, 0, 5000).Waiting
+		mineOut := read(t, permissionrequest.PendingFilter{Excluding: memberid.ID(one.String())}, 0, 5000).Waiting
 		require.Equal(t, unbound-1, mineOut, "the caller's own request is not counted")
 		// thirty members hold the Administrator role (g % 100 = 1, each with one pending request):
 		// an actor of rank 9 outranks them, an Administrator (10) does not
@@ -159,7 +110,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		} {
 			dbtx, err := pool.Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, company.String())
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(company.String()))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)

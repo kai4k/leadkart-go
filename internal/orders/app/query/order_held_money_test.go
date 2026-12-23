@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -20,16 +20,16 @@ type fakeCancelMoney struct {
 	returned int64
 }
 
-func (f *fakeCancelMoney) GetOrderMoneyFacts(context.Context, tenant.ID, string, string) (order.MoneyFacts, error) {
+func (f *fakeCancelMoney) GetOrderMoneyFacts(context.Context, tenancy.ID, string, string) (order.MoneyFacts, error) {
 	f.asked++
 	return f.facts, nil
 }
 
-func (f *fakeCancelMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+func (f *fakeCancelMoney) ChequeReturnedSincePaise(context.Context, tenancy.ID, string, time.Time) (int64, error) {
 	return f.returned, nil
 }
 
-func (f *fakeCancelMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
+func (f *fakeCancelMoney) ListChequesInHandForOrder(context.Context, tenancy.ID, string) ([]order.ChequeRef, error) {
 	return f.cheques, nil
 }
 
@@ -37,7 +37,7 @@ func (f *fakeCancelMoney) ListChequesInHandForOrder(context.Context, tenant.ID, 
 // command accepts now (the same rule); absent when nothing is held, when the order cannot be cancelled, or once it is.
 func TestOrderHeldMoney(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	rcts := []query.HeldReceiptView{{ID: uuid.NewString(), Number: "RCT-0001", AmountPaise: 5_000}}
 	read := func(f *fakeCancelMoney, state string) *query.HeldMoneyView {
 		t.Helper()

@@ -12,13 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoleHierarchyEdgeRepository is the pgx/sqlc-backed [rolehierarchy.Repository]
@@ -43,7 +43,7 @@ func (r *RoleHierarchyEdgeRepository) Add(ctx context.Context, e *rolehierarchy.
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, e)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, e.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(e.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, e)
 	})
 }
@@ -65,7 +65,7 @@ func (r *RoleHierarchyEdgeRepository) addOnTx(
 // GUC bound from tenantID (ADR 0062).
 func (r *RoleHierarchyEdgeRepository) GetActiveByChild(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	childRoleID role.ID,
 ) (*rolehierarchy.Edge, error) {
 	cid, err := uuid.Parse(childRoleID.String())
@@ -96,7 +96,7 @@ func (r *RoleHierarchyEdgeRepository) GetActiveByChild(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = run(ctx, tx)
 	} else {
-		err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+		err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 	}
 	if err != nil {
 		return nil, err
@@ -110,14 +110,14 @@ func (r *RoleHierarchyEdgeRepository) GetActiveByChild(
 // tenantID (ADR 0062).
 func (r *RoleHierarchyEdgeRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id rolehierarchy.ID,
 	updateFn func(*rolehierarchy.Edge) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	})
 }
@@ -151,7 +151,7 @@ func (r *RoleHierarchyEdgeRepository) updateOnTx(
 // Empty = child is a root. GUC bound from tenantID (ADR 0062).
 func (r *RoleHierarchyEdgeRepository) GetAncestorsByChild(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	childRoleID role.ID,
 ) ([]*rolehierarchy.Edge, error) {
 	cid, err := uuid.Parse(childRoleID.String())
@@ -159,7 +159,7 @@ func (r *RoleHierarchyEdgeRepository) GetAncestorsByChild(
 		return nil, fmt.Errorf("edge repo: parse child id %q: %w", childRoleID, err)
 	}
 	var out []*rolehierarchy.Edge
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, qerr := q.GetHierarchyAncestorsByChild(ctx, pgconv.PgUUID(cid))
 		if qerr != nil {
@@ -183,7 +183,7 @@ func (r *RoleHierarchyEdgeRepository) GetAncestorsByChild(
 // GUC bound from tenantID (ADR 0062).
 func (r *RoleHierarchyEdgeRepository) ListActiveByParent(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	parentRoleID role.ID,
 ) ([]*rolehierarchy.Edge, error) {
 	pid, err := uuid.Parse(parentRoleID.String())
@@ -191,7 +191,7 @@ func (r *RoleHierarchyEdgeRepository) ListActiveByParent(
 		return nil, fmt.Errorf("edge repo: parse parent id %q: %w", parentRoleID, err)
 	}
 	var out []*rolehierarchy.Edge
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, qerr := q.ListActiveHierarchyEdgesByParent(ctx, pgconv.PgUUID(pid))
 		if qerr != nil {
@@ -353,13 +353,13 @@ func rowToHierarchyEdgeFromCols(
 	estAt pgtype.Timestamptz, estBy pgtype.UUID, reason *string,
 	remAt pgtype.Timestamptz, remBy pgtype.UUID, remReason *string,
 ) *rolehierarchy.Edge {
-	establishedBy := membership.ID("")
+	establishedBy := memberid.ID("")
 	if v := pgconv.UUIDFromPg(estBy); v != uuid.Nil {
-		establishedBy = membership.ID(v.String())
+		establishedBy = memberid.ID(v.String())
 	}
-	removedBy := membership.ID("")
+	removedBy := memberid.ID("")
 	if v := pgconv.UUIDFromPg(remBy); v != uuid.Nil {
-		removedBy = membership.ID(v.String())
+		removedBy = memberid.ID(v.String())
 	}
 	reasonStr := ""
 	if reason != nil {
@@ -371,7 +371,7 @@ func rowToHierarchyEdgeFromCols(
 	}
 	return rolehierarchy.UnmarshalFromDB(rolehierarchy.Snapshot{
 		ID:                        rolehierarchy.ID(pgconv.UUIDFromPg(id).String()),
-		TenantID:                  tenant.ID(pgconv.UUIDFromPg(tid).String()),
+		TenantID:                  tenancy.ID(pgconv.UUIDFromPg(tid).String()),
 		ChildRoleID:               role.ID(pgconv.UUIDFromPg(cid).String()),
 		ParentRoleID:              role.ID(pgconv.UUIDFromPg(pid).String()),
 		EstablishedAt:             pgconv.TimeFromPg(estAt),

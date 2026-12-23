@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrAlreadyDecided is returned by [Repository.Add] when the request id is already in the ledger: two
@@ -19,5 +19,5 @@ type Repository interface {
 	// Add records a decided request, joining the transaction on ctx. [ErrAlreadyDecided] when the id is taken.
 	Add(ctx context.Context, r *Request) error
 	// GetByID returns a decided request of the tenant, or [ErrNotFound]. Joins the transaction on ctx.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Request, error)
 }

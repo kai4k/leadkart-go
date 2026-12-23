@@ -24,6 +24,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The three lists plan on their own indexes under a custom and a generic plan, with real statistics
@@ -95,7 +96,7 @@ func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
 			if tc.platform {
 				rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
 			} else {
-				rlstest.SetSessionTenant(t, ctx, dbtx, tn.ID().String())
+				rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tn.ID().String()))
 			}
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))

@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-reason — seeds 30,000 supplier payments, their suppliers and a tail of 5,000 small companies in bulk
-// statements as the schema owner (foreign keys off: the plan, not the supplier graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -21,7 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -80,7 +78,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 	pgtest.Seeded(t, owner, "purchase.suppliers")                 // the seed above analysed it
 	pgtest.SeedTail(t, owner, tail, "purchase.supplier_payments") // and analysed
 
-	tid := tenant.ID(pgtest.Company(seed, 0))
+	tid := tenancy.ID(pgtest.Company(seed, 0))
 	// the seed holds what the shapes below claim: a gated company of over 10,000 payments, cancelled ones inside it, a rare status
 	var inCompany, cancelled int
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'cancelled') FROM purchase.supplier_payments WHERE tenant_id = $1`, tid.String()).Scan(&inCompany, &cancelled))

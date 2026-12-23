@@ -6,7 +6,6 @@ package taskstest
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"testing"
 	"time"
 
@@ -17,14 +16,15 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 )
 
 // InTenant runs fn with the shipped Tasks queries inside a tenant-scoped (RLS)
 // transaction, committing on success.
-func InTenant(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries) error) {
+func InTenant(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, fn func(ctx context.Context, q *db.Queries) error) {
 	t.Helper()
-	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, db.New(tx))
 	}))
 }
@@ -39,7 +39,7 @@ func uid(t testing.TB, what, s string) pgtype.UUID {
 // SeedPendingFollowUp inserts a pending medium-priority "Call" follow-up due in a
 // day, held by holder and assigned by assigner (also its creator), optionally on a
 // lead, through the shipped InsertWorkItem.
-func SeedPendingFollowUp(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, id, holder, assigner string, leadID *string) {
+func SeedPendingFollowUp(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, id, holder, assigner string, leadID *string) {
 	t.Helper()
 	now := time.Now()
 	lead := pgtype.UUID{}
@@ -60,7 +60,7 @@ func SeedPendingFollowUp(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 }
 
 // WorkItem reads one work item through the shipped GetWorkItemByID.
-func WorkItem(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, id string) db.GetWorkItemByIDRow {
+func WorkItem(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, id string) db.GetWorkItemByIDRow {
 	t.Helper()
 	var out db.GetWorkItemByIDRow
 	InTenant(ctx, t, pool, tenantID, func(ctx context.Context, q *db.Queries) error {
@@ -73,7 +73,7 @@ func WorkItem(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID te
 
 // LeadWorkItemCount counts the live work items raised for one lead, through the
 // shipped ListLeadWorkItemsPage (one big page).
-func LeadWorkItemCount(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID string) int {
+func LeadWorkItemCount(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) int {
 	t.Helper()
 	var n int
 	InTenant(ctx, t, pool, tenantID, func(ctx context.Context, q *db.Queries) error {
@@ -88,7 +88,7 @@ func LeadWorkItemCount(ctx context.Context, t testing.TB, pool *pgxpool.Pool, te
 
 // SeedLeadOwner records a lead's owner of record at assignment version 0, through
 // the shipped AdvanceLeadOwner.
-func SeedLeadOwner(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID, owner string) {
+func SeedLeadOwner(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID, owner string) {
 	t.Helper()
 	InTenant(ctx, t, pool, tenantID, func(ctx context.Context, q *db.Queries) error {
 		_, err := q.AdvanceLeadOwner(ctx, db.AdvanceLeadOwnerParams{
@@ -101,7 +101,7 @@ func SeedLeadOwner(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenant
 
 // WorkItemHistory lists a task's reassignment history rows (newest first, one big
 // page) through the shipped ListWorkItemAssignments.
-func WorkItemHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, workItemID string) []db.ListWorkItemAssignmentsRow {
+func WorkItemHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, workItemID string) []db.ListWorkItemAssignmentsRow {
 	t.Helper()
 	var out []db.ListWorkItemAssignmentsRow
 	InTenant(ctx, t, pool, tenantID, func(ctx context.Context, q *db.Queries) error {

@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -33,8 +33,8 @@ import (
 // [product.ExpiryAlertThresholdDaysDefault] (90, BRD section 6.5); a non-nil value,
 // including an explicit 0 (the alert switched off), is used as given.
 type CreateProductCommand struct {
-	TenantID                 tenant.ID
-	ActorMembershipID        membership.ID
+	TenantID                 tenancy.ID
+	ActorMembershipID        memberid.ID
 	SKU                      string
 	Name                     string
 	DosageForm               string

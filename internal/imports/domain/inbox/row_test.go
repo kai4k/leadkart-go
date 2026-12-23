@@ -10,16 +10,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
 var (
 	t0      = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-	tenantA = tenant.ID("0190a000-0000-7000-8000-00000000000a")
-	member  = importlog.Actor{MembershipID: membership.ID("0190a000-0000-7000-8000-0000000000aa")}
+	tenantA = tenancy.ID("0190a000-0000-7000-8000-00000000000a")
+	member  = importlog.Actor{MembershipID: memberid.ID("0190a000-0000-7000-8000-0000000000aa")}
 	staff   = importlog.Actor{OperatorPersonID: importlog.PersonID("0190a000-0000-7000-8000-0000000000ff")}
 	parent  = &inbox.Ref{Kind: "products", SourceKey: "P9"}
 	waiting = []inbox.Reason{{Code: "waiting_for", Ref: &inbox.Ref{Kind: "products", SourceKey: "P9"}}}

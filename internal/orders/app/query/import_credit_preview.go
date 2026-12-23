@@ -10,13 +10,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
 // ImportLeadFilter is the caller's lead filter for an import's credits: restricted false = every customer of the
 // import; otherwise the ids of the customers in the scope (the write and the preview of one caller cover the same).
-func ImportLeadFilter(ctx context.Context, scope leadscope.Scope, leads LeadSource, tid tenant.ID) (ids []string, restricted bool, err error) {
+func ImportLeadFilter(ctx context.Context, scope leadscope.Scope, leads LeadSource, tid tenancy.ID) (ids []string, restricted bool, err error) {
 	return leadIDsInScope(ctx, scope, leads, tenancy.ID(tid))
 }
 
@@ -24,7 +23,7 @@ func ImportLeadFilter(ctx context.Context, scope leadscope.Scope, leads LeadSour
 // RestrictLeads are the caller's lead scope ([ImportLeadFilter]): a customer outside it is neither proposed nor read
 // into the fingerprint.
 type ImportCreditPreviewQuery struct {
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	ImportID      string
 	LeadIDs       []string
 	RestrictLeads bool
@@ -119,4 +118,4 @@ func (h ImportCreditPreviewHandler) Handle(ctx context.Context, q ImportCreditPr
 
 // BusinessDay is the company's business day: documents dated after it are left out of a proposal (they can never be
 // applied), exactly as the confirm leaves them out.
-type BusinessDay func(ctx context.Context, tenantID tenant.ID) (time.Time, error)
+type BusinessDay func(ctx context.Context, tenantID tenancy.ID) (time.Time, error)

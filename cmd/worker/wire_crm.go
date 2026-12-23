@@ -8,7 +8,6 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -19,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
 )
 
 // wireCrm wires CRM's subscribers and jobs; handover is CRM's part of the leaver hand-over, built by

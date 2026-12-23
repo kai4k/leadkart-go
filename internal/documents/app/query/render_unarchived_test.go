@@ -8,14 +8,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type letterheadStub struct{ day *time.Time }
 
-func (s letterheadStub) Letterhead(_ context.Context, _ tenant.ID, day time.Time) (printdoc.Letterhead, error) {
+func (s letterheadStub) Letterhead(_ context.Context, _ tenancy.ID, day time.Time) (printdoc.Letterhead, error) {
 	*s.day = day
 	return printdoc.Letterhead{LegalName: "Acme"}, nil
 }

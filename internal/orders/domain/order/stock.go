@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // StockState says what Inventory answered about a confirmed order's stock. Inventory owns the stock: the order only
@@ -48,7 +48,7 @@ var (
 type orderStock struct {
 	state       StockState
 	requestedAt *time.Time
-	requestedBy membership.ID
+	requestedBy memberid.ID
 	shortfalls  []Shortfall
 	gap         *StockGap
 }
@@ -60,7 +60,7 @@ func (o *Order) StockState() StockState { return o.stock.state }
 func (o *Order) StockRequestedAt() *time.Time { return o.stock.requestedAt }
 
 // StockRequestedBy is the member whose action last asked for the stock; "" while nothing was asked.
-func (o *Order) StockRequestedBy() membership.ID { return o.stock.requestedBy }
+func (o *Order) StockRequestedBy() memberid.ID { return o.stock.requestedBy }
 
 // StockShortfalls are the lines of a short answer.
 func (o *Order) StockShortfalls() []Shortfall { return slices.Clone(o.stock.shortfalls) }
@@ -95,7 +95,7 @@ func (o *Order) awaitsStock(requestID string) bool {
 // RetryReservation asks Inventory again for the whole stock of a confirmed order that is not held: a short one under
 // newRequestID, typically after goods came in; one still awaiting its answer sends the same request again (Inventory
 // decides a request once, so nothing is held twice) and restarts the wait. Any other order is [ErrStockNotShort].
-func (o *Order) RetryReservation(newRequestID string, actor membership.ID, now time.Time) error {
+func (o *Order) RetryReservation(newRequestID string, actor memberid.ID, now time.Time) error {
 	if o.state != StateConfirmed || (o.stock.state != StockShort && o.stock.state != StockAwaiting) {
 		return ErrStockNotShort
 	}
@@ -114,7 +114,7 @@ func (o *Order) RetryReservation(newRequestID string, actor membership.ID, now t
 }
 
 // askStock starts the wait for Inventory's answer to the reservation request actor made at now.
-func (o *Order) askStock(actor membership.ID, now time.Time) {
+func (o *Order) askStock(actor memberid.ID, now time.Time) {
 	o.stock = orderStock{state: StockAwaiting, requestedAt: &now, requestedBy: actor}
 }
 

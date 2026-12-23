@@ -1,0 +1,5 @@
+package tasks
+
+func f() {
+	_ = pgxpool.Config{}
+}

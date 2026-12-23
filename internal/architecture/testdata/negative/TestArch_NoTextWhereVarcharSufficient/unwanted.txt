@@ -1,0 +1,1 @@
+migrations/20260101000002_good.sql:app.notes.note_code

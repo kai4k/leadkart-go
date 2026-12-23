@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // Cancelling an order with money on it is one step, and the person decides what the money does (apply credit spec,
@@ -216,7 +216,7 @@ var ErrNotCancelled = errors.New("order: not cancelled")
 type CancelRequest struct {
 	PriorState       State
 	Refund           *RefundInstruction
-	By               membership.ID
+	By               memberid.ID
 	OperatorPersonID string
 	RequestedAt      time.Time
 }

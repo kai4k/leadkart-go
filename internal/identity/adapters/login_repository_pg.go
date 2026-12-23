@@ -11,13 +11,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LoginRepository is the pgx/sqlc-backed [login.Repository] (ADR 0079 amendment, 2026-12-09: a
@@ -56,7 +57,7 @@ func (r *LoginRepository) runInTx(ctx context.Context, fn func(ctx context.Conte
 }
 
 // GetByID satisfies [login.Repository]: a plain read, on the ambient transaction when there is one.
-func (r *LoginRepository) GetByID(ctx context.Context, id membership.ID) (*login.Login, error) {
+func (r *LoginRepository) GetByID(ctx context.Context, id memberid.ID) (*login.Login, error) {
 	return r.get(ctx, id, func(q *db.Queries, uid pgtype.UUID) (loginRow, error) {
 		row, err := q.GetMembershipLogin(ctx, uid)
 		return loginRow(row), err
@@ -65,14 +66,14 @@ func (r *LoginRepository) GetByID(ctx context.Context, id membership.ID) (*login
 
 // GetByIDForShare satisfies [login.Repository]: the row read under a SHARE lock (the session
 // step's re-read; a password write that is committing is waited for).
-func (r *LoginRepository) GetByIDForShare(ctx context.Context, id membership.ID) (*login.Login, error) {
+func (r *LoginRepository) GetByIDForShare(ctx context.Context, id memberid.ID) (*login.Login, error) {
 	return r.get(ctx, id, func(q *db.Queries, uid pgtype.UUID) (loginRow, error) {
 		row, err := q.GetMembershipLoginForShare(ctx, uid)
 		return loginRow(row), err
 	})
 }
 
-func (r *LoginRepository) get(ctx context.Context, id membership.ID, read func(*db.Queries, pgtype.UUID) (loginRow, error)) (*login.Login, error) {
+func (r *LoginRepository) get(ctx context.Context, id memberid.ID, read func(*db.Queries, pgtype.UUID) (loginRow, error)) (*login.Login, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, login.ErrNotFound
@@ -109,7 +110,7 @@ func (r *LoginRepository) UpdateByID(ctx context.Context, owner login.Owner, upd
 	update := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		now := time.Now().UTC()
-		fresh, err := stampToPg(person.NewSecurityStamp())
+		fresh, err := stampToPg(person.NewSecurityStamp(ids.NewV7()))
 		if err != nil {
 			return err
 		}
@@ -174,7 +175,7 @@ func (r *LoginRepository) UpdateByID(ctx context.Context, owner login.Owner, upd
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return update(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, owner.TenantID.String(), update)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(owner.TenantID), update)
 }
 
 // GetSessionGuard satisfies [PersonStampReader]: the person's current session in each company and
@@ -220,9 +221,9 @@ func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (Se
 // nothing else, so Go and SQL cannot drift apart (TestLockout_SQLMatchesTheAggregatePolicy
 // replays sequences through both, over several policies). It records no event: a lock is announced
 // once the attempt's outcome is known ([LoginRepository.AddLockEvents]).
-func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memberid.ID, p login.LockoutPolicy, now time.Time) (map[memberid.ID]person.LockoutOutcome, error) {
 	uids := parseMembershipIDs(ids)
-	out := make(map[membership.ID]person.LockoutOutcome, len(uids))
+	out := make(map[memberid.ID]person.LockoutOutcome, len(uids))
 	if len(uids) == 0 {
 		return out, nil
 	}
@@ -238,7 +239,7 @@ func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []m
 			return fmt.Errorf("login repo: register failed logins: %w", err)
 		}
 		for _, row := range rows {
-			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = lockoutOutcomeOf(
+			out[memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = lockoutOutcomeOf(
 				row.FailedLoginCount, row.LockedUntil, row.PrevFailedCount, row.PrevLastFailedAt, row.PrevLockedUntil, now)
 		}
 		return nil
@@ -251,7 +252,7 @@ func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []m
 
 // UpdateByIDOnSuccessfulLogin satisfies [login.Repository]: one conditional statement (see
 // sql/logins.sql) clears the login's counter unless a lock other than ownLock is in force.
-func (r *LoginRepository) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+func (r *LoginRepository) UpdateByIDOnSuccessfulLogin(ctx context.Context, id memberid.ID, now, ownLock time.Time) (person.LockoutClear, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return person.LockoutClear{}, login.ErrNotFound
@@ -291,7 +292,7 @@ func (r *LoginRepository) UpdateByIDOnSuccessfulLogin(ctx context.Context, id me
 // UpdateByIDOnAcceptedElsewhere satisfies [login.Repository]: one atomic statement (see
 // sql/logins.sql) undoes the attempt's count on the login; a lock it lifts was never announced,
 // so nothing is recorded.
-func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return login.ErrNotFound
@@ -325,7 +326,7 @@ func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id 
 // company, in the ambient transaction or one of its own. One statement (AnnounceLoginLocks, see
 // sql/logins.sql) checks and records each announcement, so a lock lifted since is never announced
 // and a second call for the same lock writes nothing.
-func (r *LoginRepository) AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+func (r *LoginRepository) AddLockEvents(ctx context.Context, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error {
 	var p db.AnnounceLoginLocksParams
 	for id, o := range outs {
 		if !o.JustLocked {
@@ -358,9 +359,9 @@ func (r *LoginRepository) AddLockEvents(ctx context.Context, outs map[membership
 
 func ownerFromPg(m, p, t pgtype.UUID) login.Owner {
 	return login.Owner{
-		MembershipID: membership.ID(pgconv.UUIDFromPg(m).String()),
+		MembershipID: memberid.ID(pgconv.UUIDFromPg(m).String()),
 		PersonID:     person.ID(pgconv.UUIDFromPg(p).String()),
-		TenantID:     tenant.ID(pgconv.UUIDFromPg(t).String()),
+		TenantID:     tenancy.ID(pgconv.UUIDFromPg(t).String()),
 	}
 }
 
@@ -418,9 +419,9 @@ func rowToLogin(row loginRow) (*login.Login, error) {
 	}
 	return login.UnmarshalFromDB(login.Snapshot{
 		Owner: login.Owner{
-			MembershipID: membership.ID(pgconv.UUIDFromPg(row.MembershipID).String()),
+			MembershipID: memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String()),
 			PersonID:     person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
-			TenantID:     tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+			TenantID:     tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		},
 		PasswordHash:               hash,
 		SecurityStamp:              stamp,

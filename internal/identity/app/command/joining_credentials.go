@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -34,6 +35,7 @@ type joiningCredentials struct {
 	logins   login.Repository
 	families refreshtoken.Repository
 	ttl      time.Duration
+	newStamp func() person.SecurityStamp
 }
 
 // errJoiningPersonChanged means the person behind the typed address is not the one the join looked
@@ -61,11 +63,11 @@ var ErrStaffEmail = errors.New("this email belongs to LeadKart staff; a company 
 // database on every request), else read by its slug. Zero when there is none (a database not
 // seeded with it). Read before the join's transaction: a read inside it would ask the pool for a
 // second connection (the one-connection rule of [lockReturning]).
-func staffTenantFor(ctx context.Context, tenants tenant.Repository, actor authority.Actor) (tenant.ID, error) {
+func staffTenantFor(ctx context.Context, tenants tenant.Repository, actor authority.Actor) (tenancy.ID, error) {
 	if id := actor.PlatformTenantID(); !id.IsZero() {
 		return id, nil
 	}
-	s, err := slug.New(tenant.PlatformSlug)
+	s, err := slug.New(tenancy.PlatformSlug)
 	if err != nil {
 		return "", fmt.Errorf("staff tenant: %w", err)
 	}
@@ -81,7 +83,7 @@ func staffTenantFor(ctx context.Context, tenants tenant.Repository, actor author
 
 // refuseStaff is [ErrStaffEmail] when a company other than LeadKart's own (staff) would attach a
 // person current in it (refs). LeadKart's own tenant adds its staff as ever.
-func refuseStaff(joining, staff tenant.ID, refs []membership.Ref) error {
+func refuseStaff(joining, staff tenancy.ID, refs []membership.Ref) error {
 	if staff.IsZero() || joining == staff || !membership.CurrentIn(refs, staff) {
 		return nil
 	}
@@ -146,7 +148,7 @@ func joinRetrying[T any](join func() (T, error)) (T, error) {
 func (j joiningCredentials) issue(ctx context.Context, m *membership.Membership, hash person.PasswordHash, by person.ID, now time.Time) error {
 	expires := temporaryPasswordExpiry(j.ttl, now)
 	err := j.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.IssueInitialPassword(hash, by, expires, now)
+		return true, l.IssueInitialPassword(hash, j.newStamp(), by, expires, now)
 	})
 	if err != nil {
 		return fmt.Errorf("joining credentials: issue the initial password: %w", err)

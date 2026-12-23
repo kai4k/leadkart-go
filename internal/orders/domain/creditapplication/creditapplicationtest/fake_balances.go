@@ -3,7 +3,7 @@ package creditapplicationtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
@@ -27,7 +27,7 @@ var _ creditapplication.BalanceReader = (*FakeBalances)(nil)
 func (f *FakeBalances) Put(b creditapplication.Balance) { f.Docs[b.Ref] = b }
 
 // Balances satisfies [creditapplication.BalanceReader]: the named documents that are there.
-func (f *FakeBalances) Balances(_ context.Context, _ tenant.ID, _ int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+func (f *FakeBalances) Balances(_ context.Context, _ tenancy.ID, _ int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	f.Reads++
 	out := make(map[creditapplication.DocRef]creditapplication.Balance, len(refs))
 	for _, ref := range refs {

@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
@@ -23,15 +23,15 @@ import (
 type reopenRig struct {
 	orders  *ordertest.FakeRepository
 	events  *fakeEnqueuer
-	tid     tenant.ID
+	tid     tenancy.ID
 	orderID order.ID
-	by      membership.ID
+	by      memberid.ID
 	token   order.TokenRef
 }
 
 func newReopenRig(t *testing.T) *reopenRig {
 	t.Helper()
-	r := &reopenRig{orders: ordertest.NewFakeRepository(), events: &fakeEnqueuer{}, tid: tenant.ID(uuid.NewString()), by: membership.ID(uuid.NewString())}
+	r := &reopenRig{orders: ordertest.NewFakeRepository(), events: &fakeEnqueuer{}, tid: tenancy.ID(uuid.NewString()), by: memberid.ID(uuid.NewString())}
 	o, err := order.New(order.NewInput{NumberSeq: 1, ID: oID(), TenantID: r.tid, ApprovedQuotationID: qID(),
 		CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()), ConfirmedItems: []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1,
 			UnitMrpPaise: 100_000, ListRatePaise: 100_000, UnitSalePaise: 100_000, HSN: "30049099"}},

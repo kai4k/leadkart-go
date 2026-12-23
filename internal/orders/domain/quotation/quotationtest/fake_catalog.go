@@ -3,7 +3,7 @@ package quotationtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -33,7 +33,7 @@ func NewFakeCatalog() *FakeCatalog {
 }
 
 // CatalogPrices answers the product master's prices for productIDs.
-func (c *FakeCatalog) CatalogPrices(_ context.Context, _ tenant.ID, productIDs []string) (map[string]quotation.CatalogPrice, error) {
+func (c *FakeCatalog) CatalogPrices(_ context.Context, _ tenancy.ID, productIDs []string) (map[string]quotation.CatalogPrice, error) {
 	c.Calls++
 	out := make(map[string]quotation.CatalogPrice, len(productIDs))
 	for _, id := range productIDs {

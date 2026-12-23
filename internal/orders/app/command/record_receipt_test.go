@@ -8,9 +8,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
@@ -25,9 +25,9 @@ import (
 // creditBooks is one company's customer money for the receipt and apply-credit handlers, over fakes. The business day
 // is 2026-06-01 (now() at +05:30).
 type creditBooks struct {
-	tid      tenant.ID
+	tid      tenancy.ID
 	lead     string
-	by       membership.ID
+	by       memberid.ID
 	author   creditapplication.Author
 	money    *fakeMoneyLock
 	receipts *receipttest.FakeRepository
@@ -38,7 +38,7 @@ type creditBooks struct {
 
 func newCreditBooks() *creditBooks {
 	return &creditBooks{
-		tid: tenant.ID(uuid.NewString()), lead: uuid.NewString(), by: membership.ID(uuid.NewString()),
+		tid: tenancy.ID(uuid.NewString()), lead: uuid.NewString(), by: memberid.ID(uuid.NewString()),
 		// an operator person, so the applications' author is told apart from the receipt's creator
 		author: creditapplication.Author{OperatorPersonID: uuid.NewString()},
 		money:  &fakeMoneyLock{}, receipts: receipttest.NewFakeRepository(), apps: creditapplicationtest.NewFakeRepository(),

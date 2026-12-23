@@ -5,7 +5,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
@@ -28,7 +28,7 @@ func (f *FakeRepository) Add(_ context.Context, w *writeoff.WriteOff) error {
 	return nil
 }
 
-func (f *FakeRepository) ofOrder(tid tenant.ID, orderID string) []*writeoff.WriteOff {
+func (f *FakeRepository) ofOrder(tid tenancy.ID, orderID string) []*writeoff.WriteOff {
 	var out []*writeoff.WriteOff
 	for _, w := range f.Rows {
 		if w.TenantID() == tid && w.OrderID() == orderID {
@@ -39,13 +39,13 @@ func (f *FakeRepository) ofOrder(tid tenant.ID, orderID string) []*writeoff.Writ
 }
 
 // CountByOrder counts the order's write-offs.
-func (f *FakeRepository) CountByOrder(_ context.Context, tid tenant.ID, orderID string) (int, error) {
+func (f *FakeRepository) CountByOrder(_ context.Context, tid tenancy.ID, orderID string) (int, error) {
 	return len(f.ofOrder(tid, orderID)), nil
 }
 
 // ListByOrder returns the order's write-offs in the order they were added, after the cursor's row,
 // at most limit.
-func (f *FakeRepository) ListByOrder(_ context.Context, tid tenant.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error) {
+func (f *FakeRepository) ListByOrder(_ context.Context, tid tenancy.ID, orderID string, after pagination.Cursor, limit int) ([]*writeoff.WriteOff, error) {
 	rows := f.ofOrder(tid, orderID)
 	if after.ID != "" {
 		for i, w := range rows {

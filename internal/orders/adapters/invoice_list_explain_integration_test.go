@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:sql-contract — the invoices list's plans on real Postgres under RLS.
-// arch-test:raw-sql-reason — seeds invoices and their receivables as the schema owner (FK triggers off: the
-// list's plans, not the order graph, are under test).
 
 package adapters_test
 
@@ -21,7 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -104,7 +102,7 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 				q := c.q
 				q.Today, q.Sort = today, listquery.Sort{Key: query.InvoiceSortIssued, Dir: dir.dir}
 				cursor := pagination.Cursor{ID: uuid.NewString(), SortValue: today.AddDate(0, 0, -20)}
-				params, err := adapters.InvoicesPageParams(tenant.ID(tid), q, cursor, 51)
+				params, err := adapters.InvoicesPageParams(tenancy.ID(tid), q, cursor, 51)
 				require.NoError(t, err)
 				statement, id := "ListInvoices", "id"
 				if c.index == cancelled {
@@ -114,7 +112,7 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 					statement, id = "ListOpenInvoices", "document_id"
 				}
 				statement += map[listquery.Dir]string{listquery.Desc: "Desc", listquery.Asc: "Asc"}[dir.dir]
-				plan := listPlan(t, tenant.ID(tid), "sql/invoice_list.sql", statement, params)
+				plan := listPlan(t, tenancy.ID(tid), "sql/invoice_list.sql", statement, params)
 				keyset := ""
 				if !c.sorts {
 					keyset = "ROW(issued_at, " + id + ") " + dir.cmp + " ROW("
@@ -175,7 +173,7 @@ func TestInvoiceList_OpenAndOverdueWithANumberNeedAReceivable(t *testing.T) {
 	}{"": {today, 1}, query.InvoiceOpen: {today, 0}, query.InvoiceOverdue: {today.AddDate(0, 2, 0), 0}} {
 		q := query.InvoiceReadQuery{Number: "INV/7", NumberSeq: 7, Status: status, Today: c.today,
 			Sort: listquery.Sort{Key: query.InvoiceSortIssued, Dir: listquery.Desc}}
-		rows, err := reader.ListInvoices(t.Context(), tenant.ID(tid), q, pagination.Cursor{}, 51)
+		rows, err := reader.ListInvoices(t.Context(), tenancy.ID(tid), q, pagination.Cursor{}, 51)
 		require.NoError(t, err)
 		require.Len(t, rows, c.rows, "status %q", status)
 	}

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ----- GetPersonHandler ----------------------------------------------------
@@ -99,7 +101,7 @@ func TestGetPersonByEmail_RejectsZeroEmail(t *testing.T) {
 func TestGetPersonByEmail_NotFound(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetPersonByEmailHandler(persontest.NewFakeRepository())
-	_, err := h.Handle(t.Context(), query.GetPersonByEmailQuery{Email: mustEmail(t, "nobody@example.test")})
+	_, err := h.Handle(t.Context(), query.GetPersonByEmailQuery{Email: mustEmail(t, faketest.New(t).Email("nobody"))})
 	if !errors.Is(err, person.ErrNotFound) {
 		t.Fatalf("err = %v, want person.ErrNotFound", err)
 	}
@@ -220,8 +222,8 @@ func TestListPersonMemberships_PropagatesListError(t *testing.T) {
 func TestListPersonMemberships_HappyPath(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
-	m1 := newMembership(t, membership.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), testTenantID)
-	m2 := newMembership(t, membership.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tenant.ID("99999999-9999-9999-9999-999999999999"))
+	m1 := newMembership(t, memberid.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), testTenantID)
+	m2 := newMembership(t, memberid.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tenancy.ID("99999999-9999-9999-9999-999999999999"))
 	persons := persontest.NewFakeRepository()
 	if err := persons.Add(t.Context(), p); err != nil {
 		t.Fatal(err)

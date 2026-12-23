@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -91,7 +91,7 @@ func (s server) getOpeningPayable(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, v)
 }
 
-func (s server) readOpeningPayable(ctx context.Context, tid tenant.ID, id string) (OpeningPayableDto, error) {
+func (s server) readOpeningPayable(ctx context.Context, tid tenancy.ID, id string) (OpeningPayableDto, error) {
 	v, err := s.a.Queries.GetOpeningPayable.Handle(ctx, query.GetOpeningPayableQuery{TenantID: tid, OpeningPayableID: openingpayable.ID(id)})
 	if err != nil {
 		return OpeningPayableDto{}, err

@@ -9,10 +9,10 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/money"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -60,9 +60,9 @@ func ApprovalHandlers(s *ApprovalSubscriber) []cqrs.EventHandler {
 // administrator with the permission and the limit) is logged and acknowledged: retrying cannot
 // make an approver appear.
 func (h *ApprovalSubscriber) HandleRequested(ctx context.Context, evt *ordersevents.ApprovalRequestedV1) error {
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	to, err := h.approvers.NearestApprover(ctx, command.ApprovalAsk{
-		TenantID: tid, Kind: evt.Kind, Requester: membership.ID(evt.Requester),
+		TenantID: tid, Kind: evt.Kind, Requester: memberid.ID(evt.Requester),
 		RequesterRank: evt.RequesterRank, Value: evt.RequestedValue,
 	})
 	if err != nil {
@@ -82,7 +82,7 @@ func (h *ApprovalSubscriber) HandleRequested(ctx context.Context, evt *orderseve
 			approvalAmount(evt.Kind, evt.LimitAtRequest)),
 		SourceModule: "orders", SourceEntityType: SourceApprovalRequest, SourceEntityID: evt.RequestID,
 		DeepLink:              approvalLink("queue", evt.Kind, evt.RequestID),
-		CreatedByMembershipID: membership.ID(evt.Requester),
+		CreatedByMembershipID: memberid.ID(evt.Requester),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications approval-requested: %w", err)
@@ -114,11 +114,11 @@ func (h *ApprovalSubscriber) HandleDecided(ctx context.Context, evt *ordersevent
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), RecipientMembershipID: membership.ID(evt.Requester),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RecipientMembershipID: memberid.ID(evt.Requester),
 		Category: notification.CategoryApprovalDecided, Title: title, Body: body,
 		SourceModule: "orders", SourceEntityType: SourceApprovalRequest, SourceEntityID: evt.RequestID,
 		DeepLink:              approvalLink("mine", evt.Kind, evt.RequestID),
-		CreatedByMembershipID: membership.ID(evt.DecidedBy),
+		CreatedByMembershipID: memberid.ID(evt.DecidedBy),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications approval-decided: %w", err)

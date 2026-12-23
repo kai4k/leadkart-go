@@ -1,0 +1,5 @@
+package adapters
+
+func Load(id string) error {
+	return db.QueryRow("x")
+}

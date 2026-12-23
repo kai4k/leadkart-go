@@ -133,39 +133,38 @@ Every CI number in this section is read from the workflow, not measured on a run
   (`gotenberg/gotenberg:8-chromium`) and
   `objectstore_s3_integration_test.go` (`cgr.dev/chainguard/minio`). **Corrected
   2026-12-22 (Wave 1):** an earlier read of this list counted one such shard.
-- **`Isolate` and `t.Parallel()` no longer coexist unguarded.** Wave 1 added
-  `pgtest.requireSerial`, called at the top of `Isolate` and `GiveBack`: it probes the
-  testing package's own refusal and fails the calling test when the test, or any test
-  containing it, runs in parallel. The published `GiveBack` doc comment now says the
-  refusal is executable, not a convention.
+- **Superseded: the `Isolate` / `GiveBack` / `requireSerial` design.** Wave 1 first guarded
+  the shared database with `pgtest.requireSerial` (called from `Isolate` and `GiveBack`), so
+  a parallel test could not truncate or compact tables another test was reading. That design
+  was replaced on this branch by a database per test: `pgtest` clones the migrated template
+  for each test (and its subtests) and drops it at the end (`internal/common/pgtest`,
+  `Container.Pool` / `AppDSN` / `OwnerDSN`). `Isolate`, `GiveBack`, `TruncateAll` and
+  `requireSerial` no longer exist, and integration tests are **parallel by default**; the
+  doctrine is in `tdl_canon.md` §6 and is gated by `TestArch_IntegrationTestsParallelByDefault`
+  (`arch-test:serial — <reason>` for the few lock-race tests). The rest of this section is the
+  history that led there.
 - **~661 `CREATE DATABASE … TEMPLATE` + DROP** per `cmd/api` run (186 of 258 files call
-  `newE2EFixture`).
-- **Latent race, not a present bug.** `Isolate` and `t.Parallel()` coexist in the
-  crm / identity / inventory / platform fixture files, and `GiveBack` runs
-  `VACUUM FULL ANALYZE` (ACCESS EXCLUSIVE) in cleanup. Both are guarded by documented
-  convention only — `pgtest/giveback.go:40` says "give back only from serial tests" —
-  and **nothing in the harness enforces it**. One added `t.Parallel()` away from a real
-  race. (Wave 1 closed this with `pgtest.requireSerial`, below.)
-- **Corrected 2026-12-22 (Wave 1): plan gates failed only when the run was
-  concurrent.** `crm`, `dispatch` and `identity` reported the wrong index under a
-  shared server with several packages in flight (`crm` expected
-  `idx_crm_leads_tenant_assignee`, planned `idx_crm_leads_tenant_assignee_created`;
-  `identity` expected `idx_roles_tenant`, planned `idx_roles_tenant_name_lookup`),
-  and passed alone. The tables the gates share held 17× their live rows:
-  `crm.crm_leads` measured 83 MB / 10,179 pages against 3,040 rows under contention,
-  against 1.5 MB / 189 pages in the solo run, and `VACUUM FULL` could not shrink it
-  back. Cause: a pooled connection released inside a transaction. pgx does not roll
-  back on a cancelled context and `pgxpool.Release` does not roll back either, so
-  `defer tx.Rollback(ctx)` with the test's deadline already passed returned the
-  connection to the pool mid-transaction; `RESET ALL` then succeeded *inside* it (no
-  existing guard could see the leak), and every later `Begin` on that connection joined
-  the old transaction instead of starting one, holding a snapshot that kept every
-  deleted row visible and every page unreclaimable. Fixed at the release
-  (`pgtest.resetSession` rolls back a connection whose `TxStatus` is not idle before it
-  resets it) and covered by
-  `TestPool_HandsAConnectionLeftInATransactionBackWithoutIt`. A `TRUNCATE` start half in
-  `GiveBack` was tried and rejected: `lead_owners_integration_test.go:27` seeds its rows
-  *before* calling `GiveBack`, so truncating on entry would delete that test's own seed.
+  `newE2EFixture`); the per-test clone is the same cost model applied repo-wide.
+- **History (resolved by the per-test clone): the latent race.** `Isolate` and
+  `t.Parallel()` coexisted in the crm / identity / inventory / platform fixture files, and
+  `GiveBack` ran `VACUUM FULL ANALYZE` (ACCESS EXCLUSIVE) in cleanup, guarded by prose only.
+  With one private database per test there is nothing shared to truncate, compact or race on.
+- **History, still true: plan gates failed only when the run was concurrent.** `crm`,
+  `dispatch` and `identity` reported the wrong index under a shared server with several
+  packages in flight (`crm` expected `idx_crm_leads_tenant_assignee`, planned
+  `idx_crm_leads_tenant_assignee_created`; `identity` expected `idx_roles_tenant`, planned
+  `idx_roles_tenant_name_lookup`), and passed alone. The tables the gates share held 17× their
+  live rows: `crm.crm_leads` measured 83 MB / 10,179 pages against 3,040 rows under contention,
+  against 1.5 MB / 189 pages in the solo run, and `VACUUM FULL` could not shrink it back.
+  Cause: a pooled connection released inside a transaction. pgx does not roll back on a
+  cancelled context and `pgxpool.Release` does not roll back either, so
+  `defer tx.Rollback(ctx)` with the test's deadline already passed returned the connection to
+  the pool mid-transaction; `RESET ALL` then succeeded *inside* it, and every later `Begin` on
+  that connection joined the old transaction, holding a snapshot that kept every deleted row
+  visible. Fixed at the release (`pgtest.resetSession` rolls back a connection whose
+  `TxStatus` is not idle before it resets it) and covered by
+  `TestPool_HandsAConnectionLeftInATransactionBackWithoutIt`. With a clone per test the gates
+  also no longer share tables with other tests' rows.
 
 ---
 
@@ -362,8 +361,9 @@ Ordered by value per unit of risk.
 1. **Set `LK_TEST_DATABASE_URL` in CI** — removes ~33 container boots and ~33 full
    migration replays. Largest single win; the mechanism already exists and is proven
    locally.
-2. **Add a real harness guard** so `Isolate` / `GiveBack` fail fast when called from a
-   `t.Parallel()` test. Today the rule is prose enforced by nothing.
+2. ~~**Add a real harness guard** so `Isolate` / `GiveBack` fail fast under `t.Parallel()`.~~
+   **Superseded:** a database per test removed the shared state the guard protected; parallel
+   is the default and `TestArch_IntegrationTestsParallelByDefault` is the gate.
 3. **Define and wire the exception metric.** The <1% cap is currently unmeasurable.
    Cheapest honest definition: allowlisted entries ÷ units each gate examines, reported
    per gate and published by `scripts/archrelaxations` alongside the table it already
@@ -405,13 +405,9 @@ so the next reader can check rather than trust.
    `-coverprofile=<path>` produce byte-identical test binaries (verified by comparing
    `go test -c` output), so the listing's compile is the run's compile. `ci:test:int` and
    `test:int:cmdapi` also stopped running `cmd/api` as one binary.
-3. **Harness guard — landed.** `internal/common/pgtest/serial.go` adds `requireSerial`, which
-   `Isolate` and `GiveBack` call. It probes the testing package's refusal rather than
-   inspecting flags, and fails closed on an unrecognised panic. `serial_test.go` covers the
-   accepted serial case, the refused parallel case against the real `*testing.T`, the
-   fail-closed case, and the pass-through. Blast radius measured before landing: one function
-   repo-wide combines a truncating test with `t.Parallel()`, and it is the parent, which the
-   per-test latch does not touch.
+3. **Harness guard — landed, then superseded.** Wave 1 added `pgtest.requireSerial`, called by
+   `Isolate` and `GiveBack`. The per-test clone replaced all three; integration tests run
+   parallel by default and `TestArch_IntegrationTestsParallelByDefault` is the gate.
 4. **`money.go` — landed** (both overflow paths), with tests for `Format` at `math.MinInt64`
    and for `ParsePaise`'s overflow guard.
 5. **Unit tests — landed for what was missing.** `gstrate_test.go` (label, sort order, slab
@@ -428,13 +424,10 @@ so the next reader can check rather than trust.
    (`internal/common/pgtest/container.go`), and
    `TestPool_HandsAConnectionLeftInATransactionBackWithoutIt`
    (`internal/common/pgtest/pool_integration_test.go`) proves the hook returns the
-   connection idle. The `TRUNCATE` start half in `GiveBack` that was written while
-   diagnosing this is **not** in the tree: it empties a table a test has already seeded
-   (`internal/crm/adapters/lead_owners_integration_test.go:27`). `dispatch`'s
-   `seedRealisticNotes` (`internal/dispatch/adapters/home_facts_integration_test.go`) had
-   its `GiveBack` below the 11,000-row insert, which priced the plan on the seed it
-   could not see; the call now sits above the insert. Evidence and the measurement the
-   fix is judged by are in §3.
+   connection idle. The `TRUNCATE` start half in `GiveBack` written while diagnosing this was
+   never in the tree, and `GiveBack` itself is gone with the per-test clone (history: `dispatch`'s
+   `seedRealisticNotes` once seeded 11,000 rows below its `GiveBack`, which priced the plan on
+   rows it could not see). Evidence and the measurement the fix is judged by are in §3.
 
 Still open from the audit, in Wave 1's own scope: nothing measured. Wave 1's remaining risk is
 the one this pass could not measure — CI wall time and the container/migration counts, which
@@ -483,7 +476,7 @@ literal stays and its `arch-test:raw-sql-reason` header says which fact has no s
 | `internal/inventory/adapters/product_sorts_integration_test.go` | five `UPDATE inventory.products SET name = …` as the owner | `products.UpdateByID` + `product.Update{Name}` |
 | `internal/orders/adapters/money_lock_integration_test.go` | two assertion `SELECT`s of the receivable projection's figures | `ReceivableStore.Get` (the invoice's row) and `.OpeningFigures` (the `(kind, document)` row) |
 | `internal/purchase/adapters/credit_applications_integration_test.go` | `SELECT count(*) FROM purchase.supplier_payments WHERE …` | `PaymentReader.ListPage` (the shipped payments list read, freed of the cancelled filter) |
-| `internal/dispatch/adapters/home_facts_integration_test.go` | `GiveBack` below an 11,000-row insert, so the compaction priced the plan on a table it could not see | `GiveBack` above the insert |
+| `internal/dispatch/adapters/home_facts_integration_test.go` | (history) a `GiveBack` below an 11,000-row insert; `GiveBack` is gone, each test seeds its own clone | none |
 
 Those files drop their raw literals, so `rawSQLInTestsAllowList` entries and counts change with
 them; `go run ./scripts/archrelaxations -w` re-syncs the table, and `TestArch_NoRawSQLInTests`

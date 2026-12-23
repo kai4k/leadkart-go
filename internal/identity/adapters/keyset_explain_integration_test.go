@@ -24,6 +24,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -55,7 +56,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 
 	addr, _ := email.New("admin@keyset-test.com")
 	s, _ := slug.New("keyset-test-tenant")
-	tn, _ := tenant.New(tenant.ID(ids.NewV7().String()), s, "Keyset Test Ltd", "Keyset", addr, testNow)
+	tn, _ := tenant.New(tenancy.ID(ids.NewV7().String()), s, "Keyset Test Ltd", "Keyset", addr, testNow)
 	if err := tenants.Add(ctx, tn); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
@@ -67,7 +68,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 		if err := persons.Add(ctx, p); err != nil {
 			t.Fatalf("seed person %d: %v", i, err)
 		}
-		m, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		ctxWithTenant := tenancy.WithID(ctx, tenancy.ID(tn.ID().String()))
 		if err := memberships.Add(ctxWithTenant, m); err != nil {
 			t.Fatalf("seed membership %d: %v", i, err)
@@ -108,7 +109,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	} {
 		dbtx, err := pool.Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tn.ID().String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tn.ID().String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

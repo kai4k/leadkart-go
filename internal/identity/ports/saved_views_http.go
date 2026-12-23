@@ -8,23 +8,23 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // savedViewCaller is the signed-in member; member is empty under a support session or another
 // company's scope, which owns no views.
 type savedViewCaller struct {
-	tenant tenant.ID
-	member membership.ID
+	tenant tenancy.ID
+	member memberid.ID
 }
 
 func readSavedViewCaller(w http.ResponseWriter, r *http.Request) (savedViewCaller, bool) {
@@ -33,7 +33,7 @@ func readSavedViewCaller(w http.ResponseWriter, r *http.Request) (savedViewCalle
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 		return savedViewCaller{}, false
 	}
-	return savedViewCaller{tenant: tenant.ID(tid), member: membership.ID(authn.ActorMembershipID(r.Context()))}, true
+	return savedViewCaller{tenant: tenancy.ID(tid), member: memberid.ID(authn.ActorMembershipID(r.Context()))}, true
 }
 
 // savedViewWriter is readSavedViewCaller for a write, which needs a member of the company.
@@ -106,7 +106,8 @@ func answerSavedViews(w http.ResponseWriter, r *http.Request, log *slog.Logger, 
 		writeSavedViewError(w, r, log, err)
 		return
 	}
-	httpanswer.WriteJSON(w, http.StatusOK, dto)
+	page := pagination.FirstPage(dto.Items, 0)
+	httpanswer.WriteJSON(w, http.StatusOK, SavedViewListDto{Items: page.Items, HasMore: page.HasMore})
 }
 
 // handleListSavedViews serves GET /api/v1/saved-views?list_key=.
@@ -116,7 +117,17 @@ func handleListSavedViews(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		answerSavedViews(w, r, log, a, c, r.URL.Query().Get("list_key"))
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
+		dto, err := readSavedViews(r.Context(), a, c, r.URL.Query().Get("list_key"))
+		if err != nil {
+			writeSavedViewError(w, r, log, err)
+			return
+		}
+		page := pagination.FirstPage(dto.Items, size)
+		httpanswer.WriteJSON(w, http.StatusOK, SavedViewListDto{Items: page.Items, HasMore: page.HasMore})
 	})
 }
 

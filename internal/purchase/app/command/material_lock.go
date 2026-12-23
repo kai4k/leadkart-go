@@ -3,7 +3,7 @@ package command
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MaterialLocker takes a company's packing-material lock: the company's material stock is one aggregate. Every write
@@ -14,5 +14,5 @@ import (
 // It needs the unit of work on ctx and holds the lock to the transaction's end.
 type MaterialLocker interface {
 	// LockMaterials takes the company's packing-material lock.
-	LockMaterials(ctx context.Context, tid tenant.ID) error
+	LockMaterials(ctx context.Context, tid tenancy.ID) error
 }

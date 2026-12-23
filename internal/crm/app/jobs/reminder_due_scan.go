@@ -9,8 +9,8 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderDueScanInterval is how often the due scan runs: every minute, so a notice is at most a minute after its
@@ -25,7 +25,7 @@ const ReminderDueScanMaxBatches = 20
 
 // DueCandidate is one pending reminder whose due notice is not yet raised.
 type DueCandidate struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ReminderID reminder.ID
 }
 

@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
@@ -27,7 +26,7 @@ type OpeningFigures struct {
 // OpeningFiguresReader reads [OpeningFigures], declared with its consumer. No receivable row is
 // [openingreceivable.ErrNotFound].
 type OpeningFiguresReader interface {
-	OpeningFigures(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) (OpeningFigures, error)
+	OpeningFigures(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID) (OpeningFigures, error)
 }
 
 // OpeningReceivableView is one opening receivable: its imported values, its figures and the due status
@@ -62,7 +61,7 @@ type OpeningReceivableView struct {
 
 // GetOpeningReceivableQuery selects one opening receivable under the caller's lead scope.
 type GetOpeningReceivableQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       openingreceivable.ID
 	Scope    leadscope.Scope
 }

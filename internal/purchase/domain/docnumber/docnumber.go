@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a number that cannot be issued (an unknown kind).
@@ -97,5 +97,5 @@ func Parse(k Kind, text string) (seq int64, ok bool) {
 type Allocator interface {
 	// Allocate returns the next sequence value (1 for the first document of the kind). actor is the
 	// member whose document asks: the counter keeps the author of the first one.
-	Allocate(ctx context.Context, tenantID tenant.ID, actor membership.ID, kind Kind) (int64, error)
+	Allocate(ctx context.Context, tenantID tenancy.ID, actor memberid.ID, kind Kind) (int64, error)
 }

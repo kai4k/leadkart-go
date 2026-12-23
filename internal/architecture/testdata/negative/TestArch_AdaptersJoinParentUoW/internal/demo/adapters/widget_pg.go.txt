@@ -1,0 +1,18 @@
+package adapters
+
+import "context"
+
+type WidgetRepo struct{}
+
+func (r *WidgetRepo) Add(ctx context.Context) error {
+	return exec(ctx)
+}
+
+func (r *WidgetRepo) Update(ctx context.Context) error {
+	tx := TxFromContext(ctx)
+	_ = tx
+	return exec(ctx)
+}
+
+func exec(ctx context.Context) error { return nil }
+func TxFromContext(ctx context.Context) int { return 0 }

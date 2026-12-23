@@ -3,7 +3,7 @@
 // the expiring links they are shared by.
 //
 // The module owns schema `documents` and its objects in the S3 store. It owns no business record:
-// what a document says is read from the owning module through a source (cmd/internal/bridges), and
+// what a document says is read from the owning module through a source (internal/host/bridges), and
 // the first rendition of a version is archived and served ever after.
 //
 //	app       the ports to the object store and the renderer, commands and queries

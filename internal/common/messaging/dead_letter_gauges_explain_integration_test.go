@@ -6,8 +6,6 @@
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-reason — seeds 50,000 dead letters (most replayed) as the schema owner and plans the
-//   SHIPPED gauge statement.
 
 package messaging_test
 

@@ -23,7 +23,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -106,7 +106,7 @@ func NewScanner(repo ReceivableScanRepo, policy query.PolicyReader, log *slog.Lo
 
 // ScanTenant raises the alerts of one tenant on its business day and returns how many it raised.
 func (s *Scanner) ScanTenant(ctx context.Context, tid uuid.UUID) (int, error) {
-	p, err := s.policy.ReadPolicy(ctx, tenant.ID(tid.String()))
+	p, err := s.policy.ReadPolicy(ctx, tenancy.ID(tid.String()))
 	if err != nil {
 		return 0, fmt.Errorf("receivable scan: tenant %s policy: %w", tid, err)
 	}

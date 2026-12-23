@@ -5,10 +5,6 @@
 //
 // arch-test:no-synctest — real Postgres planner and statements; no time-dependent logic.
 //
-// arch-test:raw-sql-reason — the tests read and seed identity.login_device_trust and
-//   identity.login_device_failures directly: which rows a purge, a success clear or a trust leaves is the
-//   contract, and the adapter deliberately exposes no read of rows.
-//
 // SQL-CONTRACT COVERAGE (ADR 0062): the known browser's trust statements (ListLoginDeviceTrust,
 // TrustLoginDevice, PurgeLoginDeviceTrust) round-trip the password epoch, renew a trust and skip a login
 // with no row; a right password deletes the counter row; and both purges plan on their age index with no
@@ -17,7 +13,6 @@
 package adapters_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -25,19 +20,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
-func trustRowCount(t *testing.T, m membership.ID) int {
+func trustRowCount(t *testing.T, m memberid.ID) int {
 	t.Helper()
-	var n int
-	require.NoError(t, sharedPG.Pool(t).QueryRow(t.Context(), `SELECT count(*) FROM identity.login_device_trust WHERE membership_id = $1::uuid`, m.String()).Scan(&n))
-	return n
+	return seedtest.DeviceTrustCount(t.Context(), t, sharedPG.Pool(t), m.String())
 }
 
 // A trust is read back at the password epoch it was written at, a login the browser is not trusted on is
@@ -52,19 +46,19 @@ func TestDeviceTrust_RoundTripsTheEpochAndRenews(t *testing.T) {
 	epoch := lockoutBase.Add(-time.Hour).UTC()
 	require.NoError(t, devices.Trust(t.Context(), d, []login.TrustGrant{
 		{Login: a.ID(), PasswordSetAt: epoch},
-		{Login: membership.ID(ids.NewV7().String()), PasswordSetAt: epoch}, // no login row: skipped
+		{Login: memberid.ID(ids.NewV7().String()), PasswordSetAt: epoch}, // no login row: skipped
 	}, lockoutBase))
-	got, err := devices.Trusted(t.Context(), d, []membership.ID{a.ID(), b.ID()}, lockoutBase)
+	got, err := devices.Trusted(t.Context(), d, []memberid.ID{a.ID(), b.ID()}, lockoutBase)
 	require.NoError(t, err)
 	require.Len(t, got, 1, "a login the browser is not trusted on is absent")
 	require.True(t, got[a.ID()].Equal(epoch), "epoch %v, want %v", got[a.ID()], epoch)
-	none, err := devices.Trusted(t.Context(), other, []membership.ID{a.ID()}, lockoutBase)
+	none, err := devices.Trusted(t.Context(), other, []memberid.ID{a.ID()}, lockoutBase)
 	require.NoError(t, err)
 	require.Empty(t, none, "another browser is trusted on nothing")
 
 	later := epoch.Add(48 * time.Hour)
 	require.NoError(t, devices.Trust(t.Context(), d, []login.TrustGrant{{Login: a.ID(), PasswordSetAt: later}}, lockoutBase.Add(time.Hour)))
-	got, err = devices.Trusted(t.Context(), d, []membership.ID{a.ID()}, lockoutBase)
+	got, err = devices.Trusted(t.Context(), d, []memberid.ID{a.ID()}, lockoutBase)
 	require.NoError(t, err)
 	require.True(t, got[a.ID()].Equal(later), "a renewal moves the epoch")
 	require.Equal(t, 1, trustRowCount(t, a.ID()))
@@ -103,10 +97,10 @@ func TestDeviceTrust_PurgeKeepsTheRenewedAndIsBounded(t *testing.T) {
 	n, err := devices.TrustPurger().PurgeExpired(t.Context(), now, 1000)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, n, int64(1))
-	got, err := devices.Trusted(t.Context(), fresh, []membership.ID{m.ID()}, now)
+	got, err := devices.Trusted(t.Context(), fresh, []memberid.ID{m.ID()}, now)
 	require.NoError(t, err)
 	require.Len(t, got, 1, "a trust renewed within 180 days was purged")
-	got, err = devices.Trusted(t.Context(), stale, []membership.ID{m.ID()}, now)
+	got, err = devices.Trusted(t.Context(), stale, []memberid.ID{m.ID()}, now)
 	require.NoError(t, err)
 	require.Empty(t, got, "a trust last renewed 181 days ago survived")
 
@@ -127,27 +121,9 @@ func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// The foreign keys point at logins this gate does not create: the owner session skips them (a
 	// planner gate over 60,000 rows, not a test of the keys).
-	for _, stmt := range []string{
-		`SET session_replication_role = replica`,
-		// Counter rows: 60,000 browsers, a sixth of them dead (their window ended long ago).
-		`INSERT INTO identity.login_device_failures (membership_id, device_key, failed_count, last_failed_at)
-		 SELECT md5('dpl' || (g % 500))::uuid, sha256(('dpk' || g)::bytea), 1,
-		        CASE WHEN g % 6 = 0 THEN now() - interval '40 days' ELSE now() - interval '2 minutes' END
-		 FROM generate_series(1, 60000) g`,
-		// Trust rows: 60,000 browsers, a sixth of them last renewed over 180 days ago.
-		`INSERT INTO identity.login_device_trust (membership_id, device_key, password_set_at, trusted_at)
-		 SELECT md5('dpl' || (g % 500))::uuid, sha256(('dpt' || g)::bytea), now() - interval '300 days',
-		        CASE WHEN g % 6 = 0 THEN now() - interval '200 days' ELSE now() - interval '2 days' END
-		 FROM generate_series(1, 60000) g`,
-	} {
-		_, err = owner.Exec(ctx, stmt)
-		require.NoError(t, err)
-	}
+	seedtest.LoginDeviceBulk(ctx, t, replicaOwner(t))
 	sharedPG.Analyze(t, "identity.login_device_failures")
 	sharedPG.Analyze(t, "identity.login_device_trust")
 
@@ -195,10 +171,10 @@ func TestDeviceTrust_TheReadIgnoresATrustOlderThanTheTokensLife(t *testing.T) {
 	young, old := newDigest(t), newDigest(t)
 	require.NoError(t, devices.Trust(t.Context(), young, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-adapters.DeviceTrustTTL+time.Minute)))
 	require.NoError(t, devices.Trust(t.Context(), old, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-adapters.DeviceTrustTTL-time.Minute)))
-	got, err := devices.Trusted(t.Context(), young, []membership.ID{m.ID()}, now)
+	got, err := devices.Trusted(t.Context(), young, []memberid.ID{m.ID()}, now)
 	require.NoError(t, err)
 	require.Len(t, got, 1, "a trust renewed inside 180 days was ignored")
-	got, err = devices.Trusted(t.Context(), old, []membership.ID{m.ID()}, now)
+	got, err = devices.Trusted(t.Context(), old, []memberid.ID{m.ID()}, now)
 	require.NoError(t, err)
 	require.Empty(t, got, "a trust last renewed over 180 days ago counted with no purge")
 }

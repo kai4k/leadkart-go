@@ -1,0 +1,3 @@
+package subscribers
+
+func wire() { router.AddNoPublisherHandler("inline-name", "t", nil, nil) }

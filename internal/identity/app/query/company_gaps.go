@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // CompanyGapsQuery asks what a company's profile misses.
-type CompanyGapsQuery struct{ TenantID tenant.ID }
+type CompanyGapsQuery struct{ TenantID tenancy.ID }
 
 // CompanyGapsHandler serves Home's data-completeness question (what does this company's profile
 // miss) from the tenant, which owns the rule ([tenant.Tenant.MissingFields]: the GSTIN blocks

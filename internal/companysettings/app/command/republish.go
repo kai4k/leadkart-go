@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RepublishCommand re-announces one tenant's current stored policy.
 type RepublishCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // RepublishHandler is the anti-entropy step of the daily job: it re-sends the

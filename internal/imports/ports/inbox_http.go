@@ -8,14 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/app"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
@@ -91,7 +91,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		page, err := a.Queries.ListInbox.Handle(r.Context(), query.ListInboxQuery{TenantID: tenant.ID(effTenant), Kinds: kinds,
+		page, err := a.Queries.ListInbox.Handle(r.Context(), query.ListInboxQuery{TenantID: tenancy.ID(effTenant), Kinds: kinds,
 			ImportID: importID, Status: status, Cursor: cursor, PageSize: size})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list inbox failed", "err", err)
@@ -150,7 +150,7 @@ func handleGetInboxRow(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		d, err := readInboxRow(r.Context(), a, tenant.ID(effTenant), id)
+		d, err := readInboxRow(r.Context(), a, tenancy.ID(effTenant), id)
 		switch {
 		case errors.Is(err, query.ErrInboxRowNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeInboxRowNotFound, "")
@@ -164,7 +164,7 @@ func handleGetInboxRow(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // readInboxRow is the GET's loader, which the edit and the dismissal answer with too (ADR 0074).
-func readInboxRow(ctx context.Context, a app.Application, tid tenant.ID, id inbox.ID) (InboxRowDto, error) {
+func readInboxRow(ctx context.Context, a app.Application, tid tenancy.ID, id inbox.ID) (InboxRowDto, error) {
 	v, err := a.Queries.GetInboxRow.Handle(ctx, query.GetInboxRowQuery{TenantID: tid, ID: id, May: mayImport(ctx)})
 	if err != nil {
 		return InboxRowDto{}, err
@@ -235,7 +235,7 @@ func handleDismissInboxRow(log *slog.Logger, a app.Application) http.Handler {
 
 // inboxWrite reads what both writes need: the company, who acts (a member, or the operator of an
 // impersonation session) and the row id.
-func inboxWrite(w http.ResponseWriter, r *http.Request) (tenant.ID, bulkimport.Actor, inbox.ID, bool) {
+func inboxWrite(w http.ResponseWriter, r *http.Request) (tenancy.ID, bulkimport.Actor, inbox.ID, bool) {
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok || effTenant == "" {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
@@ -247,12 +247,12 @@ func inboxWrite(w http.ResponseWriter, r *http.Request) (tenant.ID, bulkimport.A
 		return "", bulkimport.Actor{}, "", false
 	}
 	id, ok := parseRowID(w, r)
-	return tenant.ID(effTenant), actor, id, ok
+	return tenancy.ID(effTenant), actor, id, ok
 }
 
 // answerInboxWrite answers a write: its refusal, or the row as its GET answers it (ADR 0074), shaped by
 // answer.
-func answerInboxWrite(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, what string, tid tenant.ID, id inbox.ID, err error,
+func answerInboxWrite(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, what string, tid tenancy.ID, id inbox.ID, err error,
 	answer func(InboxRowDto) any,
 ) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[any]{

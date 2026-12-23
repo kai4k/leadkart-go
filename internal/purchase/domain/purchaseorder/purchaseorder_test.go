@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 )
 
@@ -23,8 +23,8 @@ func lines() []purchaseorder.LineInput {
 
 func draft(t *testing.T) *purchaseorder.PurchaseOrder {
 	t.Helper()
-	po, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
-		NumberSeq: 1, Actor: membership.ID(ids.NewV7().String()), Now: now,
+	po, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
+		NumberSeq: 1, Actor: memberid.ID(ids.NewV7().String()), Now: now,
 		Details: purchaseorder.Details{SupplierID: ids.NewV7().String(), Lines: lines()}})
 	require.NoError(t, err)
 	return po
@@ -42,8 +42,8 @@ func TestNew_TotalsAndNumbering(t *testing.T) {
 
 func TestNew_Refusals(t *testing.T) {
 	t.Parallel()
-	in := purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
-		NumberSeq: 1, Actor: membership.ID(ids.NewV7().String()), Now: now,
+	in := purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
+		NumberSeq: 1, Actor: memberid.ID(ids.NewV7().String()), Now: now,
 		Details: purchaseorder.Details{SupplierID: ids.NewV7().String()}}
 	_, err := purchaseorder.New(in)
 	require.ErrorIs(t, err, purchaseorder.ErrInvalid, "a PO without lines")
@@ -138,8 +138,8 @@ func TestNew_BoundsQuantityAndRate(t *testing.T) {
 		"free over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, FreeQty: 10_000_001, RatePaise: 1},
 		"rate over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100_000_001},
 	} {
-		_, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
-			NumberSeq: 1, Actor: membership.ID(ids.NewV7().String()), Now: now,
+		_, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
+			NumberSeq: 1, Actor: memberid.ID(ids.NewV7().String()), Now: now,
 			Details: purchaseorder.Details{SupplierID: ids.NewV7().String(), Lines: []purchaseorder.LineInput{l}}})
 		require.ErrorIs(t, err, purchaseorder.ErrInvalid, name)
 	}

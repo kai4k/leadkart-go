@@ -16,12 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
@@ -31,13 +30,13 @@ import (
 
 type importRules struct{}
 
-func (importRules) CreditRules(context.Context, tenant.ID) (command.CreditRules, error) {
+func (importRules) CreditRules(context.Context, tenancy.ID) (command.CreditRules, error) {
 	return command.CreditRules{DefaultTermsDays: 30}, nil
 }
 
 type noHeldRows struct{}
 
-func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
+func (noHeldRows) HeldRow(context.Context, tenancy.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
 	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
@@ -45,12 +44,12 @@ func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.Hel
 // judged against an empty answer, so only the unique index can refuse it.
 type blindToNaturalKeys struct{ openingreceivable.Repository }
 
-func (blindToNaturalKeys) ListIDsByKey(context.Context, tenant.ID, []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
+func (blindToNaturalKeys) ListIDsByKey(context.Context, tenancy.ID, []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
 	return map[openingreceivable.Key]openingreceivable.ID{}, nil
 }
 
 type importWorld struct {
-	tid      tenant.ID
+	tid      tenancy.ID
 	receipts *adapters.OpeningReceivableRepository
 	handler  command.ImportOpeningReceivablesHandler
 }
@@ -61,11 +60,11 @@ func newImportWorld(t *testing.T) (*importWorld, func(openingreceivable.Reposito
 	t.Helper()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	w := &importWorld{tid: tenant.ID(uuid.NewString()), receipts: adapters.NewOpeningReceivableRepository(pool, tx)}
+	w := &importWorld{tid: tenancy.ID(uuid.NewString()), receipts: adapters.NewOpeningReceivableRepository(pool, tx)}
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	origin, err := bulkimport.NewOrigin(uuid.New(), "C1")
 	require.NoError(t, err)
-	acc, err := customeraccount.NewImported(w.tid, uuid.NewString(), nil, nil, origin, membership.ID(uuid.NewString()), uuid.Nil, nowUTC())
+	acc, err := customeraccount.NewImported(w.tid, uuid.NewString(), nil, nil, origin, memberid.ID(uuid.NewString()), uuid.Nil, nowUTC())
 	require.NoError(t, err)
 	require.NoError(t, accounts.AddMany(tenancy.WithID(t.Context(), tenancy.ID(w.tid.String())), w.tid, []*customeraccount.Account{acc}))
 	build := func(r openingreceivable.Repository) command.ImportOpeningReceivablesHandler {

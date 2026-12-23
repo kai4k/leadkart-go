@@ -1,0 +1,5 @@
+package app
+
+func f(err error) bool {
+	return strings.Contains(err.Error(), "dup")
+}

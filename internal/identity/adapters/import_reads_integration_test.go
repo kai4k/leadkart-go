@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — wires a reporting line by hand: the import's manager-depth read needs the
-// chain to exist before the read, and the org route is a separate write that fires its own events.
-//
 // SQL-CONTRACT COVERAGE (plan 2026-12-07, Plan 2 fix round 1, I1): the bulk import's reads cost a
 // fixed number of statements whatever the chunk holds. ListByEmails hydrates every found member's
 // roles and overrides with one statement each (never one per member), and the depth of every
@@ -21,17 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -79,7 +77,7 @@ func TestImportReads_ListByEmailsHydratesInTwoStatements(t *testing.T) {
 	require.Equal(t, map[string]int{"ListMembershipsByEmailsInTenant": 1, "ListRoleAssignmentsByMemberships": 1, "ListPermissionOverridesByMemberships": 1},
 		withoutTxStatements(counter.Counts()))
 
-	byID := map[membership.ID]*membership.Membership{}
+	byID := map[memberid.ID]*membership.Membership{}
 	for _, f := range found {
 		byID[f.Membership.ID()] = f.Membership
 		require.ElementsMatch(t, []role.ID{r.role, role2}, f.Membership.RoleAssignments())
@@ -103,12 +101,12 @@ func TestImportReads_DepthsOfManyManagersInOneStatement(t *testing.T) {
 		}
 	})
 	require.NoError(t, r.writeChunk(t, ps, ms, nil))
-	asked := []membership.ID{ms[4].ID(), ms[2].ID(), ms[9].ID(), ms[5].ID(), ms[10].ID()}
+	asked := []memberid.ID{ms[4].ID(), ms[2].ID(), ms[9].ID(), ms[5].ID(), ms[10].ID()}
 
 	counter.Reset()
 	got, err := r.members.GetDepths(ctxOf(t, r.tn), r.tn, asked)
 	require.NoError(t, err)
-	require.Equal(t, map[membership.ID]int{ms[4].ID(): 4, ms[2].ID(): 2, ms[9].ID(): 4, ms[5].ID(): 0, ms[10].ID(): 0}, got)
+	require.Equal(t, map[memberid.ID]int{ms[4].ID(): 4, ms[2].ID(): 2, ms[9].ID(): 4, ms[5].ID(): 0, ms[10].ID(): 0}, got)
 	require.Equal(t, 1, withoutTxStatements(counter.Counts())["GetMembershipDepths"])
 	require.Len(t, withoutTxStatements(counter.Counts()), 1)
 }
@@ -128,17 +126,11 @@ func TestImportReads_DepthIsCappedPastTheLimit(t *testing.T) {
 	})
 	require.NoError(t, r.writeChunk(t, ps, ms, nil))
 	loop := ms[n:]
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	defer func() { _ = owner.Close(t.Context()) }()
-	_, err = owner.Exec(t.Context(), "SET session_replication_role = replica")
-	require.NoError(t, err)
-	_, err = owner.Exec(t.Context(), "UPDATE identity.tenant_memberships SET reports_to = $1 WHERE id = $2", loop[2].ID().String(), loop[0].ID().String())
-	require.NoError(t, err)
+	seedtest.ReportsTo(t.Context(), t, replicaOwner(t), loop[0].ID().String(), loop[2].ID().String())
 
-	got, err := r.members.GetDepths(ctxOf(t, r.tn), r.tn, []membership.ID{ms[n-1].ID(), ms[n-2].ID(), loop[1].ID(), membership.ID(ids.NewV7().String())})
+	got, err := r.members.GetDepths(ctxOf(t, r.tn), r.tn, []memberid.ID{ms[n-1].ID(), ms[n-2].ID(), loop[1].ID(), memberid.ID(ids.NewV7().String())})
 	require.NoError(t, err)
-	require.Equal(t, map[membership.ID]int{
+	require.Equal(t, map[memberid.ID]int{
 		ms[n-1].ID(): hierarchy.MaxReportingDepth, ms[n-2].ID(): hierarchy.MaxReportingDepth - 1,
 		loop[1].ID(): hierarchy.MaxReportingDepth + 1,
 	}, got, "chain of %d, loop of 3, one unknown id", n)

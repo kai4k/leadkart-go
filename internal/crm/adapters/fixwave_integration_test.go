@@ -16,10 +16,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // G4 fix wave on a real database: a reminder move writes its history row in the move's transaction
@@ -34,7 +34,7 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 	reminders := adapters.NewReminderRepository(pool, tx)
 	history := adapters.NewReminderAssignmentHistoryPG(pool, tx)
 
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	leaver, heir, manager, actor := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	batch := uuid.NewString()
@@ -110,7 +110,7 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 func TestListFollowUps_ScopeOfNobodyRunsNoStatement(t *testing.T) {
 	t.Parallel()
 	reminders := adapters.NewReminderRepository(nil, nil)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
 		page, err := reminders.ListFollowUps(withTenantCtxFromString(t.Context(), tid.String()), tid,
 			reminder.FollowUpFilter{LeadScope: []string{}}, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, 50)

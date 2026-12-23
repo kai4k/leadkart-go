@@ -1,17 +1,18 @@
 package ports
 
 import (
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // AddBulkRoutes registers the bulk import routes this module serves ([BulkRoutes]) over the company's
@@ -50,8 +51,8 @@ func handleImportUsers(log *slog.Logger, a app.Application, budget bulkimporthtt
 		var res command.ImportMembersResult
 		if err == nil {
 			res, err = a.Commands.ImportMembers.Handle(r.Context(), command.ImportMembersCommand{
-				TenantID:  tenant.ID(tid),
-				Actor:     authn.AuthorityFrom(r.Context()),
+				TenantID:  tenancy.ID(tid),
+				Actor:     identityquery.AuthorityFrom(r.Context()),
 				Request:   req,
 				CommandID: commandID,
 			})

@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -67,7 +67,7 @@ func salesKeyset(sort listquery.Sort, c pagination.Cursor) (at time.Time, num in
 // quotationPageParams binds the quotation list read: the params of the statement of the filter's sort, one of
 // db.ListQuotationsPageParams (placed:desc), ListQuotationsByPlacedAscParams, ListQuotationsByAmountDescParams and
 // ListQuotationsByAmountAscParams. Customer is not bound (see [listPageParams]).
-func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) (any, error) {
+func quotationPageParams(tenantID tenancy.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) (any, error) {
 	p, err := orderParams(tenantID, query.OrderListFilter{
 		CustomerLeadID: f.CustomerLeadID, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
 		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
@@ -107,7 +107,7 @@ func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor
 // orderParams binds the filters of an order list read: the params of the newest-first statement with no sort, state or
 // cursor bound. The quotation list takes its shared filters from it ([quotationPageParams]). Customer is not bound: the
 // handler resolves the name to lead ids, which reach the statement as RestrictToLeads + LeadIDs.
-func orderParams(tenantID tenant.ID, f query.OrderListFilter, limit int) (db.ListOrdersPageParams, error) {
+func orderParams(tenantID tenancy.ID, f query.OrderListFilter, limit int) (db.ListOrdersPageParams, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return db.ListOrdersPageParams{}, fmt.Errorf("orders list: parse tenant id: %w", err)
@@ -157,7 +157,7 @@ func statusBinds(statuses []string) (state string, states []string) {
 // listPageParams binds the order list read: the params of the statement of the filter's sort, one of
 // db.ListOrdersPageParams (placed:desc), ListOrdersByPlacedAscParams, ListOrdersByAmountDescParams and
 // ListOrdersByAmountAscParams.
-func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) (any, error) {
+func listPageParams(tenantID tenancy.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) (any, error) {
 	p, err := orderParams(tenantID, f, limit)
 	if err != nil {
 		return nil, err
@@ -216,13 +216,13 @@ var _ query.OrderReader = (*OrderReader)(nil)
 
 // ListOrders satisfies [query.OrderReader]. The statement carries its filters as catch-all arms, so
 // it plans custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]).
-func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) ([]query.OrderView, error) {
+func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenancy.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) ([]query.OrderView, error) {
 	params, err := listPageParams(tenantID, f, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.OrderView{}
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := orderRows(ctx, r.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders list: query orders: %w", qerr)
@@ -256,13 +256,13 @@ func NewQuotationReader(pool *pgxpool.Pool, tx *pg.Transactor) *QuotationReader 
 var _ query.QuotationReader = (*QuotationReader)(nil)
 
 // ListQuotations satisfies [query.QuotationReader]; it plans custom as [OrderReader.ListOrders] does.
-func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) ([]query.QuotationView, error) {
+func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenancy.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) ([]query.QuotationView, error) {
 	params, err := quotationPageParams(tenantID, f, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.QuotationView{}
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := quotationRows(ctx, r.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders list: query quotations: %w", qerr)

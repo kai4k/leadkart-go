@@ -8,9 +8,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement/cancelsettlementtest"
@@ -22,7 +22,7 @@ import (
 // failed with why (F18), moving nothing. The money is the person's choice, none when nothing was on the order.
 func TestOrderCancellation_PendingSettledOrFailed(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	cancelledAt := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	settlements := cancelsettlementtest.NewFakeRepository()
 	at := cancelledAt
@@ -40,7 +40,7 @@ func TestOrderCancellation_PendingSettledOrFailed(t *testing.T) {
 	record := func(v query.OrderView, in cancelsettlement.NewInput) {
 		t.Helper()
 		in.TenantID, in.OrderID, in.At = tid, cancelsettlement.ID(v.ID), cancelledAt
-		in.Author = creditapplication.Author{MembershipID: membership.ID(uuid.NewString())}
+		in.Author = creditapplication.Author{MembershipID: memberid.ID(uuid.NewString())}
 		s, err := cancelsettlement.New(in)
 		require.NoError(t, err)
 		require.NoError(t, settlements.Add(t.Context(), s))
@@ -99,7 +99,7 @@ type fakeAftermath struct {
 	settledAt map[string]time.Time
 }
 
-func (f *fakeAftermath) GetReturnsAfterSettlement(_ context.Context, _ tenant.ID, orderID string, settledAt time.Time) (query.ReturnsAfterSettlement, error) {
+func (f *fakeAftermath) GetReturnsAfterSettlement(_ context.Context, _ tenancy.ID, orderID string, settledAt time.Time) (query.ReturnsAfterSettlement, error) {
 	if f.settledAt == nil {
 		f.settledAt = map[string]time.Time{}
 	}

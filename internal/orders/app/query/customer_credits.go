@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
@@ -40,12 +39,12 @@ type CustomerCredits struct {
 
 // CustomerCreditReader is the read port behind a customer's credits: the live set, in no order.
 type CustomerCreditReader interface {
-	CustomerCredits(ctx context.Context, tenantID tenant.ID, customerLeadID string) ([]CustomerCredit, error)
+	CustomerCredits(ctx context.Context, tenantID tenancy.ID, customerLeadID string) ([]CustomerCredit, error)
 }
 
 // GetCustomerCreditsQuery is the input of GET /orders/customers/{customerLeadId}/credits.
 type GetCustomerCreditsQuery struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	Scope          leadscope.Scope
 }

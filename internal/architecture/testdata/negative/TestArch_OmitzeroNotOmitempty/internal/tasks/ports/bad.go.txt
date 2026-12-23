@@ -1,0 +1,5 @@
+package ports
+
+type Body struct {
+	Tags []string `json:"tags,omitempty"`
+}

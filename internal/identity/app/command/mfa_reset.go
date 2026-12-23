@@ -59,6 +59,7 @@ type MfaResetHandler struct {
 	events   MfaEventEnqueuer
 	stepUp   StepUpGate
 	now      func() time.Time
+	newStamp func() person.SecurityStamp
 }
 
 // MfaCodeResetter takes a person's count of wrong codes and the lock on them back to zero, in the ambient
@@ -69,13 +70,13 @@ type MfaCodeResetter interface {
 
 // NewMfaResetHandler wires the reset.
 func NewMfaResetHandler(guard PersonChangeGuard, memberships membership.Repository, logins login.Repository,
-	families refreshtoken.Repository, factors mfa.Repository, codes MfaCodeResetter, events MfaEventEnqueuer, now func() time.Time,
+	families refreshtoken.Repository, factors mfa.Repository, codes MfaCodeResetter, events MfaEventEnqueuer, now func() time.Time, newStamp func() person.SecurityStamp,
 ) MfaResetHandler {
-	if memberships == nil || logins == nil || families == nil || factors == nil || codes == nil || events == nil || now == nil {
-		panic("command: NewMfaResetHandler memberships, logins, families, factors, code counts, events and now required")
+	if memberships == nil || logins == nil || families == nil || factors == nil || codes == nil || events == nil || now == nil || newStamp == nil {
+		panic("command: NewMfaResetHandler memberships, logins, families, factors, code counts, events, now and newStamp required")
 	}
 	return MfaResetHandler{staff: staffScope{memberships: memberships, guard: guard}, logins: logins,
-		families: families, factors: factors, codes: codes, events: events, now: now}
+		families: families, factors: factors, codes: codes, events: events, now: now, newStamp: newStamp}
 }
 
 // Handle resets. See [MfaResetHandler].
@@ -132,7 +133,7 @@ func (h MfaResetHandler) reset(ctx context.Context, who person.ID, reason string
 	}
 	for _, m := range current {
 		if err := h.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-			return true, l.RotateSecurityStamp(revokeReasonMfaReset, now)
+			return true, l.RotateSecurityStamp(revokeReasonMfaReset, h.newStamp(), now)
 		}); err != nil {
 			return "", fmt.Errorf("rotate a login: %w", err)
 		}

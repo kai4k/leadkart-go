@@ -6,19 +6,19 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // CustomerKeyReader reads the leads that carry some source keys, joining the transaction in ctx when
 // there is one: key to lead id, for the keys a lead of the company holds (only a customer an import landed
 // carries a key).
 type CustomerKeyReader interface {
-	LeadIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]string, error)
+	LeadIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]string, error)
 }
 
 // CustomersByKeyQuery names the keys.
 type CustomersByKeyQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Keys     []string
 }
 

@@ -1,0 +1,5 @@
+package domain
+
+import "io"
+
+var _ io.Reader

@@ -13,10 +13,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ADR 0076 L4 on a real database: the reminder row carries the stand-in, the custody store lists who
@@ -34,7 +34,7 @@ func TestReminderCustody_StandInIsWrittenOnPendingRowsOfOneAssigneeInOneCompany(
 	leaver, manager, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 
-	seed := func(tid tenant.ID, assignee string) *reminder.Reminder {
+	seed := func(tid tenancy.ID, assignee string) *reminder.Reminder {
 		t.Helper()
 		l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tid, newSnapshot(t, ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()), now)
 		if err != nil {
@@ -52,7 +52,7 @@ func TestReminderCustody_StandInIsWrittenOnPendingRowsOfOneAssigneeInOneCompany(
 		}
 		return r
 	}
-	read := func(tid tenant.ID, id reminder.ID) *reminder.Reminder {
+	read := func(tid tenancy.ID, id reminder.ID) *reminder.Reminder {
 		t.Helper()
 		r, err := reminders.GetByID(withTenantCtxFromString(ctx, tid.String()), tid, id)
 		if err != nil {
@@ -61,7 +61,7 @@ func TestReminderCustody_StandInIsWrittenOnPendingRowsOfOneAssigneeInOneCompany(
 		return r
 	}
 
-	tidA, tidB := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tidA, tidB := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	pendingA, pendingA2 := seed(tidA, leaver), seed(tidA, leaver)
 	finishedA := seed(tidA, leaver)
 	if err := reminders.UpdateByID(withTenantCtxFromString(ctx, tidA.String()), tidA, finishedA.ID(), func(r *reminder.Reminder) (bool, error) {
@@ -100,7 +100,7 @@ func TestReminderCustody_StandInIsWrittenOnPendingRowsOfOneAssigneeInOneCompany(
 		}
 	}
 	for name, r := range map[string]struct {
-		tid tenant.ID
+		tid tenancy.ID
 		rem *reminder.Reminder
 	}{"finished": {tidA, finishedA}, "another assignee": {tidA, othersA}, "another company": {tidB, sameMemberElsewhere}} {
 		if got := read(r.tid, r.rem.ID()); got.ResponsibleMembershipID() != "" {

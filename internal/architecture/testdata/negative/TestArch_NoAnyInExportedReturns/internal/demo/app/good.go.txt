@@ -1,0 +1,3 @@
+package app
+
+func Count() int { return 0 }

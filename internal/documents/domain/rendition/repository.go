@@ -3,7 +3,7 @@ package rendition
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Repository stores renditions. A rendition is added once and never changed.
@@ -13,7 +13,7 @@ type Repository interface {
 	// Add stores a rendition (ErrKeyTaken when its key already has one).
 	Add(ctx context.Context, r *Rendition) error
 	// GetByKey answers ErrNotFound when the key has none.
-	GetByKey(ctx context.Context, tenantID tenant.ID, key Key) (*Rendition, error)
+	GetByKey(ctx context.Context, tenantID tenancy.ID, key Key) (*Rendition, error)
 	// GetByID answers ErrNotFound when the company has no such rendition.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Rendition, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Rendition, error)
 }

@@ -39,7 +39,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -119,7 +119,7 @@ func (r *FakeRepository) Add(_ context.Context, p *product.Product) error {
 // the caller observes mutations even if it returns (false, nil). This
 // mirrors the pg adapter's behavior — both rely on the aggregate's
 // invariants being re-checked at persist time, not snapshot-rollback.
-func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id product.ID, updateFn func(*product.Product) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id product.ID, updateFn func(*product.Product) (bool, error)) error {
 
 	r.UpdateCalls++
 	if r.UpdateErr != nil {
@@ -146,7 +146,7 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id pr
 // [product.ErrNotFound]. Soft-deleted rows + products in other tenants
 // are hidden — mirrors the SQL adapter's RLS-bound behavior. Honours
 // the GetErr knob for error-propagation drills.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id product.ID) (*product.Product, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id product.ID) (*product.Product, error) {
 
 	if r.GetErr != nil {
 		return nil, r.GetErr
@@ -165,14 +165,14 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id produ
 // exercise the listing path against a real testcontainers DB). The
 // stub returns the zero page so the interface stays satisfied without
 // a list fake nobody exercises from the command layer.
-func (r *FakeRepository) ListPage(_ context.Context, _ tenant.ID, _ product.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*product.Product], error) {
+func (r *FakeRepository) ListPage(_ context.Context, _ tenancy.ID, _ product.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*product.Product], error) {
 	return pagination.Page[*product.Product]{Items: []*product.Product{}}, nil
 }
 
 // AddMany persists the products of one import chunk all or nothing, as the adapter's one
 // statement: a SKU the tenant (or the chunk) already has is [product.ErrSKUTaken] and nothing is
 // added; a product of another tenant or with events is refused.
-func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*product.Product) error {
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ps []*product.Product) error {
 	seen := map[string]bool{}
 	keys := map[string]bool{}
 	for _, existing := range r.Products {
@@ -213,7 +213,7 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*pr
 
 // ListIDsBySKU answers the tenant's products (active or inactive) holding any of skus, keyed by
 // their SKU, as the adapter's read.
-func (r *FakeRepository) ListIDsBySKU(_ context.Context, tenantID tenant.ID, skus []string) (map[string]product.ID, error) {
+func (r *FakeRepository) ListIDsBySKU(_ context.Context, tenantID tenancy.ID, skus []string) (map[string]product.ID, error) {
 	want := make(map[string]bool, len(skus))
 	for _, s := range skus {
 		want[s] = true
@@ -229,7 +229,7 @@ func (r *FakeRepository) ListIDsBySKU(_ context.Context, tenantID tenant.ID, sku
 
 // ListIDsBySourceKeys answers the tenant's products landed from one of keys, keyed by source key, as
 // the adapter's read.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]product.Keyed, error) {
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string]product.Keyed, error) {
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
@@ -245,7 +245,7 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 
 // ListIDsByPendingMakerKeys answers the tenant's products waiting on one of keys, by key, in
 // creation order.
-func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string][]product.ID, error) {
+func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string][]product.ID, error) {
 	want := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
@@ -270,7 +270,7 @@ func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID t
 }
 
 // ListPendingMakerKeys answers the distinct keys the products ids still wait on.
-func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant.ID, ids []product.ID) ([]string, error) {
+func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenancy.ID, ids []product.ID) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, id := range ids {
@@ -285,7 +285,7 @@ func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant
 
 // UpdateByIDs runs updateFn on each of the tenant's products in ids (id order), as the SQL adapter does
 // in one transaction; an error stops at once (the SQL adapter rolls all back, the fake keeps what ran).
-func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
+func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenancy.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
 	r.UpdateCalls++
 	if r.UpdateErr != nil {
 		return r.UpdateErr

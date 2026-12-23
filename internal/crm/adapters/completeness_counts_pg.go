@@ -38,7 +38,7 @@ func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([
 		return nil, nil, fmt.Errorf("crm completeness: parse tenant id: %w", err)
 	}
 	var row db.CompletenessCustomerCountsRow
-	err = c.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = c.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		row, qerr = c.q.WithTx(tx).CompletenessCustomerCounts(ctx, pgconv.PgUUID(tid))
 		return qerr

@@ -1,0 +1,5 @@
+package query
+
+func (h H) Handle() (*TaskPage, error) {
+	return nil, nil
+}

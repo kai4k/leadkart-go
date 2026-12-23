@@ -45,7 +45,7 @@
 // variables are keyed by their object, so block shadowing cannot launder a gate.
 //
 // Surface. Every non-test .go file of the repository is scanned, once. Files
-// under internal/<module>/ports/ and cmd/api/ are the routes the gates judge. A
+// under internal/<module>/ports/ and internal/host/ are the routes the gates judge. A
 // registration anywhere else is a failure unless the file is in
 // pinnedRegistrationFiles with its exact registrations and a reason. Files whose
 // //go:build constraint can never hold in a production build (integration,
@@ -88,7 +88,7 @@ const (
 
 // authnImportPath identifies the authn package; a qualifier counts only when it
 // resolves to this path.
-const authnImportPath = "github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+const authnImportPath = "github.com/leadkart/leadkart-go/internal/common/authn"
 
 // authnFactoryTags maps every authn wrapper a route can use to its tags.
 // RequireTenantPermission applies the path marker itself, outside its auth gate.
@@ -1068,7 +1068,7 @@ var pinnedRegistrationFiles = map[string]pinnedRegistration{
 		Reason:   "liveness, readiness and health probes: unauthenticated by design, outside the versioned API and its spec",
 		Patterns: []string{"GET /alive", "GET /health", "GET /ready"},
 	},
-	"internal/identity/ports/authn/scope_policy.go": {
+	"internal/common/authn/scope_policy.go": {
 		Reason:  "a lookup-only ServeMux used for pattern matching (Handler(r)), never served; it registers through one local helper",
 		Dynamic: 1,
 	},
@@ -1077,7 +1077,7 @@ var pinnedRegistrationFiles = map[string]pinnedRegistration{
 // routeSourceFile reports whether a repo-relative, slash path is a file whose
 // registrations the gates judge as API routes: every non-test .go file under
 // internal/<module>/ports/ (event-handler registrations under subscribers/ are
-// not routes) and cmd/api/*.go. The pinned files are judged separately.
+// not routes) and internal/host/*.go. The pinned files are judged separately.
 func routeSourceFile(rel string) bool {
 	if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
 		return false
@@ -1085,7 +1085,7 @@ func routeSourceFile(rel string) bool {
 	if _, pinned := pinnedRegistrationFiles[rel]; pinned {
 		return false
 	}
-	if strings.HasPrefix(rel, "cmd/api/") && strings.Count(rel, "/") == 2 {
+	if strings.HasPrefix(rel, "internal/host/") && strings.Count(rel, "/") == 2 {
 		return true
 	}
 	parts := strings.Split(rel, "/")
@@ -1149,10 +1149,10 @@ func scanRepoFiles(files map[string][]byte, realRepo bool) ([]routeReg, []routeO
 				}
 			default:
 				for _, r := range fs.routes {
-					offences = append(offences, routeOffence{rel, r.Line, "registers " + r.Pattern + " outside internal/<module>/ports and cmd/api: move it to the module's ports (or, for a reviewed non-API mux, pin the file in pinnedRegistrationFiles)"})
+					offences = append(offences, routeOffence{rel, r.Line, "registers " + r.Pattern + " outside internal/<module>/ports and internal/host: move it to the module's ports (or, for a reviewed non-API mux, pin the file in pinnedRegistrationFiles)"})
 				}
 				for _, o := range fs.offences {
-					o.Msg = "registration outside internal/<module>/ports and cmd/api: " + o.Msg
+					o.Msg = "registration outside internal/<module>/ports and internal/host: " + o.Msg
 					offences = append(offences, o)
 				}
 			}
@@ -1270,7 +1270,7 @@ func routeVerdict(r routeReg, selfService map[string]string) []string {
 
 // ----- Self-test: synthetic offenders the scanner must reject -----------------
 
-const syntheticHead = "package ports\nimport (\"net/http\"; \"github.com/leadkart/leadkart-go/internal/identity/ports/authn\")\n"
+const syntheticHead = "package ports\nimport (\"net/http\"; \"github.com/leadkart/leadkart-go/internal/common/authn\")\n"
 
 func scanSynthetic(t *testing.T, file, src string) ([]routeReg, []routeOffence) {
 	t.Helper()
@@ -1489,9 +1489,9 @@ func TestRouteScanner_ScansEveryPortsFile(t *testing.T) {
 	t.Parallel()
 	for _, rel := range []string{
 		"internal/crm/ports/http.go", "internal/crm/ports/http_reminders.go", "internal/crm/ports/anything.go",
-		"internal/identity/ports/tenant_http.go", "internal/identity/ports/sub/deep.go", "cmd/api/main.go",
-		// the authn exclusion is pinned to ONE file: every other authn directory is scanned
-		"internal/identity/ports/authn/authn.go", "internal/crm/ports/authn/x.go",
+		"internal/identity/ports/tenant_http.go", "internal/identity/ports/sub/deep.go", "internal/host/run.go",
+		// a module's own authn directory under ports/ is an ordinary ports directory
+		"internal/crm/ports/authn/x.go",
 	} {
 		if !routeSourceFile(rel) {
 			t.Errorf("%s must be scanned", rel)
@@ -1499,8 +1499,8 @@ func TestRouteScanner_ScansEveryPortsFile(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"internal/crm/ports/http_test.go", "internal/crm/ports/subscribers/s.go",
-		"internal/identity/ports/authn/scope_policy.go",
-		"internal/crm/app/x.go", "internal/common/obs/health.go", "cmd/api/sub/x.go", "cmd/migrate/main.go",
+		"internal/common/authn/scope_policy.go", "internal/common/authn/authn.go",
+		"internal/crm/app/x.go", "internal/common/obs/health.go", "internal/host/sub/x.go", "cmd/migrate/main.go",
 	} {
 		if routeSourceFile(rel) {
 			t.Errorf("%s must not be judged as an API route file", rel)
@@ -1537,7 +1537,9 @@ func TestRouteScanner_BuildConstraintSelection(t *testing.T) {
 }
 
 const unauthRoute = `package ports
-import "net/http"
+import (
+	"net/http"
+)
 func AddRoutes(mux *http.ServeMux) { mux.Handle("POST /api/v1/zz", h) }
 `
 
@@ -1555,8 +1557,8 @@ func TestRouteScanner_RepositoryWidePass(t *testing.T) {
 		"registration in internal/common outside any ports dir": {
 			"internal/common/zzhttp/r.go": strings.Replace(unauthRoute, "POST /api/v1/zz", "DELETE /api/v1/zz-outside", 1),
 		},
-		"registration in cmd/api subdirectory": {
-			"cmd/api/sub/r.go": unauthRoute,
+		"registration in an internal/host subdirectory": {
+			"internal/host/sub/r.go": unauthRoute,
 		},
 		"registration in a module adapters/http directory": {
 			"internal/crm/adapters/http/r.go": unauthRoute,
@@ -1569,7 +1571,9 @@ func TestRouteScanner_RepositoryWidePass(t *testing.T) {
 		},
 		"a pinned file registering one more route": {
 			"internal/common/obs/health.go": `package obs
-import "net/http"
+import (
+	"net/http"
+)
 func Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /alive", nil)
 	mux.HandleFunc("GET /ready", nil)
@@ -1579,14 +1583,16 @@ func Mount(mux *http.ServeMux) {
 		},
 		"a pinned file losing a route": {
 			"internal/common/obs/health.go": `package obs
-import "net/http"
+import (
+	"net/http"
+)
 func Mount(mux *http.ServeMux) { mux.HandleFunc("GET /alive", nil) }`,
 		},
 		"the authn exclusion does not extend to another module": {
 			"internal/crm/ports/authn/zz.go": unauthRoute,
 		},
 		"the authn exclusion does not extend to another file of the identity authn package": {
-			"internal/identity/ports/authn/zz.go": unauthRoute,
+			"internal/common/authn/zz.go": unauthRoute,
 		},
 		"an unreadable registration outside the surface": {
 			"internal/common/zzhttp/r.go": "package zz\nimport \"net/http\"\nfunc A(mux *http.ServeMux, p string) { mux.Handle(p, nil) }\n",
@@ -1613,7 +1619,9 @@ func Mount(mux *http.ServeMux) { mux.HandleFunc("GET /alive", nil) }`,
 		},
 		"pinned obs health file exactly as pinned": {
 			"internal/common/obs/health.go": `package obs
-import "net/http"
+import (
+	"net/http"
+)
 func Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /alive", nil)
 	mux.HandleFunc("GET /ready", nil)

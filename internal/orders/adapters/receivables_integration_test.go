@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables projection and the Home reads over it, on real Postgres under RLS.
-// arch-test:raw-sql-reason — the lock test takes, as a second transaction, the KEY SHARE lock a
-//   foreign-key insert takes; no repository statement takes it explicitly.
 
 package adapters_test
 
@@ -20,12 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -37,11 +35,11 @@ import (
 // an order is a cheque's since the hand full payment retired (plan 2 Task 13): a full payment is the clearance's line of a
 // cheque of the customer, received, deposited and cleared that day and allocated to the order, written beside it. A cheque
 // return names such a cheque too.
-func addPayment(t *testing.T, repo *adapters.PaymentRepository, tid tenant.ID, orderID string, kind payment.Kind, paise int64, at time.Time) {
+func addPayment(t *testing.T, repo *adapters.PaymentRepository, tid tenancy.ID, orderID string, kind payment.Kind, paise int64, at time.Time) {
 	t.Helper()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	by := membership.ID(uuid.NewString())
+	by := memberid.ID(uuid.NewString())
 	require.NoError(t, underOrderMoneyLock(t, tx, tid, orderID, func(ctx context.Context) error {
 		in := payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: order.ID(orderID), Kind: kind, Method: payment.MethodUPI,
 			AmountPaise: paise, ReceivedAt: at, RecordedAt: at, RecordedByMembership: by}
@@ -63,8 +61,8 @@ func addPayment(t *testing.T, repo *adapters.PaymentRepository, tid tenant.ID, o
 // clearedChequeLine stores, in the transaction on ctx (under the customer's money lock), a cheque of the order's customer
 // for paise allocated to the order, received, deposited and cleared on the day of at, and returns its id: the cheque a
 // full payment of that clearance names.
-func clearedChequeLine(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transactor, tid tenant.ID, orderID string, paise int64, at time.Time,
-	by membership.ID) (string, error) {
+func clearedChequeLine(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transactor, tid tenancy.ID, orderID string, paise int64, at time.Time,
+	by memberid.ID) (string, error) {
 	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, order.ID(orderID))
 	if err != nil {
 		return "", err
@@ -97,8 +95,8 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 	facts := adapters.NewHomeFacts(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	notes := adapters.NewCreditNoteRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	seedInvoiceGraph(t, tx, other, actor)
@@ -159,7 +157,7 @@ func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	ctx := t.Context()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, pg.NewTransactor(pool)), tid, uuid.NewString(), nowUTC())
 	lock := pgtest.ShippedStatement(t, "sql/orders.sql", "GetOrderByIDForUpdate")
 	args := []any{o.ID().String()}
@@ -167,9 +165,8 @@ func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
 		tx, err := pool.Begin(ctx)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
-		rlstest.SetSessionTenant(t, ctx, tx, tid.String())
-		_, err = tx.Exec(ctx, "SET LOCAL lock_timeout = '200ms'")
-		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid.String()))
+		require.NoError(t, ownerseed.New(tx).OrdersIZLockTimeout200ms(ctx))
 		return tx
 	}
 
@@ -178,7 +175,7 @@ func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	child := begin()
-	_, err = child.Exec(ctx, `SELECT 1 FROM orders.orders WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE`, tid.String(), o.ID().String())
+	_, err = ownerseed.New(child).OrdersIZKeyShareOrder(ctx, ownerseed.OrdersIZKeyShareOrderParams{TenantID: tid.String(), ID: o.ID().String()})
 	require.NoError(t, err, "a foreign-key check of a money row must not wait for the order writer")
 
 	second := begin()

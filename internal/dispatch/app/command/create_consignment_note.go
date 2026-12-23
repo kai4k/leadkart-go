@@ -16,10 +16,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CreateConsignmentNoteCommand drives a fresh pending ConsignmentNote
@@ -27,7 +27,7 @@ import (
 // (one slot per packed order) but also reachable via a manual HTTP
 // route for operator-driven creation.
 type CreateConsignmentNoteCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  consignmentnote.OrderID
 	// CustomerLeadID is the order's customer lead: the packed event carries it, and the HTTP route
 	// reads it with the order lookup it already makes. The note keeps it so its lead scope is its own
@@ -37,7 +37,7 @@ type CreateConsignmentNoteCommand struct {
 	BoxCount              int32
 	WeightGrams           int64
 	ExpectedDeliveryAt    *time.Time
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 	// RulesJudgedAt is the moment the pack rules (a delivery date not in the
 	// past) are judged at. The packed-event path sets it to the moment the order
 	// was packed: Orders accepted the pack then, and the worker may consume the

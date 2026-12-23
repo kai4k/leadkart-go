@@ -2,25 +2,25 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds thirteen reminders as the schema owner, two arms of one member with two reminders in
-// both; the repository inserts one aggregate at a time.
 
 package adapters_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // "My reminders" is two reads (the ones assigned to the member, the ones held for them), merged on the (due, id) keyset
@@ -32,20 +32,11 @@ func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, responsible_membership_id, type, state, due_at, created_at)
-		SELECT md5('mp-r' || k)::uuid, md5('mp')::uuid, md5('mp-l' || k)::uuid,
-		       CASE WHEN k <= 5 OR k >= 11 THEN md5('mp-member')::uuid ELSE md5('mp-leaver')::uuid END,
-		       CASE WHEN k >= 6 THEN md5('mp-member')::uuid END,
-		       'manual', 'pending', now() + (k * 2 || ' minutes')::interval, now()
-		FROM generate_series(1, 13) k`)
-	require.NoError(t, err)
-	var tid tenant.ID
-	var member string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('mp'), md5('mp-member')`).Scan(&tid, &member))
-	tid = tenant.ID(uuid.MustParse(string(tid)).String())
-	member = uuid.MustParse(member).String()
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx))
+	require.NoError(t, q.SeedMinePagingReminders(ctx))
+	tid := tenancy.ID(crmtest.MD5UUID("mp").String())
+	member := crmtest.MD5UUID("mp-member").String()
 	repo := adapters.NewReminderRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	tctx := withTenantCtxFromString(ctx, tid.String())
 
@@ -79,9 +70,7 @@ func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 			if dir == listquery.Desc {
 				k = 13 - i
 			}
-			var id string
-			require.NoError(t, owner.QueryRow(ctx, `SELECT md5('mp-r' || $1::int)::uuid::text`, k).Scan(&id))
-			want = append(want, id)
+			want = append(want, crmtest.MD5UUID("mp-r"+strconv.Itoa(k)).String())
 		}
 		require.Equal(t, want, seen, "%v: every reminder once, in order", dir)
 	}

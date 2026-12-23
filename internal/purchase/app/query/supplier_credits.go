@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -36,12 +36,12 @@ type SupplierCredits struct {
 
 // SupplierCreditReader is the read port behind a supplier's credits: the live set, in no order.
 type SupplierCreditReader interface {
-	SupplierCredits(ctx context.Context, tenantID tenant.ID, supplierID string) ([]SupplierCredit, error)
+	SupplierCredits(ctx context.Context, tenantID tenancy.ID, supplierID string) ([]SupplierCredit, error)
 }
 
 // GetSupplierCreditsQuery is the input of GET /purchase/suppliers/{id}/credits.
 type GetSupplierCreditsQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID supplier.ID
 }
 

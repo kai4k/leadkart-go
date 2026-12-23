@@ -78,6 +78,7 @@ type GSTRateChangedDto struct {
 type ListGSTRatesResponse struct {
 	PolicyVersion int64        `json:"policy_version"`
 	Items         []GSTRateDto `json:"items"`
+	HasMore       bool         `json:"has_more"`
 }
 
 // CreateGSTRateRequest adds a rate. confirmed_by names the person who confirmed
@@ -119,6 +120,8 @@ type ScheduleClassesDto struct {
 	PolicyVersion int64              `json:"policy_version"`
 	Mode          string             `json:"mode,omitzero"`
 	Items         []ScheduleClassDto `json:"items"`
+	// HasMore is true when page_size cut the list; the single-class answers never set it.
+	HasMore bool `json:"has_more,omitzero"`
 	// Class is the class a create, rename, deactivate or reactivate acted on.
 	Class *ScheduleClassDto `json:"class,omitzero"`
 	// StatusCounts is on the list only: the classes per status, whatever ?status= is.

@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 20,000 rows in one statement as the schema owner and reads the plan of the
-// SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -19,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Review G4 scope M-10 (ADR 0076 section 6): the list rule "assigned to one of my scope OR assigned
@@ -57,7 +56,7 @@ func TestWorkItemList_AssignedByArmUsesTheTenantAssignerIndex(t *testing.T) {
 	// away, so the whole arm is TRUE and the company's ordered index answers instead
 	tx, err := sharedPG.Pool(t).Begin(ctx)
 	require.NoError(t, err)
-	rlstest.SetSessionTenant(t, ctx, tx, tid)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid))
 	plan, err := st.Plan(ctx, tx, args...)
 	require.NoError(t, tx.Rollback(ctx))
 	require.NoError(t, err)

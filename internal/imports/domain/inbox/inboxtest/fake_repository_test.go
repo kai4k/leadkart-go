@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox/inboxtest"
@@ -18,7 +18,7 @@ var t0 = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 func row(t *testing.T, id, importID string, reasons []inbox.Reason, waitingFor *inbox.Ref, at time.Time) *inbox.Row {
 	t.Helper()
 	r, err := inbox.NewRow(inbox.NewRowInput{
-		ID: inbox.ID(id), TenantID: tenant.ID("0190a000-0000-7000-8000-00000000000a"), ImportID: importID,
+		ID: inbox.ID(id), TenantID: tenancy.ID("0190a000-0000-7000-8000-00000000000a"), ImportID: importID,
 		Kind: "batches", SourceKey: "B1", Payload: []byte(`{"source_key":"B1"}`),
 		Fingerprint: bytes.Repeat([]byte{1}, inbox.FingerprintBytes), Reasons: reasons, WaitingFor: waitingFor,
 		Actor: importlog.Actor{OperatorPersonID: importlog.PersonID("0190a000-0000-7000-8000-0000000000ff")}, Now: at,

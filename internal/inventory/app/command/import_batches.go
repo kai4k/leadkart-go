@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -57,7 +56,7 @@ func (r ImportBatchRow) Label() string {
 
 // ImportBatchesCommand is one chunk of a batches import, as [ImportProductsCommand].
 type ImportBatchesCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportBatchRow]
 	CommandID uuid.UUID
@@ -220,7 +219,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 }
 
 // known is what earlier imports landed under keys: the batches that carry them (rule 3).
-func (h ImportBatchesHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (h ImportBatchesHandler) known(ctx context.Context, tid tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	got, err := h.batches.ListIDsBySourceKeys(ctx, tid, keys)
 	if err != nil {
 		return nil, fmt.Errorf("read the landed batches keys: %w", err)
@@ -237,9 +236,9 @@ func (h ImportBatchesHandler) known(ctx context.Context, tid tenant.ID, keys []s
 // [bulkimporthttp.RetryFunc]. Errors: [bulkimport.ErrHeldRowNotFound], [bulkimport.ErrHeldRowClosed],
 // [bulkimport.ErrHeldRowMoved], [bulkimport.ErrHeldPayloadInvalid] and those of Handle.
 func (h ImportBatchesHandler) Retry(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-	return retryHeld(ctx, h.d.held, tenant.ID(tid), bulkimport.KindBatches, retry,
+	return retryHeld(ctx, h.d.held, tenancy.ID(tid), bulkimport.KindBatches, retry,
 		func(ctx context.Context, req bulkimport.LandingRequest[ImportBatchRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, ImportBatchesCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
+			return h.Handle(ctx, ImportBatchesCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
 		})
 }
 
@@ -331,7 +330,7 @@ func (h ImportBatchesHandler) parentAndStock(parents bulkimport.Parents, r Impor
 // earlier row of the chunk takes under the same product; a number an earlier chunk of the import took under
 // the same product key (taken) names that chunk's row too (beside the batch on a commit). A row without a
 // number takes none and clashes with nothing: its source key is its identity.
-func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, taken bulkimport.Taken, rows []ImportBatchRow, res []bulkimport.Landed, drafts []batchDraft) error {
+func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenancy.ID, taken bulkimport.Taken, rows []ImportBatchRow, res []bulkimport.Landed, drafts []batchDraft) error {
 	var asked []batch.NumberKey
 	for i, r := range rows {
 		if res[i].State == "" && !drafts[i].assumed && trimmed(r.BatchNumber) != "" {

@@ -14,8 +14,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
@@ -25,7 +25,7 @@ import (
 
 type inlineUoW struct{}
 
-func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (inlineUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
@@ -38,7 +38,7 @@ func (r *recordedEvents) EnqueueInTx(_ context.Context, evs ...integrationevents
 
 type customerKeys map[string]string
 
-func (k customerKeys) CustomersByKey(_ context.Context, _ tenant.ID, keys []string) (map[string]string, error) {
+func (k customerKeys) CustomersByKey(_ context.Context, _ tenancy.ID, keys []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, key := range keys {
 		if id, ok := k[key]; ok {
@@ -50,7 +50,7 @@ func (k customerKeys) CustomersByKey(_ context.Context, _ tenant.ID, keys []stri
 
 type heldRows map[uuid.UUID]bulkimport.HeldRowView
 
-func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
+func (h heldRows) HeldRow(_ context.Context, _ tenancy.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	v, ok := h[id]
 	if !ok {
 		return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound

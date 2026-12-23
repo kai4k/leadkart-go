@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // This file is the decide rule's facts (ADR 0076 W10, extended): who is above whom, who holds which
@@ -16,7 +16,7 @@ import (
 
 // Caller is who is acting, as the token states it.
 type Caller struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	// Rank is the token's rank claim (nil = none).
 	Rank          *int
 	Impersonating bool
@@ -49,11 +49,11 @@ func SubtreeNeededForBox(c Caller) bool { return !commercepolicy.IsAdminTier(c.R
 // requester is in the decider's subtree exactly when the decider is among the requester's ancestors:
 // the two walks follow the same reports_to links in opposite directions (pinned against the database
 // by TestReportingTreePG_AncestorsAreExactlyTheInverseOfSubtree).
-func Below(caller membership.ID, walk []string) []membership.ID {
-	out := make([]membership.ID, 0, len(walk))
+func Below(caller memberid.ID, walk []string) []memberid.ID {
+	out := make([]memberid.ID, 0, len(walk))
 	for _, id := range walk {
 		if id != caller.String() {
-			out = append(out, membership.ID(id))
+			out = append(out, memberid.ID(id))
 		}
 	}
 	return out
@@ -81,24 +81,24 @@ type DecisionFacts struct {
 	Caller Caller
 	// Subtree is the members below the caller (the decide box's requester bound); nil when the
 	// caller is above everyone, or when it was not read because no request in hand needed it.
-	Subtree []membership.ID
+	Subtree []memberid.ID
 	Policy  commercepolicy.Policy
 	// aboveAll is the Administrator tier; below is Subtree as a set, so a page of requests checks
 	// each requester in O(1).
 	aboveAll bool
-	below    map[membership.ID]struct{}
+	below    map[memberid.ID]struct{}
 }
 
 // NewDecisionFacts works the facts out from the company's policy, the caller and the members below
 // the caller (nil when the tree was not read: see [SubtreeNeeded]).
-func NewDecisionFacts(p commercepolicy.Policy, c Caller, subtree []membership.ID) DecisionFacts {
+func NewDecisionFacts(p commercepolicy.Policy, c Caller, subtree []memberid.ID) DecisionFacts {
 	f := DecisionFacts{Caller: c, Policy: p}
 	if commercepolicy.IsAdminTier(c.Rank) {
 		f.aboveAll = true
 		return f
 	}
 	f.Subtree = subtree
-	f.below = make(map[membership.ID]struct{}, len(subtree))
+	f.below = make(map[memberid.ID]struct{}, len(subtree))
 	for _, id := range subtree {
 		f.below[id] = struct{}{}
 	}
@@ -135,7 +135,7 @@ func (f DecisionFacts) DecideBox(kind Kind) (ListFilter, bool) {
 
 // Candidate is an ACTIVE member who holds a kind's approving permission, with their rank.
 type Candidate struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Rank         int
 }
 
@@ -154,7 +154,7 @@ func Covers(p commercepolicy.Policy, kind Kind, rank int, value int64) bool {
 // narrowed to active holders; admins are the active holders of the Administrator tier, any order.
 // Any such member may decide (the rule is not serial); only the nearest is told. ok is false when
 // nobody may decide it.
-func NearestApprover(p commercepolicy.Policy, kind Kind, value int64, requester membership.ID, requesterRank int, chain, admins []Candidate) (membership.ID, bool) {
+func NearestApprover(p commercepolicy.Policy, kind Kind, value int64, requester memberid.ID, requesterRank int, chain, admins []Candidate) (memberid.ID, bool) {
 	eligible := func(c Candidate) bool {
 		return c.MembershipID != requester && c.Rank < requesterRank && Covers(p, kind, c.Rank, value)
 	}

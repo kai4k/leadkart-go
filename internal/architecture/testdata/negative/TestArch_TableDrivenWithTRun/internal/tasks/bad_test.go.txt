@@ -1,0 +1,13 @@
+package tasks
+
+import "testing"
+
+func TestA(t *testing.T) {
+	tests := []struct{ name string }{
+		{name: "c0"},
+		{name: "c1"},
+		{name: "c2"},
+		{name: "c3"},
+	}
+	_ = tests
+}

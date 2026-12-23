@@ -8,17 +8,17 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // sharedPagePath is where the web app serves a token.
@@ -26,7 +26,7 @@ const sharedPagePath = "/d/"
 
 // linkScope is the document whose links a request is about, and who asks.
 type linkScope struct {
-	tenantID tenant.ID
+	tenantID tenancy.ID
 	entry    kind.Entry
 	sourceID string
 	scope    leadscope.Scope
@@ -52,7 +52,7 @@ func linkTarget(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.
 		writeDocumentError(w, r, log, err)
 		return none, false
 	}
-	return linkScope{tenantID: tenant.ID(effTenant), entry: entry, sourceID: sourceID, scope: scope, actor: actor}, true
+	return linkScope{tenantID: tenancy.ID(effTenant), entry: entry, sourceID: sourceID, scope: scope, actor: actor}, true
 }
 
 func (s linkScope) query() query.ShareLinksQuery {

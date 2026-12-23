@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PrintBankView is the bank account the settings name, as a person sees it.
@@ -29,7 +29,7 @@ type DocumentSettingsView struct {
 
 // GetDocumentSettingsQuery selects a company's settings.
 type GetDocumentSettingsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // GetDocumentSettingsHandler reads the document settings for the settings screen.
@@ -68,7 +68,7 @@ func (h GetDocumentSettingsHandler) Handle(ctx context.Context, q GetDocumentSet
 }
 
 // printAccount is the account id names, nil when it names none.
-func printAccount(ctx context.Context, accounts BankAccountLoader, tenantID tenant.ID, id string) (*bankaccount.Account, error) {
+func printAccount(ctx context.Context, accounts BankAccountLoader, tenantID tenancy.ID, id string) (*bankaccount.Account, error) {
 	if id == "" {
 		return nil, nil //nolint:nilnil // no account named is not an error
 	}
@@ -96,7 +96,7 @@ type PrintSettingsView struct {
 
 // PrintSettingsQuery selects a company's print settings.
 type PrintSettingsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // PrintSettingsHandler reads the settings for the document renderer. It is for the server only: the
@@ -134,7 +134,7 @@ func (h PrintSettingsHandler) Handle(ctx context.Context, q PrintSettingsQuery) 
 
 // CopyLabelsQuery asks the labels of a document kind's copies.
 type CopyLabelsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     string
 }
 

@@ -3,7 +3,7 @@ package crmtest
 import (
 	"context"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,7 +13,7 @@ import (
 
 // PendingRemindersOfType is how many pending reminders of the type the member holds, through the shipped
 // ListPendingRemindersPage inside the caller's tenant-scoped transaction (a page of at most 1000).
-func PendingRemindersOfType(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, assigneeID, typ string) (int, error) {
+func PendingRemindersOfType(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, assigneeID, typ string) (int, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return 0, err

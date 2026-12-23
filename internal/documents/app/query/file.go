@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FileView is one uploaded image's metadata.
@@ -33,12 +33,12 @@ func viewOf(f *file.File) FileView {
 
 // fileReadModel reads the file records; a file the company lacks is file.ErrNotFound.
 type fileReadModel interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id file.ID) (*file.File, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id file.ID) (*file.File, error)
 }
 
 // GetFileQuery names one file of a company.
 type GetFileQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       file.ID
 }
 
@@ -64,7 +64,7 @@ func (h GetFileHandler) Handle(ctx context.Context, q GetFileQuery) (FileView, e
 
 // FileInfoQuery asks what a file id is, for another module's choice of it.
 type FileInfoQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       file.ID
 }
 

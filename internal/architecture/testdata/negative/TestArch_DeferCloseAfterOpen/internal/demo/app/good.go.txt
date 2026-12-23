@@ -1,0 +1,9 @@
+package app
+
+import "os"
+
+func Good() {
+	f, err := os.Open("x")
+	_ = err
+	defer f.Close()
+}

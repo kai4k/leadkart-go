@@ -7,10 +7,6 @@
 // arch-test:no-synctest — the second trigger writer blocks on a real Postgres advisory lock across the wire protocol,
 // which a virtual clock cannot advance.
 //
-// arch-test:raw-sql-reason — seeds members and persons in bulk (up to 5,000), sets a member's status and
-// rewires reports_to with the trigger on or off, as the schema owner; the repositories create one member at a
-// time and refuse by design the cycles and the over-deep chains this file must plant to prove the guards.
-//
 // SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0076 H1-H12, ADR 0079): the reporting-tree reader
 // (ReportingTreePG) against a real database: Subtree, Ancestors, EffectiveManager, IsCurrentMember and
 // LeftMemberIDs over depth, an inactive member mid-chain, a leaver, another company, a cycle and the
@@ -37,12 +33,14 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 )
 
 // treeCompany is one seeded company and its Company Owner's membership.
@@ -92,7 +90,7 @@ func (w treeWorld) company(t *testing.T) treeCompany {
 // memberOf adds an active member to the company, reporting to nobody; the name is for the reader.
 func (w treeWorld) memberOf(t *testing.T, c treeCompany, _ string) string {
 	t.Helper()
-	_, m := w.seed.member(t, tenant.ID(c.TenantID))
+	_, m := w.seed.member(t, tenancy.ID(c.TenantID))
 	return string(m.ID())
 }
 
@@ -104,23 +102,42 @@ func (treeWorld) step(t *testing.T, name string, fn func(*testing.T)) {
 	t.Run(name, fn)
 }
 
-// ownerExec runs SQL as the schema owner (the application role cannot disable a trigger or seed
-// raw rows, and nothing else should).
-func (w treeWorld) ownerExec(t *testing.T, sql string, args ...any) error { // arch-test:bare-any-generic — variadic SQL arguments
+// asOwner runs fn on a connection of the schema owner (the application role cannot disable a trigger or
+// seed raw rows, and nothing else should).
+func (w treeWorld) asOwner(t *testing.T, fn func(ctx context.Context, conn *pgx.Conn) error) error {
 	t.Helper()
 	conn, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("owner connect: %v", err)
 	}
 	defer func() { _ = conn.Close(context.Background()) }() // arch-test:context-background — close after the statement, whatever happened to the test context
-	_, err = conn.Exec(t.Context(), sql, args...)
-	return err
+	return fn(t.Context(), conn)
 }
 
-func (w treeWorld) mustOwnerExec(t *testing.T, sql string, args ...any) { // arch-test:bare-any-generic — variadic SQL arguments
+// setReportsTo rewires one member as the owner and answers the database's verdict.
+func (w treeWorld) setReportsTo(t *testing.T, member, manager string) error {
 	t.Helper()
-	if err := w.ownerExec(t, sql, args...); err != nil {
-		t.Fatalf("owner exec %q: %v", sql, err)
+	return w.asOwner(t, func(ctx context.Context, c *pgx.Conn) error {
+		return db.New(c).SeedMembershipReportsTo(ctx, db.SeedMembershipReportsToParams{
+			ReportsTo: pgconv.PgUUID(uuid.MustParse(manager)), ID: pgconv.PgUUID(uuid.MustParse(member))})
+	})
+}
+
+// guard turns the reports_to trigger on or off.
+func (w treeWorld) guard(t *testing.T, on bool) {
+	t.Helper()
+	require.NoError(t, w.asOwner(t, func(ctx context.Context, c *pgx.Conn) error { seedtest.ReportsToGuard(ctx, t, c, on); return nil }))
+}
+
+// setMembership writes a member's status as the owner.
+func (w treeWorld) setMembership(t *testing.T, member, status string, leftAt time.Time) {
+	t.Helper()
+	p := db.UpdateMembershipStatusParams{ID: pgconv.PgUUID(uuid.MustParse(member)), Status: status}
+	if !leftAt.IsZero() {
+		p.LeftAt = pgconv.PgRequiredTimestamp(leftAt)
+	}
+	if err := w.asOwner(t, func(ctx context.Context, c *pgx.Conn) error { return db.New(c).UpdateMembershipStatus(ctx, p) }); err != nil {
+		t.Fatalf("set status of %s: %v", member, err)
 	}
 }
 
@@ -131,12 +148,14 @@ func (w treeWorld) member(t *testing.T, name string) string {
 
 func (w treeWorld) reportsTo(t *testing.T, member, manager string) {
 	t.Helper()
-	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, member, manager)
+	if err := w.setReportsTo(t, member, manager); err != nil {
+		t.Fatalf("reports_to of %s: %v", member, err)
+	}
 }
 
 func (w treeWorld) leave(t *testing.T, member string) {
 	t.Helper()
-	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, member)
+	w.setMembership(t, member, "left", time.Now())
 }
 
 func (w treeWorld) subtree(t *testing.T, tenantID, member string) []hierarchy.Node {
@@ -238,7 +257,7 @@ func TestReportingTreePG_SubtreeAndEffectiveManager(t *testing.T) {
 	w.step(t, "H-5 another company is unreachable", func(t *testing.T) {
 		other := w.company(t)
 		foreign := w.memberOf(t, other, "x")
-		if err := w.ownerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, a, foreign); err == nil {
+		if err := w.setReportsTo(t, a, foreign); err == nil {
 			t.Fatal("a reports_to in another company was accepted; the composite foreign key must refuse it")
 		}
 		if got := w.subtree(t, tid, foreign); len(got) != 0 {
@@ -338,9 +357,9 @@ func TestReportingTreePG_AncestorsOverACycleExcludeTheMemberAndReport(t *testing
 	w.reportsTo(t, x, w.owner.MembershipID)
 	w.reportsTo(t, y, x)
 	w.reportsTo(t, z, y)
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, false)
 	w.reportsTo(t, x, z) // x -> z -> y -> x
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, true)
 	before := w.truncations(t)
 	got, err := w.reader.Ancestors(t.Context(), tenancy.ID(tid), x)
 	if err != nil {
@@ -388,7 +407,7 @@ func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
 	} {
 		var got string
-		err := pg.NewTransactor(w.pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(_ context.Context, tx pgx.Tx) error {
+		err := pg.NewTransactor(w.pool).WithinTxPgxTenant(t.Context(), tenancy.ID(w.owner.TenantID), func(_ context.Context, tx pgx.Tx) error {
 			var perr error
 			got, perr = plan(tx)
 			return perr
@@ -428,7 +447,7 @@ func TestReportingTreePG_EffectiveManagerPlanReadsThePrimaryKey(t *testing.T) {
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
 	} {
 		var got string
-		err := pg.NewTransactor(w.pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(_ context.Context, tx pgx.Tx) error {
+		err := pg.NewTransactor(w.pool).WithinTxPgxTenant(t.Context(), tenancy.ID(w.owner.TenantID), func(_ context.Context, tx pgx.Tx) error {
 			var perr error
 			got, perr = plan(tx)
 			return perr
@@ -463,7 +482,7 @@ func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
 			"to a direct":      {x, y},
 			"two levels below": {x, z},
 		} {
-			err := w.ownerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, tc.member, tc.manager)
+			err := w.setReportsTo(t, tc.member, tc.manager)
 			if err == nil || !strings.Contains(err.Error(), "reporting") {
 				t.Errorf("%s: err = %v, want the reporting-line trigger to refuse", name, err)
 			}
@@ -474,9 +493,9 @@ func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
 	})
 
 	w.step(t, "H-6 a cycle seeded with the trigger off terminates, distinct ids, and is reported", func(t *testing.T) {
-		w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+		w.guard(t, false)
 		w.reportsTo(t, x, z) // x -> z -> y -> x
-		w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+		w.guard(t, true)
 		nodes := w.subtree(t, tid, x)
 		ids := hierarchy.IDs(nodes)
 		slices.Sort(ids)
@@ -517,7 +536,7 @@ func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
 		w2 := newTreeWorld(t)
 		ids := w2.seedChainTriggerOn(t, w2.owner.TenantID, hierarchy.MaxReportingDepth, w2.owner.MembershipID)
 		extra := w2.seedMembers(t, w2.owner.TenantID, 1)[0]
-		err := w2.ownerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, extra, ids[len(ids)-1])
+		err := w2.setReportsTo(t, extra, ids[len(ids)-1])
 		if err == nil || !strings.Contains(err.Error(), "reporting") {
 			t.Errorf("a chain over %d levels was accepted: %v", hierarchy.MaxReportingDepth, err)
 		}
@@ -534,9 +553,9 @@ func TestReportingTreePG_EffectiveManagerOverACycleExcludesTheMemberAndReports(t
 	w.reportsTo(t, x, w.owner.MembershipID)
 	w.reportsTo(t, y, x)
 	w.reportsTo(t, z, y)
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, false)
 	w.reportsTo(t, x, z) // x -> z -> y -> x
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, true)
 
 	before := w.truncations(t)
 	got, err := w.reader.EffectiveManager(t.Context(), tenancy.ID(tid), x)
@@ -600,21 +619,24 @@ func TestReportingTreePG_TriggerSerialisesConcurrentWritesThatBypassTheCommand(t
 		}
 		return tx
 	}
-	const set = `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`
+	set := func(tx pgx.Tx, member, manager string) error {
+		return db.New(tx).SeedMembershipReportsTo(t.Context(), db.SeedMembershipReportsToParams{
+			ReportsTo: pgconv.PgUUID(uuid.MustParse(manager)), ID: pgconv.PgUUID(uuid.MustParse(member))})
+	}
 	tx1, tx2 := begin(), begin()
-	if _, err := tx1.Exec(t.Context(), set, a, b); err != nil { // a -> b, uncommitted
+	if err := set(tx1, a, b); err != nil { // a -> b, uncommitted
 		t.Fatalf("first write: %v", err)
 	}
 	second := make(chan error, 1)
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
-		_, err := tx2.Exec(t.Context(), set, b, a) // b -> a would close the cycle once tx1 commits
+		err := set(tx2, b, a) // b -> a would close the cycle once tx1 commits
 		second <- err
 	}()
 	// Deterministic, no timing window: either the second write completes while the first is open (the
 	// trigger does not serialise: fail) or Postgres shows it queued on the first one's authority lock.
-	if err := pgtest.RequireQueued(t.Context(), dsn, "UPDATE identity.tenant_memberships SET reports_to%",
+	if err := pgtest.RequireQueued(t.Context(), dsn, "%UPDATE identity.tenant_memberships SET reports_to%",
 		tx1.Conn().PgConn().PID(), secondDone); err != nil {
 		t.Errorf("the second write must queue behind the first's authority lock (the trigger serialises writers): %v", err)
 		require.NoError(t, tx1.Rollback(t.Context()))
@@ -648,7 +670,7 @@ func TestMembershipRepository_SubtreeHeightAndDirectReports(t *testing.T) {
 
 	height := func(id string) int {
 		t.Helper()
-		h, err := repo.GetSubtreeHeight(t.Context(), tenant.ID(tid), membership.ID(id))
+		h, err := repo.GetSubtreeHeight(t.Context(), tenancy.ID(tid), memberid.ID(id))
 		if err != nil {
 			t.Fatalf("SubtreeHeight(%s): %v", id, err)
 		}
@@ -663,7 +685,7 @@ func TestMembershipRepository_SubtreeHeightAndDirectReports(t *testing.T) {
 		}
 	}
 
-	reports, err := repo.ListDirectReports(t.Context(), tenant.ID(tid), membership.ID(a))
+	reports, err := repo.ListDirectReports(t.Context(), tenancy.ID(tid), memberid.ID(a))
 	if err != nil {
 		t.Fatalf("ListDirectReports: %v", err)
 	}
@@ -676,9 +698,9 @@ func TestMembershipRepository_SubtreeHeightAndDirectReports(t *testing.T) {
 	}
 
 	// a cycle written around the trigger ends the walk instead of looping
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, false)
 	w.reportsTo(t, a, c)
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, true)
 	if h := height(a); h < 2 || h > hierarchy.MaxReportingDepth {
 		t.Errorf("height of a member inside a cycle = %d, want it to terminate within the cap", h)
 	}
@@ -698,12 +720,11 @@ func (w treeWorld) seedMembers(t *testing.T, tenantID string, n int) []string {
 	for i := range n {
 		members[i], persons[i] = uuid.NewString(), uuid.NewString()
 	}
-	w.mustOwnerExec(t, `
-INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
-SELECT p, 'seed-' || p || '@e2e.test', 'Seed', 'Member', now() FROM unnest($1::uuid[]) AS p`, persons)
-	w.mustOwnerExec(t, `
-INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
-SELECT m, p, $3::uuid, 'active', now() FROM unnest($1::uuid[], $2::uuid[]) AS s(m, p)`, members, persons, tenantID)
+	require.NoError(t, w.asOwner(t, func(ctx context.Context, c *pgx.Conn) error {
+		seedtest.MemberPersons(ctx, t, c, persons)
+		seedtest.ActiveMembers(ctx, t, c, tenantID, members, persons)
+		return nil
+	}))
 	return members
 }
 
@@ -712,8 +733,8 @@ SELECT m, p, $3::uuid, 'active', now() FROM unnest($1::uuid[], $2::uuid[]) AS s(
 func (w treeWorld) seedChain(t *testing.T, tenantID string, n int, top string) []string {
 	t.Helper()
 	ids := w.seedMembers(t, tenantID, n)
-	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
-	defer w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships ENABLE TRIGGER trg_memberships_reports_to_guard`)
+	w.guard(t, false)
+	defer w.guard(t, true)
 	w.linkChain(t, ids, top)
 	return ids
 }
@@ -735,9 +756,10 @@ func (w treeWorld) linkChain(t *testing.T, ids []string, top string) {
 	managers := make([]string, len(ids))
 	managers[0] = top
 	copy(managers[1:], ids[:len(ids)-1])
-	w.mustOwnerExec(t, `
-UPDATE identity.tenant_memberships m SET reports_to = s.mgr
-FROM unnest($1::uuid[], $2::uuid[]) AS s(id, mgr) WHERE m.id = s.id`, ids, managers)
+	require.NoError(t, w.asOwner(t, func(ctx context.Context, c *pgx.Conn) error {
+		seedtest.MembershipsReportsTo(ctx, t, c, ids, managers)
+		return nil
+	}))
 }
 
 // H-11: the whole tree of a 5,000-member company. ADR 0076 F2 budget: 5 ms at the 95th percentile
@@ -776,19 +798,20 @@ func (w treeWorld) seedBigTree(t *testing.T, n int) string {
 		managers[i] = ids[(i-1)/8]
 	}
 	// the root (index 0) has no manager; the others get one in a single statement
-	w.mustOwnerExec(t, `
-UPDATE identity.tenant_memberships m SET reports_to = s.mgr
-FROM unnest($1::uuid[], $2::uuid[]) AS s(id, mgr) WHERE m.id = s.id`, ids[1:], managers[1:])
-	// a real database has had autovacuum analyse a table this size; without statistics the planner
-	// would price the tenant index as a handful of rows and the budget would measure that guess
-	w.mustOwnerExec(t, `ANALYZE identity.tenant_memberships`)
+	require.NoError(t, w.asOwner(t, func(ctx context.Context, c *pgx.Conn) error {
+		seedtest.MembershipsReportsTo(ctx, t, c, ids[1:], managers[1:])
+		// a real database has had autovacuum analyse a table this size; without statistics the planner
+		// would price the tenant index as a handful of rows and the budget would measure that guess
+		pgtest.Analyze(t, c, "identity.tenant_memberships")
+		return nil
+	}))
 	return ids[0]
 }
 
 // setStatus puts a member in one of the three states, as the schema owner.
 func (w treeWorld) setStatus(t *testing.T, member, status string) {
 	t.Helper()
-	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET status = $2 WHERE id = $1`, member, status)
+	w.setMembership(t, member, status, time.Time{})
 }
 
 func TestReportingTreePG_IsCurrentMember(t *testing.T) {

@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -95,7 +95,7 @@ func (r ReleaseReason) IsValid() bool {
 // NewInput is the input of [New].
 type NewInput struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	NumberSeq      int64
 	CustomerLeadID string
 	AmountPaise    int64
@@ -108,10 +108,10 @@ type NewInput struct {
 	// AppliedPaise is what the entry sets against invoices and opening bills at once (the sum of its
 	// applications), 0 to AmountPaise; the rest is on account. Always 0 for a receipt for an order.
 	AppliedPaise int64
-	By           membership.ID
+	By           memberid.ID
 	// Actor is the membership the receipt's order steps move with, for a receipt for an order (the token): an operator's
 	// session membership included, never the author. Empty means By (a member's own).
-	Actor membership.ID
+	Actor memberid.ID
 	// OperatorPersonID is LeadKart's operator person when staff record the receipt inside the company's operator scope: then By is empty
 	// (the receipt has exactly one author, the member By or this person; the session membership is never the author).
 	OperatorPersonID string
@@ -121,7 +121,7 @@ type NewInput struct {
 // TransferInput is the input of [NewTransfer].
 type TransferInput struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	NumberSeq      int64
 	CustomerLeadID string
 	// FromOrderID is the cancelled order whose money this is; OrderNumber its number (SO-0042), the reference.
@@ -129,7 +129,7 @@ type TransferInput struct {
 	OrderNumber string
 	AmountPaise int64
 	ReceivedOn  time.Time
-	By          membership.ID
+	By          memberid.ID
 	// OperatorPersonID as in [NewInput].
 	OperatorPersonID string
 	Now              time.Time
@@ -138,7 +138,7 @@ type TransferInput struct {
 // Receipt is the aggregate root.
 type Receipt struct {
 	id             ID
-	tenantID       tenant.ID
+	tenantID       tenancy.ID
 	numberSeq      int64
 	customerLeadID string
 	amount         int64
@@ -249,7 +249,7 @@ func NewTransfer(in TransferInput) (*Receipt, error) {
 }
 
 // base checks and holds what every new receipt has.
-func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receivedOn time.Time, by creditapplication.Author, now time.Time) (*Receipt, error) {
+func base(id ID, tid tenancy.ID, seq int64, customer string, amount int64, receivedOn time.Time, by creditapplication.Author, now time.Time) (*Receipt, error) {
 	for _, f := range [...]struct{ name, v string }{
 		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer},
 	} {
@@ -270,7 +270,7 @@ func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receiv
 		receivedOn: fieldcheck.CalendarDate(receivedOn), createdAt: now.UTC(), createdBy: by}, nil
 }
 
-func (r *Receipt) recordedEvent(actor membership.ID) Recorded {
+func (r *Receipt) recordedEvent(actor memberid.ID) Recorded {
 	return Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
 		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, Actor: actor, At: r.createdAt}
 }
@@ -472,7 +472,7 @@ func (f ForOrder) check(orderID string) error {
 // operator person inside the company's operator scope, ADR 0080, exactly one), the actor (the membership the order's
 // step moves the order with: an operator's session membership, F8) and the word to the order ([ForOrder]). A held
 // receipt is released first (reason receipt_cancelled, F23). It records [TokenReleased] for that and [Cancelled].
-func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membership.ID, forOrder ForOrder, now time.Time) error {
+func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor memberid.ID, forOrder ForOrder, now time.Time) error {
 	if err := checkCancellable(r); err != nil {
 		return err
 	}
@@ -518,7 +518,7 @@ func (r *Receipt) CheckTransferCancel(returnedPaise int64) error {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID             ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	NumberSeq      int64
 	CustomerLeadID string
 	AmountPaise    int64
@@ -569,7 +569,7 @@ func (r *Receipt) Version() int64 { return r.version }
 func (r *Receipt) ID() ID { return r.id }
 
 // TenantID returns the owning company.
-func (r *Receipt) TenantID() tenant.ID { return r.tenantID }
+func (r *Receipt) TenantID() tenancy.ID { return r.tenantID }
 
 // NumberSeq returns the receipt's place in the company's RCT series.
 func (r *Receipt) NumberSeq() int64 { return r.numberSeq }
@@ -710,7 +710,7 @@ func OrderChoicesFor(r *Receipt, o *order.Order) (choices []OrderChoice, earmark
 // CancelRequest is what a cancel sent to the receipt's order, kept with the cancel: the word to the order, the actor its
 // step moves the order with, and when the request was last sent (the cancel's moment, or a retry's: the stall clock).
 type CancelRequest struct {
-	Actor       membership.ID
+	Actor       memberid.ID
 	ForOrder    ForOrder
 	RequestedAt time.Time
 }
@@ -803,7 +803,7 @@ func (r *Receipt) RestartApplication(now time.Time) error {
 // section 5): the same [Recorded], with actor, the person trying again, as the member the order's steps move with, and the
 // stall clock restarted at now. The order answers a receipt it already decided from its ledger, so the token is accepted or
 // refused once. A receipt that is not pending is [ErrNotPending].
-func (r *Receipt) ResendToken(actor membership.ID, now time.Time) error {
+func (r *Receipt) ResendToken(actor memberid.ID, now time.Time) error {
 	if r.earmark != EarmarkPending {
 		return ErrNotPending
 	}

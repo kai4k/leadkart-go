@@ -1,0 +1,10 @@
+package app
+
+import "time"
+
+type S struct{}
+
+func NewBad() (*S, error) {
+	_ = time.Now()
+	return &S{}, nil
+}

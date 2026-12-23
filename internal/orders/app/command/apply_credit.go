@@ -9,7 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
@@ -24,7 +24,7 @@ type SourceRef struct {
 // ApplyCreditCommand is the input of POST /credit-applications: set credit one customer's source holds against the
 // customer's open bills.
 type ApplyCreditCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who applies it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author creditapplication.Author
 	// PartyID is the customer lead both the source and every target belong to.

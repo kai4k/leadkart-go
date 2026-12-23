@@ -14,19 +14,19 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestFileRepository_RoundTripsPerCompany(t *testing.T) {
 	t.Parallel()
 	repo := adapters.NewFileRepository(pg.NewTransactor(sharedPG.Pool(t)))
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	for _, author := range []file.Author{
-		{MembershipID: membership.ID(uuid.NewString())},
+		{MembershipID: memberid.ID(uuid.NewString())},
 		{OperatorPersonID: uuid.NewString()},
 	} {
 		f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, []byte("pixels"), 30, 20, "logo.png",

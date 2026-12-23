@@ -1,19 +1,18 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — generates a tenant tail by copying rows inside Postgres, in one set-based statement. The generation
-//   is the point, and no typed query writes at that size and shape.
-
 package pgtest
 
 import (
 	"context"
 	"crypto/md5" //nolint:gosec // names a test company the way the gates name it in SQL (md5), not a secret
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
 // Tail is the long tail of small companies a plan gate plans beside: companies md5(Seed || k) for k in
@@ -51,85 +50,42 @@ func SeedTail(t testing.TB, owner *pgx.Conn, tail Tail, tables ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), ownerWorkLimit)
 	defer cancel()
-	if _, err := owner.Exec(ctx, `SET session_replication_role = replica`); err != nil {
+	like, err := uuid.Parse(tail.Like)
+	if err != nil {
+		t.Fatalf("pgtest.SeedTail: Like %q: %v", tail.Like, err)
+		return
+	}
+	likeID := pgtype.UUID{Bytes: like, Valid: true}
+	if err := queries(owner).ReplicaSession(ctx); err != nil {
 		t.Fatalf("pgtest.SeedTail: %v", err)
 		return
 	}
 	want := int64(tail.Each) * int64(tail.To-tail.From+1)
 	for _, table := range tables {
-		var held int64
-		if err := owner.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1::uuid`, tail.Like).Scan(&held); err != nil || held < int64(tail.Each) {
+		held, err := typed(owner, phName, quoteName(table)).CountCompanyRows(ctx, likeID)
+		if err != nil || held < int64(tail.Each) {
 			t.Fatalf("pgtest.SeedTail %s: company %s holds %d rows, the tail copies %d per company (%v)", table, tail.Like, held, tail.Each, err)
 			return
 		}
-		cols, err := tailColumns(ctx, owner, table)
+		cols, err := queries(owner).ListTailColumns(ctx, table)
 		if err != nil {
 			t.Fatalf("pgtest.SeedTail %s: %v", table, err)
 			return
 		}
-		stmt := tailInsert(table, cols)
-		tag, err := owner.Exec(ctx, stmt, tail.Seed, tail.From, tail.To, tail.Like, tail.Each, held)
+		// company k takes the rows k * Each + g, g in [0, Each), of the company Like, modulo the rows it holds
+		n, err := typed(owner, phName, quoteName(table), phColumns, cols.Columns, phValues, cols.Vals, phAll, "*").CopyTail(ctx, pgtestdb.CopyTailParams{
+			Seed: tail.Seed, FromK: int32(tail.From), ToK: int32(tail.To), LikeCompany: likeID, Each: int32(tail.Each), Held: held, //nolint:gosec // a test's small counts
+		})
 		if err != nil {
-			t.Fatalf("pgtest.SeedTail %s: %v\n%s", table, err, stmt)
+			t.Fatalf("pgtest.SeedTail %s: %v", table, err)
 			return
 		}
-		if tag.RowsAffected() != want {
-			t.Fatalf("pgtest.SeedTail %s: copied %d rows, want %d (%d per company)", table, tag.RowsAffected(), want, tail.Each)
+		if n != want {
+			t.Fatalf("pgtest.SeedTail %s: copied %d rows, want %d (%d per company)", table, n, want, tail.Each)
 			return
 		}
 		Analyze(t, owner, table) // the tail's tables are this test's seed: the gate trusts their statistics
 	}
-}
-
-// tailColumn is a column a tail copy writes.
-type tailColumn struct {
-	name string
-	uuid bool
-}
-
-// tailColumns reads from the catalogue the columns of table a copy writes: every live column but the
-// identity, serial and generated ones.
-func tailColumns(ctx context.Context, q Querier, table string) ([]tailColumn, error) {
-	rows, err := q.Query(ctx, `
-		SELECT a.attname, a.atttypid = 'uuid'::regtype
-		FROM   pg_attribute a
-		LEFT   JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-		WHERE  a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
-		AND    a.attgenerated = '' AND a.attidentity = ''
-		AND    coalesce(pg_get_expr(d.adbin, d.adrelid), '') NOT LIKE 'nextval(%'
-		ORDER  BY a.attnum`, table)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (tailColumn, error) {
-		var c tailColumn
-		err := row.Scan(&c.name, &c.uuid)
-		return c, err
-	})
-}
-
-// tailInsert is the copy of the company $4's rows of table ($6 of them) into every company md5($1 || k),
-// k in [$2, $3], $5 each: company k takes rows k * $5 + g, g in [0, $5), modulo $6.
-func tailInsert(table string, cols []tailColumn) string {
-	names := make([]string, 0, len(cols))
-	values := make([]string, 0, len(cols))
-	for _, c := range cols {
-		col := pgx.Identifier{c.name}.Sanitize()
-		names = append(names, col)
-		switch {
-		case c.name == "tenant_id":
-			values = append(values, `md5($1::text || k)::uuid`)
-		case c.uuid:
-			values = append(values, `md5($1::text || k || '-' || s.`+col+`::text)::uuid`)
-		default:
-			values = append(values, `s.`+col)
-		}
-	}
-	return `INSERT INTO ` + table + ` (` + strings.Join(names, ", ") + `)
-		SELECT ` + strings.Join(values, ", ") + `
-		FROM generate_series($2::int, $3::int) k CROSS JOIN generate_series(0, $5::int - 1) g
-		JOIN (SELECT *, row_number() OVER (ORDER BY ctid) - 1 AS tail_row FROM ` + table + ` WHERE tenant_id = $4::uuid) s
-		  ON s.tail_row = (k::bigint * $5 + g) % $6::bigint`
 }
 
 // Company is the company md5(seed || k) as uuid text: the naming of a tail's companies, and of the

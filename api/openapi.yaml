@@ -243,7 +243,7 @@ security:
   - BearerAuth: []
 
 # The keys of the lists with no Go list route (ADR 0089, list sort and filter): registered by key alone in
-# cmd/internal/listregistry, so saved views and the web's generated contract know every list key.
+# internal/host/listregistry, so saved views and the web's generated contract know every list key.
 # TestListSpecs_MatchOpenAPISortEnums holds this array to the registry's web-only lists, in order.
 x-web-only-lists: [targets.targets, notifications.inbox]
 
@@ -1209,6 +1209,7 @@ paths:
         by name. Needs only a signed-in session and ignores `X-Tenant-Id` (the views are the
         caller's own); an impersonation session is refused writes.
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - { name: list_key, in: query, required: true, schema: { type: string } }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -1323,6 +1324,8 @@ paths:
     get:
       tags: [sessions]
       summary: List active sessions for the caller
+      parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/SessionRefused' }
@@ -1396,6 +1399,7 @@ paths:
         403 `forbidden`. The response carries the tenant's full profile.
       x-required-permissions: [identity.tenants.view, platform.tenants.view]
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - name: slug
           in: query
           required: true
@@ -2085,6 +2089,7 @@ paths:
         - name: limit
           in: query
           required: false
+          x-result-cap: true
           schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -2901,6 +2906,7 @@ paths:
         status, whatever `status` is. Anything else is 400 `invalid_status_filter`.
       x-required-permissions: [identity.roles.view]
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - { $ref: '#/components/parameters/StatusFilter' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -3320,7 +3326,9 @@ paths:
       summary: List every Membership a Person holds across tenants
       description: |
         Requires `platform.users.view` held by a platform-tenant operator; platform-tenant membership alone is refused with 403 `forbidden`.
-      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      parameters:
+        - { $ref: '#/components/parameters/PersonId' }
+        - $ref: '#/components/parameters/BoundedPageSize'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -3851,6 +3859,8 @@ paths:
       summary: List impersonation sessions
       description: |
         Requires `platform.impersonation.manage` held by a platform-tenant operator; platform-tenant membership alone, and `platform.tenants.manage`, are refused with 403 `forbidden`.
+      parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -3903,6 +3913,7 @@ paths:
         - name: limit
           in: query
           required: false
+          x-result-cap: true
           schema: { type: integer, minimum: 1, maximum: 20, default: 5 }
         - name: include
           in: query
@@ -6199,9 +6210,10 @@ paths:
         platform reference table. A category carries no GST rate: the rate of a
         product is the company GST rate entry it names (`gst_rate_id`, chosen from
         `GET /company/gst-rates`). The same list for every company, in
-        category-name order, not paginated. Read-only: no category is changed by
+        category-name order, bounded by `page_size` (`has_more`). Read-only: no category is changed by
         this API.
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -11073,6 +11085,7 @@ paths:
         order outside the caller's scope, or that does not exist, is 404 `order_not_found`
         (it was `200` with an empty list for an unknown order).
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - { $ref: '#/components/parameters/OrderId' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -11141,6 +11154,7 @@ paths:
         yet has none (an empty list). Follows the order's lead scope (ADR 0075): an order outside the
         caller's scope, or that does not exist, is 404 `order_not_found`. Gate `orders.invoices.read`.
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - { $ref: '#/components/parameters/OrderId' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -12279,6 +12293,7 @@ paths:
         deactivated rates. `policy_version` is the policy version the list was read
         at.
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - { name: active, in: query, required: false, schema: { type: boolean } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -12556,6 +12571,7 @@ paths:
         is the current `drug_schedule.mode`; `policy_version` is the policy version the
         list was read at.
       parameters:
+        - $ref: '#/components/parameters/BoundedPageSize'
         - { $ref: '#/components/parameters/StatusFilter' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -15069,6 +15085,15 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    BoundedPageSize:
+      name: page_size
+      in: query
+      required: false
+      description: |
+        A domain-bounded read answers its whole (small, closed) set up to this many rows; absent it
+        answers up to 200. When more rows exist the answer is cut and `has_more` is `true`. An
+        invalid value is 400 `invalid_page_size`.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 200 }
     InboxRowId:
       name: rowId
       in: path
@@ -16088,6 +16113,7 @@ components:
       type: object
       required: [policy_version, items]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         policy_version: { type: integer, format: int64 }
         mode: { type: string, enum: [off, optional, required] }
         items: { type: array, items: { $ref: '#/components/schemas/CompanyScheduleClassDto' } }
@@ -16139,8 +16165,9 @@ components:
 
     ListCompanyGstRatesResponse:
       type: object
-      required: [policy_version, items]
+      required: [has_more, policy_version, items]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         policy_version: { type: integer, format: int64 }
         items: { type: array, items: { $ref: '#/components/schemas/CompanyGstRateDto' } }
 
@@ -16524,8 +16551,9 @@ components:
 
     SavedViewListDto:
       type: object
-      required: [items]
+      required: [has_more, items]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         items: { type: array, items: { $ref: '#/components/schemas/SavedViewDto' } }
 
     CreateSavedViewRequest:
@@ -16687,8 +16715,9 @@ components:
 
     ListSessionsResponse:
       type: object
-      required: [sessions]
+      required: [has_more, sessions]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         sessions:
           type: array
           items: { $ref: '#/components/schemas/SessionDto' }
@@ -17759,8 +17788,9 @@ components:
 
     ListRolesResponse:
       type: object
-      required: [roles]
+      required: [has_more, roles]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         roles:
           type: array
           items: { $ref: '#/components/schemas/RoleDto' }
@@ -17870,16 +17900,18 @@ components:
         Filtered tenant lookup result per GET /api/v1/tenants?slug=...
         Stripe-canon shape: list of 0-1 matches (enumeration-safe; empty
         list when no match OR caller lacks access, indistinguishable).
-      required: [tenants]
+      required: [has_more, tenants]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         tenants:
           type: array
           items: { $ref: '#/components/schemas/TenantDto' }
 
     ListPersonMembershipsResponse:
       type: object
-      required: [memberships]
+      required: [has_more, memberships]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         memberships:
           type: array
           items: { $ref: '#/components/schemas/UserDto' }
@@ -17958,8 +17990,9 @@ components:
 
     ListImpersonationSessionsResponse:
       type: object
-      required: [sessions]
+      required: [has_more, sessions]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         sessions:
           type: array
           items: { $ref: '#/components/schemas/ImpersonationSessionDto' }
@@ -19472,8 +19505,9 @@ components:
 
     ListProductCategoriesResponse:
       type: object
-      required: [items]
+      required: [has_more, items]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         items:
           type: array
           items: { $ref: '#/components/schemas/ProductCategoryDto' }
@@ -21331,8 +21365,9 @@ components:
 
     ListPaymentsResponse:
       type: object
-      required: [payments]
+      required: [has_more, payments]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         payments: { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
 
     ReceivableDto:
@@ -21908,8 +21943,9 @@ components:
 
     ListCreditNotesResponse:
       type: object
-      required: [credit_notes]
+      required: [has_more, credit_notes]
       properties:
+        has_more: { type: boolean, description: "`true` when the `page_size` bound cut the list" }
         credit_notes: { type: array, items: { $ref: '#/components/schemas/CreditNoteDto' } }
 
     InvoiceDto:

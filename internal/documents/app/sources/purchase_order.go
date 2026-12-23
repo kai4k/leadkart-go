@@ -3,15 +3,15 @@ package sources
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PurchaseOrderReader reads one purchase order ([query.ErrFactsNotFound]).
 type PurchaseOrderReader interface {
-	PurchaseOrder(ctx context.Context, tenantID tenant.ID, id string) (query.PurchaseOrderFacts, error)
+	PurchaseOrder(ctx context.Context, tenantID tenancy.ID, id string) (query.PurchaseOrderFacts, error)
 }
 
 // PurchaseOrderData is what the purchase order template reads.

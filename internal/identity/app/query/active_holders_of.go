@@ -5,19 +5,19 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // HolderReader is the read model of the Active members of a company whose roles grant any of a
 // set of permissions (or are super-admin roles).
 type HolderReader interface {
-	ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenant.ID, permissions []string) ([]membership.ID, error)
+	ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]memberid.ID, error)
 }
 
 // ActiveHoldersOfQuery asks for the Active holders of any of Permissions.
 type ActiveHoldersOfQuery struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	Permissions []string
 }
 

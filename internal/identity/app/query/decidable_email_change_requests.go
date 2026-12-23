@@ -6,24 +6,23 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PendingEmailChangeReader is the read model of the pending email-change requests an approver
 // decides; the email-change repository satisfies it.
 type PendingEmailChangeReader interface {
-	ListPending(ctx context.Context, tenantID tenant.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error)
+	ListPending(ctx context.Context, tenantID tenancy.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error)
 }
 
 // DecidableEmailChangeRequestsQuery is one page of the company's approver queue.
 type DecidableEmailChangeRequestsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Actor    authority.Actor
 	PageSize int
 	Cursor   pagination.Cursor
@@ -65,7 +64,7 @@ func (h DecidableEmailChangeRequestsHandler) Handle(ctx context.Context, q Decid
 			return fmt.Errorf("list pending: %w", err)
 		}
 		out.HasMore, out.NextCursor = page.HasMore, page.NextCursor
-		ids := make([]membership.ID, 0, len(page.Items))
+		ids := make([]memberid.ID, 0, len(page.Items))
 		for _, r := range page.Items {
 			ids = append(ids, r.RequesterMembershipID())
 		}

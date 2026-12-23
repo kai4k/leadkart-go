@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -59,19 +59,19 @@ type OrderTokenResult struct {
 
 // TokenReceiptReadModel loads a receipt or a handful, and lists the receipts still earmarked to an order (pending or held).
 type TokenReceiptReadModel interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id receipt.ID) (*receipt.Receipt, error)
-	ListEarmarkedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]receipt.ID, error)
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []receipt.ID) ([]*receipt.Receipt, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id receipt.ID) (*receipt.Receipt, error)
+	ListEarmarkedByOrder(ctx context.Context, tenantID tenancy.ID, orderID string) ([]receipt.ID, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []receipt.ID) ([]*receipt.Receipt, error)
 }
 
 // ApplicationLoader lists a source's applications that stand.
 type ApplicationLoader interface {
-	ListLiveBySource(ctx context.Context, tenantID tenant.ID, sourceID string) ([]*creditapplication.Application, error)
+	ListLiveBySource(ctx context.Context, tenantID tenancy.ID, sourceID string) ([]*creditapplication.Application, error)
 }
 
 // OrderTokenQuery is the order as the order read loaded it (no second load, Task 7 review Minor 3).
 type OrderTokenQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Order    OrderView
 }
 
@@ -146,7 +146,7 @@ func receiptStall(o OrderView, r *receipt.Receipt, now time.Time) (time.Time, bo
 	return time.Time{}, false
 }
 
-func (h OrderTokenHandler) receiptToken(ctx context.Context, tid tenant.ID, o OrderView, earmarked map[receipt.ID]*receipt.Receipt, id receipt.ID,
+func (h OrderTokenHandler) receiptToken(ctx context.Context, tid tenancy.ID, o OrderView, earmarked map[receipt.ID]*receipt.Receipt, id receipt.ID,
 	now time.Time) (*OrderTokenView, error) {
 	r, ok := earmarked[id]
 	if !ok { // applied or released: no longer earmarked
@@ -172,7 +172,7 @@ func (h OrderTokenHandler) receiptToken(ctx context.Context, tid tenant.ID, o Or
 	return v, nil
 }
 
-func (h OrderTokenHandler) chequeToken(ctx context.Context, tid tenant.ID, o OrderView, id payment.ID) (*OrderTokenView, error) {
+func (h OrderTokenHandler) chequeToken(ctx context.Context, tid tenancy.ID, o OrderView, id payment.ID) (*OrderTokenView, error) {
 	paid, err := h.payments.ListByOrder(ctx, tid, order.ID(o.ID))
 	if err != nil {
 		return nil, fmt.Errorf("read the order's payments: %w", err)

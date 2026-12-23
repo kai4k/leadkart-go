@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"io"
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -19,8 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // Admin-managed sign-in (ADR 0078). LeadKart sends no email: an administrator (the
@@ -46,7 +47,7 @@ func handleResetUserPassword(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		temp, err := a.Commands.AdminResetPassword.Handle(r.Context(), command.AdminResetPasswordCommand{
-			TenantID: tenant.ID(tid), MembershipID: mid, Actor: authn.AuthorityFrom(r.Context()),
+			TenantID: tenancy.ID(tid), MembershipID: mid, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		writeTemporaryPassword(w, log, r, temp, err)
 	})
@@ -69,13 +70,13 @@ func handleChangeUserEmail(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.ChangeUserEmail.Handle(r.Context(), command.ChangeUserEmailCommand{
-			TenantID: tenant.ID(tid), MembershipID: mid, Email: addr, Actor: authn.AuthorityFrom(r.Context()),
+			TenantID: tenancy.ID(tid), MembershipID: mid, Email: addr, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeCredentialError(w, log, r, err)
 			return
 		}
-		writeUserResult(w, log, r, a, tenant.ID(tid), mid, nil)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, nil)
 	})
 }
 
@@ -98,7 +99,7 @@ func handleCreateEmailChangeRequest(log *slog.Logger, a app.Application) http.Ha
 			writeBadField(w, ErrCodeInvalidEmail, "new_email", err)
 			return
 		}
-		actor := authn.AuthorityFrom(r.Context())
+		actor := identityquery.AuthorityFrom(r.Context())
 		id, err := a.Commands.CreateEmailChangeRequest.Handle(r.Context(), command.CreateEmailChangeRequestCommand{
 			TenantID: tid, MembershipID: mid, NewEmail: addr, Reason: req.Reason, Actor: actor,
 		})
@@ -138,7 +139,7 @@ func handleListEmailChangeRequests(log *slog.Logger, a app.Application) http.Han
 		var err error
 		if role == "approver" {
 			page, err = a.Queries.DecidableEmailChangeRequests.Handle(r.Context(), query.DecidableEmailChangeRequestsQuery{
-				TenantID: tid, Actor: authn.AuthorityFrom(r.Context()), PageSize: pageSize, Cursor: cursor,
+				TenantID: tid, Actor: identityquery.AuthorityFrom(r.Context()), PageSize: pageSize, Cursor: cursor,
 			})
 		} else {
 			page, err = a.Queries.ListMyEmailChangeRequests.Handle(r.Context(), query.ListMyEmailChangeRequestsQuery{
@@ -161,7 +162,7 @@ func handleGetEmailChangeRequest(log *slog.Logger, a app.Application) http.Handl
 		if !ok {
 			return
 		}
-		dto, err := readEmailChangeRequest(r.Context(), a, tid, id, authn.AuthorityFrom(r.Context()))
+		dto, err := readEmailChangeRequest(r.Context(), a, tid, id, identityquery.AuthorityFrom(r.Context()))
 		if err != nil {
 			writeCredentialError(w, log, r, err)
 			return
@@ -185,7 +186,7 @@ func handleDecideEmailChangeRequest(log *slog.Logger, a app.Application, approve
 		if !ok {
 			return
 		}
-		actor := authn.AuthorityFrom(r.Context())
+		actor := identityquery.AuthorityFrom(r.Context())
 		err := a.Commands.DecideEmailChangeRequest.Handle(r.Context(), command.DecideEmailChangeRequestCommand{
 			TenantID: tid, RequestID: id, Approve: approve, DecisionReason: reason, Actor: actor,
 		})
@@ -206,7 +207,7 @@ func handleCancelEmailChangeRequest(log *slog.Logger, a app.Application) http.Ha
 		if !ok {
 			return
 		}
-		actor := authn.AuthorityFrom(r.Context())
+		actor := identityquery.AuthorityFrom(r.Context())
 		err := a.Commands.CancelEmailChangeRequest.Handle(r.Context(), command.CancelEmailChangeRequestCommand{TenantID: tid, RequestID: id, Caller: mid})
 		writeEmailChangeRequestResult(w, log, r, err, func(ctx context.Context) (EmailChangeRequestDto, error) {
 			return readEmailChangeRequest(ctx, a, tid, id, actor)
@@ -265,7 +266,7 @@ func handlePlatformDecideEmailChangeRequest(log *slog.Logger, a app.Application,
 			return
 		}
 		err := a.Commands.StaffDecideEmailChangeRequest.Handle(r.Context(), command.DecideAsStaffCommand{
-			RequestID: id, Approve: approve, DecisionReason: reason, Actor: authn.AuthorityFrom(r.Context()),
+			RequestID: id, Approve: approve, DecisionReason: reason, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		writeEmailChangeRequestResult(w, log, r, err, func(ctx context.Context) (EmailChangeRequestDto, error) {
 			v, err := a.Queries.GetEmailChangeRequest.Handle(ctx, query.GetEmailChangeRequestQuery{RequestID: id})
@@ -289,7 +290,7 @@ func handlePlatformChangePersonEmail(log *slog.Logger, a app.Application) http.H
 			return
 		}
 		err := a.Commands.ChangePersonEmail.Handle(r.Context(), command.ChangePersonEmailCommand{
-			PersonID: pid, Email: addr, Actor: authn.AuthorityFrom(r.Context()),
+			PersonID: pid, Email: addr, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeCredentialError(w, log, r, err)
@@ -313,7 +314,7 @@ func handlePlatformResetPersonPassword(log *slog.Logger, a app.Application) http
 			return
 		}
 		temp, err := a.Commands.PlatformResetPassword.Handle(r.Context(), command.PlatformResetPasswordCommand{
-			PersonID: pid, MembershipIDs: ids, Actor: authn.AuthorityFrom(r.Context()),
+			PersonID: pid, MembershipIDs: ids, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		writeTemporaryPassword(w, log, r, temp, err)
 	})
@@ -321,13 +322,13 @@ func handlePlatformResetPersonPassword(log *slog.Logger, a app.Application) http
 
 // decodeResetMemberships reads the optional {membership_ids} of a staff reset: no body is none;
 // an id that is not a uuid is 400 validation_failed on membership_ids.
-func decodeResetMemberships(w http.ResponseWriter, r *http.Request) ([]membership.ID, bool) {
+func decodeResetMemberships(w http.ResponseWriter, r *http.Request) ([]memberid.ID, bool) {
 	var req PlatformResetPasswordRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 		return nil, false
 	}
-	out := make([]membership.ID, 0, len(req.MembershipIDs))
+	out := make([]memberid.ID, 0, len(req.MembershipIDs))
 	for _, raw := range req.MembershipIDs {
 		id, err := membership.ParseID(raw)
 		if err != nil {
@@ -383,7 +384,7 @@ func writeEmailChangeRequestPage(w http.ResponseWriter, log *slog.Logger, r *htt
 // readEmailChangeRequest is the company surface's single read, shared by GET and the
 // decision and cancel answers (ADR 0074): the command decides who may see it, the query
 // reads it.
-func readEmailChangeRequest(ctx context.Context, a app.Application, tid tenant.ID, id emailchange.ID, actor authority.Actor) (EmailChangeRequestDto, error) {
+func readEmailChangeRequest(ctx context.Context, a app.Application, tid tenancy.ID, id emailchange.ID, actor authority.Actor) (EmailChangeRequestDto, error) {
 	if err := a.Commands.AuthorizeEmailChangeRequestView.Handle(ctx, command.AuthorizeEmailChangeRequestViewCommand{
 		TenantID: tid, RequestID: id, Actor: actor,
 	}); err != nil {
@@ -409,14 +410,14 @@ func emailChangeRequestDto(v query.EmailChangeRequestView) EmailChangeRequestDto
 }
 
 // callerMembership is the caller's tenant and membership from the verified token.
-func callerMembership(w http.ResponseWriter, r *http.Request) (tenant.ID, membership.ID, bool) {
+func callerMembership(w http.ResponseWriter, r *http.Request) (tenancy.ID, memberid.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	tid, tok := tenancy.FromContext(r.Context())
 	if !ok || c.MembershipID == "" || !tok || tid == "" {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 		return "", "", false
 	}
-	return tenant.ID(tid), membership.ID(c.MembershipID), true
+	return tenancy.ID(tid), memberid.ID(c.MembershipID), true
 }
 
 func parseEmailChangeRequestIDPath(w http.ResponseWriter, r *http.Request) (emailchange.ID, bool) {

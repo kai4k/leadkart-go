@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
@@ -16,7 +16,7 @@ import (
 
 func TestListImports_PagesOneKindNewestFirst(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	log := importlogtest.NewFakeRepository()
 	var products []string // oldest first
 	for i := range 5 {
@@ -25,7 +25,7 @@ func TestListImports_PagesOneKindNewestFirst(t *testing.T) {
 		seedImport(log, tid, id, "products", logNow.Add(-time.Duration(5-i)*time.Hour), importlog.StatusDone)
 	}
 	seedImport(log, tid, uuid.NewString(), "suppliers", logNow, importlog.StatusDone)
-	seedImport(log, tenant.ID(uuid.NewString()), uuid.NewString(), "products", logNow, importlog.StatusDone)
+	seedImport(log, tenancy.ID(uuid.NewString()), uuid.NewString(), "products", logNow, importlog.StatusDone)
 	h := query.NewListImportsHandler(log, func() time.Time { return logNow })
 
 	first, err := h.Handle(t.Context(), query.ListImportsQuery{TenantID: tid, Kind: "products", PageSize: 2})
@@ -53,7 +53,7 @@ func TestListImports_PagesOneKindNewestFirst(t *testing.T) {
 
 func TestListImports_ReadsStatusAtTheQueryClock(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	log := importlogtest.NewFakeRepository()
 	seedImport(log, tid, uuid.NewString(), "products", logNow.Add(-2*importlog.StaleAfter), importlog.StatusRunning)
 	h := query.NewListImportsHandler(log, func() time.Time { return logNow })

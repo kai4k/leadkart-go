@@ -258,6 +258,9 @@ func walkSources(t *testing.T, root, sub, ext string, includeTests bool, fn func
 		if !strings.HasPrefix(f.rel, prefix) {
 			continue
 		}
+		if sub == "internal" && !includeTests && compositionRootSource(f.rel) {
+			continue
+		}
 		if !includeTests && strings.HasSuffix(f.rel, "_test.go") {
 			continue
 		}
@@ -406,4 +409,11 @@ func internalModuleOf(p string) (mod, rest string, ok bool) {
 	}
 	mod, rest, _ = strings.Cut(tail, "/")
 	return mod, rest, true
+}
+
+// compositionRootSource reports whether rel is production wiring under internal/host: the composition
+// root (it was cmd/api and cmd/internal before it became importable for the tests), which the gates on
+// internal/ do not judge as a module. The test helpers in hosttest are judged like any package.
+func compositionRootSource(rel string) bool {
+	return strings.HasPrefix(rel, "internal/host/") && !strings.HasPrefix(rel, "internal/host/hosttest/")
 }

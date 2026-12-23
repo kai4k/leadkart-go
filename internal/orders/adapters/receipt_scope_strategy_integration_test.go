@@ -2,19 +2,15 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 100,000 receipts and 5,000 customer accounts in two statements as the schema owner (foreign keys
-// off: the walks, not the order graph, are under test); the repository inserts one aggregate at a time.
 
 package adapters_test
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -22,38 +18,24 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // seedScopeCompany seeds the company of the strategy tests: 100,000 receipts of 5,000 customers (md5('scope' || k), 20 each), each with an account,
 // as the schema owner (foreign keys off), given back when the test ends. It answers the company and the owner connection.
-func seedScopeCompany(t *testing.T) (uuid.UUID, *pgx.Conn) {
+func seedScopeCompany(t *testing.T) (uuid.UUID, *ownerseed.Queries) {
 	t.Helper()
 	ctx := t.Context()
 	tid := uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-	        earmark, earmark_reason, created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, 9000 + g, md5('scope' || (g % 5000))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 400), 100 + (g * 37) % 700,
-	          'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
-	   FROM generate_series(0, 99999) g`, tid)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, hold, hold_reason, version, created_by_membership_id,
-	        updated_by_membership_id, updated_at)
-	   SELECT $1, md5('scope' || k)::uuid, 'auto', '', 1, gen_random_uuid(), gen_random_uuid(), now() FROM generate_series(0, 4999) k`, tid)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.customer_accounts`)
-	require.NoError(t, err)
+	owner, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedScopeReceipts(ctx, tid.String()))
+	require.NoError(t, q.OrdersIZSeedScopeAccounts(ctx, tid.String()))
+	pgtest.Analyze(t, owner, "orders.receipts", "orders.customer_accounts")
 
-	return tid, owner
+	return tid, q
 }
 
 // LF-SB (review I2): a company of 100,000 receipts of 5,000 customers (20 each), each with an account. A rep's scope is every lead assigned to them, most of them
@@ -63,27 +45,18 @@ func TestReceiptList_AScopePagedToItsEndAnswersItsReceipts(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	tid, owner := seedScopeCompany(t)
-	// a scope: the first `customers` customers and, to make `ids` leads, prospects who never paid
-	scopeOf := func(customers, ids int) []string {
-		rows, qerr := owner.Query(ctx, `SELECT (CASE WHEN k < $1 THEN md5('scope' || k) ELSE md5('prospect' || k) END)::uuid::text FROM generate_series(0, $2::int - 1) k`, customers, ids)
-		require.NoError(t, qerr)
-		out, cerr := pgx.CollectRows(rows, pgx.RowTo[string])
-		require.NoError(t, cerr)
-		return out
-	}
 	type receipt struct {
 		id         string
 		amount     int64
 		receivedOn string
 	}
 	all := func(scope []string) []receipt {
-		rows, qerr := owner.Query(ctx, `SELECT id::text, amount_paise, received_on::text FROM orders.receipts WHERE tenant_id = $1 AND customer_lead_id = ANY($2::uuid[])`, tid, scope)
+		rows, qerr := owner.OrdersIZReadReceiptsOfCustomers(ctx, ownerseed.OrdersIZReadReceiptsOfCustomersParams{TenantID: tid.String(), Customers: scope})
 		require.NoError(t, qerr)
-		out, cerr := pgx.CollectRows(rows, func(r pgx.CollectableRow) (receipt, error) {
-			var x receipt
-			return x, r.Scan(&x.id, &x.amount, &x.receivedOn)
-		})
-		require.NoError(t, cerr)
+		out := make([]receipt, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, receipt{r.ID, r.AmountPaise, r.ReceivedOn})
+		}
 		return out
 	}
 
@@ -127,12 +100,15 @@ func TestReceiptList_AScopePagedToItsEndAnswersItsReceipts(t *testing.T) {
 }
 
 // scopeOf is a rep's scope: the first `customers` customers of seedScopeCompany and prospects who never paid, `ids` leads in all.
-func scopeOf(t *testing.T, owner *pgx.Conn, customers, ids int) []string {
-	t.Helper()
-	rows, err := owner.Query(t.Context(), `SELECT (CASE WHEN k < $1 THEN md5('scope' || k) ELSE md5('prospect' || k) END)::uuid::text FROM generate_series(0, $2::int - 1) k`, customers, ids)
-	require.NoError(t, err)
-	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+func scopeOf(customers, ids int) []string {
+	out := make([]string, 0, ids)
+	for k := range ids {
+		if k < customers {
+			out = append(out, md5UUID("scope", k))
+		} else {
+			out = append(out, md5UUID("prospect", k))
+		}
+	}
 	return out
 }
 
@@ -141,7 +117,7 @@ func requestsOf(t *testing.T, reader *adapters.ReceiptReader, tid string, f quer
 	t.Helper()
 	cursor := pagination.Cursor{}
 	for toEnd = 1; toEnd < 10_000; toEnd++ {
-		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid), f, sort, cursor, page)
+		scan, err := reader.ListReceiptsPage(t.Context(), tenancy.ID(tid), f, sort, cursor, page)
 		require.NoError(t, err)
 		rows += len(scan.Rows)
 		if toFill == 0 && rows >= page {
@@ -174,10 +150,10 @@ func requestsOf(t *testing.T, reader *adapters.ReceiptReader, tid string, f quer
 // receipts of 100,000), and the whole list in receipts / page requests, not about a hundred.
 func TestReceiptList_ARepWithFewCustomersFillsAPageInOneRequest(t *testing.T) {
 	t.Parallel()
-	tid, owner := seedScopeCompany(t)
+	tid, _ := seedScopeCompany(t)
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
-	scope := scopeOf(t, owner, 20, 2000)
+	scope := scopeOf(20, 2000)
 	f := query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}
 	for _, sort := range []listquery.Sort{{Key: "date", Dir: listquery.Desc}, {Key: "amount", Dir: listquery.Asc}} {
 		toFill, toEnd, rows := requestsOf(t, reader, tid.String(), f, sort, 50)
@@ -197,7 +173,7 @@ func TestReceiptList_ARepWithFewCustomersFillsAPageInOneRequest(t *testing.T) {
 // Both sides of every boundary: k x p = 10,200 and 10,251, and k = 19 and 20 with a filter.
 func TestReceiptList_AScopeIsReadByTheOneStatementTheBatchOrTheCompanyWalk(t *testing.T) {
 	t.Parallel()
-	tid, owner := seedScopeCompany(t)
+	tid, _ := seedScopeCompany(t)
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
@@ -221,13 +197,13 @@ func TestReceiptList_AScopeIsReadByTheOneStatementTheBatchOrTheCompanyWalk(t *te
 		{"a filter, 19 customers: one batch of 19 walks", adapters.ScopeBatchMaxCustomers, 51, true, 0, adapters.ScopeBatchMaxCustomers, 0, 1},
 		{"a filter, 20 customers: the company's walk", adapters.ScopeBatchMaxCustomers + 1, 51, true, 0, 0, 1, 0},
 	} {
-		scope := scopeOf(t, owner, tc.customers, 1000)
+		scope := scopeOf(tc.customers, 1000)
 		counter.Reset()
 		f := query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}
 		if tc.filtered {
 			f.Methods = []string{"upi"}
 		}
-		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid.String()), f, sort, pagination.Cursor{}, tc.limit)
+		scan, err := reader.ListReceiptsPage(t.Context(), tenancy.ID(tid.String()), f, sort, pagination.Cursor{}, tc.limit)
 		require.NoError(t, err, tc.name)
 		counts := counter.Counts()
 		require.Equal(t, 1, counts["ListReceiptCustomersOfScope"], "%s: the scope is reduced once", tc.name)
@@ -248,23 +224,13 @@ func TestReceiptList_AFilteredScopeWithOneBigCustomerTakesTheCompanyWalk(t *test
 	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-	        earmark, earmark_reason, created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, 50000 + g, md5('skew' || CASE WHEN g < 3000 THEN 0 ELSE 1 + (g - 3000) % 199 END)::uuid, 100 + (g * 37) % 900,
-	          CASE WHEN g % 4 = 0 THEN 'cash' ELSE 'upi' END, current_date - (g % 300), 100 + (g * 37) % 900, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
-	   FROM generate_series(0, 10362) g`, tid)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
-	require.NoError(t, err)
-	rows, err := owner.Query(ctx, `SELECT md5('skew' || k)::uuid::text FROM generate_series(0, 199) k`)
-	require.NoError(t, err)
-	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	owner, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedSkewReceipts(ctx, tid.String()))
+	pgtest.Analyze(t, owner, "orders.receipts")
+	scope := make([]string, 0, 200)
+	for k := range 200 {
+		scope = append(scope, md5UUID("skew", k))
+	}
 
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
@@ -291,23 +257,13 @@ func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-	        earmark, earmark_reason, created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, 20000 + g, md5('res' || (g % 20))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
-	          current_date - (g % 25), 100 + (g * 37) % 90, 'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
-	   FROM generate_series(0, 1199) g`, tid)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
-	require.NoError(t, err)
-	rows, err := owner.Query(ctx, `SELECT md5('res' || k)::uuid::text FROM generate_series(0, 19) k`)
-	require.NoError(t, err)
-	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	owner, q := replicaOwner(t)
+	require.NoError(t, q.OrdersIZSeedResidualReceipts(ctx, tid.String()))
+	pgtest.Analyze(t, owner, "orders.receipts")
+	scope := make([]string, 0, 20)
+	for k := range 20 {
+		scope = append(scope, md5UUID("res", k))
+	}
 
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
@@ -320,13 +276,12 @@ func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
 				amount int64
 				on     string
 			}
-			rows, qerr := owner.Query(ctx, `SELECT id::text, amount_paise, received_on::text FROM orders.receipts WHERE tenant_id = $1 AND method = 'cash' AND customer_lead_id = ANY($2::uuid[])`, tid, scope[:customers])
+			rows, qerr := q.OrdersIZReadCashReceiptsOfCustomers(ctx, ownerseed.OrdersIZReadCashReceiptsOfCustomersParams{TenantID: tid.String(), Customers: scope[:customers]})
 			require.NoError(t, qerr)
-			want, cerr := pgx.CollectRows(rows, func(r pgx.CollectableRow) (receipt, error) {
-				var x receipt
-				return x, r.Scan(&x.id, &x.amount, &x.on)
-			})
-			require.NoError(t, cerr)
+			want := make([]receipt, 0, len(rows))
+			for _, r := range rows {
+				want = append(want, receipt{r.ID, r.AmountPaise, r.ReceivedOn})
+			}
 			slices.SortFunc(want, func(a, b receipt) int {
 				c := strings.Compare(a.on, b.on)
 				if sort.Key == "amount" {
@@ -354,7 +309,7 @@ func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
 // residual.
 func TestReceiptList_AScopeOfMoreLeadsThanTheReductionExaminesIsTheCompanyWalk(t *testing.T) {
 	t.Parallel()
-	tid, owner := seedScopeCompany(t)
+	tid, _ := seedScopeCompany(t)
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
@@ -369,8 +324,8 @@ func TestReceiptList_AScopeOfMoreLeadsThanTheReductionExaminesIsTheCompanyWalk(t
 		{adapters.ScopeLeadProbes + 1, 0, 0, 1},
 	} {
 		counter.Reset()
-		scope := scopeOf(t, owner, 20, tc.leads)
-		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, pagination.Cursor{}, 51)
+		scope := scopeOf(20, tc.leads)
+		scan, err := reader.ListReceiptsPage(t.Context(), tenancy.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, pagination.Cursor{}, 51)
 		require.NoError(t, err)
 		counts := counter.Counts()
 		require.Equal(t, tc.reductions, counts["ListReceiptCustomersOfScope"], "%d leads: reductions", tc.leads)

@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — // reads the seeded identities and the audit payload straight from the tables:
-// what the seed wrote is the subject, and no route returns it.
 // arch-test:no-synctest — the revoke-race test waits on a real Postgres advisory lock held by
 // another transaction; no virtual clock reaches it.
 
@@ -18,16 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 
 	"github.com/leadkart/leadkart-go/cmd/bootstrap/seedtest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -55,14 +53,14 @@ func TestSeedSuperAdmin_FreshDatabase(t *testing.T) {
 	db := startTestDB(t, ctx)
 
 	// 1. First run — seeds 5 rows.
-	if err := runOnce(ctx, db, email, password, firstName, lastName, true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, firstName, lastName, true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	assertSeedState(t, ctx, db, email, password, firstName, lastName)
 
 	// 2. Re-run on already-seeded DB — must be a no-op (no errors,
 	//    no duplicate rows). ON CONFLICT branches do the heavy lifting.
-	if err := runOnce(ctx, db, email, password, firstName, lastName, true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, firstName, lastName, true); err != nil {
 		t.Fatalf("re-seed: %v", err)
 	}
 	assertSeedState(t, ctx, db, email, password, firstName, lastName)
@@ -79,44 +77,20 @@ func TestSeedSuperAdmin_CreatingTheSuperAdminIsAudited(t *testing.T) {
 	db := startTestDB(t, ctx)
 	const address, password = "platform-admin@bootstrap.test", "BootstrapTestPassword!2026"
 	for range 2 {
-		if err := runOnce(ctx, db, address, password, "Boot", "Strap", true); err != nil {
+		if err := runOnce(ctx, db.SQL, address, password, "Boot", "Strap", true); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
 
-	var personID, membershipID, tenantID string
-	if err := db.QueryRowContext(ctx, `
-		SELECT p.id::text, m.id::text, t.id::text
-		FROM   identity.persons p
-		JOIN   identity.tenant_memberships m ON m.person_id = p.id
-		JOIN   identity.tenants t ON t.id = m.tenant_id AND t.slug = 'platform'
-		WHERE  p.email = $1`, address).Scan(&personID, &membershipID, &tenantID); err != nil {
-		t.Fatalf("read the Super Admin: %v", err)
-	}
-	rows, err := db.QueryContext(ctx, `
-		SELECT coalesce(user_id::text, ''), coalesce(tenant_id::text, ''), succeeded, payload::text
-		FROM   common.audit_log_entry
-		WHERE  action = $1`, audit.ActionBootstrapSuperAdminCreated)
-	if err != nil {
-		t.Fatalf("read audit rows: %v", err)
-	}
-	defer func() { _ = rows.Close() }()
+	personID, membershipID, tenantID := seedtest.PlatformSuperAdminIDs(t, ctx, db, address)
 	var got []string
-	for rows.Next() {
-		var user, tenantOf, payload string
-		var ok bool
-		if err := rows.Scan(&user, &tenantOf, &ok, &payload); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		if user != "" || tenantOf != tenantID || !ok || !strings.Contains(payload, personID) || !strings.Contains(payload, membershipID) ||
-			strings.Contains(payload, address) || strings.Contains(payload, password) {
+	for _, r := range seedtest.AuditRowsByAction(t, ctx, db, audit.ActionBootstrapSuperAdminCreated) {
+		if r.UserID != "" || r.TenantID != tenantID || !r.Succeeded || !strings.Contains(r.Payload, personID) || !strings.Contains(r.Payload, membershipID) ||
+			strings.Contains(r.Payload, address) || strings.Contains(r.Payload, password) {
 			t.Errorf("bootstrap row = user %q tenant %q succeeded %v payload %s, want the platform company, the new person and membership, no email or password",
-				user, tenantOf, ok, payload)
+				r.UserID, r.TenantID, r.Succeeded, r.Payload)
 		}
-		got = append(got, payload)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("rows: %v", err)
+		got = append(got, r.Payload)
 	}
 	if len(got) != 1 {
 		t.Fatalf("two bootstrap runs left %d bootstrap.super_admin_created rows, want exactly 1: %v", len(got), got)
@@ -136,14 +110,14 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	defer cancel()
 	db := startTestDB(t, ctx)
 
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	firstID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
 
 	// Idempotent: same id, still one active SuperAdmin.
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("second seed: %v", err)
 	}
 	secondID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
@@ -159,14 +133,14 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	// Re-review 4 R2: the role half of the live-SuperAdmin rule (AND r.is_active): the same
 	// address, whose only SuperAdmin role is now inactive, is refused and nothing is written.
 	// Removing that condition from the adoption query adopts them again, and fails here.
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err == nil || !strings.Contains(err.Error(), "deactivated") {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err == nil || !strings.Contains(err.Error(), "deactivated") {
 		t.Fatalf("bootstrap over a SuperAdmin whose role is inactive: %v, want a refusal naming the deactivation", err)
 	}
 	if n := seedtest.CountSuperAdminRoles(t, ctx, db); n != 0 {
 		t.Fatalf("%d active super-admin roles after the refusal, want none (nothing written)", n)
 	}
 	const next = "platform-admin-next@bootstrap.test"
-	if err := runOnce(ctx, db, next, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, next, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("seed with inactive same-name role: %v", err)
 	}
 	thirdID, _, isSuper, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
@@ -201,7 +175,7 @@ func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.
 	db := startTestDB(t, ctx)
 	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), email, "")
 
-	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
 		t.Fatalf("bootstrap over a person who is not the SuperAdmin: %v, want a refusal naming %s", err, envSuperAdminEmail)
 	}
@@ -228,7 +202,7 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
@@ -236,7 +210,7 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
 	seedtest.DeactivateMembership(t, ctx, db, membershipID)
 
-	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "deactivated") {
 		t.Fatalf("bootstrap over a deactivated SuperAdmin: %v, want a refusal naming %s and the deactivation", err, envSuperAdminEmail)
 	}
@@ -260,14 +234,14 @@ func TestSeedSuperAdmin_RefusesAGloballySuspendedSuperAdmin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
 	seedtest.SuspendPerson(t, ctx, db, personID)
 
-	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "suspended") {
 		t.Fatalf("bootstrap over a globally suspended SuperAdmin: %v, want a refusal naming %s and the suspension", err, envSuperAdminEmail)
 	}
@@ -291,14 +265,14 @@ func TestSeedSuperAdmin_RefusesAnInactiveSuperAdminPerson(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
 	seedtest.DeactivatePerson(t, ctx, db, personID)
 
-	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "inactive") {
 		t.Fatalf("bootstrap over an inactive SuperAdmin person: %v, want a refusal naming %s and the inactive person", err, envSuperAdminEmail)
 	}
@@ -324,27 +298,27 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db, dsn := startTestDBWithDSN(t, ctx)
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
 	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
 
-	revoke, err := db.BeginTx(ctx, nil)
+	revoke, err := db.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = revoke.Rollback() }()
+	defer func() { _ = revoke.Rollback(ctx) }()
 	seedtest.LockTenantAuthority(t, ctx, revoke, tenantID)
 
-	done, proceeded := runOnceInBackground(ctx, db, email, password)
+	done, proceeded := runOnceInBackground(ctx, db.SQL, email, password)
 	if err := pgtest.RequireQueued(ctx, dsn, "%pg_advisory_xact_lock%", seedtest.BackendPID(t, ctx, revoke), proceeded); err != nil {
 		t.Fatalf("bootstrap must queue behind the revoke's platform authority lock (it decided before the revoke, and could undo it): %v", err)
 	}
 
 	seedtest.DeactivateMembership(t, ctx, revoke, membershipID)
-	if err := revoke.Commit(); err != nil {
+	if err := revoke.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -373,19 +347,19 @@ func TestSeedSuperAdmin_FirstRunOverlappingAnotherFirstRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db, dsn := startTestDBWithDSN(t, ctx)
-	other, err := db.BeginTx(ctx, nil)
+	other, err := db.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = other.Rollback() }()
+	defer func() { _ = other.Rollback(ctx) }()
 	otherTenant := ids.NewV7().String()
 	seedtest.InsertPlatformTenant(t, ctx, other, otherTenant)
 
-	done, proceeded := runOnceInBackground(ctx, db, email, password)
+	done, proceeded := runOnceInBackground(ctx, db.SQL, email, password)
 	if err := pgtest.RequireQueued(ctx, dsn, seedtest.PlatformTenantInsertLike, seedtest.BackendPID(t, ctx, other), proceeded); err != nil {
 		t.Fatalf("bootstrap must wait for the other first run's uncommitted platform tenant: %v", err)
 	}
-	if err := other.Commit(); err != nil {
+	if err := other.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -432,7 +406,7 @@ func runOnceInBackground(ctx context.Context, db *sql.DB, email, password string
 	return result, ended
 }
 
-func (g *gatedLock) LockTenantAuthority(ctx context.Context, tenantID tenant.ID) error {
+func (g *gatedLock) LockTenantAuthority(ctx context.Context, tenantID tenancy.ID) error {
 	if err := g.inner.LockTenantAuthority(ctx, tenantID); err != nil {
 		return err
 	}
@@ -461,7 +435,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db, dsn := startTestDBWithDSN(t, ctx)
-	if err := runOnce(ctx, db, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
@@ -470,7 +444,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	roleID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
 	// The revoking staff member is a second, real platform member (the command re-reads its actor).
 	const second = "second-admin@bootstrap.test"
-	if err := runOnce(ctx, db, second, password, "Second", "Admin", true); err != nil {
+	if err := runOnce(ctx, db.SQL, second, password, "Second", "Admin", true); err != nil {
 		t.Fatalf("second seed: %v", err)
 	}
 	secondPerson, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, second)
@@ -484,12 +458,12 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	lock := &gatedLock{inner: adapters.NewAuthorityLockPG(), held: make(chan struct{}), release: make(chan struct{})}
 	revoke := command.NewRevokeUserRoleHandler(tx, lock, adapters.NewMembershipRepository(pool, tx), adapters.NewRoleRepository(pool, tx),
-		adapters.NewPersonRepository(pool, tx), adapters.NewLoginRepository(pool, tx), time.Now)
+		adapters.NewPersonRepository(pool, tx), adapters.NewLoginRepository(pool, tx), testNewStamp, time.Now)
 	rank := authority.RankNone.Int()
 	actor, err := authority.NewActor(authority.ActorInput{
-		MembershipID: membership.ID(secondMembership), TenantID: tenant.ID(tenantID), Rank: &rank, IsSuperUser: true,
+		MembershipID: memberid.ID(secondMembership), TenantID: tenancy.ID(tenantID), Rank: &rank, IsSuperUser: true,
 		EffectivePermissions: []string{permission.IdentityPermissions.Platform.UsersManage},
-		OperatorPersonID:     person.ID(secondPerson), PlatformTenantID: tenant.ID(tenantID),
+		OperatorPersonID:     person.ID(secondPerson), PlatformTenantID: tenancy.ID(tenantID),
 	})
 	if err != nil {
 		t.Fatalf("actor: %v", err)
@@ -498,7 +472,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	revoked := make(chan error, 1)
 	go func() {
 		revoked <- revoke.Handle(ctx, command.RevokeUserRoleCommand{
-			TenantID: tenant.ID(tenantID), MembershipID: membership.ID(membershipID), RoleID: role.ID(roleID), Actor: actor,
+			TenantID: tenancy.ID(tenantID), MembershipID: memberid.ID(membershipID), RoleID: role.ID(roleID), Actor: actor,
 		})
 	}()
 	select {
@@ -509,7 +483,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 		t.Fatal("the revoke never took the platform authority lock")
 	}
 
-	done, proceeded := runOnceInBackground(ctx, db, email, password)
+	done, proceeded := runOnceInBackground(ctx, db.SQL, email, password)
 	if err := pgtest.RequireQueued(ctx, dsn, "%pg_advisory_xact_lock%", lock.pid, proceeded); err != nil {
 		t.Fatalf("bootstrap must queue behind the API's revoke holding the platform authority lock: %v", err)
 	}
@@ -545,7 +519,7 @@ func TestSeedSuperAdmin_CanonicalisesTheConfiguredAddress(t *testing.T) {
 	}
 	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), "founder@bootstrap.test", theirs)
 
-	err = runOnce(ctx, db, " Founder@Bootstrap.TEST ", "BootstrapTestPassword!2026", "Boot", "Strap", true)
+	err = runOnce(ctx, db.SQL, " Founder@Bootstrap.TEST ", "BootstrapTestPassword!2026", "Boot", "Strap", true)
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
 		t.Fatalf("bootstrap at a differently cased address of a company member: %v, want a refusal naming %s", err, envSuperAdminEmail)
 	}
@@ -563,13 +537,13 @@ func TestSeedSuperAdmin_MissingEnv_NoOp(t *testing.T) {
 	defer cancel()
 	db := startTestDB(t, ctx)
 
-	if err := runOnce(ctx, db, "", "", "", "", false); err != nil {
+	if err := runOnce(ctx, db.SQL, "", "", "", "", false); err != nil {
 		t.Fatalf("expected nil on empty env, got %v", err)
 	}
 	assertRowCounts(t, ctx, db, 0)
 }
 
-func assertSeedState(t *testing.T, ctx context.Context, db *sql.DB, email, password, firstName, lastName string) {
+func assertSeedState(t *testing.T, ctx context.Context, db *testDBHandle, email, password, firstName, lastName string) {
 	t.Helper()
 
 	// Tenant.
@@ -624,7 +598,7 @@ func assertSeedState(t *testing.T, ctx context.Context, db *sql.DB, email, passw
 	}
 }
 
-func assertRowCounts(t *testing.T, ctx context.Context, db *sql.DB, want int) {
+func assertRowCounts(t *testing.T, ctx context.Context, db *testDBHandle, want int) {
 	t.Helper()
 
 	tenants := seedtest.CountTenantsBySlug(t, ctx, db, "platform")
@@ -655,7 +629,7 @@ func assertRowCounts(t *testing.T, ctx context.Context, db *sql.DB, want int) {
 // returns a *sql.DB connected as the owning superuser. Bootstrap
 // runs as the superuser in production too (it bypasses RLS via
 // owner privileges) — the test mirrors that.
-func startTestDB(t *testing.T, ctx context.Context) *sql.DB {
+func startTestDB(t *testing.T, ctx context.Context) *testDBHandle {
 	t.Helper()
 	db, _ := startTestDBWithDSN(t, ctx)
 	return db
@@ -663,7 +637,7 @@ func startTestDB(t *testing.T, ctx context.Context) *sql.DB {
 
 // startTestDBWithDSN is [startTestDB] that also answers the connection string, for a test that
 // runs the API's own commands (a pgx pool) against the same database.
-func startTestDBWithDSN(t *testing.T, ctx context.Context) (*sql.DB, string) {
+func startTestDBWithDSN(t *testing.T, ctx context.Context) (*testDBHandle, string) {
 	t.Helper()
 	dsn := testDB.Database(t).OwnerDSN
 	db, err := sql.Open("pgx", dsn)
@@ -674,7 +648,19 @@ func startTestDBWithDSN(t *testing.T, ctx context.Context) (*sql.DB, string) {
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("ping: %v", err)
 	}
-	return db, dsn
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return &testDBHandle{SQL: db, Pool: pool}, dsn
+}
+
+// testDBHandle is the test database twice over: SQL for the bootstrap run (it runs on database/sql)
+// and the embedded pgx pool for the seedtest helpers.
+type testDBHandle struct {
+	SQL *sql.DB
+	*pgxpool.Pool
 }
 
 // verifyPassword wraps argon2.Verify so the assertion site stays

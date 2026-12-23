@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings/commercesettingstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fakeSeries answers what the number series printed this year from a fixed value and counts the reads.
@@ -19,7 +19,7 @@ type fakeSeries struct {
 	reads  *int
 }
 
-func (f fakeSeries) SeriesThisYear(context.Context, tenant.ID) (commercepolicy.IssuedSeries, error) {
+func (f fakeSeries) SeriesThisYear(context.Context, tenancy.ID) (commercepolicy.IssuedSeries, error) {
 	if f.reads != nil {
 		*f.reads++
 	}

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PersonView is the wire-shape of a [person.Person] for Platform read endpoints.
@@ -148,7 +148,7 @@ func (h ListPersonMembershipsHandler) Handle(ctx context.Context, q ListPersonMe
 	if err != nil {
 		return nil, fmt.Errorf("list_person_memberships: list: %w", err)
 	}
-	ids := make([]tenant.ID, 0, len(mems))
+	ids := make([]tenancy.ID, 0, len(mems))
 	for _, m := range mems {
 		ids = append(ids, m.TenantID())
 	}

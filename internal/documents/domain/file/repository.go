@@ -3,7 +3,7 @@ package file
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Repository stores files. A file is added once and never changed.
@@ -12,5 +12,5 @@ import (
 type Repository interface {
 	Add(ctx context.Context, f *File) error
 	// GetByID answers ErrNotFound when the company has no such file.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*File, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*File, error)
 }

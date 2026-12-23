@@ -1,0 +1,2 @@
+code:GET /api/v1/widgets
+spec:GET /api/v1/ghosts

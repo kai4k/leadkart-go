@@ -10,7 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -21,7 +21,7 @@ type fakeInvoices struct {
 	listCalls int
 }
 
-func (f *fakeInvoices) ListInvoices(_ context.Context, _ tenant.ID, q query.InvoiceReadQuery, _ pagination.Cursor, limit int) ([]query.InvoiceRowView, error) {
+func (f *fakeInvoices) ListInvoices(_ context.Context, _ tenancy.ID, q query.InvoiceReadQuery, _ pagination.Cursor, limit int) ([]query.InvoiceRowView, error) {
 	f.gotQuery, f.gotLimit, f.listCalls = q, limit, f.listCalls+1
 	return append([]query.InvoiceRowView(nil), f.rows...), nil
 }

@@ -93,3 +93,11 @@ func TestGenerators_DoNotRepeatAcrossFakers(t *testing.T) {
 		t.Error("FirstName() is empty")
 	}
 }
+
+func TestMobileE164_IsTheMobileWithTheCountryCode(t *testing.T) {
+	t.Parallel()
+	f := New(t)
+	if got := f.MobileE164(); len(got) != 13 || got[:3] != "+91" {
+		t.Fatalf("MobileE164 = %q, want +91 and ten digits", got)
+	}
+}

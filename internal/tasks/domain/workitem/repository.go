@@ -7,7 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ----- Sentinel errors ------------------------------------------------------
@@ -57,42 +57,42 @@ type Repository interface {
 	//
 	// Returns [ErrNotFound] when the work item doesn't exist in the
 	// tenant (or RLS hides it).
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*WorkItem) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*WorkItem) (bool, error)) error
 
 	// GetByID returns the work item from the supplied tenant or
 	// [ErrNotFound]. Read-only path; does not drain events.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*WorkItem, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*WorkItem, error)
 
 	// GetOpenBySource returns the OPEN (pending / in_progress) work
 	// item for the supplied source pair, or [ErrNotFound] when none
 	// exists in the tenant. Used by the auto-complete-by-source flow
 	// to find the matching CallbackReminder when a new CallLog logs
 	// the corresponding callback.
-	GetOpenBySource(ctx context.Context, tenantID tenant.ID, entityType, entityID string) (*WorkItem, error)
+	GetOpenBySource(ctx context.Context, tenantID tenancy.ID, entityType, entityID string) (*WorkItem, error)
 
 	// ListPage is the cursor-paginated list endpoint per ADR 0038.
 	// Sort tuple is (due_at DESC, id DESC). filter narrows the
 	// returned set; all filter fields are optional (zero values mean
 	// no filter).
-	ListPage(ctx context.Context, tenantID tenant.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*WorkItem], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*WorkItem], error)
 
 	// ListOverdueCandidates returns up to `limit` work items in
 	// pending/in_progress state whose due_at is strictly before
 	// `asOf`. Used by the periodic overdue-scan job per BRD §6.8.
 	// Cross-tenant (scanner runs under platform scope); tenantID is
 	// optional and zero means "all tenants".
-	ListOverdueCandidates(ctx context.Context, tenantID tenant.ID, asOf time.Time, limit int) ([]*WorkItem, error)
+	ListOverdueCandidates(ctx context.Context, tenantID tenancy.ID, asOf time.Time, limit int) ([]*WorkItem, error)
 
 	// CountDashboard returns the BRD §6.8 dashboard tallies for the caller's scope, the same
 	// rule as the list (ADR 0076 V8): the work items assigned to one of visibleMembershipIDs
 	// (inactive members included), plus those alsoAssignedBy made ("assigned by me", ""
 	// for none). A nil visibleMembershipIDs counts the whole company. `asOf` is the
 	// reference instant for Today (same calendar day) + CompletedToday.
-	CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (DashboardCounts, error)
+	CountDashboard(ctx context.Context, tenantID tenancy.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (DashboardCounts, error)
 
 	// CountOpenByState returns how many open tasks (pending, in progress, overdue) one member
 	// holds: what a leaver leaves behind (ADR 0076 handover summary).
-	CountOpenByState(ctx context.Context, tenantID tenant.ID, assignee string) (OpenCounts, error)
+	CountOpenByState(ctx context.Context, tenantID tenancy.ID, assignee string) (OpenCounts, error)
 }
 
 // OpenCounts is the open tasks one member holds, by state.

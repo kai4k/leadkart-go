@@ -7,9 +7,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoleView is the wire-shape of a [role.Role] for read endpoints.
@@ -33,7 +33,7 @@ type RoleView struct {
 
 // GetRoleQuery returns the role detail by ID.
 type GetRoleQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	RoleID   role.ID
 }
 
@@ -73,7 +73,7 @@ func (h GetRoleHandler) Handle(ctx context.Context, q GetRoleQuery) (RoleView, e
 
 // lookupParent returns the active parent role ID, or "" for roots.
 // ErrEdgeNotFound is the expected "no parent" signal, not an error.
-func (h GetRoleHandler) lookupParent(ctx context.Context, tenantID tenant.ID, id role.ID) (string, error) {
+func (h GetRoleHandler) lookupParent(ctx context.Context, tenantID tenancy.ID, id role.ID) (string, error) {
 	if h.edges == nil {
 		return "", nil
 	}
@@ -92,7 +92,7 @@ func (h GetRoleHandler) lookupParent(ctx context.Context, tenantID tenant.ID, id
 // ListRolesQuery lists the roles of the supplied tenant by status. A role is never deleted
 // (ADR 0073): Status picks active (the zero value and the default), inactive or all.
 type ListRolesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Status   lifecycle.StatusFilter
 }
 
@@ -146,7 +146,7 @@ func (h ListRolesHandler) Handle(ctx context.Context, q ListRolesQuery) (ListRol
 	return res, nil
 }
 
-func (h ListRolesHandler) lookupParent(ctx context.Context, tenantID tenant.ID, id role.ID) (string, error) {
+func (h ListRolesHandler) lookupParent(ctx context.Context, tenantID tenancy.ID, id role.ID) (string, error) {
 	if h.edges == nil {
 		return "", nil
 	}

@@ -1,0 +1,13 @@
+package note
+
+type Note struct{}
+
+func (n *Note) recordEvent(e any) {}
+
+func New() *Note {
+	n := &Note{}
+	n.recordEvent(nil)
+	return n
+}
+
+func UnmarshalNoteFromDB() *Note { return &Note{} }

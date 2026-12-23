@@ -7,18 +7,18 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var t0 = time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
 
 const (
-	tA        = tenant.ID("0190a000-0000-7000-8000-00000000000a")
-	requester = membership.ID("0190a000-0000-7000-8000-000000000011")
-	admin     = membership.ID("0190a000-0000-7000-8000-000000000012")
+	tA        = tenancy.ID("0190a000-0000-7000-8000-00000000000a")
+	requester = memberid.ID("0190a000-0000-7000-8000-000000000011")
+	admin     = memberid.ID("0190a000-0000-7000-8000-000000000012")
 	who       = person.ID("0190a000-0000-7000-8000-000000000511")
 	staff     = person.ID("0190a000-0000-7000-8000-000000000999")
 )

@@ -1,0 +1,6 @@
+package app
+
+func f(err error) bool {
+	_, ok := err.(*MyErr)
+	return ok
+}

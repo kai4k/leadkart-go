@@ -14,9 +14,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -52,12 +52,12 @@ var ErrSaleAboveMrp = errors.New("inventory: sale rate above the batch's printed
 // the true-hold model (ADR 0063 §4). OrderID is the opaque cross-module order
 // id used as the ledger source_reference.
 type ReserveOrderStockCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  string
 	// RequestID is the confirm's reservation request (orders.order_confirmed.v1 reservation_request_id): the reserve is
 	// decided once per request in the request ledger. Required.
 	RequestID         uuid.UUID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Lines             []ReserveLine
 }
 
@@ -431,7 +431,7 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 // gapOf names a batch that holds free units of the first short product that has one but lacks its
 // number, an expiry or an MRP: FEFO never offers such a batch (the invoice would refuse it), so it is the gap
 // that stopped the order. nil when no short product has one (the stock is simply not there).
-func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) (*completeness.MissingError, error) {
+func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenancy.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) (*completeness.MissingError, error) {
 	for _, s := range shortfalls {
 		waiting, err := h.batches.ListIncompleteForProduct(ctx, tenantID, product.ID(s.ProductID.String()), minSellable)
 		if err != nil {

@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — sets responsible_membership_id (the stand-in an assignee's leaver gets, written by the leaver
-// flow in another test) directly on stored reminders.
-
 package adapters_test
 
 import (
@@ -19,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -70,8 +68,7 @@ func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
-	_, err = owner.Exec(ctx, `UPDATE crm.reminders SET responsible_membership_id = $2 WHERE id = ANY($1)`, []string{stoodIn.String(), both.String()}, me)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedRemindersResponsible(ctx, seeddb.SeedRemindersResponsibleParams{Responsible: me, Ids: []string{stoodIn.String(), both.String()}}))
 
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
 		want := []reminder.ID{assigned, stoodIn, both}

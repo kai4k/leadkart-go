@@ -6,6 +6,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"os"
@@ -31,7 +32,12 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoInterfaceEmpty(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoInterfaceEmpty", checkNoInterfaceEmpty)
+}
 
+func checkNoInterfaceEmpty(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -39,7 +45,7 @@ func TestArch_NoInterfaceEmpty(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			it, ok := n.(*ast.InterfaceType)
@@ -64,16 +70,10 @@ func TestArch_NoInterfaceEmpty(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("interface{} VIOLATIONS — %d (use `any` per ADR 0034)", len(violations))
-		t.Logf("Go 1.18 introduced `any` as an alias for interface{}. ADR 0034")
-		t.Logf("pins Go 1.26+; the modern spelling is `any`. Add a `// nolint:`")
-		t.Logf("comment on the line if the literal interface{} is mandatory")
-		t.Logf("(e.g. matching a generated signature byte-for-byte).")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s", v.file, v.line, v.text)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d — %s", v.file, v.line, v.text)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -87,28 +87,20 @@ func TestArch_NoInterfaceEmpty(t *testing.T) {
 // OTel span linkage). No exceptions.
 func TestArch_NoLogPackage(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoLogPackage", checkNoLogPackage)
+}
 
-	type violation struct {
-		file string
-	}
-	var violations []violation
-
-	walkGoFiles(t, internalDir(t), true, func(path string, src []byte) {
-		for _, imp := range parseImports(t, path, src) {
+func checkNoLogPackage(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
+		for _, imp := range parseImports(t, rel, src) {
 			if imp == "log" {
-				violations = append(violations, violation{file: path})
+				out = append(out, finding{key: rel, msg: `imports plain "log"; use "log/slog" (ADR 0013)`})
 			}
 		}
 	})
-
-	if len(violations) > 0 {
-		t.Logf(`PLAIN "log" IMPORT VIOLATIONS — %d (use "log/slog" per ADR 0013)`, len(violations))
-		t.Logf(`The bare "log" package emits unstructured text + has no levels.`)
-		t.Logf(`LeadKart-Go pins log/slog as the sole logger (ADR 0013).`)
-		for _, v := range violations {
-			t.Errorf("%s — imports plain \"log\"", v.file)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -125,7 +117,12 @@ func TestArch_NoLogPackage(t *testing.T) {
 // Detection: scan go.mod for direct require entries (not indirect).
 func TestArch_NoBannedDeps(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoBannedDeps", checkNoBannedDeps)
+}
 
+func checkNoBannedDeps(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	banned := map[string]string{
 		"gorm.io":                      "GORM is banned per ADR 0004 (sqlc + pgx is the canon)",
 		"entgo.io":                     "Ent is banned per ADR 0004 (rejected after deep validation; see plan §G.D)",
@@ -136,7 +133,7 @@ func TestArch_NoBannedDeps(t *testing.T) {
 		"github.com/Masterminds/sprig": "sprig is banned (templating bloat)",
 	}
 
-	goMod := filepath.Join(repoRoot(t), "go.mod")
+	goMod := filepath.Join(root, "go.mod")
 	raw, err := os.ReadFile(goMod)
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
@@ -195,14 +192,10 @@ func TestArch_NoBannedDeps(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("BANNED DIRECT DEPENDENCY VIOLATIONS — %d", len(violations))
-		t.Logf("Per CLAUDE.md `Banned` list + ADR 0004/0013/0016: these")
-		t.Logf("packages MUST NOT appear as direct requires in go.mod.")
-		for _, v := range violations {
-			t.Errorf("%s — %s", v.dep, v.reason)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: v.dep, msg: fmt.Sprintf("%s — %s", v.dep, v.reason)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -225,69 +218,45 @@ func TestArch_NoBannedDeps(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoMustInRequestPath(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoMustInRequestPath", checkNoMustInRequestPath)
+}
 
+func checkNoMustInRequestPath(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	// constructorMustRE matches `MustNew`, `MustParse`, `MustCompile`,
 	// `MustLoad`, `MustInit`, `MustBuild`, `MustOpen`, `MustCreate`,
 	// `MustConfigure`. Allows trailing PascalCase to match concrete
 	// ctor names like `MustNewIssuer`.
 	constructorMustRE := regexp.MustCompile(`^Must(New|Parse|Compile|Load|Init|Build|Open|Create|Configure)([A-Z]\w*)?$`)
-
-	type violation struct {
-		file string
-		line int
-		name string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		for _, layer := range []string{"app", "ports", "adapters"} {
-			layerDir := filepath.Join(internalDir(t), mod, layer)
-			walkGoFiles(t, layerDir, false, func(path string, src []byte) {
-				fset, f := parseFile(t, path, src)
-				// For each FuncDecl that is NOT an init function,
-				// walk its body for forbidden Must* call expressions.
-				for _, decl := range f.Decls {
-					fd, ok := decl.(*ast.FuncDecl)
-					if !ok || fd.Body == nil {
-						continue
-					}
-					if fd.Name.Name == "init" {
-						continue
-					}
-					ast.Inspect(fd.Body, func(n ast.Node) bool {
-						call, ok := n.(*ast.CallExpr)
-						if !ok {
-							return true
-						}
-						name := callName(call.Fun)
-						if name == "" {
-							return true
-						}
-						if !constructorMustRE.MatchString(name) {
-							return true
-						}
-						violations = append(violations, violation{
-							file: path,
-							line: fset.Position(call.Pos()).Line,
-							name: name,
-						})
-						return true
-					})
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" || !(under(rest, "app") || under(rest, "ports") || under(rest, "adapters")) {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		// Every FuncDecl that is NOT an init function: no Must* call in its body.
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || fd.Name.Name == "init" {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
 				}
+				if name := callName(call.Fun); name != "" && constructorMustRE.MatchString(name) {
+					out = append(out, finding{key: rel + ":" + name, msg: name + " called inside a function body; panicking constructors are init-time and tests only"})
+				}
+				return true
 			})
 		}
-	}
-
-	if len(violations) > 0 {
-		t.Logf("Must* IN REQUEST PATH VIOLATIONS — %d", len(violations))
-		t.Logf("Per CLAUDE.md ctor-patterns: panicking constructors are")
-		t.Logf("init-time + tests ONLY. Move package-level inits to")
-		t.Logf("`var x = pkg.MustX(...)` (at package scope) or replace")
-		t.Logf("with the (T, error) variant + bubble the error.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s called inside a function body", v.file, v.line, v.name)
-		}
-	}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -308,7 +277,12 @@ func TestArch_NoMustInRequestPath(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoFloat64ForMoney(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoFloat64ForMoney", checkNoFloat64ForMoney)
+}
 
+func checkNoFloat64ForMoney(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// Money-related identifiers (case-insensitive).
 	moneyRE := regexp.MustCompile(`(?i)(^|_)(money|paise|amount|price|cost|balance|fee|payment|charge|refund|debit|credit|fare|tax|gst_amount)($|_)`)
 
@@ -328,7 +302,7 @@ func TestArch_NoFloat64ForMoney(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			// Struct field declarations.
@@ -375,16 +349,10 @@ func TestArch_NoFloat64ForMoney(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("FLOAT-FOR-MONEY VIOLATIONS — %d (CRITICAL — Stripe canon: int64 in smallest unit)", len(violations))
-		t.Logf("Floating-point can't represent decimal money exactly.")
-		t.Logf("Store + compute as int64 paise (INR) / cents (USD).")
-		t.Logf("See: Stripe API docs `amount`, Square `BigDecimal`, PayPal")
-		t.Logf("`Money` schema — all 64-bit integer in smallest unit.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s %s (money field/var must not be float)", v.file, v.line, v.name, v.typ)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.name, msg: fmt.Sprintf("%s:%d — %s %s (money field/var must not be float)", v.file, v.line, v.name, v.typ)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -401,64 +369,40 @@ func TestArch_NoFloat64ForMoney(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_OmitzeroNotOmitempty(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OmitzeroNotOmitempty", checkOmitzeroNotOmitempty)
+}
 
+func checkOmitzeroNotOmitempty(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	// Match `json:"...,omitempty"` on slice/map/pointer fields.
 	jsonTagRE := regexp.MustCompile(`json:"[^"]*,omitempty"`)
-
-	type violation struct {
-		file string
-		line int
-		fld  string
-	}
-	var violations []violation
-
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			st, ok := n.(*ast.StructType)
 			if !ok || st.Fields == nil {
 				return true
 			}
 			for _, field := range st.Fields.List {
-				if field.Tag == nil {
+				if field.Tag == nil || !jsonTagRE.MatchString(field.Tag.Value) || typeIsTime(field.Type) {
 					continue
 				}
-				if !jsonTagRE.MatchString(field.Tag.Value) {
-					continue
-				}
-				// Allow time.Time / *time.Time fields.
-				if typeIsTime(field.Type) {
-					continue
-				}
-				// Only flag for slice/map/pointer types.
-				isCollection := false
+				// Only slice/map/pointer types are flagged.
 				switch field.Type.(type) {
 				case *ast.ArrayType, *ast.MapType, *ast.StarExpr:
-					isCollection = true
-				}
-				if !isCollection {
-					continue
-				}
-				for _, fn := range field.Names {
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(field.Pos()).Line,
-						fld:  fn.Name,
-					})
+					for _, fn := range field.Names {
+						out = append(out, finding{key: rel + ":" + fn.Name, msg: "field " + fn.Name + " uses ,omitempty; use ,omitzero (Go 1.24+)"})
+					}
 				}
 			}
 			return true
 		})
 	})
-
-	if len(violations) > 0 {
-		t.Logf("omitempty-ON-COLLECTION VIOLATIONS — %d", len(violations))
-		t.Logf("Per Go 1.24+: slice/map/pointer fields use `omitzero` —")
-		t.Logf("`omitempty` only omits nil, not empty literal.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — field %s uses ,omitempty (use ,omitzero)", v.file, v.line, v.fld)
-		}
-	}
+	return out
 }
 
 // typeIsTime reports whether a type expr names time.Time or *time.Time.
@@ -487,14 +431,19 @@ func typeIsTime(e ast.Expr) bool {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ModernForRange(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ModernForRange", checkModernForRange)
+}
 
+func checkModernForRange(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			fs, ok := n.(*ast.ForStmt)
@@ -532,14 +481,10 @@ func TestArch_ModernForRange(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("LEGACY for-i-loop VIOLATIONS — %d", len(violations))
-		t.Logf("Per Go 1.22+: `for i := 0; i < N; i++` with N a constant")
-		t.Logf("integer literal should be `for i := range N`.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — `for i := 0; i < <lit>; i++` (use `for i := range <lit>`)", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d — for i := 0; i < <lit>; i++ (use range)", v.file, v.line)})
 	}
+	return out
 }
 
 // ============================================================================
@@ -562,14 +507,15 @@ func TestArch_ModernForRange(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoMakeChannelWithoutSize(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoMakeChannelWithoutSize", checkNoMakeChannelWithoutSize)
+}
 
-	root := internalDir(t)
+func checkNoMakeChannelWithoutSize(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	unbufRE := regexp.MustCompile(`make\(\s*chan\s+\w+\s*\)`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := string(src)
-		lines := strings.Split(body, "\n")
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		lines := strings.Split(string(src), "\n")
 		for i, ln := range lines {
 			if !unbufRE.MatchString(ln) {
 				continue
@@ -581,14 +527,11 @@ func TestArch_NoMakeChannelWithoutSize(t *testing.T) {
 			if i > 0 && strings.Contains(lines[i-1], "arch-test:signal-channel") {
 				continue
 			}
-			bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+			out = append(out, finding{key: rel, msg: "make(chan T) without buffer size (unbuffered = coordination, not flow); opt out: arch-test:signal-channel"})
+			return
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("make(chan T) without buffer size (unbuffered = coordination, not flow). Opt out: arch-test:signal-channel:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ============================================================================
@@ -610,31 +553,28 @@ func TestArch_NoMakeChannelWithoutSize(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PercentagesAsBasisPoints(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PercentagesAsBasisPoints", checkPercentagesAsBasisPoints)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if strings.Contains(slash, "/adapters/db/") {
+func checkPercentagesAsBasisPoints(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	fieldRE := regexp.MustCompile(`(\w+(?:_rate|_pct|_percent))\s+(\w+)`)
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.Contains(rel, "/adapters/db/") {
 			return
 		}
 		body := stripGoComments(string(src))
 		// Find struct-field decls with the offending suffix.
-		fieldRE := regexp.MustCompile(`(\w+(?:_rate|_pct|_percent))\s+(\w+)`)
 		for _, m := range fieldRE.FindAllStringSubmatch(body, -1) {
 			// Allow if explicitly opt-out.
 			if strings.Contains(body, "arch-test:non-bps-percentage") {
 				continue
 			}
-			bad = append(bad, slash+": "+m[1]+" "+m[2]+" (use *_bps + int)")
+			out = append(out, finding{key: rel + ":" + m[1], msg: m[1] + " " + m[2] + ": percentage field doesn't use *_bps + int (Stripe canon)"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("percentage field doesn't use *_bps (basis-points) naming (Stripe canon):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -647,28 +587,23 @@ func TestArch_PercentagesAsBasisPoints(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoFloatInPersistedDecimals(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoFloatInPersistedDecimals", checkNoFloatInPersistedDecimals)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+func checkNoFloatInPersistedDecimals(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	floatDBRE := regexp.MustCompile(`(\w+)\s+(?:float32|float64)\s+\x60[^\x60]*db:"`)
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		if strings.Contains(slash, "/adapters/db/") {
 			return
 		}
-		body := stripGoComments(string(src))
-		// Field decl like `Amount float64 \`db:"amount"\`` — look for
-		// `float32` / `float64` followed by a backtick `db:"`.
-		floatDBRE := regexp.MustCompile(`(\w+)\s+(?:float32|float64)\s+\x60[^\x60]*db:"`)
-		for _, m := range floatDBRE.FindAllStringSubmatch(body, -1) {
-			bad = append(bad, slash+": "+m[1])
+		for _, m := range floatDBRE.FindAllStringSubmatch(stripGoComments(string(src)), -1) {
+			out = append(out, finding{fxaKey(root, path) + ":" + m[1], slash + ": " + m[1] + " float field tagged for DB persistence (use int64 or pgtype.Numeric)"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("float field tagged for DB persistence — use int64 (smallest unit) or pgtype.Numeric:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -684,31 +619,27 @@ func TestArch_NoFloatInPersistedDecimals(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoTimeLocalInBusiness(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTimeLocalInBusiness", checkNoTimeLocalInBusiness)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+func checkNoTimeLocalInBusiness(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	// `time.LoadLocation` is legitimate for VALIDATION (testing that a user-supplied IANA tz
+	// string is parseable). Only a captured result (`loc, err := time.LoadLocation(...)`) is flagged.
+	loadRE := regexp.MustCompile(`(\w+),\s*err\s*:?=\s*time\.LoadLocation\(`)
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := stripGoComments(string(src))
-		// `time.LoadLocation` is legitimate for VALIDATION (testing
-		// that a user-supplied IANA tz string is parseable). We flag
-		// only assignments / variable captures from it: `loc :=
-		// time.LoadLocation(...)` followed by a use that ISN'T `_`.
 		if strings.Contains(body, "time.Local") {
-			bad = append(bad, pathToSlash(path)+": time.Local")
+			out = append(out, finding{key: rel + ":time.Local", msg: "time.Local in business code; UTC end-to-end (BRD canon)"})
 		}
-		loadRE := regexp.MustCompile(`(\w+),\s*err\s*:?=\s*time\.LoadLocation\(`)
 		for _, m := range loadRE.FindAllStringSubmatch(body, -1) {
 			if m[1] != "_" {
-				bad = append(bad, pathToSlash(path)+": captures time.LoadLocation result into "+m[1])
+				out = append(out, finding{key: rel + ":time.LoadLocation", msg: "captures time.LoadLocation result into " + m[1] + "; UTC end-to-end (BRD canon)"})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("time.Local / captured time.LoadLocation in business code — UTC end-to-end (BRD canon):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -722,12 +653,14 @@ func TestArch_NoTimeLocalInBusiness(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TimeParsedAsUTCAtBoundary(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TimeParsedAsUTCAtBoundary", checkTimeParsedAsUTCAtBoundary)
+}
 
-	root := internalDir(t)
+func checkTimeParsedAsUTCAtBoundary(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	parseRE := regexp.MustCompile(`time\.Parse\(\s*("[^"]+")`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
 		for _, m := range parseRE.FindAllStringSubmatchIndex(body, -1) {
 			layout := body[m[2]:m[3]]
@@ -737,22 +670,14 @@ func TestArch_TimeParsedAsUTCAtBoundary(t *testing.T) {
 				continue
 			}
 			// Look for `.UTC()` within 80 chars of the call.
-			end := m[1] + 80
-			if end > len(body) {
-				end = len(body)
-			}
-			window := body[m[1]:end]
-			if strings.Contains(window, ".UTC()") {
+			end := min(m[1]+80, len(body))
+			if strings.Contains(body[m[1]:end], ".UTC()") {
 				continue
 			}
-			bad = append(bad, pathToSlash(path)+":"+itoa(lineNumberAt(body, m[0])))
+			out = append(out, finding{key: rel + ":" + strings.Trim(layout, `"`), msg: "time.Parse without a TZ-bearing layout or a .UTC() follow-up"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("time.Parse without TZ-bearing layout or .UTC() follow-up:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -769,10 +694,13 @@ func TestArch_TimeParsedAsUTCAtBoundary(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoNewTimeFormatStrings(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoNewTimeFormatStrings", checkNoNewTimeFormatStrings)
+}
 
-	root := internalDir(t)
+func checkNoNewTimeFormatStrings(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	formatRE := regexp.MustCompile(`\.Format\(\s*"([^"]+)"\s*\)`)
-	var bad []string
+	layoutRE := regexp.MustCompile(`(01|02|2006|15:04|Mon|Jan)`)
 
 	// Layouts that have a stdlib constant equivalent — using the
 	// literal is fine (the constant maps to the same string).
@@ -784,27 +712,18 @@ func TestArch_NoNewTimeFormatStrings(t *testing.T) {
 		"2006-01-02T15:04:05.999999999Z07:00": true, // time.RFC3339Nano
 	}
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		if strings.HasSuffix(path, "_test.go") {
-			return
-		}
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := stripGoComments(string(src))
 		for _, m := range formatRE.FindAllStringSubmatch(body, -1) {
 			layout := m[1]
-			if !regexp.MustCompile(`(01|02|2006|15:04|Mon|Jan)`).MatchString(layout) {
+			if !layoutRE.MatchString(layout) || stdlibLayouts[layout] {
 				continue
 			}
-			if stdlibLayouts[layout] {
-				continue
-			}
-			bad = append(bad, pathToSlash(path)+": "+layout)
+			out = append(out, finding{key: rel + ":" + layout, msg: "time.Format with a non-stdlib inline layout literal; use a constant"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("time.Format with non-stdlib inline layout literal — use a constant:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ============================================================================

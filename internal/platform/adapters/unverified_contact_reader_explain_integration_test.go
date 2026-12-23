@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` already bound
 //   execution.
-// arch-test:raw-sql-reason — seeds 20,000 already-handled contacts and 300 busy ones in one statement each as the schema
-//   owner for realistic statistics; the repository inserts one contact at a time.
 
 package adapters_test
 

@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -40,7 +40,7 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, p)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, p.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(p.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, p)
 	})
 }
@@ -69,13 +69,13 @@ func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.P
 }
 
 // GetByID returns the payment or [payment.ErrNotFound].
-func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id payment.ID) (*payment.Payment, error) {
+func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id payment.ID) (*payment.Payment, error) {
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse payment id %q: %w", id, err)
 	}
 	var out *payment.Payment
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, gerr := r.q.WithTx(tx).GetPaymentByID(ctx, pgconv.PgUUID(lid))
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {
@@ -98,13 +98,13 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 
 // ListByOrder returns the order's payments in receipt order. It joins the caller's transaction when there is one (a
 // cheque token reads them under the order's lock): a second connection inside a transaction is the trap ADR 0072 named.
-func (r *PaymentRepository) ListByOrder(ctx context.Context, tenantID tenant.ID, orderID order.ID) ([]*payment.Payment, error) {
+func (r *PaymentRepository) ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID order.ID) ([]*payment.Payment, error) {
 	oid, err := uuid.Parse(orderID.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse order id %q: %w", orderID, err)
 	}
 	var out []*payment.Payment
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, gerr := r.q.WithTx(tx).ListPaymentsByOrder(ctx, pgconv.PgUUID(oid))
 		if gerr != nil {
 			return fmt.Errorf("orders repo: list payments: %w", gerr)
@@ -187,7 +187,7 @@ func paymentRowToAggregate(row db.OrdersPayment) (*payment.Payment, error) {
 		ChequeID:             chequeID,
 		ChequePresentation:   presentation,
 		ID:                   payment.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:             tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:              order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
 		Kind:                 payment.Kind(row.Kind),
 		Method:               payment.Method(row.Method),
@@ -196,6 +196,6 @@ func paymentRowToAggregate(row db.OrdersPayment) (*payment.Payment, error) {
 		Notes:                row.Notes,
 		ReceivedAt:           pgconv.TimeFromPg(row.ReceivedAt),
 		RecordedAt:           pgconv.TimeFromPg(row.RecordedAt),
-		RecordedByMembership: membership.ID(pgconv.UUIDFromPg(row.RecordedByMembershipID).String()),
+		RecordedByMembership: memberid.ID(pgconv.UUIDFromPg(row.RecordedByMembershipID).String()),
 	}), nil
 }

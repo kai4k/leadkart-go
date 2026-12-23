@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -24,9 +24,9 @@ const OpeningStockReason = "Opening stock"
 // TenantID is the caller's tenant scope; per ADR 0062 (TDL canon) it flows
 // through an explicit field, never via context smuggling.
 type AddBatchCommand struct {
-	TenantID                   tenant.ID
+	TenantID                   tenancy.ID
 	ProductID                  product.ID
-	ActorMembershipID          membership.ID
+	ActorMembershipID          memberid.ID
 	BatchNumber                string
 	ManufactureDate            time.Time
 	ExpiryDate                 time.Time

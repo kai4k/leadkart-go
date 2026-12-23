@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — measures the buffer and index reads a statement causes: the pg_stat counters and the transaction
-//   settings that make the measurement repeatable ARE the subject.
-
 package pgtest
 
 import (
@@ -14,19 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
-
-// userReadsSQL is the rows the transaction's own statements read so far, as the server counted them: the entries returned by every user
-// index (idx_tup_read, for a plain, an index-only and a bitmap index scan alike) and the tuples returned by every user table's sequential
-// scan (seq_tup_read). The counters are the transaction's pending ones (what pg_stat_get_xact_* answers), exact integers: no per-loop
-// rounding, no flush to wait for. Deliberately not counted: the heap work behind a counted entry (the fetch that follows an index entry,
-// a HOT chain's hops, every tuple of a lossy bitmap page) is the same row, not another read; and the catalogs are left out. Reads made by
-// parallel workers are in their own backends' counters, which is why [ReadsUnder] refuses a plan with a Gather.
-const userReadsSQL = `SELECT coalesce(sum(pg_stat_get_xact_tuples_returned(c.oid)), 0)::bigint
-FROM   pg_class c
-JOIN   pg_namespace n ON n.oid = c.relnamespace
-WHERE  c.relkind IN ('r', 'p', 'i', 'm')
-AND    n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`
 
 // Reading is what [ReadsUnder] measured: the plan, the rows the execution read as the server counted them, and, when the statement carries its
 // own step count in a column, that count taken in the same transaction.
@@ -58,13 +44,13 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 		}
 	}()
 	// one snapshot for the plan runs, the execution and the step count, so the steps are those of the rows the reads were counted on
-	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
+	if err := queries(tx).SetTransactionRepeatableRead(ctx); err != nil {
 		t.Fatalf("pgtest: reads: isolation: %v", err)
 	}
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID))
 	count := func() int64 {
-		var n int64
-		if err := tx.QueryRow(ctx, userReadsSQL).Scan(&n); err != nil {
+		n, err := queries(tx).UserTupleReads(ctx)
+		if err != nil {
 			t.Fatalf("pgtest: reads: counters: %v", err)
 		}
 		return n
@@ -106,7 +92,7 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 func stepsOf(t testing.TB, tx pgx.Tx, s Statement, args []any, column string) int64 {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan"); err != nil {
+	if err := queries(tx).SetLocalCustomPlans(ctx); err != nil {
 		t.Fatalf("pgtest: steps: %v", err)
 	}
 	rows, err := tx.Query(ctx, s.SQL, args...)
@@ -188,11 +174,6 @@ func ScanReadFindings(r Reading, row SortGateRow) []string {
 	return out
 }
 
-// requestReadsSQL is the entries every index of a table has returned and the tuples its sequential scans have, as the server's cumulative counters
-// stand once the connections that counted them have flushed.
-const requestReadsSQL = `SELECT (coalesce((SELECT sum(idx_tup_read) FROM pg_stat_user_indexes WHERE relid = $1::regclass), 0)
-              + coalesce((SELECT sum(seq_tup_read) FROM pg_stat_user_tables WHERE relid = $1::regclass), 0))::bigint`
-
 // RequestReads runs fn, one request of a reader that uses only the pool one (a pool of ONE connection: the connection that counts is the connection that
 // flushes), and answers the index entries and sequentially scanned tuples table's statements read in all, every statement and every transaction of the
 // request together: the delta of the server's counters (pg_stat_force_next_flush makes the connection publish its own before each reading). It is the
@@ -205,11 +186,11 @@ func RequestReads(t testing.TB, one *pgxpool.Pool, table string, fn func()) int6
 		return 0
 	}
 	count := func() int64 {
-		if _, err := one.Exec(ctx, `SELECT pg_stat_force_next_flush()`); err != nil {
+		if err := queries(one).FlushStats(ctx); err != nil {
 			t.Fatalf("pgtest.RequestReads: flush: %v", err)
 		}
-		var n int64
-		if err := one.QueryRow(ctx, requestReadsSQL, table).Scan(&n); err != nil {
+		n, err := queries(one).RequestTupleReads(ctx, table)
+		if err != nil {
 			t.Fatalf("pgtest.RequestReads: counters: %v", err)
 		}
 		return n

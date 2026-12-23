@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // ErrAdvanceNotMet is a confirm of an order whose advance is not paid and not waived. Map to HTTP 409
@@ -26,7 +26,7 @@ func (e *AdvanceNotMetError) Unwrap() error { return ErrAdvanceNotMet }
 // AdvancePaidPaise the live money on its token, both measured by the confirming command. Waive confirms past a short
 // advance and needs the override recorded first ([Order.RecordCreditOverride]).
 type ConfirmInput struct {
-	Actor                membership.ID
+	Actor                memberid.ID
 	Now                  time.Time
 	ReservationRequestID string
 	AdvanceRequiredPaise int64

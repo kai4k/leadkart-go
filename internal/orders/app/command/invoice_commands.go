@@ -10,9 +10,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -28,9 +28,9 @@ import (
 // included); Author is the invoice's issuer pair, stored on the invoice: the
 // route's creditAuthor, the auto-invoice's event actor.
 type InvoiceOrderCommand struct {
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	OrderID            order.ID
-	IssuedByMembership membership.ID
+	IssuedByMembership memberid.ID
 	Author             invoice.Issuer
 }
 

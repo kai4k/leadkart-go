@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -75,7 +75,7 @@ type failingFor struct {
 	err error
 }
 
-func (f failingFor) UpdateByID(ctx context.Context, tid tenant.ID, id product.ID, fn func(*product.Product) (bool, error)) error {
+func (f failingFor) UpdateByID(ctx context.Context, tid tenancy.ID, id product.ID, fn func(*product.Product) (bool, error)) error {
 	if id == f.id {
 		return f.err
 	}

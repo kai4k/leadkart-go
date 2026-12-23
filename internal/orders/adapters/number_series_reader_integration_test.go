@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
@@ -29,8 +29,8 @@ func TestNumberSeriesReader_ReadsTheLastSerialAndThePrintedPrefixesOfTheYear(t *
 	notes := adapters.NewCreditNoteRepository(pool, tx)
 	replica := adapters.NewPolicyReplicaRepository(pool, tx)
 	reader := adapters.NewNumberSeriesReader(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 
 	invID := seedInvoiceGraph(t, tx, tid, actor) // INV/26-27/00001
 	require.NoError(t, mintNote(t, tx, notes, tid, invID, invoicenumber.KindCreditNote, 1000))
@@ -40,7 +40,7 @@ func TestNumberSeriesReader_ReadsTheLastSerialAndThePrintedPrefixesOfTheYear(t *
 	_, err := replica.StoreIfNewer(t.Context(), tid, commercepolicy.Versioned{Version: 1, Policy: p})
 	require.NoError(t, err)
 	seedInvoiceGraph(t, tx, tid, actor) // TAX/26-27/00002
-	seedInvoiceGraph(t, tx, tenant.ID(uuid.NewString()), actor)
+	seedInvoiceGraph(t, tx, tenancy.ID(uuid.NewString()), actor)
 
 	got, err := reader.IssuedInYear(t.Context(), tid, "2026-27")
 	require.NoError(t, err)

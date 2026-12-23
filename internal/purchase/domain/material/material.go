@@ -13,8 +13,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -76,7 +76,7 @@ type Movement struct {
 	Quantity    int64
 	OnHandAfter int64
 	Reference   string
-	Actor       membership.ID
+	Actor       memberid.ID
 	OccurredAt  time.Time
 	MovementID  string
 }
@@ -84,7 +84,7 @@ type Movement struct {
 // Material is the aggregate root.
 type Material struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	d         Details
 	nameKey   string
 	onHand    int64
@@ -92,7 +92,7 @@ type Material struct {
 	version   int64
 	createdAt time.Time
 	updatedAt time.Time
-	createdBy membership.ID
+	createdBy memberid.ID
 	events    []Event
 	pending   []Movement
 }
@@ -100,8 +100,8 @@ type Material struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID       ID
-	TenantID tenant.ID
-	Actor    membership.ID
+	TenantID tenancy.ID
+	Actor    memberid.ID
 	Details  Details
 	Now      time.Time
 }
@@ -186,7 +186,7 @@ func (m *Material) Reactivate(now time.Time) error {
 
 // Apply moves the quantity by signed qty (positive in, negative out) and queues the ledger row.
 // A receipt and a job-work return add; a job-work send removes; an adjustment goes either way.
-func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
 	if !m.active {
 		return ErrInactive
 	}
@@ -197,7 +197,7 @@ func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor m
 // receipt only, positive, with no active check, because a pending receipt confirmed after the material was
 // deactivated must still complete (nothing may refuse a step Inventory already took, design X4E §3). The
 // material stays inactive.
-func (m *Material) ApplyPostedReceipt(qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+func (m *Material) ApplyPostedReceipt(qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
 	if qty <= 0 {
 		return fmt.Errorf("%w: a posted receipt adds a positive quantity (got %d)", ErrInvalid, qty)
 	}
@@ -206,7 +206,7 @@ func (m *Material) ApplyPostedReceipt(qty int64, reference string, actor members
 
 // ReverseReceipt takes the units of a cancelled goods receipt back out. There is no active check: the
 // material may have been deactivated since it came in.
-func (m *Material) ReverseReceipt(qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+func (m *Material) ReverseReceipt(qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
 	if qty <= 0 {
 		return fmt.Errorf("%w: a reversal takes a positive quantity (got %d)", ErrInvalid, qty)
 	}
@@ -214,14 +214,14 @@ func (m *Material) ReverseReceipt(qty int64, reference string, actor membership.
 }
 
 // UndoReceiptReversal puts back what [Material.ReverseReceipt] took, when the cancellation was refused.
-func (m *Material) UndoReceiptReversal(qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+func (m *Material) UndoReceiptReversal(qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
 	if qty <= 0 {
 		return fmt.Errorf("%w: an undo adds a positive quantity (got %d)", ErrInvalid, qty)
 	}
 	return m.apply(MovementReceiptReversalUndone, qty, reference, actor, movementID, now)
 }
 
-func (m *Material) apply(kind MovementKind, qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+func (m *Material) apply(kind MovementKind, qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
 	if qty == 0 {
 		return fmt.Errorf("%w: quantity must be non-zero", ErrInvalid)
 	}
@@ -272,14 +272,14 @@ func (m *Material) touch(now time.Time) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Details   Details
 	OnHand    int64
 	Active    bool
 	Version   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	CreatedBy membership.ID
+	CreatedBy memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -289,13 +289,13 @@ func UnmarshalFromDB(s Snapshot) *Material {
 }
 
 // CreatedBy returns the member that created the material.
-func (m *Material) CreatedBy() membership.ID { return m.createdBy }
+func (m *Material) CreatedBy() memberid.ID { return m.createdBy }
 
 // ID returns the primary key.
 func (m *Material) ID() ID { return m.id }
 
 // TenantID returns the owning company.
-func (m *Material) TenantID() tenant.ID { return m.tenantID }
+func (m *Material) TenantID() tenancy.ID { return m.tenantID }
 
 // Details returns the editable facts.
 func (m *Material) Details() Details { return m.d }

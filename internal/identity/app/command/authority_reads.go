@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AuthorityReads is the approver queues' read model (satisfies query.ApproverAuthorityReadModel; the write side never imports the query package) over the
@@ -26,17 +27,17 @@ func NewAuthorityReads(m membership.Repository, r role.Repository, p person.Repo
 }
 
 // FreshActor is the token's actor with the facts read now.
-func (a AuthorityReads) FreshActor(ctx context.Context, tenantID tenant.ID, token authority.Actor, now time.Time) (authority.Actor, error) {
+func (a AuthorityReads) FreshActor(ctx context.Context, tenantID tenancy.ID, token authority.Actor, now time.Time) (authority.Actor, error) {
 	return a.facts.freshActor(ctx, tenantID, token, now)
 }
 
 // DecidableFilter is the queue's filter in the store's terms.
-func (a AuthorityReads) DecidableFilter(actor authority.Actor, tenantID tenant.ID) permissionrequest.PendingFilter {
+func (a AuthorityReads) DecidableFilter(actor authority.Actor, tenantID tenancy.ID) permissionrequest.PendingFilter {
 	return decidableFilter(actor, tenantID)
 }
 
 // ManageableRequesters are the requesters among ids whose sign-in actor may change.
-func (a AuthorityReads) ManageableRequesters(ctx context.Context, tenantID tenant.ID, actor authority.Actor, ids []membership.ID, now time.Time) (map[membership.ID]bool, error) {
+func (a AuthorityReads) ManageableRequesters(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, ids []memberid.ID, now time.Time) (map[memberid.ID]bool, error) {
 	loaded, err := a.facts.memberships.GetByIDs(ctx, tenantID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("load requesters: %w", err)
@@ -45,7 +46,7 @@ func (a AuthorityReads) ManageableRequesters(ctx context.Context, tenantID tenan
 	if err != nil {
 		return nil, err
 	}
-	may := make(map[membership.ID]bool, len(results))
+	may := make(map[memberid.ID]bool, len(results))
 	for i, r := range results {
 		may[loaded[i].ID()] = r.err == nil && actor.MayManageCredentials(r.member) == nil
 	}

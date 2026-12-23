@@ -31,8 +31,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 )
 
 var updateRouteGates = flag.Bool("update-route-gates", false, "rewrite the generated route -> gate table in docs/BFF_API_CHANGES.md")

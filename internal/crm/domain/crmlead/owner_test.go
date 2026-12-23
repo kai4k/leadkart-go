@@ -8,8 +8,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
@@ -33,7 +33,7 @@ func TestMissingFields_OwnerIsACustomersGap(t *testing.T) {
 	require.Contains(t, completeness.Fields(l.MissingFields()), crmlead.FieldOwner)
 	require.NoError(t, l.Assign(ids.NewV7().String(), ids.NewV7().String(), "", importNow))
 	require.NotContains(t, completeness.Fields(l.MissingFields()), crmlead.FieldOwner)
-	lead, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{ContactName: "Pool", PhoneE164: "+919876543210"}, "", importNow)
+	lead, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{ContactName: "Pool", PhoneE164: "+919876543210"}, "", importNow)
 	require.NoError(t, err)
 	require.NotContains(t, completeness.Fields(lead.MissingFields()), crmlead.FieldOwner)
 	require.Empty(t, completeness.GapOf(completeness.KindCustomer, crmlead.FieldOwner).Blocks)
@@ -54,7 +54,7 @@ func TestAwaitOwner(t *testing.T) {
 	require.NoError(t, owned.Assign(ids.NewV7().String(), ids.NewV7().String(), "", importNow))
 	require.ErrorIs(t, owned.AwaitOwner(crmlead.OwnerKeys{Mobile: ownerMobile}), crmlead.ErrInvalid, "an owned customer waits on nobody")
 
-	hand, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{ContactName: "Pool", PhoneE164: "+919876543210"}, "", importNow)
+	hand, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{ContactName: "Pool", PhoneE164: "+919876543210"}, "", importNow)
 	require.NoError(t, err)
 	require.ErrorIs(t, hand.AwaitOwner(crmlead.OwnerKeys{Mobile: ownerMobile}), crmlead.ErrInvalid, "only an imported customer waits on an owner")
 }
@@ -99,7 +99,7 @@ func TestClaimOwner(t *testing.T) {
 	t.Run("a staff import is assigned by the operator", func(t *testing.T) {
 		t.Parallel()
 		op := uuid.New()
-		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), crmlead.Profile{ContactName: "X"}, anOrigin(), "", op, importNow)
+		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{ContactName: "X"}, anOrigin(), "", op, importNow)
 		require.NoError(t, err)
 		l.PullEvents()
 		require.NoError(t, l.AwaitOwner(crmlead.OwnerKeys{Mobile: ownerMobile}))
@@ -124,7 +124,7 @@ func TestClaimOwner(t *testing.T) {
 	t.Run("an owned customer that still names a key only drops it", func(t *testing.T) {
 		t.Parallel()
 		hand := ids.NewV7().String()
-		l := crmlead.UnmarshalFromDB(crmlead.Snapshot{ID: crmlead.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+		l := crmlead.UnmarshalFromDB(crmlead.Snapshot{ID: crmlead.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
 			Stage: crmlead.StageConverted, AssigneeMembershipID: hand, CreatedByMembershipID: ids.NewV7().String(),
 			PendingOwner: crmlead.OwnerKeys{Mobile: ownerMobile}})
 		ok, err := l.ClaimOwner(crmlead.OwnerKeys{Mobile: ownerMobile}, member, batch, importNow)

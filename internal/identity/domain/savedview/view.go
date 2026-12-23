@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ID identifies a saved view.
@@ -50,8 +50,8 @@ const (
 // View is one saved view.
 type View struct {
 	id         ID
-	tenantID   tenant.ID
-	owner      membership.ID
+	tenantID   tenancy.ID
+	owner      memberid.ID
 	listKey    string
 	name       string
 	visibility Visibility
@@ -64,8 +64,8 @@ type View struct {
 // NewParams is the input of [New].
 type NewParams struct {
 	ID         ID
-	TenantID   tenant.ID
-	Owner      membership.ID
+	TenantID   tenancy.ID
+	Owner      memberid.ID
 	Lists      Lists
 	ListKey    string
 	Name       string
@@ -117,8 +117,8 @@ func parseName(raw string) (string, error) {
 // Snapshot is a stored view, as [UnmarshalFromDB] takes it.
 type Snapshot struct {
 	ID         ID
-	TenantID   tenant.ID
-	Owner      membership.ID
+	TenantID   tenancy.ID
+	Owner      memberid.ID
 	ListKey    string
 	Name       string
 	Visibility Visibility
@@ -141,10 +141,10 @@ func UnmarshalFromDB(s Snapshot) *View {
 func (v *View) ID() ID { return v.id }
 
 // TenantID returns the company.
-func (v *View) TenantID() tenant.ID { return v.tenantID }
+func (v *View) TenantID() tenancy.ID { return v.tenantID }
 
 // Owner returns who saved it.
-func (v *View) Owner() membership.ID { return v.owner }
+func (v *View) Owner() memberid.ID { return v.owner }
 
 // ListKey returns the list it is a view of.
 func (v *View) ListKey() string { return v.listKey }
@@ -236,7 +236,7 @@ func (v *View) Archive(now time.Time) bool {
 
 // VisibleTo reports whether member reads the view: it is theirs, or it is shared to the team and
 // its owner is one of the managers above them. Archived views are read by nobody.
-func (v *View) VisibleTo(member membership.ID, managers []membership.ID) bool {
+func (v *View) VisibleTo(member memberid.ID, managers []memberid.ID) bool {
 	if v.IsArchived() {
 		return false
 	}

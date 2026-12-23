@@ -6,7 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -27,7 +27,7 @@ const (
 )
 
 // parsePaymentsQuery reads the payments list's query through its registered spec; a refusal is answered (400) and false.
-func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid tenant.ID) (query.ListPaymentsQuery, bool) {
+func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid tenancy.ID) (query.ListPaymentsQuery, bool) {
 	q := r.URL.Query()
 	fail := func(err error) (query.ListPaymentsQuery, bool) {
 		if !httpanswer.ListQueryProblem(w, err) {

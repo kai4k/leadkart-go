@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -26,7 +26,7 @@ const (
 
 // parseBatchRegisterQuery reads the batch register's query through its registered spec; a refusal is answered (400) and
 // false.
-func parseBatchRegisterQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenant.ID) (query.ListBatchRegisterQuery, bool) {
+func parseBatchRegisterQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenancy.ID) (query.ListBatchRegisterQuery, bool) {
 	q := r.URL.Query()
 	none := query.ListBatchRegisterQuery{}
 	fail := func(err error) (query.ListBatchRegisterQuery, bool) {
@@ -108,7 +108,7 @@ func handleListBatchRegister(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
-		lq, ok := parseBatchRegisterQuery(w, log, r, tenant.ID(effTenant))
+		lq, ok := parseBatchRegisterQuery(w, log, r, tenancy.ID(effTenant))
 		if !ok {
 			return
 		}

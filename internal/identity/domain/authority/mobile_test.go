@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -36,9 +36,9 @@ func TestMaySetMobile_SelfOrTheAdminTier_ProvenanceFromTheTier(t *testing.T) {
 	aOwner := mkActor(t, authority.ActorInput{MembershipID: owner.ID(), TenantID: tA, Rank: rk(authority.RankOwner), EffectivePermissions: adminEffective()})
 	aMgr := mkActor(t, authority.ActorInput{MembershipID: mgr.ID(), TenantID: tA, Rank: rk(authority.RankManager), EffectivePermissions: []string{p.Users.Update}})
 	aRep := mkActor(t, authority.ActorInput{MembershipID: rep.ID(), TenantID: tA, Rank: rk(authority.RankUser)})
-	aSuper := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, IsSuperUser: true})
-	aOp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: []string{p.Platform.UsersManage}})
-	aImp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(93)), TenantID: tA, IsImpersonation: true, EffectivePermissions: adminEffective()})
+	aSuper := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(90)), TenantID: tP, IsSuperUser: true})
+	aOp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: []string{p.Platform.UsersManage}})
+	aImp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(93)), TenantID: tA, IsImpersonation: true, EffectivePermissions: adminEffective()})
 	aImpAsRep := mkActor(t, authority.ActorInput{MembershipID: rep.ID(), TenantID: tA, IsImpersonation: true, EffectivePermissions: adminEffective()})
 	var zero authority.Actor
 

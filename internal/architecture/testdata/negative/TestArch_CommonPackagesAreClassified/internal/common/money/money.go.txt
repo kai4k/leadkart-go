@@ -1,3 +1,4 @@
+//lk:kernel leaf a classified leaf the gate must not report
 // Fixture: a classified leaf; the gate must not report it.
 package money
 

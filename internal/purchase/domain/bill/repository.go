@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no bill for the (tenant, id) pair (404).
@@ -19,14 +19,14 @@ type Repository interface {
 	Add(ctx context.Context, b *Bill) error
 
 	// GetByID returns the bill or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Bill, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Bill, error)
 
 	// ExistsInvoice reports whether the supplier's invoice (its normalised key) was already entered
 	// in the fiscal year: a cheap early answer for the duplicate guard, before any receipt is locked.
 	// Add's unique violation stays the final guard.
-	ExistsInvoice(ctx context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error)
+	ExistsInvoice(ctx context.Context, tenantID tenancy.ID, supplierID, invoiceKey, fiscalYear string) (bool, error)
 
 	// UpdateByID row-locks the bill, runs mutator, persists and drains events when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Bill) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*Bill) (bool, error)) error
 }

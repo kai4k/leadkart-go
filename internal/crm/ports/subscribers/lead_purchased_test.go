@@ -3,22 +3,20 @@ package subscribers_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
-	"slices"
-	"testing"
-	"time"
-
-	"github.com/google/uuid"
-
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
+	"github.com/stretchr/testify/require"
+	"slices"
+	"testing"
+	"time"
 )
 
 // Subscriber tests use the canonical co-located crmleadtest.FakeRepository
@@ -66,7 +64,7 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	if err := h.Handle(t.Context(), &evt); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	got, err := leads.GetBySourcePurchaseID(t.Context(), tenant.ID(tenantID), purchase)
+	got, err := leads.GetBySourcePurchaseID(t.Context(), tenancy.ID(tenantID), purchase)
 	if err != nil {
 		t.Fatalf("GetBySourcePurchaseID: %v", err)
 	}
@@ -186,4 +184,12 @@ type everyoneCurrent struct{}
 
 func (everyoneCurrent) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
 	return true, nil
+}
+
+// A purchase that is confirmed but whose lead never reached the buyer's CRM (the ingest dead-lettered) is healed by
+// replaying that dead letter: the ingest is idempotent by the purchase id, so it is replay-safe.
+func TestHandlers_TheLeadPurchasedIngestIsReplaySafe(t *testing.T) {
+	t.Parallel()
+	got := messaging.ReplaySafeHandlerNames(subscribers.Handlers(&subscribers.PurchasedLeadIngestor{}, nil, nil))
+	require.Equal(t, []string{subscribers.HandlerIngestLeadPurchased}, got)
 }

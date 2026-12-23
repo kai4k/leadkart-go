@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
@@ -59,7 +60,7 @@ func (c AccountCapacity) pending(ctx context.Context, tenant platformlead.Tenant
 		return 0, fmt.Errorf("account capacity: tenant id: %w", err)
 	}
 	var n int64
-	err = c.tx.WithinTxPgxTenant(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = c.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		n, qerr = c.q.WithTx(tx).CountPendingPurchases(ctx, pgconv.PgUUID(tid))
 		return qerr

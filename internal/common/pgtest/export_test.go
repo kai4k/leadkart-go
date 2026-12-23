@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — releases the run lock, as a killed run would.
-
 package pgtest
 
 import (
@@ -49,7 +47,7 @@ func (s *Server) Abandon() (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, unlockErr := s.conn.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+	unlockErr := queries(s.conn).UnlockAllSession(ctx)
 	err = errors.Join(unlockErr, s.conn.Close(ctx))
 	s.conn, s.clones = nil, nil
 	return db.Name, err

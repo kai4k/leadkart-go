@@ -10,14 +10,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MemberRolesPG implements [query.MemberRolesReader] under the TENANT scope (RLS, and the tenant is
@@ -38,7 +38,7 @@ func NewMemberRolesPG(pool *pgxpool.Pool, tx *pg.Transactor) *MemberRolesPG {
 var _ query.MemberRolesReader = (*MemberRolesPG)(nil)
 
 // ListMembersWithRoles satisfies [query.MemberRolesReader].
-func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenant.ID, ids []membership.ID, all bool) ([]query.MemberWithRoles, error) {
+func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID, all bool) ([]query.MemberWithRoles, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("member roles: tenant id: %w", err)
@@ -52,7 +52,7 @@ func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenan
 		asked = append(asked, pgconv.PgUUID(u))
 	}
 	var out []query.MemberWithRoles
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, qerr := membersForRanking(ctx, q, pgconv.PgUUID(tid), all, asked)
 		if qerr != nil {
@@ -80,12 +80,12 @@ func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenan
 		}
 		for _, row := range rows {
 			m := query.MemberWithRoles{
-				ID: membership.ID(pgconv.UUIDFromPg(row.ID).String()), PersonID: person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
+				ID: memberid.ID(pgconv.UUIDFromPg(row.ID).String()), PersonID: person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
 				FirstName: row.FirstName, LastName: row.LastName, Status: row.Status,
 				Roles: roles[pgconv.UUIDFromPg(row.ID)],
 			}
 			if row.ReportsTo.Valid {
-				m.ReportsTo = membership.ID(pgconv.UUIDFromPg(row.ReportsTo).String())
+				m.ReportsTo = memberid.ID(pgconv.UUIDFromPg(row.ReportsTo).String())
 			}
 			out = append(out, m)
 		}

@@ -1,0 +1,7 @@
+package integrationevents
+
+type GadgetCreatedV1 struct{ platformMarker }
+
+type SprocketV1 struct{}
+
+func (SprocketV1) Topic() string { return "sprocket" }

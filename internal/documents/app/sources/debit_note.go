@@ -3,15 +3,15 @@ package sources
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // DebitNoteReader reads one debit note ([query.ErrFactsNotFound]).
 type DebitNoteReader interface {
-	DebitNote(ctx context.Context, tenantID tenant.ID, id string) (query.DebitNoteFacts, error)
+	DebitNote(ctx context.Context, tenantID tenancy.ID, id string) (query.DebitNoteFacts, error)
 }
 
 // DebitNoteData is what the debit note template reads.

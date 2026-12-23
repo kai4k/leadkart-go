@@ -10,10 +10,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
@@ -45,7 +46,7 @@ type CreateImpersonationSessionCommand struct {
 	OperatorID            string
 	OperatorSecurityStamp string
 	OperatorSessionID     string
-	TargetTenantID        tenant.ID
+	TargetTenantID        tenancy.ID
 	Reason                string
 	Duration              time.Duration // 0 = default 30min; capped at 4h
 	// OperatorIsSuperUser is the operator's own is_super_user claim: the session token is
@@ -101,6 +102,8 @@ type CreateImpersonationSessionHandler struct {
 	tenants tenant.Repository
 	issuer  *jwt.Issuer
 	now     func() time.Time
+	// newSessionID mints the session id.
+	newSessionID func() string
 	// stepUp asks the operator for a recent step-up before a session starts (zero: asks nobody, the
 	// unit tests of the session itself).
 	stepUp StepUpGate
@@ -109,7 +112,7 @@ type CreateImpersonationSessionHandler struct {
 // NewCreateImpersonationSessionHandler wires the handler. uow and events write the session's start
 // event in the same step as the session (ADR 0087): no event, no session.
 func NewCreateImpersonationSessionHandler(
-	store impersonation.Store, uow pg.UnitOfWork, events ImpersonationEventEnqueuer, tenants tenant.Repository, issuer *jwt.Issuer, now func() time.Time,
+	store impersonation.Store, uow pg.UnitOfWork, events ImpersonationEventEnqueuer, tenants tenant.Repository, issuer *jwt.Issuer, now func() time.Time, newSessionID func() string,
 ) CreateImpersonationSessionHandler {
 	if store == nil {
 		panic("command: NewCreateImpersonationSessionHandler store required")
@@ -123,10 +126,10 @@ func NewCreateImpersonationSessionHandler(
 	if issuer == nil {
 		panic("command: NewCreateImpersonationSessionHandler issuer required")
 	}
-	if now == nil {
-		panic("command: NewCreateImpersonationSessionHandler now required")
+	if now == nil || newSessionID == nil {
+		panic("command: NewCreateImpersonationSessionHandler now and newSessionID required")
 	}
-	return CreateImpersonationSessionHandler{store: store, uow: uow, events: events, tenants: tenants, issuer: issuer, now: now}
+	return CreateImpersonationSessionHandler{store: store, uow: uow, events: events, tenants: tenants, issuer: issuer, now: now, newSessionID: newSessionID}
 }
 
 // WithStepUp returns the handler asking operators for a step-up through g (staff two-step sign-in,
@@ -183,7 +186,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 
 	// LeadKart staff act in LeadKart's own tenant directly, never through a session: a session there
 	// would hold tenant.admin over the platform tenant without any platform permission (G2o B1).
-	if target.Slug().String() == tenant.PlatformSlug {
+	if target.Slug().String() == tenancy.PlatformSlug {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("%w: a session cannot be opened into the platform tenant", ErrImpersonationInvalid)
 	}
 
@@ -192,7 +195,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	}
 
 	now := h.now()
-	sess, err := impersonation.NewSession(cmd.OperatorID, cmd.TargetTenantID.String(), cmd.Reason, cmd.Duration, now)
+	sess, err := impersonation.NewSession(h.newSessionID(), cmd.OperatorID, cmd.TargetTenantID.String(), cmd.Reason, cmd.Duration, now)
 	if err != nil {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("%w: %w", ErrImpersonationInvalid, err)
 	}

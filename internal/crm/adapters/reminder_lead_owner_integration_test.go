@@ -18,17 +18,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ownerWorld is one company with the repositories and the projection writer over the shared database.
 type ownerWorld struct {
 	ctx       context.Context
-	tid       tenant.ID
+	tid       tenancy.ID
 	tx        *pg.Transactor
 	leads     *adapters.CrmLeadRepository
 	reminders *adapters.ReminderRepository
@@ -41,7 +41,7 @@ func newOwnerWorld(t *testing.T) *ownerWorld {
 	t.Helper()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	return &ownerWorld{
 		ctx: withTenantCtxFromString(t.Context(), tid.String()), tid: tid, tx: tx,
 		leads: adapters.NewCrmLeadRepository(pool, tx), reminders: adapters.NewReminderRepository(pool, tx),

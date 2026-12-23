@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -54,10 +54,10 @@ func NewOrderCancelledSubscriber(cancel command.CancelForOrderHandler, log *slog
 // Handle is the typed cqrs handler for `orders.order_cancelled.v1`.
 func (h *OrderCancelledSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderCancelledV1) error {
 	out, err := h.cancel.Handle(ctx, command.CancelForOrderCommand{
-		TenantID:     tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:     tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:      consignmentnote.OrderID(evt.OrderID),
 		Reason:       evt.Reason,
-		CancelledBy:  membership.ID(evt.CancelledByMembership),
+		CancelledBy:  memberid.ID(evt.CancelledByMembership),
 		CancelledAt:  evt.CancelledAtUTC.UTC(),
 		NoteExpected: priorStatesWithConsignment[evt.PriorState],
 	})

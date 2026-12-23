@@ -1,0 +1,7 @@
+package app
+
+func g(err error) bool {
+	switch err.(type) {
+	}
+	return false
+}

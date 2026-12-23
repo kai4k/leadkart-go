@@ -1,0 +1,11 @@
+package task
+
+type Task struct{}
+
+func (t *Task) recordEvent(e any) {}
+
+func UnmarshalTaskFromDB() *Task {
+	t := &Task{}
+	t.recordEvent(nil)
+	return t
+}

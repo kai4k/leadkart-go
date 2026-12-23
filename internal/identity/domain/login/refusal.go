@@ -3,7 +3,7 @@ package login
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -26,7 +26,7 @@ func (r Refusal) Locked() bool { return !r.LockedUntil.IsZero() }
 // answers the same, so the answer never says which it was. With one login it is exactly the single
 // counter's answer. No outcome at all (every login gone since the resolve) is an address's first
 // attempt.
-func RefusalOf(outs map[membership.ID]person.LockoutOutcome, now time.Time) Refusal {
+func RefusalOf(outs map[memberid.ID]person.LockoutOutcome, now time.Time) Refusal {
 	var until time.Time
 	failed, open := 0, false
 	for _, o := range outs {

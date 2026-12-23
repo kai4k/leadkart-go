@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ScheduleUsageReader counts how many products carry a drug schedule class. The company
@@ -14,7 +14,7 @@ import (
 // asks per class.
 type ScheduleUsageReader interface {
 	// CountWithAnyClass counts the products that carry any class.
-	CountWithAnyClass(ctx context.Context, tenantID tenant.ID) (int64, error)
+	CountWithAnyClass(ctx context.Context, tenantID tenancy.ID) (int64, error)
 }
 
 // ScheduleUsageHandler answers the usage question.
@@ -32,7 +32,7 @@ func NewScheduleUsageHandler(reader ScheduleUsageReader) ScheduleUsageHandler {
 
 // ScheduleUsageQuery asks how many products carry any drug schedule class.
 type ScheduleUsageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // Handle returns the number of products carrying any class.
@@ -41,7 +41,7 @@ func (h ScheduleUsageHandler) Handle(ctx context.Context, q ScheduleUsageQuery) 
 }
 
 // ProductsWithAnyClass is the number of products carrying any class.
-func (h ScheduleUsageHandler) ProductsWithAnyClass(ctx context.Context, tenantID tenant.ID) (int64, error) {
+func (h ScheduleUsageHandler) ProductsWithAnyClass(ctx context.Context, tenantID tenancy.ID) (int64, error) {
 	if tenantID == "" {
 		return 0, errors.New("schedule usage: tenant id required")
 	}

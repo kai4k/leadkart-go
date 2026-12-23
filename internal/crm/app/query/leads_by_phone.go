@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadsByPhoneQuery asks which leads of TenantID hold Phones (E.164).
 type LeadsByPhoneQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Phones   []string
 }
 

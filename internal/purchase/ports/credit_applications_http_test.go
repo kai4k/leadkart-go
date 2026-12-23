@@ -14,10 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command/commandtest"
@@ -37,8 +37,8 @@ import (
 
 // The company and the member of permVerifier's token.
 const (
-	creditTenant = tenant.ID("0193a1b2-0000-7000-8000-0000000000aa")
-	creditMember = membership.ID("0193a1b2-0000-7000-8000-0000000000dd")
+	creditTenant = tenancy.ID("0193a1b2-0000-7000-8000-0000000000aa")
+	creditMember = memberid.ID("0193a1b2-0000-7000-8000-0000000000dd")
 )
 
 // The business day of the credit routes' clock, and the documents' dates before it.
@@ -51,7 +51,7 @@ var (
 // supplierNames names the suppliers of the reads.
 type supplierNames map[string]string
 
-func (n supplierNames) SupplierNames(_ context.Context, _ tenant.ID, ids []string) (map[string]string, error) {
+func (n supplierNames) SupplierNames(_ context.Context, _ tenancy.ID, ids []string) (map[string]string, error) {
 	out := make(map[string]string, len(ids))
 	for _, id := range ids {
 		out[id] = n[id]

@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
@@ -22,7 +22,7 @@ type JobWorkReader struct{ *Reader }
 var _ query.JobWorkReader = JobWorkReader{}
 
 // ListPage lists job-work challans, newest first.
-func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.ChallanFilter, p query.Page) (pagination.Page[query.ChallanRow], error) {
+func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.ChallanFilter, p query.Page) (pagination.Page[query.ChallanRow], error) {
 	sc, err := scopeOf(f.JobWorker, p.Search)
 	if err != nil {
 		return pagination.Page[query.ChallanRow]{}, err
@@ -59,7 +59,7 @@ func challanRows(ctx context.Context, q *db.Queries, sc listScope, f query.Chall
 }
 
 // Balances reads what is with each job worker, per material.
-func (r JobWorkReader) Balances(ctx context.Context, tenantID tenant.ID, jobWorkerID string, n int) ([]query.BalanceRow, error) {
+func (r JobWorkReader) Balances(ctx context.Context, tenantID tenancy.ID, jobWorkerID string, n int) ([]query.BalanceRow, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -83,7 +83,7 @@ func (r JobWorkReader) Balances(ctx context.Context, tenantID tenant.ID, jobWork
 
 // Itc04 builds the return of goods sent to and received from job workers for a period: table 4 (sent)
 // and table 5A (received back), one row per challan line.
-func (r JobWorkReader) Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time, limit int) (query.Itc04, error) {
+func (r JobWorkReader) Itc04(ctx context.Context, tenantID tenancy.ID, from, to time.Time, limit int) (query.Itc04, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return query.Itc04{}, err
@@ -132,7 +132,7 @@ func NewSummaryReader(r *Reader) SummaryReader { return SummaryReader{Reader: r,
 var _ query.SummaryReader = SummaryReader{}
 
 // Summary reads what waits to be received, billed and paid at the company's business day.
-func (r SummaryReader) Summary(ctx context.Context, tenantID tenant.ID, today, soon time.Time, rows int, sec query.SummarySections) (query.Summary, error) {
+func (r SummaryReader) Summary(ctx context.Context, tenantID tenancy.ID, today, soon time.Time, rows int, sec query.SummarySections) (query.Summary, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return query.Summary{}, err

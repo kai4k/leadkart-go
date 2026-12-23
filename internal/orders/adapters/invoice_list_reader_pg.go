@@ -16,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -37,13 +37,13 @@ var _ query.InvoiceReader = (*InvoiceListReader)(nil)
 
 // ListInvoices satisfies [query.InvoiceReader]. The statements carry their filters as catch-all arms, so
 // they plan custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]).
-func (s *InvoiceListReader) ListInvoices(ctx context.Context, tenantID tenant.ID, q query.InvoiceReadQuery, cursor pagination.Cursor, limit int) ([]query.InvoiceRowView, error) {
+func (s *InvoiceListReader) ListInvoices(ctx context.Context, tenantID tenancy.ID, q query.InvoiceReadQuery, cursor pagination.Cursor, limit int) ([]query.InvoiceRowView, error) {
 	params, err := invoicePageParams(tenantID, q, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.InvoiceRowView{}
-	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := listInvoices(ctx, s.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders invoices: list: %w", qerr)
@@ -71,7 +71,7 @@ func (s *InvoiceListReader) ListInvoices(ctx context.Context, tenantID tenant.ID
 // An open or overdue list holds only invoices whose receivable is open: one issued a moment ago is on every other
 // list but not on those until its receivable opens. With no number, open and overdue read the open statements,
 // which start from the open receivables, and cancelled reads the statements that start from the cancellation notes.
-func invoicePageParams(tenantID tenant.ID, q query.InvoiceReadQuery, cursor pagination.Cursor, limit int) (any, error) {
+func invoicePageParams(tenantID tenancy.ID, q query.InvoiceReadQuery, cursor pagination.Cursor, limit int) (any, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return nil, err

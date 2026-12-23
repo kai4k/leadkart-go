@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurroundingTx
@@ -42,7 +41,7 @@ func TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurrounding
 
 	tx := pg.NewTransactor(pool)
 	edges := adapters.NewRoleHierarchyEdgeRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	ctx, cancel := context.WithTimeout(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), 5*time.Second)
 	defer cancel()
 

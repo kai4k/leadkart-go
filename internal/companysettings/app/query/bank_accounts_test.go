@@ -7,17 +7,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount/bankaccounttest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type pagedAccounts struct{ rows []query.BankAccountView }
 
-func (p pagedAccounts) ListPage(_ context.Context, _ tenant.ID, _ pagination.Cursor, limit int) ([]query.BankAccountView, error) {
+func (p pagedAccounts) ListPage(_ context.Context, _ tenancy.ID, _ pagination.Cursor, limit int) ([]query.BankAccountView, error) {
 	return p.rows[:min(limit, len(p.rows))], nil
 }
 
@@ -44,7 +44,7 @@ func TestGetBankAccountHandler_MasksTheNumberAndScopesToTheCompany(t *testing.T)
 	t.Parallel()
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	repo := bankaccounttest.NewFakeRepository()
-	a, err := bankaccount.NewAccount("acc1", "t1", bankaccount.Fields{Name: "HDFC", Bank: "HDFC Bank", IFSC: "HDFC0000123", AccountNumber: "50100012345678"}, membership.ID("m1"), at)
+	a, err := bankaccount.NewAccount("acc1", "t1", bankaccount.Fields{Name: "HDFC", Bank: "HDFC Bank", IFSC: "HDFC0000123", AccountNumber: "50100012345678"}, memberid.ID("m1"), at)
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), a))
 	h := query.NewGetBankAccountHandler(repo)

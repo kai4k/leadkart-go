@@ -5,16 +5,16 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest/permissionrequesttest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // newPermissionRequest builds a Pending permission-request.
-func newPermissionRequest(t *testing.T, id permissionrequest.ID, tenantID tenant.ID, requester membership.ID) *permissionrequest.Request {
+func newPermissionRequest(t *testing.T, id permissionrequest.ID, tenantID tenancy.ID, requester memberid.ID) *permissionrequest.Request {
 	t.Helper()
 	r, err := permissionrequest.New(
 		id, tenantID, requester, requestablePermission(t),
@@ -146,11 +146,11 @@ type reqsErrRepo struct {
 	listByReqErr error
 }
 
-func (r reqsErrRepo) GetByID(_ context.Context, _ tenant.ID, _ permissionrequest.ID) (*permissionrequest.Request, error) {
+func (r reqsErrRepo) GetByID(_ context.Context, _ tenancy.ID, _ permissionrequest.ID) (*permissionrequest.Request, error) {
 	return nil, r.getErr
 }
 
-func (r reqsErrRepo) ListByRequester(_ context.Context, _ tenant.ID, _ membership.ID, _ int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
+func (r reqsErrRepo) ListByRequester(_ context.Context, _ tenancy.ID, _ memberid.ID, _ int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
 	if r.listByReqErr != nil {
 		return pagination.Page[*permissionrequest.Request]{}, r.listByReqErr
 	}

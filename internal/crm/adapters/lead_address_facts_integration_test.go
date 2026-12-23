@@ -14,10 +14,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Dispatch's address step reads the customer's name and whether it has an address and a pincode
@@ -30,7 +30,7 @@ func TestLeadDirectory_LeadAddressFacts(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
 	dir := adapters.NewLeadDirectory(pool, tx)
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	importID, operator := ids.NewV7().String(), uuid.New()
 
 	whole := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals", AddressLine1: "Shop 4", Pincode: "411001"}, importID, "", operator)

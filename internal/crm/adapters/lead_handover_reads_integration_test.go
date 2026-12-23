@@ -3,15 +3,13 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 60,000 leads, their assignment history and 30,000 reminders in
-// single statements as the schema owner and reads the plans of the SHIPPED statement text (read out of
-// the sqlc file); the repositories insert one aggregate at a time.
 
 package adapters_test
 
 import (
 	"context"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -21,8 +19,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 )
 
 // seedHandoverBook seeds 6 companies x 10,000 leads over 40 members, each lead with the history row of
@@ -43,33 +43,16 @@ func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UU
 		done := context.WithoutCancel(ctx)
 		_ = owner.Close(done)
 	})
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, assignee_membership_id, created_at)
-		SELECT md5($1::text || 'lead' || g)::uuid, md5($1::text || (g % 6))::uuid, 'new', 'warm', 'Lead ' || g, '+9195' || lpad(g::text, 8, '0'),
-		       gen_random_uuid(), md5($1::text || 'assignee' || (g % 40))::uuid, now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`, seed)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.assignment_history (id, tenant_id, lead_id, previous_assignee_membership_id, assignee_membership_id, assigned_by_membership_id, reason, assigned_at, batch_id)
-		SELECT gen_random_uuid(), md5($1::text || (g % 6))::uuid, md5($1::text || 'lead' || g)::uuid,
-		       CASE WHEN (g % 6 = 0 AND g % 30 = 0) OR (g % 6 = 1 AND g % 600 = 1) THEN md5($1::text || 'leaver')::uuid END,
-		       md5($1::text || 'assignee' || (g % 40))::uuid, md5($1::text || 'admin')::uuid, 'assigned', now() - (g || ' minutes')::interval,
-		       CASE WHEN (g % 6 = 0 AND g % 30 = 0) OR (g % 6 = 1 AND g % 600 = 1) THEN md5($1::text || 'handover')::uuid END
-		FROM generate_series(1, 60000) g`, seed)
-	require.NoError(t, err)
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'handover')::uuid, md5($1::text || 'leaver')::uuid`, seed).Scan(&company, &batch, &leaver))
-	_, err = owner.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
-		SELECT gen_random_uuid(), md5($1::text || (g % 6))::uuid, md5($1::text || 'lead' || g)::uuid,
-		       CASE WHEN g % 100 = 0 THEN md5($1::text || 'leaver')::uuid ELSE md5($1::text || 'assignee' || (g % 40))::uuid END,
-		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
-		FROM generate_series(1, 30000) g`, seed)
-	require.NoError(t, err)
+	q := seeddb.New(owner)
+	require.NoError(t, q.SeedReplicaRole(ctx))
+	require.NoError(t, q.SeedHandoverLeads(ctx, seed))
+	require.NoError(t, q.SeedHandoverHistory(ctx, seed))
+	company, batch, leaver = crmtest.MD5UUID(seed+"0"), crmtest.MD5UUID(seed+"handover"), crmtest.MD5UUID(seed+"leaver")
+	require.NoError(t, q.SeedHandoverReminders(ctx, seed))
 	// beside the long tail of one-lead companies (crmTail), which also gathers the three tables' statistics
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.assignment_history", "crm.reminders")
 	for i := range 5 {
-		var c uuid.UUID
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'assignee' || $2::int)::uuid`, seed, i*6).Scan(&c))
-		cands = append(cands, c.String())
+		cands = append(cands, crmtest.MD5UUID(seed+"assignee"+strconv.Itoa(i*6)).String())
 	}
 	return company, batch, leaver, cands
 }
@@ -105,7 +88,7 @@ func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 		} {
 			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, tx, company.String())
+			rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(company.String()))
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
@@ -131,7 +114,7 @@ func TestHandoverLeadReads_AnswerWhatTheRowsSay(t *testing.T) {
 	company, batch, leaver, cands := seedHandoverBook(t, "hr")
 	pool := sharedPG.Pool(t)
 	reads := adapters.NewHandoverReadsPG(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(company.String())
+	tid := tenancy.ID(company.String())
 
 	b, err := reads.LeadBatch(ctx, tid, batch.String(), leaver.String(), cands)
 	require.NoError(t, err)

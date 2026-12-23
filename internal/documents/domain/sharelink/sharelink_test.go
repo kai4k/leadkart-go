@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var (
@@ -63,7 +63,7 @@ func TestShareLink_NewTTLBounds(t *testing.T) {
 	if got, ok := sharelink.HashToken(token); !ok || got != l.TokenHash() {
 		t.Error("HashToken does not answer the stored hash")
 	}
-	if l.RenditionID() != "r1" || l.Kind() != "invoice" || l.SourceID() != "s1" || l.TenantID() != tenant.ID("t1") {
+	if l.RenditionID() != "r1" || l.Kind() != "invoice" || l.SourceID() != "s1" || l.TenantID() != tenancy.ID("t1") {
 		t.Errorf("link %+v", l)
 	}
 }

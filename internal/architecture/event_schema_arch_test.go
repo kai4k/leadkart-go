@@ -351,7 +351,7 @@ func TestArch_CatalogueIsForTheSchemaGateOnly(t *testing.T) {
 func checkCatalogueIsForTheSchemaGateOnly(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	for _, top := range []string{"internal", "cmd"} {
+	for _, top := range []string{"internal", "internal/host", "cmd"} {
 		walkSources(t, root, top, ext, false, func(rel string, src []byte) {
 			f := parseSource(t, rel, src)
 			if f == nil {
@@ -400,7 +400,7 @@ func TestArch_EventTypesLiveInIntegrationEvents(t *testing.T) {
 func checkEventTypesLiveInIntegrationEvents(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	for _, top := range []string{"internal", "cmd"} {
+	for _, top := range []string{"internal", "internal/host", "cmd"} {
 		walkSources(t, root, top, ext, false, func(rel string, src []byte) {
 			f := parseSource(t, rel, src)
 			if f == nil {

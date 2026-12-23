@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // TxScope describes how a transaction should bind tenant context.
@@ -136,7 +138,7 @@ func bindScope(ctx context.Context, tx pgx.Tx, scope TxScope) error {
 // cross-tenant access use TxScopePlatform via [WithinTxPgx]).
 func (t *Transactor) WithinTxPgxTenant(
 	ctx context.Context,
-	tenantID string,
+	tenantID tenancy.ID,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
 	return t.withinTenantTx(ctx, tenantID, SetTenantOnTxExplicit, fn)
@@ -146,8 +148,8 @@ func (t *Transactor) WithinTxPgxTenant(
 // sets for the transaction), runs fn and commits.
 func (t *Transactor) withinTenantTx(
 	ctx context.Context,
-	tenantID string,
-	bind func(ctx context.Context, tx pgx.Tx, tenantID string) error,
+	tenantID tenancy.ID,
+	bind func(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID) error,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
 	return t.withinTenantTxOpts(ctx, tenantID, pgx.TxOptions{}, bind, fn)
@@ -156,9 +158,9 @@ func (t *Transactor) withinTenantTx(
 // withinTenantTxOpts is [Transactor.withinTenantTx] with the transaction's options (isolation, access mode).
 func (t *Transactor) withinTenantTxOpts(
 	ctx context.Context,
-	tenantID string,
+	tenantID tenancy.ID,
 	opts pgx.TxOptions,
-	bind func(ctx context.Context, tx pgx.Tx, tenantID string) error,
+	bind func(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID) error,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
 	tx, err := t.pool.BeginTx(ctx, opts)
@@ -206,7 +208,7 @@ var ErrJoinUnscopedTx = errors.New("pg: ambient transaction has no tenant scope"
 // refused with [ErrJoinTenantMismatch] / [ErrJoinUnscopedTx] rather than silently used.
 func (t *Transactor) JoinTxPgxTenant(
 	ctx context.Context,
-	tenantID string,
+	tenantID tenancy.ID,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
 	if tx, ok := TxFromContext(ctx); ok {
@@ -259,7 +261,7 @@ func (t *Transactor) JoinTxPgxPlatform(ctx context.Context, fn func(ctx context.
 // reader ships.
 func (t *Transactor) JoinTxPgxTenantCustomPlans(
 	ctx context.Context,
-	tenantID string,
+	tenantID tenancy.ID,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
 	if _, ok := TxFromContext(ctx); ok {
@@ -278,13 +280,13 @@ func (t *Transactor) JoinTxPgxTenantCustomPlans(
 // that tenant's GUC and the closure's ctx carries the tx, so every adapter
 // called with that ctx joins it. Concrete implementation is [*Transactor].
 type TenantUnitOfWork interface {
-	WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error
+	WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error
 }
 
 var _ TenantUnitOfWork = (*Transactor)(nil)
 
 // WithinTenantTx implements [TenantUnitOfWork] over [Transactor.WithinTxPgxTenant].
-func (t *Transactor) WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+func (t *Transactor) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error {
 	return t.WithinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		return fn(contextWithTxScope(contextWithTx(ctx, tx), txScope{scope: TxScopeTenant, tenant: tenantID}))
 	})
@@ -298,7 +300,7 @@ func (t *Transactor) WithinTenantTx(ctx context.Context, tenantID string, fn fun
 // a caller's transaction runs on it as it is (its isolation is the caller's).
 func (t *Transactor) JoinTxPgxTenantSnapshot(
 	ctx context.Context,
-	tenantID string,
+	tenantID tenancy.ID,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
 	if _, ok := TxFromContext(ctx); ok {

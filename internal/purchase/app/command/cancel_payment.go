@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -16,7 +16,7 @@ import (
 // CancelPaymentCommand is the input of POST /purchase/payments/{id}/cancellations: cancel a payment entered by
 // mistake.
 type CancelPaymentCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who cancels it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author    creditapplication.Author
 	PaymentID payment.ID
@@ -63,7 +63,7 @@ func (h CancelPaymentHandler) Handle(ctx context.Context, cmd CancelPaymentComma
 		return err
 	}
 	now := h.now()
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		// read once to learn whose money lock to take (a payment's supplier never changes)
 		seen, err := h.payments.GetByID(ctx, cmd.TenantID, cmd.PaymentID)
 		if err != nil {

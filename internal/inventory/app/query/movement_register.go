@@ -8,7 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -46,13 +46,13 @@ type MovementRegisterScan struct {
 
 // MovementRegisterReader reads the company's movements in one of the register's orders, at most limit.
 type MovementRegisterReader interface {
-	ListRegister(ctx context.Context, tenantID tenant.ID, f MovementRegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (MovementRegisterScan, error)
+	ListRegister(ctx context.Context, tenantID tenancy.ID, f MovementRegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (MovementRegisterScan, error)
 }
 
 // ListMovementRegisterQuery asks for one page of the company's stock movements. From and To are the company's
 // business days, both inclusive.
 type ListMovementRegisterQuery struct {
-	TenantID           tenant.ID
+	TenantID           tenancy.ID
 	Sort               listquery.Sort
 	Cursor             pagination.Cursor
 	PageSize           int

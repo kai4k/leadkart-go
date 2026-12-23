@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AuditEventView is one read-side row from common.audit_log_entry
@@ -46,7 +46,7 @@ type AuditEventView struct {
 // alone (the platform trail) or the person has no membership in the company asked about.
 type ActorRef struct {
 	PersonID     person.ID
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	Name         string
 }
 
@@ -54,7 +54,7 @@ type ActorRef struct {
 // per page. Any status resolves: a member who has left keeps their name (ADR 0076 L3).
 type ActorDirectory interface {
 	// InTenant returns the members of ONE company among the people asked (membership id and name).
-	InTenant(ctx context.Context, tenantID tenant.ID, people []person.ID) ([]ActorRef, error)
+	InTenant(ctx context.Context, tenantID tenancy.ID, people []person.ID) ([]ActorRef, error)
 	// Persons returns the names of people, whatever company they belong to (LeadKart staff names
 	// on the platform trail; the caller's own on their own feed).
 	Persons(ctx context.Context, people []person.ID) ([]ActorRef, error)
@@ -102,12 +102,12 @@ func distinctPeople(ids iter.Seq[uuid.UUID]) []person.ID {
 // Cursor walks (occurred_at_utc DESC, id DESC) per ADR 0038.
 // HTTP layer gates: caller must be platform operator or same-tenant admin (ADR 0039).
 type ListAuditEventsByTenantQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	// ActorMembershipID keeps what one member of the company did (active or not); From is
 	// inclusive and To exclusive. Zero values do not filter (ADR 0076 A3).
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	From, To          time.Time
 	// Modules and RecordIDs keep the rows of those modules and records ([audit.TenantFilter]).
 	Modules   []string
@@ -184,7 +184,7 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 
 // nameActors fills the member id and name of each row's actor with one lookup for the page. A
 // support row has no ActorID by now, so the operator is neither asked about nor named.
-func (h ListAuditEventsByTenantHandler) nameActors(ctx context.Context, tenantID tenant.ID, items []AuditEventView) error {
+func (h ListAuditEventsByTenantHandler) nameActors(ctx context.Context, tenantID tenancy.ID, items []AuditEventView) error {
 	if h.actors == nil || len(items) == 0 {
 		return nil
 	}
@@ -225,8 +225,8 @@ type ListAuditEventsByUserQuery struct {
 	// CallerTenantID and CallerMembershipID are the caller's membership in the company they are
 	// signed in to: the actor of each row is the caller, so that membership id names them on this
 	// company's rows (their memberships elsewhere are not read here).
-	CallerTenantID     tenant.ID
-	CallerMembershipID membership.ID
+	CallerTenantID     tenancy.ID
+	CallerMembershipID memberid.ID
 }
 
 // ListAuditEventsByUserHandler depends on [audit.Reader] (and, to name the caller, an [ActorDirectory]).
@@ -388,16 +388,16 @@ func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAcc
 
 // nameCompanies fills the company name of each row with one lookup for the page (RW3-1).
 func (h ListPlatformAccessHandler) nameCompanies(ctx context.Context, items []PlatformAccessView) error {
-	ids := make([]tenant.ID, 0, len(items))
+	ids := make([]tenancy.ID, 0, len(items))
 	for _, v := range items {
-		ids = append(ids, tenant.ID(v.TenantID))
+		ids = append(ids, tenancy.ID(v.TenantID))
 	}
 	named, err := companiesByID(ctx, h.companies, ids)
 	if err != nil {
 		return err
 	}
 	for i := range items {
-		items[i].TenantDisplayName = named[tenant.ID(items[i].TenantID)].DisplayName
+		items[i].TenantDisplayName = named[tenancy.ID(items[i].TenantID)].DisplayName
 	}
 	return nil
 }

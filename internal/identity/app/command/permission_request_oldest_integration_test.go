@@ -23,14 +23,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -54,7 +56,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 	require.NoError(t, err)
 	adminMail, err := email.New("owner@fa4.example.test")
 	require.NoError(t, err)
-	tn, err := tenant.New(tenant.ID(ids.NewV7().String()), sl, "FA4 Pharma Pvt Ltd", "FA4", adminMail, base)
+	tn, err := tenant.New(tenancy.ID(ids.NewV7().String()), sl, "FA4 Pharma Pvt Ltd", "FA4", adminMail, base)
 	require.NoError(t, err)
 	require.NoError(t, tenants.Add(ctx, tn))
 	tid := tn.ID()
@@ -93,7 +95,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 		for _, r := range rs {
 			rids = append(rids, r.ID())
 		}
-		m := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(ids.NewV7().String()), PersonID: per.ID(),
+		m := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(ids.NewV7().String()), PersonID: per.ID(),
 			TenantID: tid, Status: membership.StatusActive, JoinedAt: base, RoleAssignments: rids})
 		require.NoError(t, members.Add(ctx, m))
 		return m
@@ -154,7 +156,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 		}
 	}
 	superRank := authority.RankOwner.Int()
-	super, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Rank: &superRank, IsSuperUser: true})
+	super, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), Rank: &superRank, IsSuperUser: true})
 	require.NoError(t, err)
 
 	everyone := []string{"owner", "peer admin", "mixed", "admin", "peer manager", "manager who left", "manager", "exec",

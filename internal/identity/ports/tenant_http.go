@@ -7,10 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -18,9 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ----- ListTenants (query-filter shape; canonical slug lookup) --------------
@@ -89,7 +90,8 @@ func handleListTenantsByFilter(log *slog.Logger, a app.Application) http.Handler
 			return
 		}
 
-		httpanswer.WriteJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{projectViewToDto(view)}})
+		page := pagination.FirstPage([]TenantDto{projectViewToDto(view)}, 0)
+		httpanswer.WriteJSON(w, http.StatusOK, ListTenantsResponse{Tenants: page.Items, HasMore: page.HasMore})
 	})
 }
 
@@ -117,7 +119,7 @@ func handleGetTenant(log *slog.Logger, a app.Application) http.Handler {
 
 // readTenantDto is the single-tenant read shared by GET /tenants/{tenantId} and
 // every tenant write's answer (ADR 0074).
-func readTenantDto(ctx context.Context, a app.Application, id tenant.ID) (TenantDto, error) {
+func readTenantDto(ctx context.Context, a app.Application, id tenancy.ID) (TenantDto, error) {
 	view, err := a.Queries.GetTenant.Handle(ctx, query.GetTenantQuery{TenantID: id})
 	if err != nil {
 		return TenantDto{}, err
@@ -288,7 +290,7 @@ func handleActivateTenant(log *slog.Logger, a app.Application) http.Handler {
 // writeTenantResult answers a tenant write (ADR 0074): the tenant as GET
 // /tenants/{tenantId} returns it, to a caller who holds tenants.view in that
 // tenant; otherwise 204 once the write has committed.
-func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id tenant.ID, err error) {
+func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, id tenancy.ID, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[TenantDto]{
 		Log: log, What: "read tenant after write", Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { writeTenantMutationError(w, log, r, err) },
@@ -306,14 +308,14 @@ func writeTenantResult(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 // parseTenantIDPath extracts + validates the {tenantId} path
 // parameter. Writes a 400 with [ErrCodeInvalidTenantID] on failure
 // and returns ok=false; caller short-circuits.
-func parseTenantIDPath(w http.ResponseWriter, r *http.Request) (tenant.ID, bool) {
+func parseTenantIDPath(w http.ResponseWriter, r *http.Request) (tenancy.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("tenantId"))
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidTenantID,
 			"tenantId path parameter must be a UUID")
 		return "", false
 	}
-	return tenant.ID(id), true
+	return tenancy.ID(id), true
 }
 
 // writeTenantMutationResult collapses the small set of expected

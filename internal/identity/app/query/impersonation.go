@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -84,7 +85,7 @@ func (h ListImpersonationSessionsHandler) Handle(ctx context.Context, q ListImpe
 // tenantDisplayName reads the tenant's current display name. A tenant row that is
 // gone yields "" (the session outlived it); any other read failure is an error.
 func (h ListImpersonationSessionsHandler) tenantDisplayName(ctx context.Context, id string) (string, error) {
-	tn, err := h.tenants.GetByID(ctx, tenant.ID(id))
+	tn, err := h.tenants.GetByID(ctx, tenancy.ID(id))
 	switch {
 	case err == nil:
 		return tn.DisplayName(), nil

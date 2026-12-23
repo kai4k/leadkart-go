@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
@@ -26,8 +26,8 @@ func newCarton(t *testing.T) (*adapters.MaterialRepository, *pg.Transactor, *mat
 	t.Helper()
 	tx := pg.NewTransactor(purchasePool(t))
 	repo := adapters.NewMaterialRepository(purchasePool(t), tx)
-	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
-		Actor: membership.ID(ids.NewV7().String()), Details: material.Details{Name: "Carton", Unit: "nos", HSN: "4819", GSTRateBps: 1800},
+	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
+		Actor: memberid.ID(ids.NewV7().String()), Details: material.Details{Name: "Carton", Unit: "nos", HSN: "4819", GSTRateBps: 1800},
 		Now: time.Now().UTC()})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), m))
@@ -63,7 +63,7 @@ func TestMaterialLock_SecondWriterQueues(t *testing.T) {
 	holder, release := make(chan uint32, 1), make(chan struct{})
 	first := make(chan error, 1)
 	go func() {
-		first <- holdingUoW{tx: tx, holder: holder, release: release}.WithinTenantTx(t.Context(), m.TenantID().String(), write)
+		first <- holdingUoW{tx: tx, holder: holder, release: release}.WithinTenantTx(t.Context(), tenancy.ID(m.TenantID()), write)
 	}()
 	var pid uint32
 	select {
@@ -73,7 +73,7 @@ func TestMaterialLock_SecondWriterQueues(t *testing.T) {
 	}
 	proceeded, second := make(chan struct{}), make(chan error, 1)
 	go func() {
-		err := tx.WithinTenantTx(t.Context(), m.TenantID().String(), write)
+		err := tx.WithinTenantTx(t.Context(), tenancy.ID(m.TenantID()), write)
 		close(proceeded)
 		second <- err
 	}()
@@ -99,7 +99,7 @@ func TestMigration_GoodsReceiptCancelChecks(t *testing.T) {
 		"chk_purchase_grn_cancelled_at_follows_status": "status = 'cancelled'",
 		"chk_purchase_grn_cancelling_has_attempt":      "status = 'cancelling'",
 	} {
-		err := b.tx.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+		err := b.tx.WithinTenantTx(t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error {
 			tx, ok := pg.TxFromContext(ctx)
 			require.True(t, ok)
 			_, err := tx.Exec(ctx, "UPDATE purchase.goods_receipts SET "+set+" WHERE id = $1", g.ID().String())

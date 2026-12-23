@@ -1,0 +1,2 @@
+Taskfile.yml:trimpath
+Taskfile.yml:ldflags

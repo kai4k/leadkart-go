@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -47,13 +48,13 @@ import (
 // instance across tests; each test creates its own.
 type FakeRepository struct {
 	// rows is the tenant index by ID. A tenant is never deleted (ADR 0071).
-	rows map[tenant.ID]*tenant.Tenant
+	rows map[tenancy.ID]*tenant.Tenant
 
-	// slugs is the slug → tenant.ID index for ErrSlugTaken enforcement.
+	// slugs is the slug → tenancy.ID index for ErrSlugTaken enforcement.
 	// Mirrors the SQL unique constraint on tenants.slug — there is no
 	// partial-index here because tenants.slug is a global unique key
 	// regardless of status.
-	slugs map[string]tenant.ID
+	slugs map[string]tenancy.ID
 }
 
 // NewFakeRepository returns an empty in-memory tenant repository.
@@ -61,8 +62,8 @@ type FakeRepository struct {
 // do NOT share one fake across parallel tests (no internal sync).
 func NewFakeRepository() *FakeRepository {
 	return &FakeRepository{
-		rows:  make(map[tenant.ID]*tenant.Tenant),
-		slugs: make(map[string]tenant.ID),
+		rows:  make(map[tenancy.ID]*tenant.Tenant),
+		slugs: make(map[string]tenancy.ID),
 	}
 }
 
@@ -92,7 +93,7 @@ func (f *FakeRepository) Add(_ context.Context, t *tenant.Tenant) error {
 // caller observes mutations even if it returns (false, nil). This
 // mirrors the pg adapter's behavior — both rely on the aggregate's
 // invariants being re-checked at persist time, not snapshot-rollback.
-func (f *FakeRepository) UpdateByID(_ context.Context, id tenant.ID, updateFn func(*tenant.Tenant) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, id tenancy.ID, updateFn func(*tenant.Tenant) (bool, error)) error {
 
 	t, ok := f.rows[id]
 	if !ok {
@@ -118,7 +119,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, id tenant.ID, updateFn fu
 }
 
 // GetByID returns the tenant or [tenant.ErrNotFound].
-func (f *FakeRepository) GetByID(_ context.Context, id tenant.ID) (*tenant.Tenant, error) {
+func (f *FakeRepository) GetByID(_ context.Context, id tenancy.ID) (*tenant.Tenant, error) {
 
 	t, ok := f.rows[id]
 	if !ok {
@@ -147,7 +148,7 @@ func (f *FakeRepository) GetBySlug(_ context.Context, s slug.Slug) (*tenant.Tena
 func (f *FakeRepository) ListPage(_ context.Context, pf tenant.PageFilter, beforeCreatedAt time.Time, beforeID string, limit int) ([]*tenant.Tenant, error) {
 	var out []*tenant.Tenant
 	for _, t := range f.rows {
-		if t.Slug().String() == tenant.PlatformSlug || (pf.Status != nil && t.Status() != *pf.Status) {
+		if t.Slug().String() == tenancy.PlatformSlug || (pf.Status != nil && t.Status() != *pf.Status) {
 			continue
 		}
 		names := strings.ToLower(t.Slug().String() + " " + t.LegalName() + " " + t.DisplayName())

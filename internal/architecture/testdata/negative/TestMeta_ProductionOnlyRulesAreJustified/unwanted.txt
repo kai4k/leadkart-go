@@ -1,0 +1,1 @@
+internal/architecture/good_test.go:TestArch_Good

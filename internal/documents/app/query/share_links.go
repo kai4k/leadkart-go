@@ -12,7 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // memberNames names members of a company; a leaver still has a name.
@@ -22,8 +21,8 @@ type memberNames interface {
 
 // shareLinkReadModel reads a company's links.
 type shareLinkReadModel interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id sharelink.ID) (*sharelink.ShareLink, error)
-	ListBySource(ctx context.Context, tenantID tenant.ID, k kind.Slug, sourceID string, limit int) ([]*sharelink.ShareLink, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id sharelink.ID) (*sharelink.ShareLink, error)
+	ListBySource(ctx context.Context, tenantID tenancy.ID, k kind.Slug, sourceID string, limit int) ([]*sharelink.ShareLink, error)
 }
 
 // ShareLinksResult is the newest links of a document; HasMore says older ones exist.
@@ -34,7 +33,7 @@ type ShareLinksResult struct {
 
 // ShareLinksQuery asks for the links of one business document.
 type ShareLinksQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Kind     kind.Slug
 	SourceID string
 	Scope    leadscope.Scope
@@ -114,7 +113,7 @@ func (h ShareLinksHandler) reach(ctx context.Context, q ShareLinksQuery) error {
 	return nil
 }
 
-func (h ShareLinksHandler) views(ctx context.Context, tenantID tenant.ID, links []*sharelink.ShareLink) ([]ShareLinkView, error) {
+func (h ShareLinksHandler) views(ctx context.Context, tenantID tenancy.ID, links []*sharelink.ShareLink) ([]ShareLinkView, error) {
 	var ids []string
 	for _, l := range links {
 		for _, id := range []string{l.CreatedBy().MembershipID.String(), l.RevokedBy().MembershipID.String()} {

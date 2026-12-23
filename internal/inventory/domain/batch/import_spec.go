@@ -8,8 +8,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -41,10 +41,10 @@ type ReceiptSpec struct {
 	// MovementID is the id of the inbound ledger row (a stockmovement.ID).
 	MovementID string
 	ProductID  product.ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	// Actor and Operator are the author: exactly one is set (a member, or LeadKart staff importing
 	// inside operator scope). A batch added by hand has an actor.
-	Actor    membership.ID
+	Actor    memberid.ID
 	Operator uuid.UUID
 	// Origin is the import and source key an imported batch carries (lenient receipts only).
 	Origin bulkimport.Origin

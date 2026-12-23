@@ -15,14 +15,15 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	integrationevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -59,7 +60,7 @@ func (r *MembershipRepository) Add(ctx context.Context, m *membership.Membership
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, m)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, m.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(m.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, m)
 	})
 }
@@ -89,7 +90,7 @@ func (r *MembershipRepository) addOnTx(ctx context.Context, tx pgx.Tx, m *member
 // of its own. Their [membership.Registered] events drain as ONE batched integration event; a
 // membership with any other change is refused (this path would lose it). A person already in the tenant is
 // [membership.ErrAlreadyMember] and the statement writes nothing.
-func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership) error {
+func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ms []*membership.Membership) error {
 	if len(ms) == 0 {
 		return nil
 	}
@@ -119,7 +120,7 @@ func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, 
 
 // insertMembershipsParams is the column arrays of [MembershipRepository.AddMany]: one element
 // per membership for the rows, one per (membership, role) for the assignments.
-func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (db.InsertMembershipsParams, db.InsertRoleAssignmentsParams, error) {
+func insertMembershipsParams(tenantID tenancy.ID, ms []*membership.Membership) (db.InsertMembershipsParams, db.InsertRoleAssignmentsParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
@@ -183,7 +184,7 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 // ListByEmails satisfies [membership.Repository]: one statement, the tenant an explicit
 // predicate (the import's platform-scoped unit of work bypasses row-level security), then the
 // per-row hydration the other list methods do.
-func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]membership.MemberByEmail, error) {
+func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenancy.ID, es []email.Address) ([]membership.MemberByEmail, error) {
 	if len(es) == 0 {
 		return nil, nil
 	}
@@ -260,8 +261,8 @@ func (r *MembershipRepository) ListCurrentRefsForPersons(ctx context.Context, pe
 			}
 			pid := person.ID(pgconv.UUIDFromPg(row.PersonID).String())
 			out[pid] = append(out[pid], membership.Ref{
-				ID:       membership.ID(pgconv.UUIDFromPg(row.ID).String()),
-				TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				ID:       memberid.ID(pgconv.UUIDFromPg(row.ID).String()),
+				TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 				Status:   status,
 			})
 		}
@@ -275,11 +276,11 @@ func (r *MembershipRepository) ListCurrentRefsForPersons(ctx context.Context, pe
 
 // runInTxTenant joins an ambient UoW tx when present, else opens a
 // tenant-scoped tx bound to tenantID (ADR 0067 Phase-4 UoW-join contract).
-func (r *MembershipRepository) runInTxTenant(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *MembershipRepository) runInTxTenant(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // UpdateByID satisfies [membership.Repository]. Loads the membership under the
@@ -295,8 +296,8 @@ func (r *MembershipRepository) runInTxTenant(ctx context.Context, tenantID tenan
 // lock), so the waits-for graph has no cycle.
 func (r *MembershipRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
-	id membership.ID,
+	tenantID tenancy.ID,
+	id memberid.ID,
 	updateFn func(*membership.Membership) (bool, error),
 ) error {
 	return r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -336,7 +337,7 @@ func (r *MembershipRepository) UpdateByID(
 
 // GetByID satisfies [membership.Repository]. Returns [membership.ErrNotFound]
 // when no row matches or the row is RLS-hidden by a different tenant scope.
-func (r *MembershipRepository) GetByID(ctx context.Context, tenantID tenant.ID, id membership.ID) (*membership.Membership, error) {
+func (r *MembershipRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*membership.Membership, error) {
 	var out *membership.Membership
 	err := r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		m, err := loadMembership(ctx, r.q.WithTx(tx), id)
@@ -357,7 +358,7 @@ func (r *MembershipRepository) GetByID(ctx context.Context, tenantID tenant.ID, 
 // [membership.ErrNotFound].
 func (r *MembershipRepository) GetActiveForPersonInTenant(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	personID person.ID,
 ) (*membership.Membership, error) {
 	pid, err := parsePersonIDForMembership(personID)
@@ -426,7 +427,7 @@ func (r *MembershipRepository) ListActiveForPerson(
 // the bound tenant; mismatches return empty rather than error.
 func (r *MembershipRepository) ListForTenant(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 ) ([]*membership.Membership, error) {
 	// ListMembershipsInCurrentTenant is the correct scope here.
 	var out []*membership.Membership
@@ -451,8 +452,8 @@ func (r *MembershipRepository) ListForTenant(
 // the per-row hydration ListForTenant does.
 func (r *MembershipRepository) GetByIDs(
 	ctx context.Context,
-	tenantID tenant.ID,
-	ids []membership.ID,
+	tenantID tenancy.ID,
+	ids []memberid.ID,
 ) ([]*membership.Membership, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -490,8 +491,8 @@ func (r *MembershipRepository) GetByIDs(
 // the size of the tenant.
 func (r *MembershipRepository) ListReportingLinks(
 	ctx context.Context,
-	tenantID tenant.ID,
-	ids []membership.ID,
+	tenantID tenancy.ID,
+	ids []memberid.ID,
 ) ([]*membership.Membership, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -526,8 +527,8 @@ func (r *MembershipRepository) ListReportingLinks(
 // (idx_memberships_reports_to) plus the per-row hydration.
 func (r *MembershipRepository) ListDirectReports(
 	ctx context.Context,
-	tenantID tenant.ID,
-	managerID membership.ID,
+	tenantID tenancy.ID,
+	managerID memberid.ID,
 ) ([]*membership.Membership, error) {
 	mid, err := uuid.Parse(managerID.String())
 	if err != nil {
@@ -552,7 +553,7 @@ func (r *MembershipRepository) ListDirectReports(
 
 // GetSubtreeHeight satisfies [membership.Repository]: the number of levels under id,
 // any status, by a cycle-safe recursive walk capped at hierarchy.MaxReportingDepth.
-func (r *MembershipRepository) GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id membership.ID) (int, error) {
+func (r *MembershipRepository) GetSubtreeHeight(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (int, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return 0, fmt.Errorf("membership repo: parse id %q: %w", id, err)
@@ -575,8 +576,8 @@ func (r *MembershipRepository) GetSubtreeHeight(ctx context.Context, tenantID te
 }
 
 // GetDepths satisfies [membership.Repository]: one recursive statement for every id.
-func (r *MembershipRepository) GetDepths(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]int, error) {
-	out := make(map[membership.ID]int, len(ids))
+func (r *MembershipRepository) GetDepths(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID) (map[memberid.ID]int, error) {
+	out := make(map[memberid.ID]int, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -600,7 +601,7 @@ func (r *MembershipRepository) GetDepths(ctx context.Context, tenantID tenant.ID
 			return fmt.Errorf("membership repo: depths: %w", qerr)
 		}
 		for _, row := range rows {
-			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = int(row.Depth)
+			out[memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = int(row.Depth)
 		}
 		return nil
 	})
@@ -664,7 +665,7 @@ func hydrateMemberships(ctx context.Context, q *db.Queries, rows []db.IdentityTe
 // ListForTenant does (holders only, not the whole tenant).
 func (r *MembershipRepository) ListHoldingRole(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	roleID role.ID,
 ) ([]*membership.Membership, error) {
 	rid, err := uuid.Parse(roleID.String())
@@ -693,7 +694,7 @@ func (r *MembershipRepository) ListHoldingRole(
 // idx_memberships_tenant_active_joined. limit = page_size+1 (peek-one-extra).
 func (r *MembershipRepository) ListForTenantPage(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	beforeJoinedAt time.Time,
 	beforeID string,
 	limit int,
@@ -738,7 +739,7 @@ func (r *MembershipRepository) ListForTenantPage(
 // is_super_admin=true.
 func (r *MembershipRepository) ExistsActiveSuperAdmin(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 ) (bool, error) {
 	tid, err := parseTenantIDForMembership(tenantID)
 	if err != nil {
@@ -831,8 +832,8 @@ func (r *MembershipRepository) ListCurrentRefsForPersonInTx(ctx context.Context,
 				return fmt.Errorf("membership repo: list current refs for person: %w", err)
 			}
 			out = append(out, membership.Ref{
-				ID:       membership.ID(pgconv.UUIDFromPg(row.ID).String()),
-				TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				ID:       memberid.ID(pgconv.UUIDFromPg(row.ID).String()),
+				TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 				Status:   status,
 			})
 		}
@@ -872,19 +873,19 @@ func readAsPlatformOnTx(ctx context.Context, tx pgx.Tx, read func(sp pgx.Tx) err
 // ----- Helpers ---------------------------------------------------------------
 
 // loadMembership reads the membership without locking it (read paths).
-func loadMembership(ctx context.Context, q *db.Queries, id membership.ID) (*membership.Membership, error) {
+func loadMembership(ctx context.Context, q *db.Queries, id memberid.ID) (*membership.Membership, error) {
 	return loadMembershipWith(ctx, q, id, false)
 }
 
 // loadMembershipForUpdate reads the membership under the row lock (writers:
 // UpdateByID). Role assignments and overrides are read AFTER the lock is held,
 // so a writer that waited sees what the previous writer committed.
-func loadMembershipForUpdate(ctx context.Context, q *db.Queries, id membership.ID) (*membership.Membership, error) {
+func loadMembershipForUpdate(ctx context.Context, q *db.Queries, id memberid.ID) (*membership.Membership, error) {
 	return loadMembershipWith(ctx, q, id, true)
 }
 
 // loadMembershipWith is the one load body; forUpdate picks the locking query.
-func loadMembershipWith(ctx context.Context, q *db.Queries, id membership.ID, forUpdate bool) (*membership.Membership, error) {
+func loadMembershipWith(ctx context.Context, q *db.Queries, id memberid.ID, forUpdate bool) (*membership.Membership, error) {
 	uid, err := parseMembershipID(id)
 	if err != nil {
 		return nil, err
@@ -1087,21 +1088,21 @@ func rowToMembership(
 	granted []membership.GrantedOverride,
 	revoked []*permission.Permission,
 ) (*membership.Membership, error) {
-	id := membership.ID(pgconv.UUIDFromPg(row.ID).String())
+	id := memberid.ID(pgconv.UUIDFromPg(row.ID).String())
 	personID := person.ID(pgconv.UUIDFromPg(row.PersonID).String())
-	tenantID := tenant.ID(pgconv.UUIDFromPg(row.TenantID).String())
+	tenantID := tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String())
 
 	status, err := membership.ParseStatus(row.Status)
 	if err != nil {
 		return nil, fmt.Errorf("membership repo: hydrate status %q: %w", row.Status, err)
 	}
-	reportsTo := membership.ID("")
+	reportsTo := memberid.ID("")
 	if reports := pgconv.UUIDFromPg(row.ReportsTo); reports != uuid.Nil {
-		reportsTo = membership.ID(reports.String())
+		reportsTo = memberid.ID(reports.String())
 	}
-	createdBy := membership.ID("")
+	createdBy := memberid.ID("")
 	if cb := pgconv.UUIDFromPg(row.CreatedByMembershipID); cb != uuid.Nil {
-		createdBy = membership.ID(cb.String())
+		createdBy = memberid.ID(cb.String())
 	}
 	importID := ""
 	if row.ImportID.Valid {
@@ -1246,7 +1247,7 @@ func replacePermissionOverrides(ctx context.Context, q *db.Queries, m *membershi
 	return nil
 }
 
-func parseMembershipID(id membership.ID) (uuid.UUID, error) {
+func parseMembershipID(id memberid.ID) (uuid.UUID, error) {
 	parsed, err := uuid.Parse(id.String())
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("membership repo: parse id %q: %w", id, err)
@@ -1262,7 +1263,7 @@ func parsePersonIDForMembership(id person.ID) (uuid.UUID, error) {
 	return parsed, nil
 }
 
-func parseTenantIDForMembership(id tenant.ID) (uuid.UUID, error) {
+func parseTenantIDForMembership(id tenancy.ID) (uuid.UUID, error) {
 	parsed, err := uuid.Parse(id.String())
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("membership repo: parse tenant id %q: %w", id, err)
@@ -1283,7 +1284,7 @@ const constraintMembershipsTenantMobile = "uq_memberships_tenant_mobile"
 // rows (a switched-off or departed set is small) with the same keyset contract.
 func (r *MembershipRepository) ListForTenantPageByStatus(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	filter membership.StatusFilter,
 	beforeJoinedAt time.Time,
 	beforeID string,
@@ -1355,7 +1356,7 @@ func containsPattern(q string) string {
 // reports, manager state and role over the status asked for, one statement, the same keyset.
 func (r *MembershipRepository) ListForTenantPageFiltered(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	f membership.ListFilter,
 	beforeJoinedAt time.Time,
 	beforeID string,
@@ -1417,7 +1418,7 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 }
 
 // CountByStatus satisfies [membership.Repository].
-func (r *MembershipRepository) CountByStatus(ctx context.Context, tenantID tenant.ID) (membership.StatusCounts, error) {
+func (r *MembershipRepository) CountByStatus(ctx context.Context, tenantID tenancy.ID) (membership.StatusCounts, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return membership.StatusCounts{}, fmt.Errorf("membership repo: count by status: parse tenant id: %w", err)
@@ -1467,7 +1468,7 @@ func persistMembershipPerson(ctx context.Context, q *db.Queries, m *membership.M
 // ListCurrentByMobiles satisfies [membership.Repository]: one statement over the partial unique index,
 // the tenant an explicit predicate (the team import's unit of work is platform-scoped), joining the
 // ambient unit of work or a tenant-scoped transaction of its own.
-func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error) {
+func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantID tenancy.ID, mobiles []string) (map[string]membership.MobileHolder, error) {
 	out := map[string]membership.MobileHolder{}
 	asked := make([]string, 0, len(mobiles))
 	for _, m := range mobiles {
@@ -1488,7 +1489,7 @@ func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantI
 			return fmt.Errorf("membership repo: current by mobiles: %w", err)
 		}
 		for _, row := range rows {
-			out[row.Mobile] = membership.MobileHolder{ID: membership.ID(pgconv.UUIDFromPg(row.ID).String()), SetByAdmin: row.MobileSetByAdmin}
+			out[row.Mobile] = membership.MobileHolder{ID: memberid.ID(pgconv.UUIDFromPg(row.ID).String()), SetByAdmin: row.MobileSetByAdmin}
 		}
 		return nil
 	})

@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CustomerKeyReader answers which CRM customer a source key names: the parent of a customer_accounts row
@@ -16,7 +15,7 @@ import (
 // on its own connection under the company's tenant scope. A key no customer carries is absent.
 type CustomerKeyReader interface {
 	// CustomersByKey answers key → the customer's lead id.
-	CustomersByKey(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]string, error)
+	CustomersByKey(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]string, error)
 }
 
 // HeldRowReader reads a row the Import inbox holds, for the owning module's retry (design 2026-12-12
@@ -25,7 +24,7 @@ type CustomerKeyReader interface {
 // [bulkimport.ErrHeldRowNotFound] (and only for such a row: any other failure, an unbound reader
 // included, is another error).
 type HeldRowReader interface {
-	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
+	HeldRow(ctx context.Context, tenantID tenancy.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
 }
 
 // TeamReader answers who is under a member in the reporting tree. The composition root binds it to

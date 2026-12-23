@@ -7,7 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -112,7 +112,7 @@ func optional[T any](v T, ok bool) *T { // arch-test:bare-any-generic — a plai
 // the HTTP layer). Per ADR 0062 (TDL canon): tenantID flows through
 // explicit query fields, not via context smuggling.
 type GetBatchQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	BatchID  batch.ID
 }
 
@@ -120,9 +120,9 @@ type GetBatchQuery struct {
 // its FEFO order. The write model's repository satisfies it; it is declared here so a query never
 // depends on the repository's write side.
 type BatchReadModel interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id batch.ID) (*batch.Batch, error)
-	ListByProductPage(ctx context.Context, tenantID tenant.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error)
-	ListFefoForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id batch.ID) (*batch.Batch, error)
+	ListByProductPage(ctx context.Context, tenantID tenancy.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error)
+	ListFefoForProduct(ctx context.Context, tenantID tenancy.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error)
 }
 
 // GetBatchHandler returns a Batch or batch.ErrNotFound.
@@ -156,7 +156,7 @@ func (h GetBatchHandler) Handle(ctx context.Context, q GetBatchQuery) (BatchView
 // TenantID is the caller's tenant scope (injected from JWT context by
 // the HTTP layer).
 type ListBatchesByProductQuery struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	ProductID      product.ID
 	Cursor         pagination.Cursor
 	PageSize       int

@@ -45,7 +45,7 @@ func (t *Transactor) WithinTx(
 		sc := txScope{scope: scope}
 		if scope == TxScopeTenant {
 			if id, ok := tenancy.FromContext(ctx); ok {
-				sc.tenant = id.String()
+				sc.tenant = id
 			}
 		}
 		return fn(contextWithTxScope(contextWithTx(ctx, tx), sc))
@@ -56,7 +56,7 @@ func (t *Transactor) WithinTx(
 // scope, the tenant whose GUC it bound.
 type txScope struct {
 	scope  TxScope
-	tenant string
+	tenant tenancy.ID
 }
 
 type txScopeCtxKey struct{}

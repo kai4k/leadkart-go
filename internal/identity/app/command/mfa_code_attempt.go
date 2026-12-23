@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
@@ -49,9 +49,9 @@ type codeAttempt struct {
 	who person.ID
 	now time.Time
 	// notify is the login whose company inbox a code lock is told in.
-	notify membership.ID
+	notify memberid.ID
 	// logins is what the registration wrote on each login the attempt is for.
-	logins map[membership.ID]person.LockoutOutcome
+	logins map[memberid.ID]person.LockoutOutcome
 	// held: the code is one of the factor the person holds, counted as codes.
 	held  bool
 	codes mfa.CodeAttempt
@@ -66,7 +66,7 @@ type codeAttempt struct {
 //
 // A code given while the codes are locked is refused first and counts nowhere; one for a login an earlier
 // attempt locked is refused before it is counted as a code. The login locks this attempt set are announced last.
-func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []membership.ID, counter login.AttemptCounter, g guess, check func(ctx context.Context, a codeAttempt) error) error {
+func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []memberid.ID, counter login.AttemptCounter, g guess, check func(ctx context.Context, a codeAttempt) error) error {
 	a := codeAttempt{who: who, now: h.now(), notify: ids[0], held: g != nil}
 	if a.held {
 		c, err := h.mfa.Codes.Get(ctx, who.String())
@@ -213,7 +213,7 @@ func (h LoginHandler) tellWrongCodes(ctx context.Context, a codeAttempt, wrong i
 }
 
 // inboxTold is the company whose inbox a notice for login id goes to.
-func (h LoginHandler) inboxTold(ctx context.Context, id membership.ID) (tenantID string, err error) {
+func (h LoginHandler) inboxTold(ctx context.Context, id memberid.ID) (tenantID string, err error) {
 	l, err := h.logins.GetByID(ctx, id)
 	if err != nil {
 		return "", fmt.Errorf("mfa: read the login told: %w", err)

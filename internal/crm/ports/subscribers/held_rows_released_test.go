@@ -20,13 +20,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 )
 
 type heldRows map[uuid.UUID]bulkimport.HeldRowView
 
-func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
+func (h heldRows) HeldRow(_ context.Context, _ tenancy.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	if v, ok := h[id]; ok {
 		return v, nil
 	}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier/suppliertest"
@@ -20,18 +20,18 @@ type lockAware struct {
 	readInTx bool
 }
 
-func (r *lockAware) UpdateByID(ctx context.Context, tid tenant.ID, id supplier.ID, fn func(*supplier.Supplier) (bool, error)) error {
+func (r *lockAware) UpdateByID(ctx context.Context, tid tenancy.ID, id supplier.ID, fn func(*supplier.Supplier) (bool, error)) error {
 	r.inFlight = true
 	defer func() { r.inFlight = false }()
 	return r.FakeRepository.UpdateByID(ctx, tid, id, fn)
 }
 
-func (r *lockAware) ListLiveGSTINs(ctx context.Context, tid tenant.ID, g []string) (map[string]supplier.ID, error) {
+func (r *lockAware) ListLiveGSTINs(ctx context.Context, tid tenancy.ID, g []string) (map[string]supplier.ID, error) {
 	r.readInTx = r.readInTx || r.inFlight
 	return r.FakeRepository.ListLiveGSTINs(ctx, tid, g)
 }
 
-func (r *lockAware) GetByID(ctx context.Context, tid tenant.ID, id supplier.ID) (*supplier.Supplier, error) {
+func (r *lockAware) GetByID(ctx context.Context, tid tenancy.ID, id supplier.ID) (*supplier.Supplier, error) {
 	r.readInTx = r.readInTx || r.inFlight
 	return r.FakeRepository.GetByID(ctx, tid, id)
 }

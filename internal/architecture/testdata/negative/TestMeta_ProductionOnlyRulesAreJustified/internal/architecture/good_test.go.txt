@@ -1,0 +1,8 @@
+package architecture
+
+import "testing"
+
+// Scope: production — a fixture needs no tests.
+func TestArch_Good(t *testing.T) {
+	walkGoFiles(t, "x", false, func(path string, src []byte) {})
+}

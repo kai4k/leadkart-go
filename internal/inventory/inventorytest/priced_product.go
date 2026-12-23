@@ -3,7 +3,7 @@ package inventorytest
 import (
 	"context"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,7 +17,7 @@ import (
 // SeedPricedProduct inserts a Paracetamol product at the given list rate and one sellable batch (1000 on hand,
 // expiring in about a year) printing mrp, through the shipped InsertProduct and InsertBatch inside the caller's
 // tenant-scoped transaction. It returns the product id.
-func SeedPricedProduct(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, mrp, listRate int64) (string, error) {
+func SeedPricedProduct(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, mrp, listRate int64) (string, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return "", err

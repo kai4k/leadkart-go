@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
@@ -55,9 +55,9 @@ func handleCorrectBatch(log *slog.Logger, a app.Application) http.Handler {
 			}
 			correction.ExpiryDate = &exp
 		}
-		tid, bid := tenant.ID(effTenant), batch.ID(id.String())
+		tid, bid := tenancy.ID(effTenant), batch.ID(id.String())
 		err := a.Commands.CorrectBatch.Handle(r.Context(), command.CorrectBatchCommand{
-			TenantID: tid, ActorMembershipID: membership.ID(c.MembershipID), BatchID: bid,
+			TenantID: tid, ActorMembershipID: memberid.ID(c.MembershipID), BatchID: bid,
 			Correction: correction, Reason: req.Reason,
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[BatchDto]{
@@ -126,9 +126,9 @@ func handleCorrectProduct(log *slog.Logger, a app.Application) http.Handler {
 		if !decodeStrict(w, r, &req) {
 			return
 		}
-		tid, pid := tenant.ID(effTenant), product.ID(id.String())
+		tid, pid := tenancy.ID(effTenant), product.ID(id.String())
 		err := a.Commands.CorrectProduct.Handle(r.Context(), command.CorrectProductCommand{
-			TenantID: tid, ProductID: pid, ActorMembershipID: membership.ID(c.MembershipID),
+			TenantID: tid, ProductID: pid, ActorMembershipID: memberid.ID(c.MembershipID),
 			Correction: product.Correction{HSNCode: req.HSNCode, PackSize: req.PackSize, DosageForm: req.DosageForm},
 			Reason:     req.Reason,
 		})

@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
@@ -38,7 +40,7 @@ type PersonBatchReader interface {
 
 // MemberReader reads one member of a company.
 type MemberReader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id membership.ID) (*membership.Membership, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (*membership.Membership, error)
 }
 
 // PersonMembershipsReader lists every membership of a person, in any company.
@@ -48,43 +50,43 @@ type PersonMembershipsReader interface {
 
 // MemberListReader lists a company's members.
 type MemberListReader interface {
-	ListForTenant(ctx context.Context, tenantID tenant.ID) ([]*membership.Membership, error)
+	ListForTenant(ctx context.Context, tenantID tenancy.ID) ([]*membership.Membership, error)
 }
 
 // MemberPageReadModel is the keyset pages of a company's members, by status or by a filter.
 type MemberPageReadModel interface {
-	ListForTenantPageByStatus(ctx context.Context, tenantID tenant.ID, filter membership.StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error)
-	ListForTenantPageFiltered(ctx context.Context, tenantID tenant.ID, f membership.ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error)
+	ListForTenantPageByStatus(ctx context.Context, tenantID tenancy.ID, filter membership.StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error)
+	ListForTenantPageFiltered(ctx context.Context, tenantID tenancy.ID, f membership.ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error)
 }
 
 // MemberCountReader counts a company's members by status.
 type MemberCountReader interface {
-	CountByStatus(ctx context.Context, tenantID tenant.ID) (membership.StatusCounts, error)
+	CountByStatus(ctx context.Context, tenantID tenancy.ID) (membership.StatusCounts, error)
 }
 
 // RoleReader reads one role of a company.
 type RoleReader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id role.ID) (*role.Role, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id role.ID) (*role.Role, error)
 }
 
 // RolesByIDsReader reads live roles by id.
 type RolesByIDsReader interface {
-	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error)
+	GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error)
 }
 
 // RolesIncludingInactiveReader reads roles by id, switched-off ones included.
 type RolesIncludingInactiveReader interface {
-	GetByIDsIncludingInactive(ctx context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error)
+	GetByIDsIncludingInactive(ctx context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error)
 }
 
 // RoleListReader lists a company's roles.
 type RoleListReader interface {
-	ListByTenant(ctx context.Context, tenantID tenant.ID) ([]*role.Role, error)
+	ListByTenant(ctx context.Context, tenantID tenancy.ID) ([]*role.Role, error)
 }
 
 // RoleParentReader reads the active hierarchy edge above a role.
 type RoleParentReader interface {
-	GetActiveByChild(ctx context.Context, tenantID tenant.ID, childRoleID role.ID) (*rolehierarchy.Edge, error)
+	GetActiveByChild(ctx context.Context, tenantID tenancy.ID, childRoleID role.ID) (*rolehierarchy.Edge, error)
 }
 
 // CompanyBySlugReader reads one company by slug.
@@ -112,26 +114,26 @@ type ActiveSessionReader interface {
 
 // EmailChangeRequestReader reads one email-change request.
 type EmailChangeRequestReader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id emailchange.ID) (*emailchange.Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id emailchange.ID) (*emailchange.Request, error)
 }
 
 // EmailChangeHistoryReader pages a requester's email-change requests.
 type EmailChangeHistoryReader interface {
-	ListByRequester(ctx context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error)
+	ListByRequester(ctx context.Context, tenantID tenancy.ID, requester memberid.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error)
 }
 
 // PermissionRequestReader reads one permission request.
 type PermissionRequestReader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id permissionrequest.ID) (*permissionrequest.Request, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id permissionrequest.ID) (*permissionrequest.Request, error)
 }
 
 // PermissionRequestHistoryReader pages a requester's permission requests.
 type PermissionRequestHistoryReader interface {
-	ListByRequester(ctx context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*permissionrequest.Request], error)
+	ListByRequester(ctx context.Context, tenantID tenancy.ID, requester memberid.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*permissionrequest.Request], error)
 }
 
 // HandoverRequestReadModel is the pending permission requests a hand-over preview counts.
 type HandoverRequestReadModel interface {
-	ListOldestPending(ctx context.Context, tenantID tenant.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error)
-	GetPendingForMembership(ctx context.Context, tenantID tenant.ID, m membership.ID) ([]*permissionrequest.Request, error)
+	ListOldestPending(ctx context.Context, tenantID tenancy.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error)
+	GetPendingForMembership(ctx context.Context, tenantID tenancy.ID, m memberid.ID) ([]*permissionrequest.Request, error)
 }

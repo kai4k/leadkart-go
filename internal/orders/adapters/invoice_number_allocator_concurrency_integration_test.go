@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
@@ -38,7 +37,7 @@ func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *test
 	)
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	at := time.Date(2026, time.June, 1, 6, 30, 0, 0, time.UTC)
 
 	results := make(chan int64, totalAlloc)
@@ -93,7 +92,7 @@ func TestInvoiceNumberAllocator_ThePrefixIsReadAfterTheCounterLock(t *testing.T)
 	tx := pg.NewTransactor(pool)
 	alloc := adapters.NewInvoiceNumberAllocator(pool)
 	replica := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	at := time.Date(2026, time.June, 1, 6, 30, 0, 0, time.UTC)
 	p := commercepolicy.Default()

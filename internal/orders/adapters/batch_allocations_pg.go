@@ -9,10 +9,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	db "github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 )
@@ -33,8 +33,8 @@ func NewBatchAllocations(pool *pgxpool.Pool, tx *pg.Transactor) *BatchAllocation
 // ReplaceCurrent satisfies [command.BatchAllocationWriter], joining the transaction on ctx when there is one. The
 // earlier requests' rows are kept, marked superseded; the same answer twice adds nothing.
 func (b *BatchAllocations) ReplaceCurrent(
-	ctx context.Context, tid tenant.ID, orderID, requestID string, rows []command.BatchAllocation,
-	requestedBy membership.ID, at time.Time,
+	ctx context.Context, tid tenancy.ID, orderID, requestID string, rows []command.BatchAllocation,
+	requestedBy memberid.ID, at time.Time,
 ) error {
 	tenantID, err := parseTenantUUID(tid)
 	if err != nil {
@@ -80,7 +80,7 @@ func (b *BatchAllocations) ReplaceCurrent(
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return b.addOnTx(ctx, tx, ins)
 	}
-	return b.tx.WithinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return b.tx.WithinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		return b.addOnTx(ctx, tx, ins)
 	})
 }

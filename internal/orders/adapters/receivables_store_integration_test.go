@@ -2,13 +2,10 @@
 
 // arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables list, the due-date extension and the reminder log on real Postgres under RLS.
-// arch-test:raw-sql-reason — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
-// invoice graph, is under test) for the list's plan gate.
 
 package adapters_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -16,12 +13,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -35,8 +32,8 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	store := adapters.NewReceivableStore(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invA := seedInvoiceGraph(t, tx, tid, actor)
 	invB := seedInvoiceGraph(t, tx, tid, actor)
 	seedInvoiceGraph(t, tx, other, actor)
@@ -131,9 +128,9 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded table
-			params, err := adapters.ReceivablesPageParams(tenant.ID(tid), c.filter, c.cursor, 51)
+			params, err := adapters.ReceivablesPageParams(tenancy.ID(tid), c.filter, c.cursor, 51)
 			require.NoError(t, err)
-			plan := listPlan(t, tenant.ID(tid), "sql/receivables_list.sql", "ListReceivablesPage", params)
+			plan := listPlan(t, tenancy.ID(tid), "sql/receivables_list.sql", "ListReceivablesPage", params)
 			bound := keyset
 			if c.sorts {
 				bound = "" // the customer index holds no due date: the keyset filters the customer's rows
@@ -159,18 +156,9 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 // earlier gate gave the table back analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
 func seedReceivableBook(t *testing.T) (*pgx.Conn, string, time.Time, []string) {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	owner, q := replicaOwner(t)
 	tail := pgtest.Tail{Seed: "rl", From: 60, To: 5059, Each: 1, Like: pgtest.Company("rl", 0)}
-	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('rl' || (g % 60))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
-		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
+	require.NoError(t, q.OrdersIZSeedPlanGateInvoiceReceivables(t.Context(), ownerseed.OrdersIZSeedPlanGateInvoiceReceivablesParams{Seed: "rl", Companies: 60, N: 60000}))
 	// Task 9 (review I1): each company also holds 5,000 opening receivables from its old books over the
 	// same customers (about 25 a customer): one in ten an opening credit (an advance received), one in ten
 	// paid, the rest open. Most customers then hold a credit: each page row reads its customer's credit to apply
@@ -178,25 +166,18 @@ func seedReceivableBook(t *testing.T) (*pgx.Conn, string, time.Time, []string) {
 	// planned on its partial indexes by TestOrdersCreditToApply_ReadsThePartialIndexes in common/pg).
 	// One in five of each company's was imported without a number (lane OA): pages of them, so the gap list's walk is
 	// pinned where it matters (fewer than a page are read and sorted whole, as a short range is).
-	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('rl' || (g % 60))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, CASE WHEN (g / 60) % 5 = 2 THEN '' ELSE 'OLD-' || g END, now(),
-		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
-		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
-		FROM generate_series(1, 300000) g`)
-	require.NoError(t, err)
+	require.NoError(t, q.OrdersIZSeedStoreOpeningReceivables(t.Context(), ownerseed.OrdersIZSeedStoreOpeningReceivablesParams{Seed: "rl", Companies: 60}))
 	seedOpeningEntries(t, owner, "rl", 60)
 	// and analysed, as the owner: the application role does not own the tables, and PostgreSQL skips its
 	// ANALYZE with only a warning, which leaves the plan to whatever statistics an earlier test left behind
 	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.opening_receivables")
 	// the company rl1 (g % 60 = 1), its customers cl1, cl61, ... (g % 4000 for g = 1, 61, ...), and the seed's today
-	var tid string
-	var today time.Time
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5('rl1')::uuid::text, current_date`).Scan(&tid, &today))
-	rows, err := owner.Query(t.Context(), `SELECT md5('cl' || g)::uuid::text FROM unnest(ARRAY[1, 61, 121, 181, 241]) g`)
-	require.NoError(t, err)
-	customers, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	tid := pgtest.Company("rl", 1)
+	today := dbToday(t, q)
+	customers := make([]string, 0, 5)
+	for _, g := range []int{1, 61, 121, 181, 241} {
+		customers = append(customers, md5UUID("cl", g))
+	}
 	return owner, tid, today, customers
 }
 
@@ -209,17 +190,5 @@ func seedReceivableBook(t *testing.T) (*pgx.Conn, string, time.Time, []string) {
 // the rest are bills of 30 days. The caller analyses the table (SeedTail) and gives it back.
 func seedOpeningEntries(t *testing.T, owner *pgx.Conn, seed string, companies int) {
 	t.Helper()
-	_, err := owner.Exec(t.Context(), `INSERT INTO orders.opening_receivables (id, tenant_id, customer_lead_id, kind, number, bill_date, due_on,
-			terms_days, open_paise, import_id, created_at, created_by_membership_id)
-		SELECT r.opening_receivable_id, r.tenant_id, r.customer_lead_id,
-		       CASE WHEN r.billed_paise < 0 THEN 'on_account'
-		            WHEN r.invoice_number = '' AND row_number() OVER (PARTITION BY r.tenant_id, r.customer_lead_id
-		                                                              ORDER BY r.invoice_number, r.due_on, r.document_id) = 1 THEN 'difference'
-		            ELSE 'bill' END,
-		       r.invoice_number, r.due_on - CASE WHEN r.billed_paise < 0 THEN 0 ELSE 30 END, r.due_on,
-		       CASE WHEN r.billed_paise < 0 THEN 0 ELSE 30 END, r.billed_paise, gen_random_uuid(), now(), gen_random_uuid()
-		FROM   orders.receivables r
-		WHERE  r.tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, $2::int - 1) g)
-		AND    r.opening_receivable_id IS NOT NULL`, seed, companies)
-	require.NoError(t, err)
+	require.NoError(t, ownerseed.New(owner).OrdersIZSeedOpeningEntries(t.Context(), ownerseed.OrdersIZSeedOpeningEntriesParams{Seed: seed, Companies: int32(companies)}))
 }

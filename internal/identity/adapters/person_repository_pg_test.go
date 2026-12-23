@@ -34,6 +34,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -71,7 +72,7 @@ func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
 	fix := newOutboxFixture(t)
 	repo := adapters.NewPersonRepository(fix.pool, pg.NewTransactor(fix.pool))
 
-	p := newPerson(t, "alice@example.test")
+	p := newPerson(t, faketest.New(t).Email("alice"))
 	if err := repo.Add(t.Context(), p); err != nil {
 		t.Fatalf("Add: %v", err)
 	}

@@ -9,14 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 func TestBulkSkipCode_NamesARefusalAndCallsAFailureAFailure(t *testing.T) {
@@ -33,7 +32,7 @@ func TestBulkDispatchScope_ACompanyWideCallerCostsNoRead(t *testing.T) {
 	ctx := tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(tid))
 	notes := []command.BulkDispatchNote{{ConsignmentNoteID: consignmentnote.ID(uuid.NewString()), DocketNumber: "BDX-1"}}
 
-	visible, hidden, err := notesInScope(ctx, app.Application{}, tenant.ID(tid), notes) // no query is wired: a read would panic
+	visible, hidden, err := notesInScope(ctx, app.Application{}, tenancy.ID(tid), notes) // no query is wired: a read would panic
 
 	require.NoError(t, err)
 	assert.Equal(t, notes, visible)

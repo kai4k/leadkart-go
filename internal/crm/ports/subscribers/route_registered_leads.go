@@ -7,10 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // HandlerRouteRegisteredLeads is the CI-stable handler name of the routing of new leads. DO NOT rename.
@@ -42,7 +42,7 @@ func (s *RouteRegisteredLeadsSubscriber) Handle(ctx context.Context, evt *integr
 		if it.Assignee != [16]byte{} {
 			continue
 		}
-		if err := s.route.Handle(ctx, command.RouteLeadCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadID: crmlead.ID(it.LeadID.String()), ImportID: importID}); err != nil {
+		if err := s.route.Handle(ctx, command.RouteLeadCommand{TenantID: tenancy.ID(evt.TenantIDClaim.String()), LeadID: crmlead.ID(it.LeadID.String()), ImportID: importID}); err != nil {
 			errs = append(errs, fmt.Errorf("lead %s: %w", it.LeadID, err))
 		}
 	}

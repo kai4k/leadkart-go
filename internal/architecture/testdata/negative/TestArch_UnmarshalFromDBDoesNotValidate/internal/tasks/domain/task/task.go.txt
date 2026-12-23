@@ -1,0 +1,12 @@
+package task
+
+type Task struct{ title string }
+
+func validateTitle(s string) error { return nil }
+
+func UnmarshalTaskFromDB(title string) (*Task, error) {
+	if err := validateTitle(title); err != nil {
+		return nil, err
+	}
+	return &Task{title: title}, nil
+}

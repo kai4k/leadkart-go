@@ -1,0 +1,7 @@
+package app
+
+func f(x *int) {
+	if x == nil {
+		panic("nil x")
+	}
+}

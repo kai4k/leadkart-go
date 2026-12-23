@@ -3,8 +3,8 @@ package rolehierarchy
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Repository persists [Edge] aggregates. Per Cheney "accept
@@ -43,23 +43,23 @@ type Repository interface {
 	// GetActiveByChild returns the SINGLE active edge for a child,
 	// or [ErrEdgeNotFound] if the child has no parent. Scoped to
 	// tenantID (GUC bound from the explicit param per ADR 0062).
-	GetActiveByChild(ctx context.Context, tenantID tenant.ID, childRoleID role.ID) (*Edge, error)
+	GetActiveByChild(ctx context.Context, tenantID tenancy.ID, childRoleID role.ID) (*Edge, error)
 
 	// UpdateByID loads the edge (scoped to tenantID), runs updateFn
 	// (e.g. Remove), persists + drains events. TDL Sep 2024 UpdateFn
 	// pattern (ADR 0004). Returns [ErrEdgeNotFound] if the row doesn't
 	// exist or RLS hides it.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Edge) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, updateFn func(*Edge) (bool, error)) error
 
 	// GetAncestorsByChild walks the chain upward from `childRoleID`,
 	// returning each ancestor edge in depth order (child's parent
 	// first → grandparent → … root). The child itself is NOT
 	// included; empty result = child is a root (no parent edge).
 	// Only ACTIVE edges are walked. Scoped to tenantID.
-	GetAncestorsByChild(ctx context.Context, tenantID tenant.ID, childRoleID role.ID) ([]*Edge, error)
+	GetAncestorsByChild(ctx context.Context, tenantID tenancy.ID, childRoleID role.ID) ([]*Edge, error)
 
 	// ListActiveByParent returns every direct child of `parentRoleID`.
 	// Used by approval-workflow reporting + future "show this
 	// manager's direct reports" admin UI. Scoped to tenantID.
-	ListActiveByParent(ctx context.Context, tenantID tenant.ID, parentRoleID role.ID) ([]*Edge, error)
+	ListActiveByParent(ctx context.Context, tenantID tenancy.ID, parentRoleID role.ID) ([]*Edge, error)
 }

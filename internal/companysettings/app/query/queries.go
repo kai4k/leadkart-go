@@ -12,7 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // SettingsView is the read model of a company's policy: the policy, the version
@@ -30,7 +30,7 @@ type SettingsView struct {
 
 // GetSettingsQuery selects the tenant's policy.
 type GetSettingsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // GetSettingsHandler reads the policy. A tenant with no stored policy reads the
@@ -77,7 +77,7 @@ type GSTRatesView struct {
 
 // ListGSTRatesQuery selects the tenant's GST rate list.
 type ListGSTRatesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// ActiveOnly drops deactivated rates (the product picker).
 	ActiveOnly bool
 }
@@ -128,7 +128,7 @@ type ScheduleClassesView struct {
 
 // ListScheduleClassesQuery selects the tenant's class list.
 type ListScheduleClassesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Status picks the listing: active (the zero value and the default), inactive or all. A
 	// class is never deleted (ADR 0073).
 	Status lifecycle.StatusFilter
@@ -188,12 +188,12 @@ type HistoryEntry struct {
 // HistoryReader is the read port of the version history; the pg adapter
 // implements it.
 type HistoryReader interface {
-	ListHistory(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[HistoryEntry], error)
+	ListHistory(ctx context.Context, tenantID tenancy.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[HistoryEntry], error)
 }
 
 // ListHistoryQuery pages the history newest-first.
 type ListHistoryQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 }

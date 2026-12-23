@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -171,9 +171,9 @@ type deviceCounter struct {
 // UpdateByIDsOnFailedLogins satisfies [login.AttemptCounter]: the rows of the browser for each login
 // are written if missing, then counted in ONE atomic statement, in one transaction (the ambient one
 // when there is one).
-func (c deviceCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+func (c deviceCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memberid.ID, p login.LockoutPolicy, now time.Time) (map[memberid.ID]person.LockoutOutcome, error) {
 	uids := parseMembershipIDs(ids)
-	out := make(map[membership.ID]person.LockoutOutcome, len(uids))
+	out := make(map[memberid.ID]person.LockoutOutcome, len(uids))
 	if len(uids) == 0 {
 		return out, nil
 	}
@@ -194,7 +194,7 @@ func (c deviceCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memb
 			return fmt.Errorf("device counts: register failed logins: %w", err)
 		}
 		for _, row := range rows {
-			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = lockoutOutcomeOf(
+			out[memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = lockoutOutcomeOf(
 				row.FailedCount, row.LockedUntil, row.PrevFailedCount, row.PrevLastFailedAt, row.PrevLockedUntil, now)
 		}
 		return nil
@@ -208,7 +208,7 @@ func (c deviceCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memb
 // UpdateByIDOnSuccessfulLogin satisfies [login.AttemptCounter]: the browser's counter on the login is
 // cleared unless a lock other than ownLock is in force. No row (nothing was counted) is cleared. A
 // browser's counter records no event.
-func (c deviceCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+func (c deviceCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id memberid.ID, now, ownLock time.Time) (person.LockoutClear, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return person.LockoutClear{}, login.ErrNotFound
@@ -239,7 +239,7 @@ func (c deviceCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membe
 
 // UpdateByIDOnAcceptedElsewhere satisfies [login.AttemptCounter]: the attempt's count on the browser's
 // row is undone ([login.Counter.Revert]). No row: nothing to undo.
-func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return login.ErrNotFound
@@ -268,12 +268,12 @@ func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id mem
 
 // AddLockEvents satisfies [login.AttemptCounter]: a known browser's lock is its own, announced to no
 // one (the login's lock notice is about the address), so it writes nothing.
-func (deviceCounter) AddLockEvents(context.Context, map[membership.ID]person.LockoutOutcome, time.Time) error {
+func (deviceCounter) AddLockEvents(context.Context, map[memberid.ID]person.LockoutOutcome, time.Time) error {
 	return nil
 }
 
 // parseMembershipIDs is the ids that are UUIDs, as the statements take them.
-func parseMembershipIDs(ids []membership.ID) []pgtype.UUID {
+func parseMembershipIDs(ids []memberid.ID) []pgtype.UUID {
 	out := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
 		if uid, err := uuid.Parse(id.String()); err == nil {
@@ -298,9 +298,9 @@ func lockoutOutcomeOf(failed int32, locked pgtype.Timestamptz, prevFailed int32,
 
 // Trusted satisfies [login.DeviceCountProvider]: the password epoch the browser d is trusted at on each of
 // ids it is trusted on. A plain read, in the ambient transaction when there is one.
-func (r *DeviceCountRepository) Trusted(ctx context.Context, d login.DeviceDigest, ids []membership.ID, now time.Time) (map[membership.ID]time.Time, error) {
+func (r *DeviceCountRepository) Trusted(ctx context.Context, d login.DeviceDigest, ids []memberid.ID, now time.Time) (map[memberid.ID]time.Time, error) {
 	uids := parseMembershipIDs(ids)
-	out := make(map[membership.ID]time.Time, len(uids))
+	out := make(map[memberid.ID]time.Time, len(uids))
 	if len(uids) == 0 {
 		return out, nil
 	}
@@ -310,7 +310,7 @@ func (r *DeviceCountRepository) Trusted(ctx context.Context, d login.DeviceDiges
 			return fmt.Errorf("device counts: read trust: %w", err)
 		}
 		for _, row := range rows {
-			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = pgconv.TimeFromPg(row.PasswordSetAt)
+			out[memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = pgconv.TimeFromPg(row.PasswordSetAt)
 		}
 		return nil
 	})

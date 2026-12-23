@@ -1,0 +1,3 @@
+package domain
+
+func Good() int { return 1 }

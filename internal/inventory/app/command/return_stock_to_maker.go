@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -15,9 +15,9 @@ import (
 // returnLine sends units of a batch back to the manufacturer on a debit note. The units
 // must already be in quarantine (Drugs Rules 65(17): a return takes set-apart stock only).
 type returnLine struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	BatchID           batch.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Quantity          int64
 	// SourceReference is the debit note number (DN-0001); the ledger row keeps it.
 	SourceReference string

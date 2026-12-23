@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
@@ -35,7 +35,7 @@ func TestCompletenessCounts_Imports_OpenInboxRowsPerKind(t *testing.T) {
 	r.holdRows(t, imp, bulkimport.KindSuppliers, held("S1", `{"source_key":"S1"}`))
 	dismissed := r.open(t, bulkimport.KindProducts, "P2")[0]
 	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, dismissed.ID(), func(row *inbox.Row) (bool, error) {
-		return true, row.Dismiss("Duplicate", importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, t0.Add(time.Minute))
+		return true, row.Dismiss("Duplicate", importlog.Actor{MembershipID: memberid.ID(uuid.NewString())}, t0.Add(time.Minute))
 	}))
 	r.claimKeys(t, uuid.NewString(), bulkimport.KindSuppliers, map[string]string{"S1": uuid.NewString()})
 	other := newLedgerRig(t)

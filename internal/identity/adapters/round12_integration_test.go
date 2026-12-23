@@ -2,11 +2,6 @@
 
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
-//
-//
-// arch-test:raw-sql-reason — the revoke test reads the xmin system column of
-//   the token rows (a row that was rewritten gets a new xmin), and the eviction
-//   test reads the stored stamp through a second connection.
 
 package adapters_test
 
@@ -17,9 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -43,7 +45,7 @@ func TestRefreshTokenFamilyRepository_Revoke_WritesNoTokenRow(t *testing.T) {
 	for i := 1; i <= 6; i++ {
 		next := "revoke-token-" + string(rune('0'+i))
 		if err := families.UpdateByID(t.Context(), f.ID(), func(loaded *refreshtoken.Family) (bool, error) {
-			return true, loaded.Rotate(hashOf(t, prev), hashOf(t, next), tokenTTL, time.Now().UTC())
+			return true, loaded.Rotate(hashOf(t, prev), hashOf(t, next), refreshtoken.TokenID(ids.NewV7().String()), tokenTTL, time.Now().UTC())
 		}); err != nil {
 			t.Fatalf("rotate %d: %v", i, err)
 		}
@@ -51,20 +53,7 @@ func TestRefreshTokenFamilyRepository_Revoke_WritesNoTokenRow(t *testing.T) {
 	}
 
 	xmins := func() map[string]string {
-		rows, err := pool.Query(t.Context(), `SELECT id::text, xmin::text FROM identity.refresh_tokens WHERE family_id = $1`, f.ID().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		out := map[string]string{}
-		for rows.Next() {
-			var id, x string
-			if err := rows.Scan(&id, &x); err != nil {
-				t.Fatal(err)
-			}
-			out[id] = x
-		}
-		return out
+		return seedtest.RefreshTokenXmins(t.Context(), t, pool, f.ID().String())
 	}
 	before := xmins()
 	if len(before) != 7 {
@@ -127,17 +116,21 @@ func TestLoginRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 	persons := adapters.NewPersonRepository(pool, tx)
 	tn := seedTenant(t, adapters.NewTenantRepository(pool, tx))
 	p := seedPerson(t, persons, "evict-"+ids.NewV7().String()+"@example.test")
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := adapters.NewMembershipRepository(pool, tx).Add(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
+	ownerConn, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ownerConn.Close(context.WithoutCancel(t.Context())) })
 	spy := &evictorSpy{read: func(ctx context.Context) (string, error) {
-		var s string
-		err := pool.QueryRow(ctx, `SELECT security_stamp::text FROM identity.membership_logins WHERE membership_id = $1`, m.ID().String()).Scan(&s)
-		return s, err
+		row, err := db.New(ownerConn).GetMembershipLogin(ctx, pgconv.PgUUID(uuid.MustParse(m.ID().String())))
+		return uuid.UUID(row.SecurityStamp.Bytes).String(), err
 	}}
 	logins := adapters.NewLoginRepository(pool, tx).WithStampEvictor(spy)
 	owner := login.OwnerOf(m)
@@ -162,7 +155,7 @@ func TestLoginRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 	boom := errors.New("rollback")
 	err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		if err := logins.UpdateByID(ctx, owner, func(l *login.Login) (bool, error) {
-			return true, l.RotateSecurityStamp("test", testNow)
+			return true, l.RotateSecurityStamp("test", person.NewSecurityStamp(ids.NewV7()), testNow)
 		}); err != nil {
 			return err
 		}
@@ -178,7 +171,7 @@ func TestLoginRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 	// A rotation inside a unit of work evicts once, after the commit.
 	if err := tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		if err := logins.UpdateByID(ctx, owner, func(l *login.Login) (bool, error) {
-			return true, l.RotateSecurityStamp("test", testNow)
+			return true, l.RotateSecurityStamp("test", person.NewSecurityStamp(ids.NewV7()), testNow)
 		}); err != nil {
 			return err
 		}
@@ -196,7 +189,7 @@ func TestLoginRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 
 	// And outside a unit of work (the adapter's own transaction, scoped to the login's tenant).
 	if err := logins.UpdateByID(t.Context(), owner, func(l *login.Login) (bool, error) {
-		return true, l.RotateSecurityStamp("test", testNow)
+		return true, l.RotateSecurityStamp("test", person.NewSecurityStamp(ids.NewV7()), testNow)
 	}); err != nil {
 		t.Fatal(err)
 	}

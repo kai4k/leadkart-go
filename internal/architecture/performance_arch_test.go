@@ -14,6 +14,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"regexp"
@@ -31,15 +32,20 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_KeysetQueryEXPLAINTest(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_KeysetQueryEXPLAINTest", checkKeysetQueryEXPLAINTest)
+}
 
+func checkKeysetQueryEXPLAINTest(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	pageMethodRE := regexp.MustCompile(`func\s+\(\s*\w+\s+\*?\w+\s*\)\s+\w*Page\(`)
 
 	// Files that DO ship a sibling explain test.
 	hasExplain := map[string]bool{}
 	_ = pageMethodRE
-	for _, mod := range modulesUnderInternal(t) {
-		adaptersDir := filepath.Join(internalDir(t), mod, "adapters")
-		walkGoFiles(t, adaptersDir, true, func(path string, _ []byte) {
+	for _, mod := range fxaModules(root) {
+		adaptersDir := filepath.Join(filepath.Join(root, "internal"), mod, "adapters")
+		fxaWalk(t, ext, adaptersDir, true, func(path string, _ []byte) {
 			if strings.HasSuffix(pathToSlash(path), "_explain_integration_test.go") {
 				hasExplain[filepath.Dir(path)] = true
 			}
@@ -52,9 +58,9 @@ func TestArch_KeysetQueryEXPLAINTest(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		adaptersDir := filepath.Join(internalDir(t), mod, "adapters")
-		walkGoFiles(t, adaptersDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		adaptersDir := filepath.Join(filepath.Join(root, "internal"), mod, "adapters")
+		fxaWalk(t, ext, adaptersDir, false, func(path string, src []byte) {
 			text := string(src)
 			for _, line := range strings.Split(text, "\n") {
 				if pageMethodRE.MatchString(line) {
@@ -68,17 +74,10 @@ func TestArch_KeysetQueryEXPLAINTest(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Errorf("EXPLAIN-UNDER-RLS GATE VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0038: every *Page adapter ships a sibling")
-		t.Logf("*_explain_integration_test.go that EXPLAINs the keyset")
-		t.Logf("query + asserts an Index Scan plan against the expected")
-		t.Logf("partial composite index. Canonical example:")
-		t.Logf("  internal/identity/adapters/keyset_explain_integration_test.go")
-		for _, v := range violations {
-			t.Errorf("%s — %s", v.file, strings.TrimSpace(v.fn))
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("Page method without EXPLAIN test: %s", strings.TrimSpace(v.fn))})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -102,77 +101,48 @@ func TestArch_KeysetQueryEXPLAINTest(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoNPlusOneInLoops(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoNPlusOneInLoops", checkNoNPlusOneInLoops)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	// Files where iteration over a small known set + per-item lookup
-	// is acceptable (composition root, test fixtures, code-generation,
-	// one-shot boot-time seed). Seeds run ONCE per process boot against
-	// a small known catalog (e.g. system roles) — Brandur exception
-	// per "one-shot DDL-shaped initialization is not a request-path
-	// concern".
-	// arch-relaxation: TestArch_NoNPlusOneInLoops | Test code, the composition root and one-shot boot-time seeds iterate a small known set (Brandur: one-shot DDL-shaped initialisation is no request-path concern).
-	allow := []string{
-		"_test.go",
-		"/cmd/",
-		"/app/seed/",
-	}
-
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(internalDir(t), mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
-			slash := pathToSlash(path)
-			for _, a := range allow {
-				if strings.Contains(slash, a) {
-					return
-				}
+func checkNoNPlusOneInLoops(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkModuleSub(t, root, ext, "app", func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			rs, ok := n.(*ast.RangeStmt)
+			if !ok || rs.Body == nil {
+				return true
 			}
-			fset, f := parseFile(t, path, src)
-			ast.Inspect(f, func(n ast.Node) bool {
-				rs, ok := n.(*ast.RangeStmt)
-				if !ok || rs.Body == nil {
+			ast.Inspect(rs.Body, func(inner ast.Node) bool {
+				call, ok := inner.(*ast.CallExpr)
+				if !ok {
 					return true
 				}
-				ast.Inspect(rs.Body, func(inner ast.Node) bool {
-					call, ok := inner.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					name := callName(call.Fun)
-					if !strings.HasPrefix(name, "Get") && !strings.HasPrefix(name, "Find") {
-						return true
-					}
-					sel, ok := call.Fun.(*ast.SelectorExpr)
-					if !ok {
-						return true
-					}
-					recvText := exprText(sel.X)
-					if !strings.Contains(recvText, "repo") &&
-						!strings.Contains(recvText, "Repo") &&
-						!strings.Contains(recvText, "h.") {
-						return true
-					}
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(call.Pos()).Line,
-					})
-					return false
-				})
-				return true
+				name := callName(call.Fun)
+				if !strings.HasPrefix(name, "Get") && !strings.HasPrefix(name, "Find") {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				recvText := exprText(sel.X)
+				if !strings.Contains(recvText, "repo") &&
+					!strings.Contains(recvText, "Repo") &&
+					!strings.Contains(recvText, "h.") {
+					return true
+				}
+				out = append(out, finding{key: rel + ":" + name, msg: "per-loop " + name + " on a repository receiver — batch it (Brandur N+1)"})
+				return false
 			})
+			return true
 		})
-	}
-
-	if len(violations) > 0 {
-		t.Errorf("possible N+1: per-loop Get*/Find* on a repository receiver — replace with batched GetByIDs (Brandur 'What I learned running Postgres at scale'). Pair with the runtime counting QueryTracer for the load-bearing check:")
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
-	}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -185,7 +155,12 @@ func TestArch_NoNPlusOneInLoops(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_HTTPTimeoutsSetExplicit", checkHTTPTimeoutsSetExplicit)
+}
 
+func checkHTTPTimeoutsSetExplicit(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	required := []string{"ReadHeaderTimeout", "ReadTimeout", "WriteTimeout", "IdleTimeout"}
 
 	type violation struct {
@@ -195,23 +170,9 @@ func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 	}
 	var violations []violation
 
-	// Files where the http.Server intentionally omits one or more
-	// timeouts (long-lived pprof streams etc.).
-	// arch-relaxation: TestArch_HTTPTimeoutsSetExplicit | The pprof admin server omits ReadTimeout for streaming probes.
-	allowFiles := []string{
-		"internal/common/obs/admin.go", // pprof admin server — ReadTimeout omitted for streaming probes
-	}
-	requirePathsExist(t, repoRoot(t), "TestArch_HTTPTimeoutsSetExplicit", allowFiles...)
-
 	// Scan cmd/* (composition root) + internal/ for http.Server composite literals.
-	for _, root := range []string{filepath.Join(repoRoot(t), "cmd"), internalDir(t)} {
-		walkGoFiles(t, root, false, func(path string, src []byte) {
-			slashPath := pathToSlash(path)
-			for _, allowed := range allowFiles {
-				if strings.HasSuffix(slashPath, allowed) {
-					return
-				}
-			}
+	for _, root := range []string{filepath.Join(root, "cmd"), filepath.Join(root, "internal")} {
+		fxaWalk(t, ext, root, false, func(path string, src []byte) {
 			fset, f := parseFile(t, path, src)
 			ast.Inspect(f, func(n ast.Node) bool {
 				cl, ok := n.(*ast.CompositeLit)
@@ -254,14 +215,10 @@ func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("HTTP.SERVER TIMEOUT VIOLATIONS — %d", len(violations))
-		t.Logf("Per Mat Ryer + Cloudflare: every http.Server sets")
-		t.Logf("ReadHeaderTimeout + ReadTimeout + WriteTimeout + IdleTimeout.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — missing: %v", v.file, v.line, v.missing)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s — missing: %v", v.file, v.missing)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -273,17 +230,15 @@ func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PgxpoolConfigBounded(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PgxpoolConfigBounded", checkPgxpoolConfigBounded)
+}
 
+func checkPgxpoolConfigBounded(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	required := []string{"MaxConns", "MinConns", "MaxConnLifetime"}
-
-	type violation struct {
-		file    string
-		missing []string
-	}
-	var violations []violation
-
-	for _, root := range []string{filepath.Join(repoRoot(t), "cmd"), internalDir(t)} {
-		walkGoFiles(t, root, false, func(path string, src []byte) {
+	var out []finding
+	for _, sub := range []string{"cmd", "internal/host", "internal"} {
+		walkSources(t, root, sub, ext, false, func(rel string, src []byte) {
 			text := string(src)
 			// Cheap check: file must mention pgxpool.Config AND
 			// reference each required setter (any of cfg.MaxConns =,
@@ -302,17 +257,11 @@ func TestArch_PgxpoolConfigBounded(t *testing.T) {
 				}
 			}
 			if len(missing) > 0 {
-				violations = append(violations, violation{file: path, missing: missing})
+				out = append(out, finding{key: rel, msg: "pgxpool config missing: " + strings.Join(missing, ", ")})
 			}
 		})
 	}
-
-	if len(violations) > 0 {
-		t.Errorf("pgxpool config does not set MaxConns/MinConns/MaxConnLifetime — set explicit bounds (pgx README §Connection Pool Configuration + Brandur 'Postgres at Scale')")
-		for _, v := range violations {
-			t.Logf("%s — missing: %v", v.file, v.missing)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -332,8 +281,8 @@ func TestArch_PgxpoolConfigBounded(t *testing.T) {
 //   - references `Page[`, `pagination.Cursor`, `HasMore`, or
 //     `NextCursor` (canonical paginated-response shape)
 //   - delegates to a query handler whose name ends in `Paged.Handle`
-//   - sits in the domain-bounded allow-list (single-result lookup,
-//     per-person small-set read, omni-search with per-category limit)
+//   - a domain-bounded read bounds its own answer: it clamps page_size
+//     and answers has_more (no exemption list exists)
 //
 // Catches the real anti-pattern: a List handler returning a raw
 // `[]T` slice without ANY bound (no cursor, no pagination shape, no
@@ -342,50 +291,8 @@ func TestArch_PgxpoolConfigBounded(t *testing.T) {
 func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 	t.Parallel()
 
-	// Domain-bounded handlers — explicit allow-list with cited rationale.
-	// Each entry MUST carry a comment explaining the invariant.
-	// arch-relaxation: TestArch_ListHandlersBoundedByPaginationShape | List handlers bounded by a domain invariant or another pagination shape; each entry cites its bound.
-	allow := map[string]string{
-		// Bounded by JWT scope: caller can only see THEIR sessions
-		// (refresh-token families per person, capped at MaxFamiliesPerPerson).
-		"handleListSessions": "sessions per JWT-owner capped by refreshtoken.MaxFamiliesPerPerson; security invariant (ADR 0011)",
-		// Bounded by URL: returns 0..1 result (lookup by slug).
-		"handleListTenantsByFilter": "slug filter returns at most one match (ADR 0044 / 0052 enumeration-safe lookup)",
-		// Bounded by JWT: per-person small set, platform-only operator read.
-		"handleListPersonMemberships": "memberships per person bounded by domain invariant (typically 1-3)",
-		// Bounded by ADR 0040 — uses per-category `limit` param, not cursor.
-		"handleSearch":        "omni-search per-category cap via `limit` query param (ADR 0040 cache-key-explosion prevention)",
-		"handleSearchMembers": "member picker: a top-N typeahead capped at 20 by SearchMembersHandler (no cursor; the caller types a narrower query)",
-		// Bounded by the operator's open sessions (four hours at most each); admin operator surface.
-		"handleListImpersonationSessions": "an operator's open impersonation sessions: each ends within four hours",
-		// Bounded by per-tenant role count (small N + soft cap by domain).
-		// Bounded by domain: a company holds at most commercesettings.MaxGSTRates rates.
-		"handleListScheduleClasses":    "a company drug schedule class list is capped at commercepolicy.MaxScheduleClasses (ADR 0070); the list is part of the policy and read whole",
-		"handleListGSTRates":           "a company's GST rate list is capped at commercesettings.MaxGSTRates (ADR 0070); the list is part of the policy and read whole",
-		"handleListRoles":              "roles per tenant bounded by domain invariant (system + small custom set)",
-		"handleListAllTenants":         "platform list of tenants — paginated by HasMore/NextCursor response shape",
-		"handleListUsers":              "delegates to ListUsersPaged → pagination.Page[UserView]",
-		"handleListProducts":           "delegates to ListProductsPage → pagination.Page[ProductView]",
-		"handleListBatchesForProduct":  "delegates to ListBatchesByProduct → bounded set per parent product",
-		"handleListBatchMovements":     "delegates to ListBatchMovementsPage → pagination.Page[]",
-		"handleListUnverifiedContacts": "delegates to ListUnverifiedContactsPage → pagination.Page[]",
-		// Bounded by domain: payments per order are a tiny set (token +
-		// balance/full + optional refund — typically 1-3) per BRD §6.4.
-		"handleListPayments": "payments per order bounded by domain invariant (token + balance + optional refund)",
-		// Bounded by domain: ONE order's single invoice carries at most
-		// creditnote.MaxCreditNotesPerInvoice (50) credit notes plus its one cancellation note (a unique
-		// index), checked under the invoice row lock (CheckCreditNoteCount); the web shows them in one section.
-		"handleListCreditNotes": "credit notes of one invoice: at most creditnote.MaxCreditNotesPerInvoice (50) plus one cancellation note (LB-9, RG2-M11)",
-		// Bounded by the reference table: one row per product category
-		// (nine seeded, BRD Appendix C.5), written only by migrations: there
-		// is no write endpoint, and no tenant can add a row.
-		"handleListProductCategories": "platform reference table shared.product_category_gst_defaults: one row per product category, written only by migrations",
-		// Saved views of ONE list: the caller's own live views are capped per list, and a manager's likewise.
-		"handleListSavedViews": "own live views of one list (at most 50 per person per list) plus managers' team views (at most 50 per manager)",
-	}
-
 	runGate(t, "TestArch_ListHandlersBoundedByPaginationShape", func(t *testing.T, root, ext string) []finding {
-		return checkListHandlersBounded(t, root, ext, allow)
+		return checkListHandlersBounded(t, root, ext)
 	})
 }
 
@@ -401,7 +308,7 @@ var listHandlerDirRE = regexp.MustCompile(`^internal/([a-z]+)/(app/query|ports)/
 // always checked: its receiver is an input (`func (s *server) handleListAll() http.HandlerFunc`
 // reaches the store through `s`). Every real handler takes its dependencies or its request:
 // `(log, app.Application)` factories, `(ctx, tenant, ...)` readers, a receiver.
-func checkListHandlersBounded(t *testing.T, root, ext string, allow map[string]string) []finding {
+func checkListHandlersBounded(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
 	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
@@ -424,9 +331,6 @@ func checkListHandlersBounded(t *testing.T, root, ext string, allow map[string]s
 				!strings.HasPrefix(name, "handleList") && !strings.HasPrefix(name, "handleSearch") {
 				continue
 			}
-			if _, ok := allow[name]; ok {
-				continue
-			}
 			funcText := body[fd.Body.Pos()-1 : fd.Body.End()-1]
 			if fileBoundsViaPage || strings.Contains(funcText, "ClampPageSize") ||
 				strings.Contains(funcText, "Page[") || strings.Contains(funcText, "HasMore") ||
@@ -434,7 +338,7 @@ func checkListHandlersBounded(t *testing.T, root, ext string, allow map[string]s
 				strings.Contains(funcText, "Page.Handle") {
 				continue
 			}
-			out = append(out, finding{key: rel + ":" + name, msg: "List/Search handler returns unbounded results — wrap in pagination.Page[T], call ClampPageSize, or add a domain-bounded allow-list entry with cited invariant (ADR 0038 + GitHub REST / Stripe pagination canon)"})
+			out = append(out, finding{key: rel + ":" + name, msg: "List/Search handler returns unbounded results — wrap in pagination.Page[T], call ClampPageSize, or return a bounded page (ADR 0038 + GitHub REST / Stripe pagination canon)"})
 		}
 	})
 	return out

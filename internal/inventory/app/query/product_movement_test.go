@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -26,11 +26,11 @@ type fakeLedger struct {
 	listed  bool
 }
 
-func (f *fakeLedger) ProductExists(context.Context, tenant.ID, product.ID) (bool, error) {
+func (f *fakeLedger) ProductExists(context.Context, tenancy.ID, product.ID) (bool, error) {
 	return f.exists, f.err
 }
 
-func (f *fakeLedger) ListProductMovements(_ context.Context, _ tenant.ID, _ product.ID, t batch.MovementType, _ pagination.Cursor, limit int) ([]query.ProductMovementView, error) {
+func (f *fakeLedger) ListProductMovements(_ context.Context, _ tenancy.ID, _ product.ID, t batch.MovementType, _ pagination.Cursor, limit int) ([]query.ProductMovementView, error) {
 	f.listed, f.gotType, f.gotLim = true, t, limit
 	return f.rows, f.err
 }

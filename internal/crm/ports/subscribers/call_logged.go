@@ -8,11 +8,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // hhmm is the short-form layout used in human-facing reminder notes
@@ -72,7 +72,7 @@ func (h *CallbackReminderCreator) Handle(ctx context.Context, evt *integrationev
 	// who took the call owns the follow-up unless re-assigned by a
 	// manager. (Manager-reassignment is a Manual reminder by design.)
 	_, err := h.cmd.Handle(ctx, command.CreateReminderCommand{
-		TenantID:               tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:               tenancy.ID(evt.TenantIDClaim.String()),
 		LeadID:                 crmlead.ID(evt.LeadID.String()),
 		AssignedToMembershipID: evt.LoggedByMembershipID.String(),
 		// CreatedByMembershipID is empty — system-created reminder

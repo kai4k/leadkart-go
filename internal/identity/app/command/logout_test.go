@@ -24,13 +24,13 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // logoutFamiliesWithErr is an inline error-injecting decorator on top
@@ -68,9 +68,9 @@ func seedLogoutFamily(t *testing.T, fams refreshtoken.Repository) (string, refre
 	}
 	famID := refreshtoken.FamilyID(ids.NewV7().String())
 	fam, err := refreshtoken.NewFamily(
-		famID,
+		famID, refreshtoken.TokenID(ids.NewV7().String()),
 		person.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		"test-device",
 		pair.Hash,
 		14*24*time.Hour,

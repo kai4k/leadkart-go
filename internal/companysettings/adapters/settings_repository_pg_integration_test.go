@@ -27,15 +27,15 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
 	"github.com/leadkart/leadkart-go/internal/companysettings/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func newRepo(t *testing.T) *adapters.SettingsRepository {
@@ -57,7 +57,7 @@ func jsonPatch(t *testing.T, kv map[string]any) commercepolicy.Changes {
 	return out
 }
 
-func seed(t *testing.T, repo *adapters.SettingsRepository, tid tenant.ID) {
+func seed(t *testing.T, repo *adapters.SettingsRepository, tid tenancy.ID) {
 	t.Helper()
 	err := repo.UpdateByID(t.Context(), tid, func(s *commercesettings.Settings) (bool, error) {
 		return true, s.Seed(fixedNow, slabIDs())
@@ -119,7 +119,7 @@ func TestSettingsRepository_ChangePersistsAndStaleSaveConflicts(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	tid := seedTenant(t, pool(t))
-	actor := commercesettings.Actor{MembershipID: membership.ID(ids.NewV7().String())}
+	actor := commercesettings.Actor{MembershipID: memberid.ID(ids.NewV7().String())}
 	seed(t, repo, tid)
 
 	change := func(expected int64, v int) error {
@@ -152,7 +152,7 @@ func TestSettingsRepository_ConcurrentSavesOnTheSameVersionOneWins(t *testing.T)
 	t.Parallel()
 	repo := newRepo(t)
 	tid := seedTenant(t, pool(t))
-	actor := commercesettings.Actor{MembershipID: membership.ID(ids.NewV7().String())}
+	actor := commercesettings.Actor{MembershipID: memberid.ID(ids.NewV7().String())}
 
 	const n = 8
 	var wg sync.WaitGroup
@@ -191,7 +191,7 @@ func TestSettingsRepository_GSTRatesRoundTrip(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	tid := seedTenant(t, pool(t))
-	actor := commercesettings.Actor{MembershipID: membership.ID(ids.NewV7().String())}
+	actor := commercesettings.Actor{MembershipID: memberid.ID(ids.NewV7().String())}
 	id := ids.NewV7().String()
 	err := repo.UpdateByID(t.Context(), tid, func(s *commercesettings.Settings) (bool, error) {
 		return true, s.AddGSTRate(commercesettings.AddGSTRateInput{
@@ -230,7 +230,7 @@ func TestSettingsRepository_RowLevelSecurityIsolatesTenants(t *testing.T) {
 	seed(t, repo, a)
 
 	// Tenant B's session cannot see tenant A's rows, whatever the WHERE says.
-	err := pg.NewTransactor(p).WithinTxPgxTenant(t.Context(), b.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := pg.NewTransactor(p).WithinTxPgxTenant(t.Context(), tenancy.ID(b), func(ctx context.Context, tx pgx.Tx) error {
 		q := db.New(p).WithTx(tx)
 		aid := pgconv.PgUUID(uuid.MustParse(a.String()))
 		if _, err := q.GetCommercePolicy(ctx, aid); !errors.Is(err, pgx.ErrNoRows) {

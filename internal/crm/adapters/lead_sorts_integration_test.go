@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds leads with their projection columns (last_contacted_at,
-// next_follow_up_at) set directly; the events that fill them in production are tested in
-// lead_projection_integration_test.go.
 
 package adapters_test
 
@@ -23,9 +20,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type sortedLead struct {
@@ -129,12 +129,12 @@ func seedSortedLeadsNamed(t *testing.T, tid uuid.UUID, members []uuid.UUID, name
 			l.assignee = &members[i%len(members)]
 		}
 		out = append(out, l)
-		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at,
-				last_contacted_at, next_follow_up_at, assignee_membership_id, city)
-			VALUES ($1, $2, $10, $3, $4, $5, $6, $7, $8, $9, $11)`,
-			l.id, tid, l.temp, l.name, fmt.Sprintf("+9198%08d", i),
-			l.created, l.contacted, l.followUp, l.assignee, l.stage, l.city)
-		require.NoError(t, err)
+		phone := fmt.Sprintf("+9198%08d", i)
+		require.NoError(t, seeddb.New(owner).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{
+			ID: l.id.String(), TenantID: tid.String(), Stage: l.stage, Temperature: l.temp, ContactName: l.name, PhoneE164: &phone, City: l.city,
+			CreatedAt: pgconv.PgRequiredTimestamp(l.created), LastContactedAt: pgconv.PgTimestampPtr(l.contacted),
+			NextFollowUpAt: pgconv.PgTimestampPtr(l.followUp), Assignee: crmtest.UUIDPtrString(l.assignee),
+		}))
 	}
 	return out
 }
@@ -195,7 +195,7 @@ func TestLeadSorts_OrderAndPagesAgree(t *testing.T) {
 				var cursor pagination.Cursor
 				for pages := 0; ; pages++ {
 					require.Less(t, pages, 50, "the cursor never ends")
-					page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{Owner: o.owner}, s.sort, cursor, 4)
+					page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), crmlead.ListFilter{Owner: o.owner}, s.sort, cursor, 4)
 					require.NoError(t, err)
 					for _, it := range page.Items {
 						got = append(got, uuid.MustParse(it.Lead.ID().String()))
@@ -245,13 +245,13 @@ func TestLeadSorts_PagesAcrossTheNullBoundary(t *testing.T) {
 		{listquery.Sort{Key: "last_contacted", Dir: listquery.Asc}, true, len(book) - contacted},
 		{listquery.Sort{Key: "last_contacted", Dir: listquery.Asc}, true, len(book) - contacted - 1},
 	} {
-		page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{}, tc.sort, pagination.Cursor{}, tc.pageSize)
+		page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), crmlead.ListFilter{}, tc.sort, pagination.Cursor{}, tc.pageSize)
 		require.NoError(t, err)
 		require.Len(t, page.Items, tc.pageSize, "%s page of %d", tc.sort, tc.pageSize)
 		require.True(t, page.HasMore)
 		cursor, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), tc.sort.String(), pagination.ValueTime.Nullable())
 		require.NoError(t, err)
-		rest, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{}, tc.sort, cursor, 100)
+		rest, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), crmlead.ListFilter{}, tc.sort, cursor, 100)
 		require.NoError(t, err)
 		require.Len(t, rest.Items, len(book)-tc.pageSize, "%s: the rest after a page of %d", tc.sort, tc.pageSize)
 		seen := map[string]bool{}
@@ -283,7 +283,7 @@ func TestLeadSorts_TeamMergeOrdersAsPostgresDoes(t *testing.T) {
 		var cursor pagination.Cursor
 		for pages := 0; ; pages++ {
 			require.Less(t, pages, 60, "the cursor never ends")
-			page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{Owner: owner}, sort, cursor, 3)
+			page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), crmlead.ListFilter{Owner: owner}, sort, cursor, 3)
 			require.NoError(t, err)
 			for _, it := range page.Items {
 				ids = append(ids, it.Lead.ID().String())
@@ -362,7 +362,7 @@ func TestLeadSorts_SeveralCitiesAndStagesAreMergedAndPaged(t *testing.T) {
 				var cursor pagination.Cursor
 				for pages := 0; ; pages++ {
 					require.Less(t, pages, 50, "the cursor never ends")
-					page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), f.filter, s.sort, cursor, 3)
+					page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), f.filter, s.sort, cursor, 3)
 					require.NoError(t, err)
 					for _, it := range page.Items {
 						got = append(got, uuid.MustParse(it.Lead.ID().String()))

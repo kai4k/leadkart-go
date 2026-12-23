@@ -2,14 +2,13 @@ package reminder_test
 
 import (
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"strings"
+	"testing"
+	"time"
 )
 
 // Pinned IDs used across the table-driven tests below. UUIDv7-shaped so
@@ -17,7 +16,7 @@ import (
 // aggregate validation only checks parseability.
 const (
 	testReminderID = reminder.ID("01923400-0000-7000-8000-aaaaaaaa0001")
-	testTenantID   = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	testTenantID   = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0002")
 	testLeadID     = crmlead.ID("01923400-0000-7000-8000-aaaaaaaa0003")
 	testAssignee   = "01923400-0000-7000-8000-aaaaaaaa0004"
 	testCreator    = "01923400-0000-7000-8000-aaaaaaaa0005"
@@ -245,7 +244,7 @@ func TestFactory_RejectsMalformedID(t *testing.T) {
 func TestFactory_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
 	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, tenant.ID(""), testLeadID,
+		testReminderID, tenancy.ID(""), testLeadID,
 		testAssignee, pinnedDueAt(), "", pinnedNow(),
 	)
 	if !errors.Is(err, reminder.ErrInvalid) {
@@ -665,5 +664,52 @@ func TestInBatch_TheCreatedEventNamesTheBatch(t *testing.T) {
 	}
 	if e, ok := evs[0].(reminder.CreatedEvent); !ok || e.BatchID != batch {
 		t.Fatalf("event = %#v, want a CreatedEvent with BatchID %q", evs[0], batch)
+	}
+}
+
+// M2: reminder notes (2000) and the cancel reason (1000) are limited in
+// CHARACTERS (CHECK on length()); the domain used to count bytes and refuse
+// valid Hindi from 667 / 334 letters.
+func TestReminder_TextLimitsCountCharactersNotBytes(t *testing.T) {
+	t.Parallel()
+	dev := func(n int) string { return strings.Repeat("क", n) }
+	if _, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), dev(2000), pinnedNow()); err != nil {
+		t.Fatalf("2000 Devanagari characters of notes must be accepted: %v", err)
+	}
+	_, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), dev(2001), pinnedNow())
+	if te, ok := textlimit.Of(err); !errors.Is(err, reminder.ErrInvalid) || !ok || te.Code() != "notes_too_long" || te.Unit != textlimit.UnitChars {
+		t.Fatalf("2001 characters of notes must be refused in characters, got %v", err)
+	}
+
+	if err := mustNewPending(t).Cancel(testCreator, dev(1000), pinnedNow().Add(time.Hour)); err != nil {
+		t.Fatalf("a cancel reason of 1000 Devanagari characters must be accepted: %v", err)
+	}
+	err = mustNewPending(t).Cancel(testCreator, dev(1001), pinnedNow().Add(time.Hour))
+	if te, ok := textlimit.Of(err); !errors.Is(err, reminder.ErrInvalid) || !ok || te.Code() != "reason_too_long" || te.Unit != textlimit.UnitChars {
+		t.Fatalf("1001 characters of cancel reason must be refused in characters, got %v", err)
+	}
+}
+
+// ADR 0077: a reminder moved by platform staff names the operator and no member.
+func TestReminder_ReassignByStaffNamesTheOperatorAndNoMember(t *testing.T) {
+	t.Parallel()
+	const newOwner = "01923400-0000-7000-8000-aaaaaaaa0009"
+	r, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), "follow up", pinnedNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.PullEvents()
+	if err := r.ReassignAs(newOwner, "", testCreator, "Left the company", "", pinnedNow()); err != nil {
+		t.Fatalf("ReassignAs: %v", err)
+	}
+	ev, ok := r.PullEvents()[0].(reminder.ReassignedEvent)
+	if !ok || ev.ReassignedByMembershipID != "" || ev.ActOperatorID != testCreator {
+		t.Fatalf("event: %+v, want no member and the operator", ev)
+	}
+	if err := r.ReassignAs(testAssignee, "", "", "", "", pinnedNow()); !errors.Is(err, reminder.ErrInvalid) {
+		t.Fatalf("nobody: %v, want ErrInvalid", err)
+	}
+	if err := r.ReassignAs(testAssignee, testCreator, testCreator, "", "", pinnedNow()); !errors.Is(err, reminder.ErrInvalid) {
+		t.Fatalf("both: %v, want ErrInvalid", err)
 	}
 }

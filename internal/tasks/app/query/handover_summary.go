@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // HandoverSummaryQuery asks what one member holds in Tasks (ADR 0076 handover): the tasks half of
 // what a leaver leaves behind, next to the CRM half (leads by stage, pending reminders).
 type HandoverSummaryQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Member   string
 }
 

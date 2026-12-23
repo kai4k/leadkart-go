@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ProductName is a product's name and whether it is active.
@@ -17,7 +17,7 @@ type ProductName struct {
 
 // ProductNamesReader reads the names of products by id; an id that is not the company's is absent.
 type ProductNamesReader interface {
-	ProductNames(ctx context.Context, tenantID tenant.ID, ids []string) ([]ProductName, error)
+	ProductNames(ctx context.Context, tenantID tenancy.ID, ids []string) ([]ProductName, error)
 }
 
 // ProductNamesHandler answers the names other modules show beside their own lines.
@@ -35,7 +35,7 @@ func NewProductNamesHandler(reader ProductNamesReader) ProductNamesHandler {
 
 // ProductNamesQuery names the products asked about; ActiveOnly leaves out the deactivated ones.
 type ProductNamesQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	IDs        []string
 	ActiveOnly bool
 }

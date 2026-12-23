@@ -28,6 +28,7 @@ package architecture_test
 
 import (
 	"cmp"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -41,12 +42,24 @@ func loadMigrations(t *testing.T) []struct {
 	text string
 } {
 	t.Helper()
+	return loadMigrationsIn(t, migrationsDir(t))
+}
+
+// migrationKey is a migration's gate key: "migrations/<file>", whatever root the gate reads.
+func migrationKey(path string) string { return "migrations/" + filepath.Base(path) }
+
+// loadMigrationsIn returns (filename, content) for every *.sql directly in dir.
+func loadMigrationsIn(t *testing.T, dir string) []struct {
+	path string
+	text string
+} {
+	t.Helper()
 	type entry struct {
 		path string
 		text string
 	}
 	var out []entry
-	entries, err := readDirSafe(migrationsDir(t))
+	entries, err := readDirSafe(dir)
 	if err != nil {
 		t.Fatalf("read migrations/: %v", err)
 	}
@@ -54,7 +67,7 @@ func loadMigrations(t *testing.T) []struct {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
 		}
-		path := filepath.Join(migrationsDir(t), e.Name())
+		path := filepath.Join(dir, e.Name())
 		raw, rerr := readFileBytes(path)
 		if rerr != nil {
 			t.Errorf("read %s: %v", path, rerr)
@@ -97,7 +110,11 @@ func loadMigrations(t *testing.T) []struct {
 // ADR 0027 Amd1 + 0064 — audit lives in common.audit_log_entry.
 func TestArch_OutboxTableSchema(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OutboxTableSchema", checkOutboxTableSchema)
+}
 
+func checkOutboxTableSchema(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	tableRE := regexp.MustCompile(`(?is)CREATE TABLE\s+(\w+)\.outbox\s*\((.*?)\);`)
 	required := []string{"offset", "uuid", "payload", "metadata", "acked", "created_at"}
 
@@ -107,18 +124,20 @@ func TestArch_OutboxTableSchema(t *testing.T) {
 		body   string
 	}
 	var found []outboxTable
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		for _, mm := range tableRE.FindAllStringSubmatch(m.text, -1) {
 			found = append(found, outboxTable{file: m.path, schema: mm[1], body: strings.ToLower(mm[2])})
 		}
 	}
 
 	if len(found) == 0 {
-		t.Fatal("no CREATE TABLE *.outbox found — expected exactly one (common.outbox per ADR 0064)")
+		return []finding{{key: "migrations", msg: "no CREATE TABLE *.outbox found; expected exactly one (common.outbox per ADR 0064)"}}
 	}
+	var out []finding
 	for _, o := range found {
+		key := migrationKey(o.file) + ":" + o.schema + ".outbox"
 		if o.schema != "common" {
-			t.Errorf("%s — per-module %s.outbox is forbidden; ADR 0064 mandates ONE shared common.outbox relay", o.file, o.schema)
+			out = append(out, finding{key: key, msg: "per-module " + o.schema + ".outbox is forbidden; ADR 0064 mandates ONE shared common.outbox relay"})
 			continue
 		}
 		var missing []string
@@ -128,9 +147,10 @@ func TestArch_OutboxTableSchema(t *testing.T) {
 			}
 		}
 		if len(missing) > 0 {
-			t.Errorf("%s — common.outbox missing watermill-sql queue columns: %v (need %v)", o.file, missing, required)
+			out = append(out, finding{key: key, msg: "common.outbox missing watermill-sql queue columns: " + strings.Join(missing, ", ") + " (need " + strings.Join(required, ", ") + ")"})
 		}
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -142,21 +162,19 @@ func TestArch_OutboxTableSchema(t *testing.T) {
 // into CQRS projections (ADR 0041), never via direct JOIN.
 func TestArch_NoCrossSchemaJoins(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoCrossSchemaJoins", checkNoCrossSchemaJoins)
+}
 
+func checkNoCrossSchemaJoins(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	fromRE := regexp.MustCompile(`(?i)\bFROM\s+([a-zA-Z_][a-zA-Z0-9_]*)\.[a-zA-Z_][a-zA-Z0-9_]*`)
 	joinRE := regexp.MustCompile(`(?i)\bJOIN\s+([a-zA-Z_][a-zA-Z0-9_]*)\.[a-zA-Z_][a-zA-Z0-9_]*`)
 
-	// arch-relaxation: TestArch_NoCrossSchemaJoins | Schemas that are no module's private schema: common, app, catalog schemas and shared reference data (BRD §8.5).
-	allowedNonModule := map[string]bool{
-		"common":             true,
-		"app":                true,
-		"pg_catalog":         true,
-		"information_schema": true,
-		"public":             true,
-		// shared.* is platform reference data (BRD §8.5): no tenant, no RLS, written only by
-		// migrations, read-only to every module. It is no module's private schema.
-		"shared": true,
-	}
+	// A schema is another module's private schema exactly when a module directory carries its name;
+	// common, shared, app, public and the Postgres catalogs belong to no module, so no list is needed.
+	mods := fxaModules(root)
+	isModuleSchema := func(schema string) bool { return slices.Contains(mods, schema) }
 
 	type violation struct {
 		file   string
@@ -165,8 +183,8 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		sqlDir := filepath.Join(internalDir(t), mod, "adapters", "sql")
+	for _, mod := range mods {
+		sqlDir := filepath.Join(filepath.Join(root, "internal"), mod, "adapters", "sql")
 		entries, err := readDirSafe(sqlDir)
 		if err != nil {
 			continue
@@ -184,27 +202,23 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 			s := stripSQLComments(string(raw))
 			for _, m := range fromRE.FindAllStringSubmatch(s, -1) {
 				schema := strings.ToLower(m[1])
-				if schema != mod && !allowedNonModule[schema] {
+				if schema != mod && isModuleSchema(schema) {
 					violations = append(violations, violation{file: path, schema: m[1], clause: "FROM"})
 				}
 			}
 			for _, m := range joinRE.FindAllStringSubmatch(s, -1) {
 				schema := strings.ToLower(m[1])
-				if schema != mod && !allowedNonModule[schema] {
+				if schema != mod && isModuleSchema(schema) {
 					violations = append(violations, violation{file: path, schema: m[1], clause: "JOIN"})
 				}
 			}
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("CROSS-SCHEMA JOIN VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0001 + 0006: each module owns its schema. Cross-")
-		t.Logf("module reads MUST flow through outbox → subscriber → projection.")
-		for _, v := range violations {
-			t.Errorf("%s — %s clause references schema %q", v.file, v.clause, v.schema)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.schema, msg: fmt.Sprintf("%s — %s clause references schema %q", v.file, v.clause, v.schema)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -215,24 +229,10 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 // 2026-12-15; ADR 0001, ADR 0086). A foreign key cannot span databases, so no
 // migration may add a REFERENCES from one module's table to another module's.
 // The other module's id stays a plain column, kept consistent by events.
-// The eight references that exist today stay; they are dropped only if identity
-// is ever split out. The list may only shrink: a new pair fails, and so does
-// an entry no migration declares any more.
+// A reference a later migration drops (DROP CONSTRAINT <table>_<column>_fkey) no longer counts.
 func TestArch_NoCrossSchemaForeignKeys(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_NoCrossSchemaForeignKeys", checkNoCrossSchemaForeignKeys)
-}
-
-// arch-relaxation: TestArch_NoCrossSchemaForeignKeys | The eight foreign keys to identity.tenants that predate the separate-database rule (owner 2026-12-15); dropped only if identity is split out, never extended.
-var knownCrossSchemaFKs = map[string]bool{
-	"migrations/20260603000001_inventory_init.sql:inventory.products->identity.tenants":                           true,
-	"migrations/20260605000002_inventory_reorder_and_refdata.sql:inventory.alert_emissions->identity.tenants":     true,
-	"migrations/20260605000007_notifications_init.sql:notifications.notifications->identity.tenants":              true,
-	"migrations/20261123000001_companysettings_init.sql:companysettings.commerce_policy->identity.tenants":        true,
-	"migrations/20261123000001_companysettings_init.sql:companysettings.gst_rates->identity.tenants":              true,
-	"migrations/20261123000001_companysettings_init.sql:companysettings.policy_history->identity.tenants":         true,
-	"migrations/20261130040006_companysettings_bank_accounts.sql:companysettings.bank_accounts->identity.tenants": true,
-	"migrations/20261212090003_inventory_stock_requests.sql:inventory.stock_requests->identity.tenants":           true,
 }
 
 var (
@@ -268,6 +268,22 @@ func crossSchemaFKs(migration string) []string {
 	return out
 }
 
+var fkDropRE = regexp.MustCompile(`(?is)^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?"?([a-z_][a-z0-9_]*)"?\."?([a-z_][a-z0-9_]*)"?\s+DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?`)
+
+// droppedFKTables returns "schema.table:constraint" for every DROP CONSTRAINT in the Up section of one migration.
+func droppedFKTables(migration string) []string {
+	up, _ := splitGooseUpDown(migration)
+	var out []string
+	for stmt := range strings.SplitSeq(stripSQLComments(up), ";") {
+		if m := fkDropRE.FindStringSubmatch(stmt); m != nil {
+			out = append(out, strings.ToLower(m[1]+"."+m[2]+":"+m[3]))
+		}
+	}
+	return out
+}
+
+// checkNoCrossSchemaForeignKeys reports a cross-schema foreign key still live after every migration ran.
+// A later migration ends one by dropping the default-named constraint (<table>_<column>_fkey).
 func checkNoCrossSchemaForeignKeys(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	dir := filepath.Join(root, "migrations")
@@ -275,8 +291,8 @@ func checkNoCrossSchemaForeignKeys(t *testing.T, root, _ string) []finding {
 	if err != nil {
 		t.Fatalf("read %s: %v", dir, err)
 	}
-	var out []finding
-	seen := map[string]bool{}
+	type declared struct{ key, srcTable string }
+	var live []declared
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
@@ -286,19 +302,19 @@ func checkNoCrossSchemaForeignKeys(t *testing.T, root, _ string) []finding {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
 		for _, pair := range crossSchemaFKs(string(raw)) {
-			key := "migrations/" + e.Name() + ":" + pair
-			seen[key] = true
-			if !knownCrossSchemaFKs[key] {
-				out = append(out, finding{key: key, msg: "a foreign key across module schemas. Each schema is a separate database (ADR 0001, ADR 0086): keep the other module's id as a plain column and follow it by events"})
-			}
+			src, _, _ := strings.Cut(pair, "->")
+			live = append(live, declared{key: "migrations/" + e.Name() + ":" + pair, srcTable: src})
+		}
+		for _, d := range droppedFKTables(string(raw)) {
+			table, name, _ := strings.Cut(d, ":")
+			live = slices.DeleteFunc(live, func(x declared) bool {
+				return x.srcTable == table && strings.HasPrefix(name, table[strings.Index(table, ".")+1:]+"_") && strings.HasSuffix(name, "_fkey")
+			})
 		}
 	}
-	if root == repoRoot(t) {
-		for key := range knownCrossSchemaFKs {
-			if !seen[key] {
-				out = append(out, finding{key: "stale:" + key, msg: "is in knownCrossSchemaFKs but no migration declares it; remove the entry"})
-			}
-		}
+	var out []finding
+	for _, x := range live {
+		out = append(out, finding{key: x.key, msg: "a foreign key across module schemas. Each schema is a separate database (ADR 0001, ADR 0086): keep the other module's id as a plain column and follow it by events"})
 	}
 	return out
 }
@@ -516,45 +532,31 @@ func keyColumns(list string) []string {
 // everything" canon, every timestamp is timestamptz.
 func TestArch_TimestampsAreTimestamptz(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TimestampsAreTimestamptz", checkTimestampsAreTimestamptz)
+}
 
+func checkTimestampsAreTimestamptz(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	// Match `<column-name> timestamp` NOT followed by `tz`.
 	badRE := regexp.MustCompile(`(?im)\btimestamp\s+without\s+time\s+zone\b`)
 	bareRE := regexp.MustCompile(`(?im)\b(\w+)\s+timestamp(?:\s|,|\))(?:[^t]|$)`)
 
-	type violation struct {
-		file string
-		col  string
-	}
-	var violations []violation
-
-	for _, m := range loadMigrations(t) {
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		stripped := stripSQLComments(m.text)
 		// Pass 1: explicit `timestamp without time zone`.
 		if badRE.MatchString(stripped) {
-			violations = append(violations, violation{file: m.path, col: "<timestamp without time zone>"})
+			out = append(out, finding{key: migrationKey(m.path) + ":timestamp-without-time-zone", msg: "typed timestamp without time zone; every timestamp is timestamptz"})
 		}
-		// Pass 2: bare `<col> timestamp` shape — much harder. Be conservative:
-		// look for the literal substring " timestamp " (space-padded), and
-		// exclude lines that include "timestamptz".
+		// Pass 2: bare `<col> timestamp` shape. Conservative: skip anything that reads timestamptz.
 		for _, mm := range bareRE.FindAllStringSubmatch(stripped, -1) {
-			col := mm[1]
-			// Skip the function-arg case where the "timestamp" is a parameter
-			// type to a function definition (rare).
 			if strings.Contains(strings.ToLower(mm[0]), "timestamptz") {
 				continue
 			}
-			violations = append(violations, violation{file: m.path, col: col})
+			out = append(out, finding{key: migrationKey(m.path) + ":" + mm[1], msg: "column " + mm[1] + " typed bare timestamp; every timestamp is timestamptz"})
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Logf("BARE-TIMESTAMP VIOLATIONS — %d", len(violations))
-		t.Logf("Per Brandur: every timestamp is timestamptz. Bare `timestamp`")
-		t.Logf("is `timestamp without time zone` (a near-universal foot-gun).")
-		for _, v := range violations {
-			t.Errorf("%s — column %s typed bare timestamp", v.file, v.col)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -567,7 +569,12 @@ func TestArch_TimestampsAreTimestamptz(t *testing.T) {
 // int64 in smallest unit.
 func TestArch_MoneyColumnsAreBigint(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MoneyColumnsAreBigint", checkMoneyColumnsAreBigint)
+}
 
+func checkMoneyColumnsAreBigint(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	moneyColRE := regexp.MustCompile(`(?im)^\s+(\w*(?:amount|price|cost|balance|fee|paise|fare|charge|refund|gst_amount|tax_amount)\w*)\s+(\w+)`)
 
 	type violation struct {
@@ -577,7 +584,7 @@ func TestArch_MoneyColumnsAreBigint(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		stripped := stripSQLComments(m.text)
 		for _, mm := range moneyColRE.FindAllStringSubmatch(stripped, -1) {
 			col := strings.ToLower(mm[1])
@@ -596,13 +603,10 @@ func TestArch_MoneyColumnsAreBigint(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("MONEY-COLUMN-NOT-BIGINT VIOLATIONS — %d", len(violations))
-		t.Logf("Per Stripe canon: money is int64 in smallest unit.")
-		for _, v := range violations {
-			t.Errorf("%s — column %s typed %s (expected bigint)", v.file, v.col, v.typ)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.col, msg: fmt.Sprintf("%s — column %s typed %s (expected bigint)", v.file, v.col, v.typ)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -615,34 +619,24 @@ func TestArch_MoneyColumnsAreBigint(t *testing.T) {
 // timeline.
 func TestArch_SoftDeleteColumnConsistent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SoftDeleteColumnConsistent", checkSoftDeleteColumnConsistent)
+}
 
+func checkSoftDeleteColumnConsistent(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	tableRE := regexp.MustCompile(`(?is)CREATE TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*\((.*?)\);`)
-
-	type violation struct {
-		file  string
-		table string
-	}
-	var violations []violation
-
-	for _, m := range loadMigrations(t) {
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		for _, mm := range tableRE.FindAllStringSubmatch(m.text, -1) {
-			table := mm[1]
 			body := strings.ToLower(mm[2])
 			hasIsDel := regexp.MustCompile(`\bis_deleted\s+bool`).MatchString(body)
 			hasDelAt := regexp.MustCompile(`\bdeleted_at\b`).MatchString(body)
 			if hasIsDel && !hasDelAt {
-				violations = append(violations, violation{file: m.path, table: table})
+				out = append(out, finding{key: migrationKey(m.path) + ":" + mm[1], msg: "table " + mm[1] + " has is_deleted but no deleted_at"})
 			}
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Logf("SOFT-DELETE INCONSISTENCY VIOLATIONS — %d", len(violations))
-		t.Logf("Tables with is_deleted MUST also have deleted_at timestamptz.")
-		for _, v := range violations {
-			t.Errorf("%s — table %s has is_deleted but no deleted_at", v.file, v.table)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -654,7 +648,12 @@ func TestArch_SoftDeleteColumnConsistent(t *testing.T) {
 // are forbidden — they break grep + migration diffs.
 func TestArch_IndexNamingConvention(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IndexNamingConvention", checkIndexNamingConvention)
+}
 
+func checkIndexNamingConvention(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	indexRE := regexp.MustCompile(`(?im)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)`)
 	idxPat := regexp.MustCompile(`^(idx|uq)_[a-z0-9_]+$`)
 
@@ -664,7 +663,7 @@ func TestArch_IndexNamingConvention(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		stripped := stripSQLComments(m.text)
 		for _, mm := range indexRE.FindAllStringSubmatch(stripped, -1) {
 			name := mm[1]
@@ -674,13 +673,10 @@ func TestArch_IndexNamingConvention(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("INDEX-NAMING VIOLATIONS — %d", len(violations))
-		t.Logf("Indexes use `idx_<table>_<cols>` (or `uq_<table>_<cols>` for unique).")
-		for _, v := range violations {
-			t.Errorf("%s — index name %q doesn't match ^(idx|uq)_", v.file, v.name)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.name, msg: fmt.Sprintf("%s — index name %q doesn't match ^(idx|uq)_", v.file, v.name)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -692,14 +688,19 @@ func TestArch_IndexNamingConvention(t *testing.T) {
 // the down direction explicitly, even if it's a no-op + a comment).
 func TestArch_EveryMigrationHasDownSection(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryMigrationHasDownSection", checkEveryMigrationHasDownSection)
+}
 
+func checkEveryMigrationHasDownSection(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file    string
 		missing string
 	}
 	var violations []violation
 
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		if !strings.Contains(m.text, "-- +goose Up") {
 			violations = append(violations, violation{file: m.path, missing: "-- +goose Up"})
 		}
@@ -708,13 +709,10 @@ func TestArch_EveryMigrationHasDownSection(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("GOOSE-SECTION VIOLATIONS — %d", len(violations))
-		t.Logf("Every migration declares `-- +goose Up` AND `-- +goose Down`.")
-		for _, v := range violations {
-			t.Errorf("%s — missing %s", v.file, v.missing)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.missing, msg: fmt.Sprintf("%s — missing %s", v.file, v.missing)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -725,13 +723,18 @@ func TestArch_EveryMigrationHasDownSection(t *testing.T) {
 // canonical goose UTC timestamp + snake-case label.
 func TestArch_MigrationFilenameFormat(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MigrationFilenameFormat", checkMigrationFilenameFormat)
+}
 
+func checkMigrationFilenameFormat(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	pat := regexp.MustCompile(`^\d{14}_[a-z0-9_]+\.sql$`)
 
 	type violation struct{ file string }
 	var violations []violation
 
-	entries, err := readDirSafe(migrationsDir(t))
+	entries, err := readDirSafe(filepath.Join(root, "migrations"))
 	if err != nil {
 		t.Fatalf("read migrations/: %v", err)
 	}
@@ -744,13 +747,10 @@ func TestArch_MigrationFilenameFormat(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("MIGRATION-FILENAME VIOLATIONS — %d", len(violations))
-		t.Logf("Pattern: <14-digit utc>_<snake_case>.sql")
-		for _, v := range violations {
-			t.Errorf("%s — doesn't match %s", v.file, pat.String())
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: "migrations/" + v.file, msg: fmt.Sprintf("%s — doesn't match %s", v.file, pat.String())})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -771,7 +771,11 @@ func TestArch_MigrationFilenameFormat(t *testing.T) {
 // without a soft-delete surface, so its unique indexes are plain.
 func TestArch_PartialUniqueIndexWithSoftDelete(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PartialUniqueIndexWithSoftDelete", checkPartialUniqueIndexWithSoftDelete)
+}
 
+func checkPartialUniqueIndexWithSoftDelete(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	uniqueIdxRE := regexp.MustCompile(`(?is)CREATE\s+UNIQUE\s+INDEX\s+(\w+)[^;]+`)
 	whereSoftDelRE := regexp.MustCompile(`(?i)WHERE\s+(NOT\s+is_deleted|deleted_at\s+IS\s+NULL|is_deleted\s*=\s*false)`)
 	hasIsDeletedRE := regexp.MustCompile(`(?i)\bis_deleted\b`)
@@ -783,13 +787,8 @@ func TestArch_PartialUniqueIndexWithSoftDelete(t *testing.T) {
 		// Populate as encountered; empty for now.
 	}
 
-	type violation struct {
-		file string
-		idx  string
-	}
-	var violations []violation
-
-	for _, m := range loadMigrations(t) {
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		up, _, _ := strings.Cut(m.text, "-- +goose Down")
 		stripped := stripSQLComments(up)
 		if !hasIsDeletedRE.MatchString(stripped) || dropsIsDeletedRE.MatchString(stripped) {
@@ -797,28 +796,13 @@ func TestArch_PartialUniqueIndexWithSoftDelete(t *testing.T) {
 		}
 		for _, mm := range uniqueIdxRE.FindAllStringSubmatch(stripped, -1) {
 			idxName := mm[1]
-			if allowList[idxName] {
+			if allowList[idxName] || whereSoftDelRE.MatchString(mm[0]) {
 				continue
 			}
-			body := mm[0]
-			if whereSoftDelRE.MatchString(body) {
-				continue
-			}
-			violations = append(violations, violation{file: m.path, idx: idxName})
+			out = append(out, finding{key: migrationKey(m.path) + ":" + idxName, msg: "unique index " + idxName + " on a soft-deletable table lacks `WHERE NOT is_deleted` / `WHERE deleted_at IS NULL` (ADR 0027)"})
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Logf("PARTIAL-UNIQUE-INDEX VIOLATIONS — %d", len(violations))
-		t.Logf("Per Brandur \"Postgres unique indexes for distributed locks\" + ADR 0027:")
-		t.Logf("  UNIQUE INDEXes on soft-deletable tables MUST carry a partial WHERE clause")
-		t.Logf("  (`WHERE NOT is_deleted` / `WHERE deleted_at IS NULL`) so restoring a row")
-		t.Logf("  doesn't collide with the still-indexed soft-deleted ghost.")
-		t.Logf("  Canonical fix template lives in migrations/20260603000302_partial_unique_indexes_soft_delete.sql.")
-		for _, v := range violations {
-			t.Errorf("%s — unique index %q lacks `WHERE NOT is_deleted` / `WHERE deleted_at IS NULL`", v.file, v.idx)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -837,80 +821,20 @@ func TestArch_PartialUniqueIndexWithSoftDelete(t *testing.T) {
 // extended later via `ALTER TABLE ... ADD COLUMN ... created_by_membership_id`
 // in some subsequent migration.
 //
-// Allow-list (explicit exemptions): global aggregates, session infra,
-// append-only ledgers, outbox tables, and the rolehierarchy / permission*
-// family which carry semantically-equivalent audit columns under
-// different names (`established_by_membership_id`, etc.). Adding to
-// the allow-list requires an ADR-level justification in the PR.
+// Exemptions come from the table itself, never from a list in this test: a
+// table that carries an author column under a document-specific name
+// (`issued_by_membership_id`, `actor_membership_id`, ...) is audited already,
+// and a table with no human author (global, session, infra, event-fed read
+// model) says so in its own `COMMENT ON TABLE ... IS 'no-author: <reason>'`.
+// A table a later migration drops is not examined.
 func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AuditChainColumnsOnTenantTables", checkAuditChainColumnsOnTenantTables)
+}
 
-	// Tables that carry a tenant_id column but are exempt from the
-	// `created_by_membership_id` requirement for documented reasons.
-	// Keep grep-able + cited.
-	// arch-relaxation: TestArch_AuditChainColumnsOnTenantTables | Tables with tenant_id that carry no created_by_membership_id: global and infra tables, audit sinks, permission-family tables with their own audit columns, and imports.claimed_keys, the event-fed read model of source keys with no human author (ADR 0084).
-	allowList := map[string]string{
-		// Global / session / infra:
-		"identity.tenants":                 "global aggregate (each row IS a tenant)",
-		"identity.persons":                 "global identity (NOT tenant-scoped)",
-		"identity.refresh_token_families":  "session infrastructure (RFC 9700)",
-		"identity.refresh_tokens":          "session infrastructure (RFC 9700)",
-		"identity.auth_routing":            "cross-tenant routing table (non-RLS)",
-		"identity.processed_messages":      "messaging infra (Watermill bookkeeping)",
-		"common.audit_log_entry":           "audit log sink",
-		"common.admin_impersonation_audit": "audit log (ADR 0045)",
-		"common.command_idempotency":       "idempotency infra",
-		// Permission / hierarchy family (carry their own audit columns):
-		"identity.membership_permission_overrides": "permission* family (overlay state)",
-		"identity.permission_requests":             "permission* family (request workflow, has approver_membership_id)",
-		"identity.role_hierarchy_edges":            "rolehierarchy* family (carries established_by_membership_id)",
-		// Append-only ledgers / event-stream aggregates:
-		"inventory.stock_movements":   "event-stream aggregate (carries actor_membership_id)",
-		"inventory.alert_emissions":   "system-emitted dedup ledger — no human author; subject_id+kind+day PK",
-		"platform.verification_calls": "append-only ledger (carries logged_by_membership_id)",
-		"crm.call_logs":               "append-only call audit (carries logged_by_membership_id) per ADR 0060",
-		"crm.assignment_history":      "append-only assignment audit (carries assigned_by_membership_id) per ADR 0060",
-		// ADR 0076 L12: the people-side twin of crm.assignment_history; the row IS the audit of who changed the link.
-		"identity.reporting_line_history": "append-only reporting-line audit (carries changed_by_membership_id, or act_operator_id for platform staff) per ADR 0076 L12",
-		// G4 fix wave (I-3, I-7): the twins of crm.assignment_history for tasks and reminders, and the Tasks-side lead watermark.
-		"tasks.work_item_assignment_history": "append-only reassignment audit (carries assigned_by_membership_id) per ADR 0076 A1",
-		"crm.reminder_assignment_history":    "append-only reminder-move audit (carries assigned_by_membership_id) per ADR 0076 W7",
-		"tasks.lead_owner":                   "system watermark of applied lead-assigned events (no author; the lead's own history names the actor)",
-		// Platform globals:
-		"platform.platform_leads":       "marketplace global (carries verified_by_membership_id + sold_to_membership_id)",
-		"platform.lead_credits":         "retired by migration 20261226010001 (the lead account replaces it); its creating migrations stay on main",
-		"platform.lead_accounts":        "per-company account created by the registration event (no human author); staff entitlement changes carry entitlement_set_by_person_id and the audit log",
-		"platform.lead_account_entries": "append-only ledger written by the purchase saga (the purchase is the author)",
-		"crm.lead_purchase_links":       "append-only link written by the purchase ingest (the purchase is the author; the lead it joins carries the actor)",
-		"crm.distribution_rules":        "one versioned row per company; the author of every version is updated_by_membership_id and the audit log",
-		"crm.distribution_picks":        "append-only log of what the rules decided for a lead (system-made; the rules' author is on crm.distribution_rules)",
-		"platform.unverified_contacts":  "platform-only Lead Agent queue (already carries created_by_membership_id NOT NULL)",
-		// Orders append-only ledgers (ADR 0063) — carry actor columns under
-		// document-specific names; orders.orders + orders.quotations carry
-		// created_by_membership_id directly and are NOT exempt.
-		"orders.invoices":     "append-only tax invoice (carries issued_by_membership_id) per BRD §A-014",
-		"orders.credit_notes": "append-only reversal (carries issued_by_membership_id) per BRD §A-014",
-		"orders.payments":     "append-only receipts ledger (carries recorded_by_membership_id) per BRD §6.4",
-		// companysettings (ADR 0070): one versioned row per tenant, written by the
-		// system at tenant registration and then by an actor; the actor of EVERY
-		// version is recorded in the append-only history. gst_rates carries
-		// created_by_membership_id directly and is NOT exempt.
-		"inventory.policy_replica":         "event-fed projection of the company policy (ADR 0070); no human author, the actor is in companysettings.policy_history",
-		"inventory.product_stock_facts":    "event-fed projection recomputed from inventory.batches by subscribers; no human author, the batch and movement writes carry the actor",
-		"orders.policy_replica":            "event-fed projection of the company policy (ADR 0070); no human author, the actor is in companysettings.policy_history",
-		"purchase.policy_replica":          "event-fed projection of the company policy (ADR 0070 D6, addendum G4); no human author, the actor is in companysettings.policy_history",
-		"companysettings.commerce_policy":  "versioned singleton per tenant (carries updated_by_membership_id; every version's actor is in policy_history)",
-		"companysettings.policy_history":   "append-only version ledger (carries actor_membership_id) per ADR 0070",
-		"orders.invoice_number_sequences":  "gapless counter infra — no human author; (tenant, fy, kind) PK (ADR 0063 §3)",
-		"orders.document_number_sequences": "gap-free QT-/SO- counter infra — no human author; (tenant, kind) PK (LB-8)",
-		// imports (ADR 0080): an event-fed read model and its dedup ledger, written only by the chunk-event
-		// subscriber; the line carries its author as actor_membership_id (or operator_person_id for staff).
-		"imports.import_log":    "event-fed import log (carries actor_membership_id, or operator_person_id for platform staff) per ADR 0080",
-		"imports.import_chunks": "system-written dedup ledger — no human author; chunk_id PK (ADR 0080)",
-		// The inbox projection (design 2026-12-12 §4.2.3): the keys the records carry, applied from the chunk events.
-		"imports.claimed_keys": "event-fed read model of the keys the records carry — no human author; (tenant, kind, source_key) PK (conformance design 2026-12-12 §4.2.3)",
-	}
-
+func checkAuditChainColumnsOnTenantTables(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// Match CREATE TABLE <schema>.<name> ( ... ); for any schema.
 	tableRE := regexp.MustCompile(`(?is)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*\((.*?)\);`)
 	// Match `tenant_id` declared as a column inside the CREATE TABLE body.
@@ -926,9 +850,26 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 			`\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?created_by_membership_id\b`)
 	}
 
-	migs := loadMigrations(t)
+	authorColRE := regexp.MustCompile(`(?im)\b[a-z_]*(?:_by_membership_id|actor_membership_id)\b`)
+	noAuthorRE := regexp.MustCompile(`(?is)COMMENT\s+ON\s+TABLE\s+([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s+IS\s+'no-author:\s*([^']+)'`)
+	dropTableRE := regexp.MustCompile(`(?is)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)`)
 
-	// Self-check: an allowlist entry for a table the migrations never create
+	migs := loadMigrationsIn(t, filepath.Join(root, "migrations"))
+
+	noAuthor := map[string]string{}
+	dropped := map[string]bool{}
+	for _, m := range migs {
+		up, _ := splitGooseUpDown(m.text)
+		up = stripSQLComments(up)
+		for _, mm := range noAuthorRE.FindAllStringSubmatch(up, -1) {
+			noAuthor[strings.ToLower(mm[1])] = strings.TrimSpace(mm[2])
+		}
+		for _, mm := range dropTableRE.FindAllStringSubmatch(up, -1) {
+			dropped[strings.ToLower(mm[1])] = true
+		}
+	}
+
+	// Self-check: a no-author marker for a table the migrations never create
 	// exempts nothing — it just hides the day the table is renamed. Prove each
 	// key names a table some migration actually creates.
 	createdTables := map[string]bool{}
@@ -938,17 +879,14 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		}
 	}
 	var staleTables []string
-	for tbl := range allowList {
+	for tbl := range noAuthor {
 		if !createdTables[tbl] {
 			staleTables = append(staleTables, tbl)
 		}
 	}
-	if len(staleTables) > 0 {
-		slices.Sort(staleTables)
-		t.Errorf("TestArch_AuditChainColumnsOnTenantTables: %d allowlist table(s) no migration creates — they exempt nothing; remove them or correct the name:", len(staleTables))
-		for _, s := range staleTables {
-			t.Logf("  %s — no CREATE TABLE in migrations/", s)
-		}
+	slices.Sort(staleTables)
+	for _, s := range staleTables {
+		out = append(out, finding{key: "migrations:" + s, msg: s + " — no-author marker on a table no migration creates; it exempts nothing"})
 	}
 
 	type violation struct {
@@ -965,7 +903,7 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 			if !hasTenantColRE.MatchString(body) {
 				continue
 			}
-			if _, exempt := allowList[table]; exempt {
+			if _, exempt := noAuthor[table]; exempt || dropped[table] || authorColRE.MatchString(body) {
 				continue
 			}
 			if hasCreatedByInBody.MatchString(body) {
@@ -988,18 +926,10 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("AUDIT-CHAIN COLUMN VIOLATIONS — %d", len(violations))
-		t.Logf("Per Wave 1.5 (migration 20260507000008) + ADR 0027 + ADR 0058:")
-		t.Logf("  Every tenant-scoped mutable aggregate MUST carry")
-		t.Logf("  `created_by_membership_id uuid` so authorship is part of row state.")
-		t.Logf("  Add the column via a goose migration in the migrations/ tree,")
-		t.Logf("  or — if the table is genuinely exempt — extend the allowList in")
-		t.Logf("  this test with a one-line rationale citing the ADR / pattern.")
-		for _, v := range violations {
-			t.Errorf("%s — table %s lacks created_by_membership_id (no CREATE TABLE column + no later ALTER TABLE ADD COLUMN)", v.file, v.table)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.table, msg: fmt.Sprintf("%s — table %s lacks created_by_membership_id (no CREATE TABLE column + no later ALTER TABLE ADD COLUMN)", v.file, v.table)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1011,31 +941,28 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 // value goes through a sqlc parameter ($1, $2, ...).
 func TestArch_SqlcQueriesParameterized(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SqlcQueriesParameterized", checkSqlcQueriesParameterized)
+}
 
+func checkSqlcQueriesParameterized(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	templateRE := regexp.MustCompile(`\$\{[^}]+\}`)
-
-	type violation struct {
-		file string
-		hit  string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		sqlDir := filepath.Join(internalDir(t), mod, "adapters", "sql")
-		walkFilesByExt(t, sqlDir, ".sql", func(path string, src []byte) {
-			for _, m := range templateRE.FindAllString(string(src), -1) {
-				violations = append(violations, violation{file: path, hit: m})
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("SQL TEMPLATE-INTERPOLATION VIOLATIONS — %d", len(violations))
-		t.Logf("sqlc queries use $1, $2, ... — never Go-template ${...}.")
-		for _, v := range violations {
-			t.Errorf("%s — %s", v.file, v.hit)
+	var out []finding
+	walkFilesByExt(t, filepath.Join(root, "internal"), ".sql", func(path string, src []byte) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			t.Fatalf("rel %s: %v", path, err)
 		}
-	}
+		rel = filepath.ToSlash(rel)
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" || !under(rest, "adapters/sql") {
+			return
+		}
+		if m := templateRE.FindString(string(src)); m != "" {
+			out = append(out, finding{key: rel, msg: "Go-template interpolation " + m + "; sqlc queries use $1, $2, ..."})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1047,14 +974,19 @@ func TestArch_SqlcQueriesParameterized(t *testing.T) {
 // requiring an ADR reference forces the discussion.
 func TestArch_NoDropTableWithoutADRRef(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoDropTableWithoutADRRef", checkNoDropTableWithoutADRRef)
+}
 
+func checkNoDropTableWithoutADRRef(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	dropRE := regexp.MustCompile(`(?i)\bDROP\s+TABLE\b`)
 	adrRE := regexp.MustCompile(`ADR\s*\d{4}`)
 
 	type violation struct{ file string }
 	var violations []violation
 
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		// DROP TABLE inside `-- +goose Down` is a rollback declaration
 		// (not a destructive UP migration). We only flag DROPs in the
 		// UP section.
@@ -1071,13 +1003,10 @@ func TestArch_NoDropTableWithoutADRRef(t *testing.T) {
 		violations = append(violations, violation{file: m.path})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("DROP TABLE WITHOUT ADR REFERENCE VIOLATIONS — %d", len(violations))
-		t.Logf("Schema removals need an ADR # in a comment somewhere in the migration.")
-		for _, v := range violations {
-			t.Errorf("%s — DROP TABLE without ADR reference", v.file)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file), msg: fmt.Sprintf("%s — DROP TABLE without ADR reference", v.file)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1089,12 +1018,14 @@ func TestArch_NoDropTableWithoutADRRef(t *testing.T) {
 // Per ADR 0040.
 func TestArch_PgTrgmExtensionDeclared(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PgTrgmExtensionDeclared", checkPgTrgmExtensionDeclared)
+}
 
-	migs := loadMigrations(t)
-
+func checkPgTrgmExtensionDeclared(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	usesTrgm := false
 	declaresTrgm := false
-	for _, m := range migs {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		if strings.Contains(strings.ToLower(m.text), "gin_trgm_ops") {
 			usesTrgm = true
 		}
@@ -1102,10 +1033,10 @@ func TestArch_PgTrgmExtensionDeclared(t *testing.T) {
 			declaresTrgm = true
 		}
 	}
-
 	if usesTrgm && !declaresTrgm {
-		t.Errorf("migrations use gin_trgm_ops but no CREATE EXTENSION pg_trgm is declared")
+		return []finding{{key: "migrations:pg_trgm", msg: "migrations use gin_trgm_ops but no CREATE EXTENSION pg_trgm is declared"}}
 	}
+	return nil
 }
 
 // ----------------------------------------------------------------------------
@@ -1117,44 +1048,47 @@ func TestArch_PgTrgmExtensionDeclared(t *testing.T) {
 // length-limit invariant at the DB layer.
 func TestArch_NoTextWhereVarcharSufficient(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTextWhereVarcharSufficient", checkNoTextWhereVarcharSufficient)
+}
 
+func checkNoTextWhereVarcharSufficient(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	// Match `<col-name> text` shape where the col ends in _code|_slug|_kind.
 	badRE := regexp.MustCompile(`(?im)\b(\w+(?:_code|_slug|_kind))\s+text\b`)
 
-	// Columns where the bounded length isn't tightly knowable + `text`
-	// is preferred (Postgres docs note `varchar(N)` vs `text` has zero
-	// perf difference; the bound is purely for invariant enforcement).
-	// arch-relaxation: TestArch_NoTextWhereVarcharSufficient | Columns whose bounded length is not tightly knowable; Postgres documents text and varchar(n) as equal in performance.
-	allowedColumns := map[string]bool{
-		"hsn_code":                 true, // Indian HSN codes: 4/6/8 digits but format is flexible
-		"outcome_code":             true, // free-form call outcome label (e.g. "called_no_answer")
-		"admin_address_state_code": true, // ISO 3166-2 state code (2-3 chars) but stored from form input
-	}
+	// A column a later migration retypes (ALTER COLUMN ... TYPE varchar(N)) is judged by its final type.
+	retypeRE := regexp.MustCompile(`(?is)\bALTER\s+COLUMN\s+"?([a-z_][a-z0-9_]*)"?\s+(?:SET\s+DATA\s+)?TYPE\s+(?:varchar|character\s+varying|char|character)\b`)
 
 	type violation struct {
-		file string
-		col  string
+		file  string
+		table string
+		col   string
 	}
 	var violations []violation
 
-	for _, m := range loadMigrations(t) {
-		stripped := stripSQLComments(m.text)
-		for _, mm := range badRE.FindAllStringSubmatch(stripped, -1) {
-			col := strings.ToLower(mm[1])
-			if allowedColumns[col] {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
+		up, _ := splitGooseUpDown(m.text)
+		for stmt := range strings.SplitSeq(stripSQLComments(up), ";") {
+			src := fkStatementTableRE.FindStringSubmatch(stmt)
+			if src == nil {
 				continue
 			}
-			violations = append(violations, violation{file: m.path, col: col})
+			table := strings.ToLower(src[1] + "." + src[2])
+			for _, mm := range badRE.FindAllStringSubmatch(stmt, -1) {
+				violations = append(violations, violation{file: m.path, table: table, col: strings.ToLower(mm[1])})
+			}
+			for _, mm := range retypeRE.FindAllStringSubmatch(stmt, -1) {
+				col := strings.ToLower(mm[1])
+				violations = slices.DeleteFunc(violations, func(v violation) bool { return v.table == table && v.col == col })
+			}
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("TEXT-FOR-BOUNDED-COLUMN VIOLATIONS — %d", len(violations))
-		t.Logf("Columns ending _code/_slug/_kind are bounded — use varchar(N).")
-		for _, v := range violations {
-			t.Errorf("%s — column %s typed bare text", v.file, v.col)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file) + ":" + v.table + "." + v.col, msg: "column " + v.col + " typed bare text; _code/_slug/_kind columns are bounded, use varchar(N)"})
 	}
+	return out
 }
 
 // ============================================================================
@@ -1181,14 +1115,19 @@ func TestArch_NoTextWhereVarcharSufficient(t *testing.T) {
 // must be preceded within 5 lines by `-- +goose StatementBegin`.
 func TestArch_MigrationUsesStatementBegin(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MigrationUsesStatementBegin", checkMigrationUsesStatementBegin)
+}
 
+func checkMigrationUsesStatementBegin(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
 	}
 	var violations []violation
 
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		lines := strings.Split(m.text, "\n")
 		// Walk the file once tracking the most-recent StatementBegin /
 		// StatementEnd. A multi-statement DDL site (DO $$ /
@@ -1215,12 +1154,10 @@ func TestArch_MigrationUsesStatementBegin(t *testing.T) {
 			}
 		}
 	}
-	if len(violations) > 0 {
-		for _, v := range violations {
-			t.Errorf("%s:%d — multi-statement DDL missing +goose StatementBegin/End wrapper",
-				filepath.Base(v.file), v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: migrationKey(v.file), msg: fmt.Sprintf("%s:%d — multi-statement DDL missing +goose StatementBegin/End wrapper", filepath.Base(v.file), v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1238,23 +1175,24 @@ func TestArch_MigrationUsesStatementBegin(t *testing.T) {
 // banned.
 func TestArch_NoNestedTransactionsInMigrations(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoNestedTransactionsInMigrations", checkNoNestedTransactionsInMigrations)
+}
 
+func checkNoNestedTransactionsInMigrations(t *testing.T, root, _ string) []finding {
+	t.Helper()
 	// Bare BEGIN; on its own line (any leading whitespace). Excludes
 	// inline BEGIN inside DO blocks where it's PL/pgSQL syntax.
 	bareBeginRE := regexp.MustCompile(`(?im)^\s*BEGIN\s*;\s*$`)
 	bareCommitRE := regexp.MustCompile(`(?im)^\s*COMMIT\s*;\s*$`)
 
-	var violations []string
-	for _, m := range loadMigrations(t) {
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		body := stripSQLComments(m.text)
 		if bareBeginRE.MatchString(body) || bareCommitRE.MatchString(body) {
-			violations = append(violations, filepath.Base(m.path))
+			out = append(out, finding{key: migrationKey(m.path), msg: "declares explicit BEGIN/COMMIT; goose already wraps a migration in a transaction (ADR 0005)"})
 		}
 	}
-	if len(violations) > 0 {
-		t.Fatalf("migration declares explicit BEGIN/COMMIT — goose already wraps in tx (ADR 0005):\n  %s",
-			strings.Join(violations, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1271,12 +1209,17 @@ func TestArch_NoNestedTransactionsInMigrations(t *testing.T) {
 // columns the Up section added.
 func TestArch_NoDropColumnWithoutADRRef(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoDropColumnWithoutADRRef", checkNoDropColumnWithoutADRRef)
+}
 
+func checkNoDropColumnWithoutADRRef(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	dropRE := regexp.MustCompile(`(?i)DROP\s+COLUMN`)
 	adrRE := regexp.MustCompile(`(?i)ADR[\s-]?\d{3,4}`)
 
 	var violations []string
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		up, _ := splitGooseUpDown(m.text)
 		stripped := stripSQLComments(up)
 		if !dropRE.MatchString(stripped) {
@@ -1288,10 +1231,10 @@ func TestArch_NoDropColumnWithoutADRRef(t *testing.T) {
 			violations = append(violations, filepath.Base(m.path))
 		}
 	}
-	if len(violations) > 0 {
-		t.Fatalf("DROP COLUMN without ADR reference (paper-trail required):\n  %s",
-			strings.Join(violations, "\n  "))
+	for _, v := range violations {
+		out = append(out, finding{key: "migrations/" + v, msg: v + " — DROP COLUMN without ADR reference (paper-trail required)"})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1302,12 +1245,17 @@ func TestArch_NoDropColumnWithoutADRRef(t *testing.T) {
 // indexes / check constraints is invariant-breaking — must cite ADR.
 func TestArch_NoDropConstraintWithoutADRRef(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoDropConstraintWithoutADRRef", checkNoDropConstraintWithoutADRRef)
+}
 
+func checkNoDropConstraintWithoutADRRef(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	dropRE := regexp.MustCompile(`(?i)DROP\s+CONSTRAINT`)
 	adrRE := regexp.MustCompile(`(?i)ADR[\s-]?\d{3,4}`)
 
 	var violations []string
-	for _, m := range loadMigrations(t) {
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		up, _ := splitGooseUpDown(m.text)
 		stripped := stripSQLComments(up)
 		if !dropRE.MatchString(stripped) {
@@ -1317,10 +1265,10 @@ func TestArch_NoDropConstraintWithoutADRRef(t *testing.T) {
 			violations = append(violations, filepath.Base(m.path))
 		}
 	}
-	if len(violations) > 0 {
-		t.Fatalf("DROP CONSTRAINT without ADR reference (paper-trail required):\n  %s",
-			strings.Join(violations, "\n  "))
+	for _, v := range violations {
+		out = append(out, finding{key: "migrations/" + v, msg: v + " — DROP CONSTRAINT without ADR reference (paper-trail required)"})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1337,11 +1285,15 @@ func TestArch_NoDropConstraintWithoutADRRef(t *testing.T) {
 // `-- arch-test:data-lift-irreversible <reason>` opt-out.
 func TestArch_DataLiftHasRollbackPath(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DataLiftHasRollbackPath", checkDataLiftHasRollbackPath)
+}
 
+func checkDataLiftHasRollbackPath(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	liftRE := regexp.MustCompile(`(?is)INSERT\s+INTO\s+\S+\s*\([^)]*\)\s*SELECT`)
 
-	var violations []string
-	for _, m := range loadMigrations(t) {
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		up, down := splitGooseUpDown(m.text)
 		upBody := stripSQLComments(up)
 		if !liftRE.MatchString(upBody) {
@@ -1353,13 +1305,10 @@ func TestArch_DataLiftHasRollbackPath(t *testing.T) {
 		downBody := stripSQLComments(down)
 		if !strings.Contains(strings.ToUpper(downBody), "INSERT INTO") &&
 			!strings.Contains(strings.ToUpper(downBody), "UPDATE ") {
-			violations = append(violations, filepath.Base(m.path))
+			out = append(out, finding{key: migrationKey(m.path), msg: filepath.Base(m.path) + ": migration data-lift has no rollback path in Down section (silent data loss on revert)"})
 		}
 	}
-	if len(violations) > 0 {
-		t.Fatalf("migration data-lift has no rollback path in Down section (silent data loss on revert):\n  %s",
-			strings.Join(violations, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -1376,23 +1325,21 @@ func TestArch_DataLiftHasRollbackPath(t *testing.T) {
 // CONCURRENTLY.
 func TestArch_ConcurrentIndexOnHotTables(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ConcurrentIndexOnHotTables", checkConcurrentIndexOnHotTables)
+}
 
-	migs := migrationSources(loadMigrations(t))
+func checkConcurrentIndexOnHotTables(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	migs := migrationSources(loadMigrationsIn(t, filepath.Join(root, "migrations")))
 	hot := hotTablesOf(migs)
-
 	if len(hot) == 0 {
-		// No hot-table markers in the codebase yet — test is satisfied
-		// vacuously. The presence of the test is the institutional
-		// lever: as soon as one CRM lead-table gets the marker the
-		// gate is live.
-		return
+		return nil
 	}
-
-	bad := hotIndexViolations(migs, hot)
-	if len(bad) > 0 {
-		t.Fatalf("CREATE INDEX on hot-table missing CONCURRENTLY (would lock writers):\n  %s",
-			strings.Join(bad, "\n  "))
+	var out []finding
+	for _, b := range hotIndexViolations(migs, hot) {
+		out = append(out, finding{key: "migrations/" + strings.ReplaceAll(b, ": ", ":"), msg: "CREATE INDEX on hot-table missing CONCURRENTLY (would lock writers): " + b})
 	}
+	return out
 }
 
 // splitGooseUpDown splits a goose migration body into Up + Down

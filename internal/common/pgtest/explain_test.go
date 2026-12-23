@@ -2,8 +2,6 @@
 
 // arch-test:no-synctest — pure unit tests of the plan-gate helpers; no goroutines, no time, no DB.
 // arch-test:no-timeout-needed — no I/O: the helpers run on fakes and literal EXPLAIN JSON.
-// arch-test:raw-sql-reason — unit tests of the SQL-text helpers: the statements are the input under
-// test, numbered or recorded by a fake, never run.
 
 package pgtest
 
@@ -32,8 +30,7 @@ func (f *failures) Fatalf(format string, a ...any) { f.Errorf(format, a...) }
 
 func TestStatementArgs_FailsWhenANotNullArgIsLeftOut(t *testing.T) {
 	t.Parallel()
-	st := numberPlaceholders(`SELECT id FROM t WHERE tenant_id = $1 AND without_lead = sqlc.arg('without_lead')
-		AND (sqlc.narg('cursor')::uuid IS NULL OR id > sqlc.narg('cursor')) LIMIT sqlc.arg('page_size')`)
+	st := ShippedStatement(t, "testdata/explain_inputs.sql", "LeftOutNotNullArg")
 	f := &failures{TB: t}
 	st.Args(f, []any{"t1"}, map[string]any{"page_size": 51})
 	if len(f.got) != 1 || !strings.Contains(f.got[0], "without_lead") || strings.Contains(f.got[0], "cursor") {
@@ -43,8 +40,7 @@ func TestStatementArgs_FailsWhenANotNullArgIsLeftOut(t *testing.T) {
 
 func TestStatementArgs_LeavesALeftOutNargNull(t *testing.T) {
 	t.Parallel()
-	st := numberPlaceholders(`SELECT id FROM t WHERE tenant_id = $1 AND (sqlc.narg('cursor')::uuid IS NULL OR id > sqlc.narg('cursor'))
-		LIMIT sqlc.arg('page_size')`)
+	st := ShippedStatement(t, "testdata/explain_inputs.sql", "LeftOutNarg")
 	f := &failures{TB: t}
 	got := st.Args(f, []any{"t1"}, map[string]any{"page_size": 51})
 	if len(f.got) != 0 {
@@ -58,10 +54,8 @@ func TestStatementArgs_LeavesALeftOutNargNull(t *testing.T) {
 // sqlc accepts a macro's name bare as well as quoted; both spellings of one name are one placeholder
 func TestShippedStatement_NumbersBareAndQuotedMacros(t *testing.T) {
 	t.Parallel()
-	st := numberPlaceholders(`SELECT id FROM t WHERE tenant_id = sqlc.arg(tenant_id)::uuid
-		AND (sqlc.narg('actor')::uuid IS NULL OR m.tenant_id = sqlc.arg('tenant_id')::uuid) LIMIT sqlc.arg(page_size)`)
-	if want := `SELECT id FROM t WHERE tenant_id = $1::uuid
-		AND ($2::uuid IS NULL OR m.tenant_id = $1::uuid) LIMIT $3`; st.SQL != want {
+	st := ShippedStatement(t, "testdata/explain_inputs.sql", "BareAndQuotedMacros")
+	if want := ShippedStatement(t, "testdata/explain_inputs.sql", "BareAndQuotedMacrosNumbered").SQL; st.SQL != want {
 		t.Fatalf("numbered\n%s\nwant\n%s", st.SQL, want)
 	}
 	f := &failures{TB: t}
@@ -74,8 +68,8 @@ func TestShippedStatement_NumbersBareAndQuotedMacros(t *testing.T) {
 // plans it as alias.*, which reads the same row
 func TestShippedStatement_ExpandsEmbedToTheAliasRow(t *testing.T) {
 	t.Parallel()
-	st := numberPlaceholders(`SELECT sqlc.embed(a), r.id AS reversed_by_id FROM t a LEFT JOIN t r ON r.of = a.id WHERE a.id = sqlc.arg('id')`)
-	if want := `SELECT a.*, r.id AS reversed_by_id FROM t a LEFT JOIN t r ON r.of = a.id WHERE a.id = $1`; st.SQL != want {
+	st := ShippedStatement(t, "testdata/explain_inputs.sql", "EmbedOfAlias")
+	if want := ShippedStatement(t, "testdata/explain_inputs.sql", "EmbedOfAliasNumbered").SQL; st.SQL != want {
 		t.Fatalf("numbered\n%s\nwant\n%s", st.SQL, want)
 	}
 }
@@ -307,25 +301,6 @@ func TestRequireKeyReadsToProbe_JudgesOnlyTheReadsThroughAKey(t *testing.T) {
 		roleKeys.RequireKeyReadsToProbe(f, rolesPlan(tc.keyNode), name)
 		if (len(f.got) == 0) != tc.ok {
 			t.Errorf("%s: RequireKeyReadsToProbe reported %q, want ok=%v", name, f.got, tc.ok)
-		}
-	}
-}
-
-// A tail copy renames every uuid column per company (so the copied tables still reference each other),
-// moves tenant_id to the tail company, keeps every other value, and spreads the companies over the
-// template company's rows in turn.
-func TestTailInsert_RenamesTheKeysPerCompanyAndKeepsTheRest(t *testing.T) {
-	t.Parallel()
-	got := tailInsert("crm.reminders", []tailColumn{{"id", true}, {"tenant_id", true}, {"lead_id", true}, {"due_at", false}})
-	for _, want := range []string{
-		`INSERT INTO crm.reminders ("id", "tenant_id", "lead_id", "due_at")`,
-		`SELECT md5($1::text || k || '-' || s."id"::text)::uuid, md5($1::text || k)::uuid, md5($1::text || k || '-' || s."lead_id"::text)::uuid, s."due_at"`,
-		`FROM generate_series($2::int, $3::int) k CROSS JOIN generate_series(0, $5::int - 1) g`,
-		`JOIN (SELECT *, row_number() OVER (ORDER BY ctid) - 1 AS tail_row FROM crm.reminders WHERE tenant_id = $4::uuid) s`,
-		`ON s.tail_row = (k::bigint * $5 + g) % $6::bigint`,
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("tailInsert =\n%s\nwant it to contain\n%s", got, want)
 		}
 	}
 }

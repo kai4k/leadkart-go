@@ -11,13 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReportingHistoryPG is the pgx/sqlc-backed [membership.ReportingHistory] (ADR 0076 L12). The
@@ -39,7 +39,7 @@ func NewReportingHistoryPG(pool *pgxpool.Pool, tx *pg.Transactor) *ReportingHist
 
 var _ membership.ReportingHistory = (*ReportingHistoryPG)(nil)
 
-func (r *ReportingHistoryPG) runInTxTenant(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *ReportingHistoryPG) runInTxTenant(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
@@ -108,7 +108,7 @@ func insertHistoryParams(changes []membership.ReportingChange) (db.InsertReporti
 }
 
 // ListForMember satisfies [membership.ReportingHistory].
-func (r *ReportingHistoryPG) ListForMember(ctx context.Context, tenantID tenant.ID, id membership.ID, beforeAt time.Time, beforeID string, limit int) ([]membership.ReportingChange, error) {
+func (r *ReportingHistoryPG) ListForMember(ctx context.Context, tenantID tenancy.ID, id memberid.ID, beforeAt time.Time, beforeID string, limit int) ([]membership.ReportingChange, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("reporting history: parse tenant id: %w", err)
@@ -140,11 +140,11 @@ func (r *ReportingHistoryPG) ListForMember(ctx context.Context, tenantID tenant.
 	out := make([]membership.ReportingChange, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, membership.ReportingChange{
-			ID: pgconv.UUIDFromPg(row.ID).String(), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-			MembershipID:      membership.ID(pgconv.UUIDFromPg(row.MembershipID).String()),
-			PreviousManagerID: idOrZero[membership.ID](row.PreviousManagerID),
-			ManagerID:         idOrZero[membership.ID](row.ManagerID),
-			ChangedBy:         idOrZero[membership.ID](row.ChangedByMembershipID),
+			ID: pgconv.UUIDFromPg(row.ID).String(), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+			MembershipID:      memberid.ID(pgconv.UUIDFromPg(row.MembershipID).String()),
+			PreviousManagerID: idOrZero[memberid.ID](row.PreviousManagerID),
+			ManagerID:         idOrZero[memberid.ID](row.ManagerID),
+			ChangedBy:         idOrZero[memberid.ID](row.ChangedByMembershipID),
 			OperatorPersonID:  idOrZero[person.ID](row.ActOperatorID),
 			Reason:            row.Reason, BatchID: stringOrEmpty(row.BatchID), ChangedAt: pgconv.TimeFromPg(row.ChangedAt),
 		})

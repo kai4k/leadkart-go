@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
@@ -19,12 +19,12 @@ import (
 // holds is a clash.
 func TestFillOpeningReceivableNumber_FillsABillsMissingNumberOnce(t *testing.T) {
 	t.Parallel()
-	tid, customer := tenant.ID(uuid.NewString()), uuid.NewString()
+	tid, customer := tenancy.ID(uuid.NewString()), uuid.NewString()
 	openings := openingreceivabletest.NewFakeRepository()
 	bill := func(number string) *openingreceivable.OpeningReceivable {
 		o, err := openingreceivable.New(openingreceivable.NewInput{
 			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: customer, Kind: openingreceivable.KindBill,
-			Number: number, BillDate: now(), OpenPaise: 250000, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: now(),
+			Number: number, BillDate: now(), OpenPaise: 250000, ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now(),
 		})
 		require.NoError(t, err)
 		require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{o}))

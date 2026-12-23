@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -39,7 +39,7 @@ func NewStockAnswersSubscriber(reserved command.StockReservedHandler, short comm
 // HandleReserved is the typed cqrs handler for `inventory.order_stock_reserved.v1`.
 func (s *StockAnswersSubscriber) HandleReserved(ctx context.Context, evt *inventoryevents.OrderStockReservedV1) error {
 	cmd := command.StockReservedCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID.String()),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID.String()),
 		RequestID: evt.ReservationRequestID.String(),
 	}
 	for _, a := range evt.Allocations {
@@ -66,7 +66,7 @@ func (s *StockAnswersSubscriber) HandleFailed(ctx context.Context, evt *inventor
 		return nil
 	}
 	cmd := command.StockShortCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID.String()),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID.String()),
 		RequestID: evt.ReservationRequestID.String(),
 	}
 	for _, f := range evt.Shortfalls {

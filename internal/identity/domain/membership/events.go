@@ -3,9 +3,9 @@ package membership
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Event is the SEALED marker interface for Membership domain events.
@@ -41,7 +41,7 @@ const (
 type Registered struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	// ReportsTo is the manager the member joined under; zero = top of the tree.
 	ReportsTo ID
 	// ReportsToActive is whether ReportsTo was an Active member when the member joined.
@@ -62,7 +62,7 @@ func (Registered) isMembershipEvent() {}
 type SwitchedOffEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Reason       string
 	At           time.Time
 }
@@ -74,7 +74,7 @@ func (SwitchedOffEvent) isMembershipEvent() {}
 type ActivatedEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Reason       string
 	At           time.Time
 }
@@ -85,7 +85,7 @@ func (ActivatedEvent) isMembershipEvent() {}
 type LeftEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Reason       string
 	At           time.Time
 	// Handover is the plan for the leaver's work (ADR 0077); the zero value means none.
@@ -98,7 +98,7 @@ func (LeftEvent) isMembershipEvent() {}
 type ReactivatedEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	At           time.Time
 }
 
@@ -110,7 +110,7 @@ func (ReactivatedEvent) isMembershipEvent() {}
 type RoleAssignedEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	RoleID       role.ID
 	At           time.Time
 }
@@ -121,7 +121,7 @@ func (RoleAssignedEvent) isMembershipEvent() {}
 type RoleRevokedEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	RoleID       role.ID
 	At           time.Time
 }
@@ -136,7 +136,7 @@ func (RoleRevokedEvent) isMembershipEvent() {}
 type PermissionsUpdatedEvent struct {
 	MembershipID ID
 	PersonID     person.ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	At           time.Time
 }
 
@@ -148,7 +148,7 @@ func (PermissionsUpdatedEvent) isMembershipEvent() {}
 type ProfileUpdatedEvent struct {
 	MembershipID  ID
 	PersonID      person.ID
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	Designation   string
 	Department    string
 	StatusMessage string
@@ -168,7 +168,7 @@ func (ProfileUpdatedEvent) isMembershipEvent() {}
 type ManagerAssignedEvent struct {
 	MembershipID    ID
 	PersonID        person.ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	ManagerID       ID
 	PreviousManager ID
 	At              time.Time
@@ -180,7 +180,7 @@ func (ManagerAssignedEvent) isMembershipEvent() {}
 type ManagerRemovedEvent struct {
 	MembershipID    ID
 	PersonID        person.ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	PreviousManager ID
 	At              time.Time
 }
@@ -194,7 +194,7 @@ func (ManagerRemovedEvent) isMembershipEvent() {}
 // the membership's inbox.
 type MovedToPersonEvent struct {
 	MembershipID ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	FromPersonID person.ID
 	ToPersonID   person.ID
 	OldEmail     string

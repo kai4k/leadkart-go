@@ -27,9 +27,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Lead is one crm.crm_leads fixture. The zero value of every optional field is
@@ -84,7 +84,7 @@ func SeedLeads(ctx context.Context, t testing.TB, pool *pgxpool.Pool, leads ...L
 	tx := pg.NewTransactor(pool)
 	for _, l := range leads {
 		l := normalise(l)
-		require.NoError(t, tx.WithinTxPgxTenant(ctx, l.TenantID, func(ctx context.Context, q pgx.Tx) error {
+		require.NoError(t, tx.WithinTxPgxTenant(ctx, tenancy.ID(l.TenantID), func(ctx context.Context, q pgx.Tx) error {
 			return InsertLead(ctx, q, l)
 		}))
 	}
@@ -113,13 +113,13 @@ func InsertLead(ctx context.Context, q pgx.Tx, l Lead) error {
 // the command owns. Copying the loaded row column for column keeps the fixture
 // honest — a column added to the table shows up here as a compile error rather
 // than as a silently dropped value.
-func MarkConverted(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID, convertedBy string) {
+func MarkConverted(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID, convertedBy string) {
 	t.Helper()
 	id, err := pgconv.ParseUUID("lead id", leadID)
 	require.NoError(t, err)
 	by, err := optionalUUID(convertedBy)
 	require.NoError(t, err)
-	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, q pgx.Tx) error {
+	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, q pgx.Tx) error {
 		queries := db.New(q)
 		row, err := queries.GetCrmLeadByIDForUpdate(ctx, id)
 		if err != nil {

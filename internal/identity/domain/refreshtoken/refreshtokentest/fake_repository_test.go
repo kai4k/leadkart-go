@@ -4,17 +4,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func seedFamily(now time.Time) *refreshtoken.Family {
 	return refreshtoken.UnmarshalFromDB(refreshtoken.FamilySnapshot{
 		ID:          refreshtoken.FamilyID("44444444-4444-4444-4444-444444444444"),
 		PersonID:    person.ID("33333333-3333-3333-3333-333333333333"),
-		TenantID:    tenant.ID("11111111-1111-1111-1111-111111111111"),
+		TenantID:    tenancy.ID("11111111-1111-1111-1111-111111111111"),
 		DeviceLabel: "test-device",
 		CreatedAt:   now,
 		LastUsedAt:  now,

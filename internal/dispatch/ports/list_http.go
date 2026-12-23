@@ -8,15 +8,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 const (
@@ -43,7 +43,7 @@ type noteListParams struct {
 }
 
 // parseNoteList reads the note list's query through its registered spec; a refusal is answered (400) and false.
-func parseNoteList(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenant.ID) (noteListParams, bool) {
+func parseNoteList(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenancy.ID) (noteListParams, bool) {
 	q := r.URL.Query()
 	none := noteListParams{}
 	fail := func(err error) (noteListParams, bool) {
@@ -117,7 +117,7 @@ func validStatus(s string) bool {
 
 // listNotes is GET /api/v1/dispatch/consignment-notes without order_id (C-3): the keyset list of notes,
 // newest first, filtered, inside the caller's orders scope.
-func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenant.ID) {
+func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenancy.ID) {
 	p, ok := parseNoteList(w, log, r, tid)
 	if !ok {
 		return

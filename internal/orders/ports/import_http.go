@@ -7,12 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 )
@@ -26,7 +25,7 @@ import (
 func handleImportCustomerAccounts(log *slog.Logger, h *command.ImportCustomerAccountsHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "import customer accounts", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportCustomerAccountRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportCustomerAccountsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportCustomerAccountsCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 
@@ -38,7 +37,7 @@ func handleImportCustomerAccounts(log *slog.Logger, h *command.ImportCustomerAcc
 func handleImportOpeningReceivables(log *slog.Logger, h *command.ImportOpeningReceivablesHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "import opening receivables", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportOpeningReceivableRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportOpeningReceivablesCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportOpeningReceivablesCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 

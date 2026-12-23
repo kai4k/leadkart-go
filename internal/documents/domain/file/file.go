@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a file that cannot be built.
@@ -32,14 +32,14 @@ func (id ID) String() string { return string(id) }
 
 // Author is who uploaded: a member of the company, or platform staff acting in it. Exactly one.
 type Author struct {
-	MembershipID     membership.ID
+	MembershipID     memberid.ID
 	OperatorPersonID string
 }
 
 // File is the aggregate root.
 type File struct {
 	id           ID
-	tenantID     tenant.ID
+	tenantID     tenancy.ID
 	purpose      Purpose
 	sizeBytes    int64
 	width        int
@@ -51,7 +51,7 @@ type File struct {
 }
 
 // New describes the normalised picture png of width×height pixels.
-func New(id ID, tenantID tenant.ID, purpose Purpose, png []byte, width, height int, originalName string, author Author, now time.Time) (*File, error) {
+func New(id ID, tenantID tenancy.ID, purpose Purpose, png []byte, width, height int, originalName string, author Author, now time.Time) (*File, error) {
 	rule, known := Purposes[purpose]
 	switch {
 	case id == "" || tenantID == "" || now.IsZero():
@@ -83,7 +83,7 @@ func shortName(name string) string {
 // Stored is a file as the database holds it.
 type Stored struct {
 	ID           ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Purpose      Purpose
 	SizeBytes    int64
 	Width        int
@@ -108,7 +108,7 @@ func UnmarshalFromDB(s Stored) *File {
 func (f *File) ID() ID { return f.id }
 
 // TenantID is the company that owns it.
-func (f *File) TenantID() tenant.ID { return f.tenantID }
+func (f *File) TenantID() tenancy.ID { return f.tenantID }
 
 // Purpose is what it is for.
 func (f *File) Purpose() Purpose { return f.purpose }

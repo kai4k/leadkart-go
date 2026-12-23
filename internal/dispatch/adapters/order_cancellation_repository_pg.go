@@ -7,12 +7,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // errCancellationNeedsTx is a cancel record read or written outside a transaction: its callers hold the order's note
@@ -34,7 +34,7 @@ func NewOrderCancellationRepository(pool *pgxpool.Pool) *OrderCancellationReposi
 var _ consignmentnote.CancellationRepository = (*OrderCancellationRepository)(nil)
 
 // Add records the order's cancel; one already recorded is kept.
-func (r *OrderCancellationRepository) Add(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID, c consignmentnote.OrderCancellation) error {
+func (r *OrderCancellationRepository) Add(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID, c consignmentnote.OrderCancellation) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errCancellationNeedsTx
@@ -55,7 +55,7 @@ func (r *OrderCancellationRepository) Add(ctx context.Context, tenantID tenant.I
 }
 
 // GetByOrderID returns the order's recorded cancel (false: none).
-func (r *OrderCancellationRepository) GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID) (consignmentnote.OrderCancellation, bool, error) {
+func (r *OrderCancellationRepository) GetByOrderID(ctx context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID) (consignmentnote.OrderCancellation, bool, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return consignmentnote.OrderCancellation{}, false, errCancellationNeedsTx
@@ -73,6 +73,6 @@ func (r *OrderCancellationRepository) GetByOrderID(ctx context.Context, tenantID
 	}
 	row := rows[0]
 	return consignmentnote.OrderCancellation{
-		Reason: row.Reason, By: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), At: pgconv.TimeFromPg(row.CancelledAt),
+		Reason: row.Reason, By: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), At: pgconv.TimeFromPg(row.CancelledAt),
 	}, true, nil
 }

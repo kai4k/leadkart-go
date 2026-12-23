@@ -10,13 +10,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
@@ -82,7 +82,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 // ----- shared handler helpers ------------------------------------------------------------
 
 // actorTenant resolves the caller's membership and company, writing 401 and returning ok=false on failure.
-func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.ID, bool) {
+func actorTenant(w http.ResponseWriter, r *http.Request) (memberid.ID, tenancy.ID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
@@ -93,7 +93,7 @@ func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 		return "", "", false
 	}
-	return membership.ID(c.MembershipID), tenant.ID(eff), true
+	return memberid.ID(c.MembershipID), tenancy.ID(eff), true
 }
 
 // pathID reads a canonical UUID path value, answering 400 invalid_id for anything else (the one path-id rule,

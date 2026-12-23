@@ -8,7 +8,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -39,7 +39,7 @@ func NewInvoiceReceivableSubscriber(open command.OpenInvoiceReceivableHandler) *
 // infrastructure, tried again.
 func (s *InvoiceReceivableSubscriber) Handle(ctx context.Context, evt *integrationevents.InvoiceIssuedV1) error {
 	err := s.open.Handle(ctx, command.OpenInvoiceReceivableCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()), InvoiceID: invoice.ID(evt.InvoiceID), OrderID: order.ID(evt.OrderID),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), InvoiceID: invoice.ID(evt.InvoiceID), OrderID: order.ID(evt.OrderID),
 		CustomerLeadID: evt.CustomerLeadID,
 	})
 	switch {

@@ -1,0 +1,6 @@
+package app
+
+func BenchmarkY(b *testing.B) {
+	for b.Loop() {
+	}
+}

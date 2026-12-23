@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for ctor / mutator invariant violations.
@@ -79,8 +79,8 @@ func ParseState(raw string) (State, error) {
 // Notification is the aggregate root.
 type Notification struct {
 	id                    ID
-	tenantID              tenant.ID
-	recipientMembershipID membership.ID
+	tenantID              tenancy.ID
+	recipientMembershipID memberid.ID
 	category              Category
 	title                 string
 	body                  string
@@ -102,7 +102,7 @@ type Notification struct {
 	// notification (the lead-assigner, order-confirmer, …). Zero for
 	// system/cron-sourced notifications (e.g. overdue sweeps) that have no
 	// human actor. Authorship-in-row-state per the audit-chain canon.
-	createdByMembershipID membership.ID
+	createdByMembershipID memberid.ID
 
 	createdAt   time.Time
 	readAt      *time.Time
@@ -115,8 +115,8 @@ type Notification struct {
 // subscribers — manual creation is rare but supported via HTTP.
 type NewInput struct {
 	ID                    ID
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	Category              Category
 	Title                 string
 	Body                  string
@@ -124,7 +124,7 @@ type NewInput struct {
 	SourceEntityType      string
 	SourceEntityID        string
 	DeepLink              string
-	CreatedByMembershipID membership.ID // optional — zero for system/cron sources
+	CreatedByMembershipID memberid.ID // optional — zero for system/cron sources
 	Now                   time.Time
 }
 
@@ -192,8 +192,8 @@ func New(in NewInput) (*Notification, error) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                    ID
-	TenantID              tenant.ID
-	RecipientMembershipID membership.ID
+	TenantID              tenancy.ID
+	RecipientMembershipID memberid.ID
 	Category              Category
 	Title                 string
 	Body                  string
@@ -202,7 +202,7 @@ type Snapshot struct {
 	SourceEntityType      string
 	SourceEntityID        string
 	DeepLink              string
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 	CreatedAt             time.Time
 	ReadAt                *time.Time
 	DismissedAt           *time.Time
@@ -235,10 +235,10 @@ func UnmarshalFromDB(s Snapshot) *Notification {
 func (n *Notification) ID() ID { return n.id }
 
 // TenantID returns the owning tenant.
-func (n *Notification) TenantID() tenant.ID { return n.tenantID }
+func (n *Notification) TenantID() tenancy.ID { return n.tenantID }
 
 // RecipientMembershipID returns the addressed membership.
-func (n *Notification) RecipientMembershipID() membership.ID { return n.recipientMembershipID }
+func (n *Notification) RecipientMembershipID() memberid.ID { return n.recipientMembershipID }
 
 // Category returns the source-domain tag.
 func (n *Notification) Category() Category { return n.category }
@@ -267,7 +267,7 @@ func (n *Notification) DeepLink() string { return n.deepLink }
 
 // CreatedByMembershipID returns the membership whose action triggered this
 // notification, or zero for system/cron-sourced notifications.
-func (n *Notification) CreatedByMembershipID() membership.ID { return n.createdByMembershipID }
+func (n *Notification) CreatedByMembershipID() memberid.ID { return n.createdByMembershipID }
 
 // CreatedAt returns the row-creation timestamp.
 func (n *Notification) CreatedAt() time.Time { return n.createdAt }

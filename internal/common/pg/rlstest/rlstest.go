@@ -1,15 +1,10 @@
-// arch-test:raw-sql-reason — sqlc does not model session GUCs. This package is the single place that binds app.tenant_id and
-//   app.is_platform, so no caller has to spell the wire-name again.
-
 // Package rlstest holds typed helpers for setting the Postgres
 // session GUCs that RLS policies consult (`app.tenant_id`,
 // `app.is_platform`). Tests use these helpers instead of issuing raw
 // `SELECT set_config(...)` queries.
 //
-// Why: sqlc doesn't model Postgres session-level GUC setting. That's
-// a legitimate reason for the original tests to use raw SQL — but
-// the call shape (`pool.Exec(ctx, "SELECT set_config($1, $2, true)", name, id)`)
-// is identical across 8+ files. Centralising in a helper:
+// Why: the call shape is identical across 8+ files. Centralising in a
+// helper (over the sqlc SetConfig query, or the production pg setters):
 //   - Closes the raw-SQL-in-tests gate (TestArch_NoRawSQLInTests)
 //   - Documents the GUC scope (transaction-local vs. session-level)
 //   - Makes the wire-name of each GUC discoverable
@@ -22,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // GUC names re-export the single source of truth in package pg
@@ -43,10 +40,9 @@ const (
 // outlives the test that set it, and the next test handed the
 // connection would read under that tenant. A plan gate that needs the
 // scope for several reads takes a transaction per read.
-func SetSessionTenant(t testing.TB, ctx context.Context, tx pgx.Tx, tenantID string) {
+func SetSessionTenant(t testing.TB, ctx context.Context, tx pgx.Tx, tenantID tenancy.ID) {
 	t.Helper()
-	const q = `SELECT set_config($1, $2, true)`
-	if _, err := tx.Exec(ctx, q, GUCAppTenantID, tenantID); err != nil {
+	if err := pg.SetTenantOnTxExplicit(ctx, tx, tenantID); err != nil {
 		t.Fatalf("rlstest.SetSessionTenant(%s): %v", tenantID, err)
 	}
 }
@@ -61,8 +57,7 @@ func SetSessionTenant(t testing.TB, ctx context.Context, tx pgx.Tx, tenantID str
 // even when RLS bypasses tenant filtering.
 func SetSessionPlatform(t testing.TB, ctx context.Context, conn *pgx.Conn) {
 	t.Helper()
-	const q = `SELECT set_config($1,'true',false)`
-	if _, err := conn.Exec(ctx, q, GUCAppIsPlatform); err != nil {
+	if err := tsdb.New(conn).SetConfig(ctx, tsdb.SetConfigParams{Name: GUCAppIsPlatform, Value: "true", IsLocal: false}); err != nil {
 		t.Fatalf("rlstest.SetSessionPlatform: %v", err)
 	}
 }
@@ -76,8 +71,7 @@ func SetSessionPlatform(t testing.TB, ctx context.Context, conn *pgx.Conn) {
 // that scope the platform GUC to a single read.
 func SetSessionPlatformLocal(t testing.TB, ctx context.Context, tx pgx.Tx) {
 	t.Helper()
-	const q = `SELECT set_config($1,'true',true)`
-	if _, err := tx.Exec(ctx, q, GUCAppIsPlatform); err != nil {
+	if err := tsdb.New(tx).SetConfig(ctx, tsdb.SetConfigParams{Name: GUCAppIsPlatform, Value: "true", IsLocal: true}); err != nil {
 		t.Fatalf("rlstest.SetSessionPlatformLocal: %v", err)
 	}
 }

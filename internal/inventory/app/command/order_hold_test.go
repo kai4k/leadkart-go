@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -35,7 +35,7 @@ func (l *eventLog) add(e string) {
 	l.events = append(l.events, e)
 }
 
-func (s *sequencedLedger) ListOutstandingReservationsForOrder(context.Context, tenant.ID, string) ([]stockmovement.OutstandingReservation, error) {
+func (s *sequencedLedger) ListOutstandingReservationsForOrder(context.Context, tenancy.ID, string) ([]stockmovement.OutstandingReservation, error) {
 	s.log.add("read")
 	if len(s.answers) == 0 {
 		return nil, nil
@@ -53,7 +53,7 @@ type lockingBatchRepo struct {
 	log *eventLog
 }
 
-func (r lockingBatchRepo) UpdateByID(ctx context.Context, tenantID tenant.ID, id batch.ID, fn func(*batch.Batch) (bool, error)) error {
+func (r lockingBatchRepo) UpdateByID(ctx context.Context, tenantID tenancy.ID, id batch.ID, fn func(*batch.Batch) (bool, error)) error {
 	r.log.add("lock " + string(id))
 	return r.Repository.UpdateByID(ctx, tenantID, id, fn)
 }

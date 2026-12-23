@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-reason — seeds 3,000 leads, 3,000 purchases and 2,000 ledger entries in a few statements as the
-//   schema owner, copied from one real row each, for realistic statistics; the repositories write one row at a time.
 
 package adapters_test
 
@@ -25,7 +23,7 @@ func TestPurchaseListStatements_WalkTheirIndex(t *testing.T) {
 	w := newPurchaseWorld(t) // the real rows to copy: a company's purchases and ledger lines
 	owner := ownerConn(t)
 	tenant := w.tenant.String()
-	execAll(t, owner, tenant, bulkLeadStatements(3000)...)
+	seedBulkLeads(t, owner, 3000)
 	execAll(t, owner, tenant,
 		// the company's 2,000 purchases of every state, and 1,000 of other companies
 		`INSERT INTO platform.lead_purchases

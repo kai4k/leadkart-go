@@ -11,13 +11,13 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // pinnedNow gives the worker a deterministic clock so the cutoff +
@@ -46,7 +46,7 @@ func (s *stubScanner) MatureLeads(_ context.Context, _ time.Time, _ int) ([]jobs
 // seedConvertedLead inserts a CrmLead in the supplied tenant + drives
 // it through StageContacted → ... → StageConverted so the
 // CreateReminderHandler's lead-existence probe succeeds.
-func seedConvertedLead(t *testing.T, leads *crmleadtest.FakeRepository, tid tenant.ID, assignee string) crmlead.ID {
+func seedConvertedLead(t *testing.T, leads *crmleadtest.FakeRepository, tid tenancy.ID, assignee string) crmlead.ID {
 	t.Helper()
 	l, err := crmlead.New(
 		crmlead.ID(ids.NewV7().String()),
@@ -71,7 +71,7 @@ func TestMatureLeadScanWorker_CreatesReminders(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
-	tid := tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	assignee := "01923400-0000-7000-8000-aaaaaaaa0010"
 	leadA := seedConvertedLead(t, leads, tid, assignee)
 	leadB := seedConvertedLead(t, leads, tid, assignee)
@@ -104,7 +104,7 @@ func TestMatureLeadScanWorker_DuplicateIsIdempotent(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
-	tid := tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	assignee := "01923400-0000-7000-8000-aaaaaaaa0010"
 	leadA := seedConvertedLead(t, leads, tid, assignee)
 
@@ -147,7 +147,7 @@ func TestMatureLeadScanWorker_LeadDisappearedIsLoggedNotErrored(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
-	tid := tenant.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
 	assignee := "01923400-0000-7000-8000-aaaaaaaa0010"
 
 	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,

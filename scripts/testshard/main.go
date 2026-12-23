@@ -2,7 +2,7 @@
 // package's tests, so a slow test package can run on several CI runners
 // at once without anyone keeping a list of test names.
 //
-//	go run ./scripts/testshard -tags=integration -slice=1 -of=4 ./cmd/api/...
+//	go run ./scripts/testshard -tags=integration -slice=1 -of=4 ./internal/orders/...
 //	→ ^(TestA|TestE|TestI)$
 //
 // Why a generated pattern, not hand-written prefixes: a prefix list

@@ -1,0 +1,5 @@
+package app
+
+type Handler struct{}
+
+func (h *Handler) ListAcrossTenants() {}

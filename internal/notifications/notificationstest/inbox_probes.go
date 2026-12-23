@@ -7,7 +7,7 @@ package notificationstest
 import (
 	"context"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -18,7 +18,7 @@ import (
 
 // CountOfCategory is how many notifications of the category the recipient has, in any state: the inbox history
 // (ListNotificationsForRecipientPage) read from after the newest row, at most a page.
-func CountOfCategory(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, recipientID, category string) (int, error) {
+func CountOfCategory(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, recipientID, category string) (int, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return 0, err

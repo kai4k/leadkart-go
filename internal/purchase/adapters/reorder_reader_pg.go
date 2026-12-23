@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
@@ -18,7 +18,7 @@ type ReorderReader struct{ *Reader }
 var _ query.ReorderReader = ReorderReader{}
 
 // MaterialsBelowReorder lists active packing material at or under its reorder level, the lowest first.
-func (r ReorderReader) MaterialsBelowReorder(ctx context.Context, tenantID tenant.ID, limit int) ([]query.LowStockItem, error) {
+func (r ReorderReader) MaterialsBelowReorder(ctx context.Context, tenantID tenancy.ID, limit int) ([]query.LowStockItem, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -35,7 +35,7 @@ func (r ReorderReader) MaterialsBelowReorder(ctx context.Context, tenantID tenan
 }
 
 // OpenOrderQty is what is on order and not yet received, per item of one kind.
-func (r ReorderReader) OpenOrderQty(ctx context.Context, tenantID tenant.ID, kind string, itemIDs []string) (map[string]int64, error) {
+func (r ReorderReader) OpenOrderQty(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]int64, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -52,7 +52,7 @@ func (r ReorderReader) OpenOrderQty(ctx context.Context, tenantID tenant.ID, kin
 }
 
 // LastPurchases is the latest receipt line of each item: its supplier and rate.
-func (r ReorderReader) LastPurchases(ctx context.Context, tenantID tenant.ID, kind string, itemIDs []string) (map[string]query.LastPurchase, error) {
+func (r ReorderReader) LastPurchases(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]query.LastPurchase, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err

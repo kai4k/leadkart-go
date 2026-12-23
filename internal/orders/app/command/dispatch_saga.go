@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -94,11 +94,11 @@ func (s dispatchSaga) answer(ctx context.Context, r *dispatchrequest.Request) er
 // changes the order, then the ledger row is settled by mark, then the answer is enqueued. A request
 // already settled is answered again and changes nothing; an unknown one is [dispatchrequest.ErrNotFound]
 // (it cannot happen: Orders' own start wrote the row before Inventory was asked).
-func (s dispatchSaga) settle(ctx context.Context, tenantID tenant.ID, attempt dispatchrequest.ID,
+func (s dispatchSaga) settle(ctx context.Context, tenantID tenancy.ID, attempt dispatchrequest.ID,
 	apply func(o *order.Order, req *dispatchrequest.Request, now time.Time) error,
 	mark func(r *dispatchrequest.Request, now time.Time) error,
 ) error {
-	return s.uow.WithinTenantTx(ctx, tenantID.String(), func(ctx context.Context) error {
+	return s.uow.WithinTenantTx(ctx, tenancy.ID(tenantID), func(ctx context.Context) error {
 		var settled *dispatchrequest.Request
 		// The ledger row is locked once, first; the mutated row is what the answer is made from.
 		err := s.requests.UpdateByID(ctx, tenantID, attempt, func(req *dispatchrequest.Request) (bool, error) {
@@ -129,16 +129,16 @@ func (s dispatchSaga) settle(ctx context.Context, tenantID tenant.ID, attempt di
 // StartDispatchCommand is Dispatch's request: attempt AttemptID of note ConsignmentNoteID asks to ship
 // OrderID, pressed by RequestedBy.
 type StartDispatchCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	AttemptID         dispatchrequest.ID
 	OrderID           order.ID
 	ConsignmentNoteID string
-	RequestedBy       membership.ID
+	RequestedBy       memberid.ID
 }
 
 // DispatchGateJudger says whether the company's dispatch rule lets an order's goods leave, on the money received for it.
 type DispatchGateJudger interface {
-	DispatchMet(ctx context.Context, tid tenant.ID, o *order.Order) (bool, error)
+	DispatchMet(ctx context.Context, tid tenancy.ID, o *order.Order) (bool, error)
 }
 
 // StartDispatchHandler answers a dispatch request (`dispatch.consignment_dispatch_requested.v1`): it
@@ -163,7 +163,7 @@ func NewStartDispatchHandler(uow pg.TenantUnitOfWork, orders order.Repository, r
 
 // gateRefusal judges the company's dispatch rule on the order's money: a plain read in the caller's transaction,
 // under the order's lock and then the customer's money lock (the confirm's order), so no money moves while it is judged.
-func (h StartDispatchHandler) gateRefusal(ctx context.Context, tid tenant.ID, o *order.Order) (dispatchrequest.Reason, error) {
+func (h StartDispatchHandler) gateRefusal(ctx context.Context, tid tenancy.ID, o *order.Order) (dispatchrequest.Reason, error) {
 	// policy-reads: payment.dispatch_gate
 	if err := h.money.LockMoney(ctx, tid, o.CustomerLeadID().String()); err != nil {
 		return "", fmt.Errorf("lock the customer's money: %w", err)
@@ -180,7 +180,7 @@ func (h StartDispatchHandler) gateRefusal(ctx context.Context, tid tenant.ID, o 
 
 // Handle runs the decision in one tenant transaction. A domain refusal is an answer, not an error.
 func (h StartDispatchHandler) Handle(ctx context.Context, cmd StartDispatchCommand) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		prior, err := h.requests.GetByID(ctx, cmd.TenantID, cmd.AttemptID)
 		if err == nil {
 			return h.answer(ctx, prior)
@@ -260,7 +260,7 @@ func confirmedItems(o *order.Order) []dispatchrequest.Item {
 
 // ConfirmDispatchCommand is Inventory's answer that the stock shipped (`inventory.order_stock_shipped.v1`).
 type ConfirmDispatchCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	AttemptID dispatchrequest.ID
 }
 
@@ -293,7 +293,7 @@ func (h ConfirmDispatchHandler) Handle(ctx context.Context, cmd ConfirmDispatchC
 
 // ReverseDispatchCommand is Inventory's refusal (`inventory.order_stock_ship_refused.v1`) with its reason code.
 type ReverseDispatchCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	AttemptID dispatchrequest.ID
 	Reason    dispatchrequest.Reason
 }

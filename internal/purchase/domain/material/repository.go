@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no material for the (tenant, id) pair (404).
@@ -23,10 +23,10 @@ type Repository interface {
 	Add(ctx context.Context, m *Material) error
 
 	// GetByID returns the material or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Material, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Material, error)
 
 	// UpdateByID row-locks the material, runs mutator, persists the row, the queued ledger rows and
 	// the events when it returns (true, nil); (false, nil) is a no-op; an error rolls back. Joins a
 	// surrounding transaction.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Material) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*Material) (bool, error)) error
 }

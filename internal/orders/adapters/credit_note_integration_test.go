@@ -16,10 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
@@ -33,7 +32,7 @@ import (
 // seedInvoiceGraph persists the order + invoice the credit-note FK chain
 // requires (orders_init now FKs credit_notes→invoices→orders), returning the
 // invoice ID. Everything runs in one tenant-scoped UoW.
-func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor membership.ID) invoice.ID {
+func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenancy.ID, actor memberid.ID) invoice.ID {
 	t.Helper()
 	orders := adapters.NewOrderRepository(ordersPool(t), tx)
 	invoices := adapters.NewInvoiceRepository(ordersPool(t), tx)
@@ -93,10 +92,10 @@ func creditOf(amount int64) creditnote.Credit {
 	}
 }
 
-func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteRepository, tid tenant.ID, invID invoice.ID, kind invoicenumber.Kind, amount int64) error {
+func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteRepository, tid tenancy.ID, invID invoice.ID, kind invoicenumber.Kind, amount int64) error {
 	t.Helper()
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
-	actor := membership.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	return tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := lockInvoiceCustomer(ctx, ordersPool(t), tx, tid, invID); err != nil {
@@ -131,8 +130,8 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	repo := adapters.NewCreditNoteRepository(ordersPool(t), tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 
 	// (a)+(b) cancellation note round trip.
@@ -170,7 +169,7 @@ var errRollbackProbe = errors.New("rollback probe")
 
 // mintNoteSeqProbe allocates (and rolls back) the next cancellation-note
 // number to observe the sequence position without consuming it.
-func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenant.ID) (int64, error) {
+func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenancy.ID) (int64, error) {
 	t.Helper()
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
 	var seq int64
@@ -191,7 +190,7 @@ func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenant.ID) (int64, er
 
 // lockInvoiceCustomer takes the money lock of the customer of the invoice's order in the transaction on ctx, as every
 // money writer does before it writes (a credit note refreshes the invoice's receivable, which checks the lock).
-func lockInvoiceCustomer(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transactor, tid tenant.ID, invID invoice.ID) error {
+func lockInvoiceCustomer(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transactor, tid tenancy.ID, invID invoice.ID) error {
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
 	if err != nil {
 		return err

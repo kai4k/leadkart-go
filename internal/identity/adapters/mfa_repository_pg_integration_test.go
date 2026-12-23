@@ -4,9 +4,6 @@
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres and row locks; the factor reads the clock it is given.
-//
-// arch-test:raw-sql-reason — the at-rest check reads the stored ciphertext straight from the table:
-//   no adapter ever returns it, which is the point.
 
 package adapters_test
 
@@ -19,12 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	domainperson "github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
@@ -138,11 +138,11 @@ func TestMfaRepositoryPG_OnePendingAndOneLiveFactorPerPerson(t *testing.T) {
 		t.Fatalf("UpdateByID of a missing factor: %v, want ErrFactorNotFound", err)
 	}
 
-	var stored []byte
-	if err := repoFixture(t).QueryRow(t.Context(), `SELECT secret_ciphertext FROM identity.mfa_factors WHERE id = $1`, pending.ID()).Scan(&stored); err != nil {
+	row, err := db.New(repoFixture(t)).GetMfaFactorForUpdate(t.Context(), pgconv.PgUUID(uuid.MustParse(pending.ID())))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(stored, mfaTestSecret) {
+	if bytes.Contains(row.SecretCiphertext, mfaTestSecret) {
 		t.Fatal("the TOTP secret is stored in plain")
 	}
 }

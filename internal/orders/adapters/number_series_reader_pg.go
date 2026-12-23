@@ -11,7 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -32,13 +32,13 @@ func NewNumberSeriesReader(pool *pgxpool.Pool, tx *pg.Transactor) *NumberSeriesR
 }
 
 // IssuedInYear satisfies [query.IssuedSeriesReader].
-func (r *NumberSeriesReader) IssuedInYear(ctx context.Context, tenantID tenant.ID, fy invoicenumber.FinancialYear) (commercepolicy.IssuedSeries, error) {
+func (r *NumberSeriesReader) IssuedInYear(ctx context.Context, tenantID tenancy.ID, fy invoicenumber.FinancialYear) (commercepolicy.IssuedSeries, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return commercepolicy.IssuedSeries{}, fmt.Errorf("number series: tenant id: %w", err)
 	}
 	var out commercepolicy.IssuedSeries
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		serials, qerr := q.ListInvoiceNumberSequencesInYear(ctx, db.ListInvoiceNumberSequencesInYearParams{TenantID: pgconv.PgUUID(tid), FinancialYear: fy.String()})
 		if qerr != nil {

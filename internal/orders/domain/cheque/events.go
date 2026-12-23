@@ -3,8 +3,8 @@ package cheque
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every cheque domain event satisfies.
@@ -13,7 +13,7 @@ type Event interface{ isChequeEvent() }
 // base is what every event carries.
 type base struct {
 	ChequeID       ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	At             time.Time
 }
@@ -56,7 +56,7 @@ type BouncedEvent struct {
 	AmountPaise    int64
 	MemoReceivedOn time.Time
 	// By recorded the return memo; AfterClearance is true when the cheque had cleared first.
-	By             membership.ID
+	By             memberid.ID
 	AfterClearance bool
 }
 
@@ -66,7 +66,7 @@ type RepresentedEvent struct {
 	base
 	Presentation        int
 	BouncedPresentation int
-	By                  membership.ID
+	By                  memberid.ID
 }
 
 // ReturnedToDrawerEvent fires when an in-hand cheque is handed back.
@@ -82,7 +82,7 @@ type NoticeSentEvent struct {
 	SentOn       time.Time
 	ServedOn     *time.Time
 	// By recorded the notice.
-	By membership.ID
+	By memberid.ID
 }
 
 // ComplaintFiledEvent fires when the Section 138 complaint of the bounce of Presentation is filed.
@@ -90,7 +90,7 @@ type ComplaintFiledEvent struct {
 	base
 	Presentation int
 	FiledOn      time.Time
-	By           membership.ID
+	By           memberid.ID
 }
 
 // SettledEvent fires when the drawer paid after the bounce of Presentation: its legal clock stops.
@@ -98,7 +98,7 @@ type SettledEvent struct {
 	base
 	Presentation int
 	SettledOn    time.Time
-	By           membership.ID
+	By           memberid.ID
 }
 
 // PullEvents drains and returns the recorded domain events.
@@ -118,7 +118,7 @@ func (c *Cheque) stamp(at time.Time) base {
 func (b base) Cheque() ID { return b.ChequeID }
 
 // Tenant is the owning company.
-func (b base) Tenant() tenant.ID { return b.TenantID }
+func (b base) Tenant() tenancy.ID { return b.TenantID }
 
 // Customer is the lead the cheque came from.
 func (b base) Customer() string { return b.CustomerLeadID }

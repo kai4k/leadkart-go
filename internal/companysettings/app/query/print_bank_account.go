@@ -4,14 +4,14 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // PrintBankAccountQuery asks one account as a document prints it. It answers the number in full, so it
 // serves other modules only and has no route.
 type PrintBankAccountQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	AccountID bankaccount.ID
 }
 

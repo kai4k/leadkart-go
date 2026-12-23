@@ -4,8 +4,6 @@
 // whose startup is bounded in TestMain.
 // arch-test:sql-contract — a debit note's date on the supplier statement is the one business-day rule
 // (company.BusinessDay), its offset passed in by Go, on real Postgres under RLS.
-// arch-test:raw-sql-reason — the offset test runs the SHIPPED SupplierStatement text (pgtest.ShippedStatement) at
-// an offset of its own, which the repository never sends, to prove the statement reads no zone of its own.
 
 package adapters_test
 
@@ -15,13 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	purchasedb "github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -73,19 +75,28 @@ func TestSupplierStatement_DatesANoteAtTheOffsetItIsPassed(t *testing.T) {
 	offset := company.BusinessDayOffsetMinutes()
 	require.NotZero(t, offset, "the test needs a company offset other than UTC's")
 	b.issuedNoteAt(1, expiry.DayStart(noteDay, offset))
-	st := pgtest.ShippedStatement(t, "sql/bills.sql", "SupplierStatement")
 
 	dateAt := func(minutes int) string {
-		args := st.Args(t, nil, map[string]any{"tenant_id": b.tid.String(), "supplier_id": b.supplier.String(),
-			"cursor_created_at": time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
-			"row_limit": 10, "business_day_offset_minutes": minutes})
 		var got time.Time
-		require.NoError(t, b.tx.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+		require.NoError(t, b.tx.WithinTenantTx(t.Context(), tenancy.ID(b.tid), func(ctx context.Context) error {
 			tx, ok := pg.TxFromContext(ctx)
 			if !ok {
 				return errors.New("no transaction on the context")
 			}
-			return tx.QueryRow(ctx, "SELECT doc_date FROM ("+st.SQL+") AS s WHERE kind = 'debit_note'", args...).Scan(&got)
+			rows, err := purchasedb.New(tx).SupplierStatement(ctx, purchasedb.SupplierStatementParams{
+				TenantID: pgconv.PgUUID(uuid.MustParse(b.tid.String())), SupplierID: pgconv.PgUUID(uuid.MustParse(b.supplier.String())),
+				CursorCreatedAt: pgtype.Timestamptz{Time: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+				CursorID:        pgconv.PgUUID(uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")),
+				RowLimit:        10, BusinessDayOffsetMinutes: int32(minutes)})
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if r.Kind == "debit_note" {
+					got = r.DocDate.Time
+				}
+			}
+			return nil
 		}))
 		return got.Format(time.DateOnly)
 	}

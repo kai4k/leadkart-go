@@ -7,7 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -19,7 +19,7 @@ import (
 // ApplyCreditCommand is the input of POST /purchase/credit-applications: set credit a supplier's source holds
 // against the supplier's bills and opening bills.
 type ApplyCreditCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who applies it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author creditapplication.Author
 	// PartyID is the supplier both the source and every target belong to.
@@ -91,7 +91,7 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 	if err != nil {
 		return err
 	}
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.sourceOfParty(ctx, cmd); err != nil {
 			return err
 		}

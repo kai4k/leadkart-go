@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -31,11 +32,11 @@ func TestMemberStatuses_APersonWhoCannotSignInIsNotAnActiveMember(t *testing.T) 
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	handler := query.NewIsActiveMemberHandler(adapters.NewMemberStatuses(members, persons))
 
-	member := func(snap person.Snapshot) membership.ID {
+	member := func(snap person.Snapshot) memberid.ID {
 		base := newPerson(t, "ms-"+ids.NewV7().String()+"@example.test")
 		snap.ID, snap.Email, snap.FirstName, snap.LastName, snap.CreatedAt = base.ID(), base.Email(), "Pat", "Member", testNow
 		require.NoError(t, persons.Add(t.Context(), person.UnmarshalFromDB(snap)))
-		m, err := membership.New(membership.ID(ids.NewV7().String()), snap.ID, tid, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), snap.ID, tid, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		require.NoError(t, members.Add(ctx, m))
 		return m.ID()
@@ -45,7 +46,7 @@ func TestMemberStatuses_APersonWhoCannotSignInIsNotAnActiveMember(t *testing.T) 
 	off := member(person.Snapshot{IsActive: false})
 
 	for name, tc := range map[string]struct {
-		id   membership.ID
+		id   memberid.ID
 		want bool
 	}{"an active person": {active, true}, "a globally suspended person": {suspended, false}, "an inactive person": {off, false}} {
 		got, err := handler.Handle(t.Context(), query.IsActiveMemberQuery{TenantID: tid, Member: tc.id})

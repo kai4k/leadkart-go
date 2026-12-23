@@ -46,8 +46,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -119,7 +119,7 @@ func (r *FakeRepository) Add(_ context.Context, l *crmlead.CrmLead) error {
 // purchased one, holds it: uq_crm_leads_tenant_manual_phone leaves purchased leads out (the marketplace
 // may sell one number twice), so the adapter lands an imported customer beside a purchased lead of the
 // same phone, and so does the fake (a caller that must not, the workbook import, asks ListByPhones).
-func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ls []*crmlead.CrmLead) error {
 	seen := map[string]bool{}
 	seenKeys := map[string]bool{}
 	for _, l := range ls {
@@ -161,7 +161,7 @@ func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*
 //
 // fn works on a copy of the lead: a (false, nil) or an error leaves the stored lead as it was, as the adapter's
 // rolled-back transaction does. (The copy is shallow: a slice or map the aggregate holds is shared.)
-func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id crmlead.ID, fn func(*crmlead.CrmLead) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id crmlead.ID, fn func(*crmlead.CrmLead) (bool, error)) error {
 
 	l, ok := r.ByID[id]
 	if !ok {
@@ -188,7 +188,7 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id cr
 // GetByID returns the lead from the supplied tenant or
 // [crmlead.ErrNotFound]. Leads outside the tenant are hidden —
 // mirrors the SQL adapter's RLS-bound behavior.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id crmlead.ID) (*crmlead.CrmLead, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id crmlead.ID) (*crmlead.CrmLead, error) {
 
 	l, ok := r.ByID[id]
 	if !ok {
@@ -205,7 +205,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id crmle
 // [crmlead.ErrNotFound] when no such lead exists in that tenant.
 // Underpins the subscriber's at-most-once-per-purchase idempotency
 // check.
-func (r *FakeRepository) GetBySourcePurchaseID(_ context.Context, tenantID tenant.ID, purchaseID string) (*crmlead.CrmLead, error) {
+func (r *FakeRepository) GetBySourcePurchaseID(_ context.Context, tenantID tenancy.ID, purchaseID string) (*crmlead.CrmLead, error) {
 
 	id, ok := r.ByPurchase[purchaseID]
 	if !ok {
@@ -225,7 +225,7 @@ var _ crmlead.PhoneFinder = (*FakeRepository)(nil)
 
 // FindByPhone mirrors the adapter: the oldest lead of the tenant holding phone, other than except,
 // or [crmlead.ErrNotFound].
-func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
+func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenancy.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
 	if phone == "" { // no lead holds "no phone" (the adapter: a NULL phone equals nothing)
 		return crmlead.PhoneHolder{}, crmlead.ErrNotFound
 	}
@@ -246,7 +246,7 @@ func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phon
 
 // uniquePhoneHeld mirrors uq_crm_leads_tenant_manual_phone: a lead of tenantID that is not a purchased one
 // holds phone.
-func (r *FakeRepository) uniquePhoneHeld(tenantID tenant.ID, phone string) bool {
+func (r *FakeRepository) uniquePhoneHeld(tenantID tenancy.ID, phone string) bool {
 	for _, l := range r.ByID {
 		if l.TenantID() == tenantID && l.SourcePurchaseID() == "" && l.Profile().PhoneE164 == phone {
 			return true
@@ -257,7 +257,7 @@ func (r *FakeRepository) uniquePhoneHeld(tenantID tenant.ID, phone string) bool 
 
 // ListByPhones mirrors the adapter: for each phone some lead of tenantID holds, the oldest such lead
 // (by created at, then id), purchased leads included; "" is held by nobody.
-func (r *FakeRepository) ListByPhones(_ context.Context, tenantID tenant.ID, phones []string) (map[string]crmlead.ID, error) {
+func (r *FakeRepository) ListByPhones(_ context.Context, tenantID tenancy.ID, phones []string) (map[string]crmlead.ID, error) {
 	wanted := make(map[string]bool, len(phones))
 	for _, p := range phones {
 		wanted[p] = p != ""
@@ -283,12 +283,12 @@ func (r *FakeRepository) ListByPhones(_ context.Context, tenantID tenant.ID, pho
 // unassigned pool) filters, sorted (created_at DESC, id DESC) with the
 // keyset cursor and the peek-one-extra HasMore. The other filters (city, pincode, name, ...) are
 // SQL-only and covered by the adapter integration tests.
-func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
+func (r *FakeRepository) ListPage(_ context.Context, tenantID tenancy.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
 	return r.listPage(tenantID, f, cursor, pageSize, true)
 }
 
 // listPage is [FakeRepository.ListPage] in created order, newest first when desc.
-func (r *FakeRepository) listPage(tenantID tenant.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int, desc bool) (pagination.Page[*crmlead.CrmLead], error) {
+func (r *FakeRepository) listPage(tenantID tenancy.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int, desc bool) (pagination.Page[*crmlead.CrmLead], error) {
 	out := make([]*crmlead.CrmLead, 0, len(r.ByID))
 	for _, l := range r.ByID {
 		if l.TenantID() != tenantID || !matchesFilter(l, f) || (f.BatchID != "" && !r.inBatch(l.ID(), f.BatchID)) {
@@ -356,7 +356,7 @@ func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
 }
 
 // keyHeld mirrors uq_crm_leads_source_key: a lead of tenantID carries key.
-func (r *FakeRepository) keyHeld(tenantID tenant.ID, kind bulkimport.Kind, key string) bool {
+func (r *FakeRepository) keyHeld(tenantID tenancy.ID, kind bulkimport.Kind, key string) bool {
 	for _, l := range r.ByID {
 		if o := l.Origin(); o != nil && l.TenantID() == tenantID && l.ImportKind() == kind && o.SourceKey == key {
 			return true
@@ -366,7 +366,7 @@ func (r *FakeRepository) keyHeld(tenantID tenant.ID, kind bulkimport.Kind, key s
 }
 
 // ListIDsBySourceKeys mirrors the adapter: the customers of tenantID carrying one of keys.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
 	out := map[string]crmlead.Keyed{}
 	for _, k := range keys {
 		for _, l := range r.ByID {
@@ -379,7 +379,7 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 }
 
 // ListIDsByPendingOwners satisfies [crmlead.OwnerWaits]: oldest first (created, then id), at most limit.
-func (r *FakeRepository) ListIDsByPendingOwners(_ context.Context, tenantID tenant.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
+func (r *FakeRepository) ListIDsByPendingOwners(_ context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
 	var hits []*crmlead.CrmLead
 	for _, l := range r.ByID {
 		k := l.PendingOwner()
@@ -404,7 +404,7 @@ func (r *FakeRepository) ListIDsByPendingOwners(_ context.Context, tenantID tena
 }
 
 // ListPendingOwners satisfies [crmlead.OwnerWaits].
-func (r *FakeRepository) ListPendingOwners(_ context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.OwnerKeys, error) {
+func (r *FakeRepository) ListPendingOwners(_ context.Context, tenantID tenancy.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.OwnerKeys, error) {
 	out := map[crmlead.ID]crmlead.OwnerKeys{}
 	for _, id := range ids {
 		if l, ok := r.ByID[id]; ok && l.TenantID() == tenantID && !l.PendingOwner().IsZero() {
@@ -415,7 +415,7 @@ func (r *FakeRepository) ListPendingOwners(_ context.Context, tenantID tenant.ID
 }
 
 // UpdateByIDs satisfies [crmlead.OwnerWaits]: each lead of the tenant in id order, like the adapter.
-func (r *FakeRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID, fn func(*crmlead.CrmLead) (bool, error)) error {
+func (r *FakeRepository) UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []crmlead.ID, fn func(*crmlead.CrmLead) (bool, error)) error {
 	sorted := slices.Clone(ids)
 	slices.Sort(sorted)
 	for _, id := range slices.Compact(sorted) {
@@ -430,7 +430,7 @@ func (r *FakeRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, id
 }
 
 // GetListed is GetByID with no projections (the fake keeps none).
-func (r *FakeRepository) GetListed(ctx context.Context, tenantID tenant.ID, id crmlead.ID) (crmlead.Listed, error) {
+func (r *FakeRepository) GetListed(ctx context.Context, tenantID tenancy.ID, id crmlead.ID) (crmlead.Listed, error) {
 	l, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return crmlead.Listed{}, err
@@ -444,7 +444,7 @@ var ErrSortNotFaked = errors.New("crmleadtest: the fake serves created:desc and 
 // ListSorted serves created:desc and created:asc (only the stages, temperatures and owner filters apply; the
 // adapter's integration tests cover the rest); any other sort is [ErrSortNotFaked], never silently another order.
 // A next cursor is issued for the sort asked, as the adapter's are.
-func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
+func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenancy.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
 	desc := true // no sort named is the default, created:desc
 	if sort != (listquery.Sort{}) {
 		if k := sort.String(); k != "created:desc" && k != "created:asc" {
@@ -470,7 +470,7 @@ func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crm
 }
 
 // FilersOf mirrors the adapter: the assignee and creator of each of ids that is a lead of tenantID.
-func (r *FakeRepository) FilersOf(_ context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
+func (r *FakeRepository) FilersOf(_ context.Context, tenantID tenancy.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
 	out := map[crmlead.ID]crmlead.Filer{}
 	for _, id := range ids {
 		if _, err := uuid.Parse(string(id)); err != nil { // as the Postgres reader: an id that is no UUID is a fault

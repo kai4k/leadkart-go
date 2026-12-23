@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -66,7 +67,7 @@ func (r *TenantRepository) runInTx(ctx context.Context, fn func(ctx context.Cont
 // UpdateByID satisfies [tenant.Repository] — TDL Sep 2024 UpdateFn.
 func (r *TenantRepository) UpdateByID(
 	ctx context.Context,
-	id tenant.ID,
+	id tenancy.ID,
 	updateFn func(*tenant.Tenant) (bool, error),
 ) error {
 	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -90,7 +91,7 @@ func (r *TenantRepository) UpdateByID(
 }
 
 // GetByID satisfies [tenant.Repository].
-func (r *TenantRepository) GetByID(ctx context.Context, id tenant.ID) (*tenant.Tenant, error) {
+func (r *TenantRepository) GetByID(ctx context.Context, id tenancy.ID) (*tenant.Tenant, error) {
 	return loadTenant(ctx, r.q, id)
 }
 
@@ -117,7 +118,7 @@ func (r *TenantRepository) ListPage(ctx context.Context, f tenant.PageFilter, be
 		status = f.Status.String()
 	}
 	rows, err := r.q.ListTenantsPage(ctx, db.ListTenantsPageParams{
-		ExcludeSlug:     tenant.PlatformSlug,
+		ExcludeSlug:     tenancy.PlatformSlug,
 		Status:          status,
 		Pattern:         containsPattern(f.Query),
 		BeforeCreatedAt: pgconv.PgRequiredTimestamp(beforeCreatedAt),
@@ -160,7 +161,7 @@ func (r *TenantRepository) CountByStatus(ctx context.Context) (tenant.StatusCoun
 
 // ----- Helpers ---------------------------------------------------------------
 
-func loadTenant(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenant, error) {
+func loadTenant(ctx context.Context, q *db.Queries, id tenancy.ID) (*tenant.Tenant, error) {
 	uid, err := parseTenantID(id)
 	if err != nil {
 		return nil, err
@@ -176,7 +177,7 @@ func loadTenant(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenan
 }
 
 // loadTenantForUpdate is [loadTenant] with the row locked until the transaction ends.
-func loadTenantForUpdate(ctx context.Context, q *db.Queries, id tenant.ID) (*tenant.Tenant, error) {
+func loadTenantForUpdate(ctx context.Context, q *db.Queries, id tenancy.ID) (*tenant.Tenant, error) {
 	uid, err := parseTenantID(id)
 	if err != nil {
 		return nil, err
@@ -311,7 +312,7 @@ func drainTenantEvents(ctx context.Context, tx pgx.Tx, t *tenant.Tenant) error {
 //
 //nolint:gocyclo // Mechanical projection — splitting into helpers adds no clarity.
 func rowToTenant(row db.IdentityTenant) (*tenant.Tenant, error) {
-	tID := tenant.ID(pgconv.UUIDFromPg(row.ID).String())
+	tID := tenancy.ID(pgconv.UUIDFromPg(row.ID).String())
 	s, err := slug.New(row.Slug)
 	if err != nil {
 		return nil, fmt.Errorf("tenant repo: hydrate slug %q: %w", row.Slug, err)
@@ -431,7 +432,7 @@ func buildDisplayPreferences(locale, tz, dateFormat, currency string) (tenant.Di
 }
 
 // parseTenantID parses the domain ID into a uuid.UUID.
-func parseTenantID(id tenant.ID) (uuid.UUID, error) {
+func parseTenantID(id tenancy.ID) (uuid.UUID, error) {
 	parsed, err := uuid.Parse(id.String())
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("tenant repo: parse id %q: %w", id, err)

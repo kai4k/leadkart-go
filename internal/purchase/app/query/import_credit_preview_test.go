@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -22,17 +22,17 @@ type importDocs struct {
 	err  error
 }
 
-func (f importDocs) ImportDocuments(context.Context, tenant.ID, string) ([]settlement.ImportDocument, error) {
+func (f importDocs) ImportDocuments(context.Context, tenancy.ID, string) ([]settlement.ImportDocument, error) {
 	return f.docs, f.err
 }
 
-func (f importDocs) ImportPartyDocuments(context.Context, tenant.ID, string, string) ([]settlement.ImportDocument, error) {
+func (f importDocs) ImportPartyDocuments(context.Context, tenancy.ID, string, string) ([]settlement.ImportDocument, error) {
 	return f.docs, f.err
 }
 
 type suppliersNamed map[string]string
 
-func (n suppliersNamed) SupplierNames(_ context.Context, _ tenant.ID, ids []string) (map[string]string, error) {
+func (n suppliersNamed) SupplierNames(_ context.Context, _ tenancy.ID, ids []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, id := range ids {
 		out[id] = n[id]
@@ -51,7 +51,7 @@ func pday(s string) time.Time {
 func previewOf(t *testing.T, docs importDocs) (query.ImportCreditPreview, error) {
 	t.Helper()
 	h := query.NewImportCreditPreviewHandler(docs, suppliersNamed{supA: "Cipla Depot", supB: "Sun Traders"})
-	return h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenant.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA, Today: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)})
+	return h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenancy.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA, Today: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)})
 }
 
 func TestPurchaseImportCreditPreview_ProposesPerSupplier(t *testing.T) {
@@ -93,7 +93,7 @@ func TestPurchaseImportCreditPreview_ADocumentAfterTheBusinessDayIsLeftOut(t *te
 		{PartyID: supA, ID: "b1", Number: "B-1", MayTakeCredit: true, BillDate: time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC), DueOn: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), OutstandingPaise: 600},
 	}
 	h := query.NewImportCreditPreviewHandler(importDocs{docs: docs}, suppliersNamed{})
-	got, err := h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenant.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA,
+	got, err := h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenancy.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA,
 		Today: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)
 	require.Empty(t, got.Parties)

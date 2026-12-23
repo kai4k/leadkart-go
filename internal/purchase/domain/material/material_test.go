@@ -7,19 +7,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 )
 
 var (
 	now   = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-	actor = membership.ID(ids.NewV7().String())
+	actor = memberid.ID(ids.NewV7().String())
 )
 
 func carton(t *testing.T) *material.Material {
 	t.Helper()
-	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
+	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), Actor: actor,
 		Details: material.Details{Name: "  Carton 10x10  ", Unit: "nos", HSN: "4819", GSTRateBps: 1800, ReorderLevel: 500}, Now: now})
 	require.NoError(t, err)
 	return m
@@ -30,7 +30,7 @@ func carton(t *testing.T) *material.Material {
 func TestNew_RateIsAGSTSlab(t *testing.T) {
 	t.Parallel()
 	for rate, ok := range map[int]bool{0: true, 500: true, 1800: true, 4000: true, 1200: false, 2800: false, 4001: false, -1: false} {
-		_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
+		_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), Actor: actor,
 			Details: material.Details{Name: "Carton", Unit: "nos", GSTRateBps: rate}, Now: now})
 		if ok {
 			require.NoError(t, err, "rate %d", rate)
@@ -48,7 +48,7 @@ func TestNew(t *testing.T) {
 	require.Equal(t, "Carton 10x10", m.Details().Name)
 	require.Equal(t, "carton 10x10", m.NameKey())
 	require.Zero(t, m.OnHand())
-	_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), Actor: actor,
+	_, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), Actor: actor,
 		Details: material.Details{Name: "", Unit: "nos"}, Now: now})
 	require.ErrorIs(t, err, material.ErrInvalid)
 }

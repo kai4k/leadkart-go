@@ -12,10 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
@@ -157,7 +157,7 @@ func (r *GoodsReceiptRepository) addKeys(ctx context.Context, tx pgx.Tx, g *good
 }
 
 // GetBooking answers the receipt that already booked a delivered line of the supplier's challan.
-func (r *GoodsReceiptRepository) GetBooking(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+func (r *GoodsReceiptRepository) GetBooking(ctx context.Context, tenantID tenancy.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
 	var seq int64
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -179,7 +179,7 @@ func (r *GoodsReceiptRepository) GetBooking(ctx context.Context, tenantID tenant
 }
 
 // GetLatestWithBatch returns the supplier's latest receipt that took stock into the batch.
-func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantID tenancy.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -205,7 +205,7 @@ func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantI
 }
 
 // GetByID returns the receipt or [goodsreceipt.ErrNotFound].
-func (r *GoodsReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error) {
+func (r *GoodsReceiptRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("goods receipt id", id.String())
@@ -223,7 +223,7 @@ func (r *GoodsReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID
 }
 
 // GetByIDs returns those of the receipts that exist, in one query.
-func (r *GoodsReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
+func (r *GoodsReceiptRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
 	var out []*goodsreceipt.GoodsReceipt
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uids := make([]pgtype.UUID, 0, len(ids))
@@ -251,7 +251,7 @@ func (r *GoodsReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.I
 }
 
 // UpdateByID row-locks the receipt, runs mutator and persists the billing progress and the saga state with its events.
-func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id goodsreceipt.ID, mutator func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
+func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id goodsreceipt.ID, mutator func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
 	uid, err := parseID("goods receipt id", id.String())
 	if err != nil {
 		return err
@@ -360,7 +360,7 @@ func rowToCancellation(row db.PurchaseGoodsReceipt) goodsreceipt.Cancellation {
 		c.Step = goodsreceipt.CancelStep(*row.CancelStep)
 	}
 	if row.CancelRequestedByMembershipID.Valid {
-		c.RequestedBy = membership.ID(pgconv.UUIDFromPg(row.CancelRequestedByMembershipID).String())
+		c.RequestedBy = memberid.ID(pgconv.UUIDFromPg(row.CancelRequestedByMembershipID).String())
 	}
 	if row.CancelAttemptID.Valid {
 		c.AttemptID = pgconv.UUIDFromPg(row.CancelAttemptID).String()
@@ -392,13 +392,13 @@ func rowToGoodsReceipt(row db.PurchaseGoodsReceipt) (*goodsreceipt.GoodsReceipt,
 		po = pgconv.UUIDFromPg(row.PurchaseOrderID).String()
 	}
 	return goodsreceipt.UnmarshalFromDB(goodsreceipt.Snapshot{
-		ID: goodsreceipt.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: goodsreceipt.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), PurchaseOrderID: po,
 		SupplierRef: row.SupplierRef, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Billing: goodsreceipt.Billing(row.Billing),
 		Notes: row.Notes, Lines: lines, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
 		Status: goodsreceipt.Status(row.Status), FailedAt: pgconv.TimeFromPg(row.FailedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
 		Failure:       goodsreceipt.Failure{Code: goodsreceipt.FailureCode(row.FailureCode), LineNo: int(row.FailureLineNo), Field: row.FailureField, FieldCode: row.FailureFieldCode},
-		CreatedBy:     membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy:     memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		Cancel:        rowToCancellation(row),
 		ReleasedBills: released,
 	}), nil

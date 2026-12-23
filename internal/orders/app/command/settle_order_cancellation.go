@@ -9,9 +9,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -37,7 +37,7 @@ var errRefundBeforeMoney = errors.New("orders settle_order_cancellation: the ref
 
 // SettleOrderCancellationCommand is an order's cancel reaching its money (orders.order_cancelled.v1).
 type SettleOrderCancellationCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	// PriorState is the state the order was cancelled from: invoiced or dispatched get a cancellation note.
 	PriorState order.State
@@ -48,7 +48,7 @@ type SettleOrderCancellationCommand struct {
 	Refund *order.RefundInstruction
 	// By is the membership that cancelled (an operator's session membership included): the documents' creator.
 	// OperatorPersonID is LeadKart's operator person when staff cancelled, else "": with By, the settlement's author pair.
-	By               membership.ID
+	By               memberid.ID
 	OperatorPersonID string
 }
 

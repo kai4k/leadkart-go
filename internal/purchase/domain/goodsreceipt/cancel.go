@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // The cancellation of a received, unbilled receipt is a saga: the packing material leaves first, then
@@ -51,7 +51,7 @@ var (
 // refused attempt the receipt is received again and the failure fields say why.
 type Cancellation struct {
 	Reason      string
-	RequestedBy membership.ID
+	RequestedBy memberid.ID
 	RequestedAt time.Time
 	AttemptID   string
 	Step        CancelStep
@@ -127,7 +127,7 @@ func sumByKey(lines []Line, kind LineKind, keyOf func(Line) string) []keyQty {
 
 // RequestCancel starts cancelling a received receipt of which no bill has taken anything. It clears the
 // failure of an earlier attempt. A receipt that brought nothing in (every unit rejected) is cancelled at once.
-func (g *GoodsReceipt) RequestCancel(reason string, by membership.ID, attemptID string, now time.Time) error {
+func (g *GoodsReceipt) RequestCancel(reason string, by memberid.ID, attemptID string, now time.Time) error {
 	switch g.status {
 	case StatusReceived:
 	case StatusCancelling:

@@ -18,10 +18,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The worklist pages to its end in both directions, for the company and for two owners read one at a time and
@@ -33,7 +33,7 @@ func TestReminderRepository_ListFollowUpsPagesBothWays(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	reminders := adapters.NewReminderRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, ann, bob, cy := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -90,7 +90,7 @@ func TestReminderRepository_ListFollowUpsHonoursTheLeadScope(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	reminders := adapters.NewReminderRepository(pool, tx)
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	tctx := withTenantCtxFromString(t.Context(), tid.String())
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	actor, ann, bob := uuid.NewString(), uuid.NewString(), uuid.NewString()

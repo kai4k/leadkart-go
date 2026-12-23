@@ -1,0 +1,36 @@
+// wire_orders_imports.go — Orders' workbook kinds (customer_accounts and opening_receivables, ADR 0081):
+// the handlers over Orders' own repositories, with the two readers they need from other modules.
+//
+// The two readers are bound by the composition root to the owner modules' queries: the customers' key
+// reader is CRM's (bridges.CustomerKeys) and the held-row reader the Import inbox's (bridges.HeldRows).
+
+package host
+
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+)
+
+// withOrdersImports is orders with its workbook kinds wired (POST /api/v1/orders/customer-accounts/bulk and
+// /api/v1/orders/opening-receivables/bulk).
+func withOrdersImports(orders ordersapp.Application, deps HostDeps) ordersapp.Application {
+	pool, tx, now := deps.Pool, deps.Tx, deps.Now
+	if now == nil { // a fixture built without a clock
+		now = time.Now
+	}
+	accounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
+	policy := ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	newID := func() string { return ids.NewV7().String() }
+	customerAccounts := orderscommand.NewImportCustomerAccountsHandler(tx, bridges.NewCustomerKeys(tx), accounts, deps.HeldRows,
+		ordersadapters.NewOutboxEnqueuer(), now, ids.NewV7)
+	openingReceivables := orderscommand.NewImportOpeningReceivablesHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx), accounts,
+		policy, deps.HeldRows, ordersadapters.NewOutboxEnqueuer(), now, newID, ids.NewV7)
+	orders.Commands.ImportCustomerAccounts = &customerAccounts
+	orders.Commands.ImportOpeningReceivables = &openingReceivables
+	return orders
+}

@@ -19,14 +19,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type stepsHeld struct {
 	steps map[string]command.PendingStep
 }
 
-func (s *stepsHeld) PendingSteps(_ context.Context, _ tenant.ID, ids []string) ([]command.PendingStep, error) {
+func (s *stepsHeld) PendingSteps(_ context.Context, _ tenancy.ID, ids []string) ([]command.PendingStep, error) {
 	var out []command.PendingStep
 	for _, id := range ids {
 		if st, ok := s.steps[id]; ok {
@@ -36,7 +35,7 @@ func (s *stepsHeld) PendingSteps(_ context.Context, _ tenant.ID, ids []string) (
 	return out, nil
 }
 
-func (s *stepsHeld) ClearStep(_ context.Context, _ tenant.ID, id string) error {
+func (s *stepsHeld) ClearStep(_ context.Context, _ tenancy.ID, id string) error {
 	delete(s.steps, id)
 	return nil
 }
@@ -47,7 +46,7 @@ func (s *stepsHeld) ClearStep(_ context.Context, _ tenant.ID, id string) error {
 func TestImportedLeadSteps_TheOwnerJoiningLaterFilesTheStep(t *testing.T) {
 	t.Parallel()
 	ten := uuid.New()
-	tid := tenant.ID(ten.String())
+	tid := tenancy.ID(ten.String())
 	leadID, owner := uuid.New(), uuid.New()
 	due := time.Date(2027, 1, 5, 4, 30, 0, 0, time.UTC)
 	store := &stepsHeld{steps: map[string]command.PendingStep{leadID.String(): {LeadID: leadID.String(), Note: "call after Diwali", FollowUpAt: due,

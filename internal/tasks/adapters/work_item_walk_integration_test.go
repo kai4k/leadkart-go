@@ -3,14 +3,15 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds tens of thousands of tasks in one statement as the schema owner, reads the plans of
-// the SHIPPED statement text and compares the repository's pages with one ordered query over the whole company.
 
 package adapters_test
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -36,33 +38,18 @@ func seedWalkTasks(t *testing.T, seed string) *pgx.Conn {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	const insert = `INSERT INTO tasks.work_items
-		(id, tenant_id, type, priority, state, title, assigned_to_membership_id, assigned_by_membership_id, due_at, created_at,
-		 created_by_membership_id, lead_id, batch_id)
-		SELECT md5($1::text || 'w' || $2::int || '-' || g)::uuid, md5($1::text || $2::int)::uuid,
-		       CASE WHEN g % 3 = 0 THEN 'manual' ELSE 'follow_up' END,
-		       (ARRAY['low','medium','high','urgent'])[1 + g % 4],
-		       CASE WHEN g % 10 = 0 THEN 'pending' ELSE 'completed' END, 'Call',
-		       md5($1::text || 'a' || (g % $4::int))::uuid, md5($1::text || 'b' || (g % 10))::uuid,
-		       date_trunc('minute', now()) + ((g / 3) || ' minutes')::interval,
-		       date_trunc('minute', now()) - ((g / 5) || ' minutes')::interval,
-		       md5($1::text || 'b' || (g % 10))::uuid, md5($1::text || 'l' || (g % $5::int))::uuid,
-		       CASE WHEN g % 97 = 0 THEN md5($1::text || 'batch')::uuid END
-		FROM generate_series(1, $3::int) g`
-	_, err = owner.Exec(ctx, insert, seed, 0, 20000, 40, 200)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, insert, seed, 1, 600, 4, 8)
-	require.NoError(t, err)
+	seeds := ownerseed.New(owner)
+	require.NoError(t, seeds.SetSessionReplicaRole(ctx))
+	require.NoError(t, seeds.SeedWalkTasks(ctx, ownerseed.SeedWalkTasksParams{Seed: seed, Company: 0, N: 20000, Assignees: 40, Leads: 200}))
+	require.NoError(t, seeds.SeedWalkTasks(ctx, ownerseed.SeedWalkTasksParams{Seed: seed, Company: 1, N: 600, Assignees: 4, Leads: 8}))
 	pgtest.SeedTail(t, owner, tail, "tasks.work_items") // and analysed
 	return owner
 }
 
 func walkID(t *testing.T, owner *pgx.Conn, seed, name string) string {
 	t.Helper()
-	var id string
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT md5($1::text || $2::text)::uuid::text`, seed, name).Scan(&id))
+	id, err := ownerseed.New(owner).Md5Uuid(t.Context(), seed+name)
+	require.NoError(t, err)
 	return id
 }
 
@@ -161,57 +148,75 @@ func TestWorkItemSorts_PagingAnswersEveryRowOnceInOrder(t *testing.T) {
 	owner := seedWalkTasks(t, seed)
 	ctx := t.Context()
 	repo := adapters.NewWorkItemRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
-	large, small := tenant.ID(pgtest.Company(seed, 0)), tenant.ID(pgtest.Company(seed, 1))
+	large, small := tenancy.ID(pgtest.Company(seed, 0)), tenancy.ID(pgtest.Company(seed, 1))
 	a0, a1, a2 := walkID(t, owner, seed, "a0"), walkID(t, owner, seed, "a1"), walkID(t, owner, seed, "a2")
 	b1, lead, batch := walkID(t, owner, seed, "b1"), walkID(t, owner, seed, "l3"), walkID(t, owner, seed, "batch")
+	largeScope := walkIDs(t, owner, seed, "a", 30)
 	from, to := time.Now().UTC().Add(30*time.Minute), time.Now().UTC().Add(100*time.Minute)
 
 	cases := []struct {
-		name  string
-		tid   tenant.ID
-		size  int
-		f     workitem.ListFilter
-		where string
-		args  []any
+		name string
+		tid  tenancy.ID
+		size int
+		f    workitem.ListFilter
+		keep func(ownerseed.WorkItemsOfCompanyRow) bool
 	}{
-		{"company", small, 37, workitem.ListFilter{}, "true", nil},
+		{"company", small, 37, workitem.ListFilter{}, func(ownerseed.WorkItemsOfCompanyRow) bool { return true }},
 		{"one assignee", small, 7, workitem.ListFilter{AssignedToMembershipID: a1},
-			"assigned_to_membership_id = $2", []any{a1}},
+			func(r ownerseed.WorkItemsOfCompanyRow) bool { return r.AssignedTo == a1 }},
 		{"assignees", small, 37, workitem.ListFilter{Assignees: []string{a0, a2}},
-			"assigned_to_membership_id = ANY($2::uuid[])", []any{[]string{a0, a2}}},
-		{"nobody", small, 10, workitem.ListFilter{Assignees: []string{}}, "false", nil},
+			func(r ownerseed.WorkItemsOfCompanyRow) bool { return slices.Contains([]string{a0, a2}, r.AssignedTo) }},
+		{"nobody", small, 10, workitem.ListFilter{Assignees: []string{}}, func(ownerseed.WorkItemsOfCompanyRow) bool { return false }},
 		{"a scope and what the caller assigned", small, 17, workitem.ListFilter{SelfFilter: []string{a0, a1}, AlsoAssignedBy: b1},
-			"(assigned_to_membership_id = ANY($2::uuid[]) OR assigned_by_membership_id = $3)", []any{[]string{a0, a1}, b1}},
+			func(r ownerseed.WorkItemsOfCompanyRow) bool {
+				return slices.Contains([]string{a0, a1}, r.AssignedTo) || r.AssignedBy == b1
+			}},
 		{"a scope asked for one outside it", small, 17, workitem.ListFilter{SelfFilter: []string{a0}, AlsoAssignedBy: b1, AssignedToMembershipID: a1},
-			"assigned_to_membership_id = $2 AND assigned_by_membership_id = $3", []any{a1, b1}},
-		{"a lead", small, 9, workitem.ListFilter{LeadID: lead}, "lead_id = $2", []any{lead}},
+			func(r ownerseed.WorkItemsOfCompanyRow) bool { return r.AssignedTo == a1 && r.AssignedBy == b1 }},
+		{"a lead", small, 9, workitem.ListFilter{LeadID: lead}, func(r ownerseed.WorkItemsOfCompanyRow) bool { return r.LeadID == lead }},
 		{"state type priority", small, 11, workitem.ListFilter{
 			States: []workitem.State{workitem.StatePending}, Types: []workitem.Type{workitem.TypeFollowUp},
 			Priorities: []workitem.Priority{workitem.PriorityUrgent, workitem.PriorityMedium},
-		}, "state = 'pending' AND type = 'follow_up' AND priority IN ('urgent', 'medium')", nil},
+		}, func(r ownerseed.WorkItemsOfCompanyRow) bool {
+			return r.State == "pending" && r.Type == "follow_up" && (r.Priority == "urgent" || r.Priority == "medium")
+		}},
 		{"a range of due", small, 13, workitem.ListFilter{DueFrom: from, DueTo: to},
-			"due_at >= $2 AND due_at < $3", []any{from, to}},
-		{"a few rows of a large company", large, 25, workitem.ListFilter{BatchID: batch}, "batch_id = $2", []any{batch}},
+			func(r ownerseed.WorkItemsOfCompanyRow) bool {
+				return !r.DueAt.Time.Before(from) && r.DueAt.Time.Before(to)
+			}},
+		{"a few rows of a large company", large, 25, workitem.ListFilter{BatchID: batch}, func(r ownerseed.WorkItemsOfCompanyRow) bool { return r.BatchID == batch }},
 		{"a large scope reads the company", large, 50, workitem.ListFilter{
-			SelfFilter: walkIDs(t, owner, seed, "a", 30), BatchID: batch,
-		}, "batch_id = $2 AND assigned_to_membership_id = ANY($3::uuid[])", []any{batch, walkIDs(t, owner, seed, "a", 30)}},
+			SelfFilter: largeScope, BatchID: batch,
+		}, func(r ownerseed.WorkItemsOfCompanyRow) bool {
+			return r.BatchID == batch && slices.Contains(largeScope, r.AssignedTo)
+		}},
 	}
 	orders := []struct {
-		key, by string
-		kind    pagination.ValueKind
+		key  string
+		cmp  func(a, b ownerseed.WorkItemsOfCompanyRow) int
+		kind pagination.ValueKind
 	}{
-		{"due:asc", "due_at, id", pagination.ValueTime},
-		{"created:desc", "created_at DESC, id DESC", pagination.ValueTime},
-		{"priority:desc", "priority_rank DESC, due_at DESC, id DESC", pagination.ValueTimeNum},
+		{"due:asc", func(a, b ownerseed.WorkItemsOfCompanyRow) int {
+			return cmp.Or(a.DueAt.Time.Compare(b.DueAt.Time), strings.Compare(a.ID, b.ID))
+		}, pagination.ValueTime},
+		{"created:desc", func(a, b ownerseed.WorkItemsOfCompanyRow) int {
+			return cmp.Or(b.CreatedAt.Time.Compare(a.CreatedAt.Time), strings.Compare(b.ID, a.ID))
+		}, pagination.ValueTime},
+		{"priority:desc", func(a, b ownerseed.WorkItemsOfCompanyRow) int {
+			return cmp.Or(cmp.Compare(b.PriorityRank, a.PriorityRank), b.DueAt.Time.Compare(a.DueAt.Time), strings.Compare(b.ID, a.ID))
+		}, pagination.ValueTimeNum},
 	}
 	for _, c := range cases {
 		for _, o := range orders {
 			t.Run(c.name+" by "+o.key, func(t *testing.T) { // arch-test:serial — shares one seeded company
-				rows, err := owner.Query(ctx, "SELECT id::text FROM tasks.work_items WHERE tenant_id = $1 AND NOT is_deleted AND "+
-					c.where+" ORDER BY "+o.by, append([]any{c.tid.String()}, c.args...)...)
+				all, err := ownerseed.New(owner).WorkItemsOfCompany(ctx, c.tid.String())
 				require.NoError(t, err)
-				want, err := pgx.CollectRows(rows, pgx.RowTo[string])
-				require.NoError(t, err)
+				kept := slices.DeleteFunc(all, func(r ownerseed.WorkItemsOfCompanyRow) bool { return !c.keep(r) })
+				slices.SortFunc(kept, o.cmp)
+				want := make([]string, 0, len(kept))
+				for _, r := range kept {
+					want = append(want, r.ID)
+				}
 
 				filter := c.f
 				filter.Order = o.key
@@ -238,9 +243,11 @@ func TestWorkItemSorts_PagingAnswersEveryRowOnceInOrder(t *testing.T) {
 
 func walkIDs(t *testing.T, owner *pgx.Conn, seed, prefix string, n int) []string {
 	t.Helper()
-	rows, err := owner.Query(t.Context(), `SELECT md5($1::text || $2::text || g)::uuid::text FROM generate_series(0, $3::int - 1) g`, seed, prefix, n)
-	require.NoError(t, err)
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	ids := make([]string, 0, n)
+	for g := range n {
+		id, err := ownerseed.New(owner).Md5Uuid(t.Context(), fmt.Sprint(seed, prefix, g))
+		require.NoError(t, err)
+		ids = append(ids, id)
+	}
 	return ids
 }

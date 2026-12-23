@@ -8,12 +8,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // All UUIDs used in this test are deterministic so a snapshot-shaped
@@ -28,7 +28,7 @@ var (
 )
 
 func registered(lead uuid.UUID, source crmlead.RegisteredSource, origin *bulkimport.Origin) crmlead.Registered {
-	return crmlead.Registered{LeadID: crmlead.ID(lead.String()), TenantID: tenant.ID(tenantID.String()),
+	return crmlead.Registered{LeadID: crmlead.ID(lead.String()), TenantID: tenancy.ID(tenantID.String()),
 		Source: source, Origin: origin, Stage: crmlead.StageNew, At: at}
 }
 
@@ -57,7 +57,7 @@ func TestFromDomainEvent_LeadsRegisteredIsBatched(t *testing.T) {
 	t.Parallel()
 	imp, other := uuid.New(), uuid.New()
 	second, third := uuid.New(), uuid.New()
-	assigned := crmlead.AssignedEvent{LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+	assigned := crmlead.AssignedEvent{LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		AssigneeMembershipID: memberA.String(), AssignedByMembershipID: memberB.String(), At: at}
 	got, err := integrationevents.FromDomainEvents([]any{
 		registered(leadID, crmlead.RegisteredImport, &bulkimport.Origin{ImportID: imp, SourceKey: "C1"}),
@@ -87,7 +87,7 @@ func TestFromDomainEvent_LeadsRegisteredIsBatched(t *testing.T) {
 func TestFromDomainEvent_AssignedV1_FirstAndReassign(t *testing.T) {
 	t.Parallel()
 	first := crmlead.AssignedEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		AssigneeMembershipID: memberA.String(), AssignedByMembershipID: memberB.String(), At: at,
 	}
 	got, err := integrationevents.FromDomainEvent(first)
@@ -130,7 +130,7 @@ func TestFromDomainEvent_AssignedV1_FirstAndReassign(t *testing.T) {
 func TestFromDomainEvent_StageChangedAndTemperatureChanged(t *testing.T) {
 	t.Parallel()
 	sc := crmlead.StageChangedEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		OldStage: crmlead.StageNew, NewStage: crmlead.StageContacted,
 		ChangedByMembershipID: memberA.String(), Reason: "first call", At: at,
 	}
@@ -144,7 +144,7 @@ func TestFromDomainEvent_StageChangedAndTemperatureChanged(t *testing.T) {
 	}
 
 	tc := crmlead.TemperatureChangedEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		OldTemperature: crmlead.TemperatureWarm, NewTemperature: crmlead.TemperatureHot,
 		ChangedByMembershipID: memberA.String(), At: at,
 	}
@@ -161,7 +161,7 @@ func TestFromDomainEvent_StageChangedAndTemperatureChanged(t *testing.T) {
 func TestFromDomainEvent_ConvertedAndLost(t *testing.T) {
 	t.Parallel()
 	conv, err := integrationevents.FromDomainEvent(crmlead.ConvertedEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		ConvertedByMembershipID: memberA.String(), At: at,
 	})
 	if err != nil {
@@ -172,7 +172,7 @@ func TestFromDomainEvent_ConvertedAndLost(t *testing.T) {
 	}
 
 	lost, err := integrationevents.FromDomainEvent(crmlead.LostEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		LostByMembershipID: memberA.String(), Reason: "no budget", At: at,
 	})
 	if err != nil {
@@ -187,7 +187,7 @@ func TestFromDomainEvent_ConvertedAndLost(t *testing.T) {
 func TestFromDomainEvent_CallLogged(t *testing.T) {
 	t.Parallel()
 	got, err := integrationevents.FromDomainEvent(calllog.LoggedEvent{
-		CallID: calllog.ID(callID.String()), LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		CallID: calllog.ID(callID.String()), LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		Outcome: calllog.OutcomeInterested, LoggedByMembershipID: memberA.String(), At: at,
 	})
 	if err != nil {
@@ -230,7 +230,7 @@ func TestFromDomainEvent_UnknownPanics(t *testing.T) {
 // validate at construction time; this is defense-in-depth.
 func TestFromDomainEvent_MalformedUUIDReturnsErr(t *testing.T) {
 	t.Parallel()
-	in := crmlead.Registered{LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID("not-a-uuid"), Source: crmlead.RegisteredManual, At: at}
+	in := crmlead.Registered{LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID("not-a-uuid"), Source: crmlead.RegisteredManual, At: at}
 	_, err := integrationevents.FromDomainEvent(in)
 	if err == nil {
 		t.Fatal("want error, got nil")
@@ -244,7 +244,7 @@ func TestFromDomainEvent_LeadNoteAdded(t *testing.T) {
 	t.Parallel()
 	noteID := uuid.MustParse("01923400-0000-7000-8000-ffffffff0042")
 	got, err := integrationevents.FromDomainEvent(leadnote.AddedEvent{
-		NoteID: leadnote.ID(noteID.String()), LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		NoteID: leadnote.ID(noteID.String()), LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		By: memberA.String(), At: at,
 	})
 	if err != nil {
@@ -262,7 +262,7 @@ func TestFromDomainEvent_LeadNoteAdded(t *testing.T) {
 func TestFromDomainEvent_BulkEventsCarryTheBatch(t *testing.T) {
 	t.Parallel()
 	batch := uuid.MustParse("01923400-0000-7000-8000-0000000000b1")
-	lead, ten := crmlead.ID(leadID.String()), tenant.ID(tenantID.String())
+	lead, ten := crmlead.ID(leadID.String()), tenancy.ID(tenantID.String())
 
 	sc, err := integrationevents.FromDomainEvent(crmlead.StageChangedEvent{LeadID: lead, TenantID: ten,
 		OldStage: crmlead.StageNew, NewStage: crmlead.StageContacted, ChangedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
@@ -293,7 +293,7 @@ func TestFromDomainEvent_BulkEventsCarryTheBatch(t *testing.T) {
 func TestFromDomainEvent_BulkConvertedAndLostCarryTheBatch(t *testing.T) {
 	t.Parallel()
 	batch := uuid.MustParse("01923400-0000-7000-8000-0000000000b2")
-	lead, ten := crmlead.ID(leadID.String()), tenant.ID(tenantID.String())
+	lead, ten := crmlead.ID(leadID.String()), tenancy.ID(tenantID.String())
 	cv, err := integrationevents.FromDomainEvent(crmlead.ConvertedEvent{LeadID: lead, TenantID: ten, ConvertedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
 	if err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func TestMapping_PurchaseAttachedV1(t *testing.T) {
 	purchase := uuid.MustParse("01923400-0000-7000-8000-00000000000a")
 	platformLead := uuid.MustParse("01923400-0000-7000-8000-00000000000b")
 	got, err := integrationevents.FromDomainEvent(crmlead.PurchaseAttachedEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenancy.ID(tenantID.String()),
 		PurchaseID: purchase.String(), PlatformLeadID: platformLead.String(), At: at})
 	if err != nil {
 		t.Fatalf("err: %v", err)

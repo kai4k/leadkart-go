@@ -22,13 +22,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -47,7 +47,7 @@ type sessionRig struct {
 	email    email.Address
 	personID person.ID
 	// membershipID is the registration's membership: its login is the one the rig changes.
-	membershipID membership.ID
+	membershipID memberid.ID
 }
 
 func newSessionRig(t *testing.T) sessionRig {
@@ -275,7 +275,7 @@ func TestFamilyUpdate_RotationAndRevocationSerialiseOnTheFamilyRow(t *testing.T)
 				case <-ctx.Done():
 					return false, ctx.Err()
 				}
-				return true, f.Rotate(presented, next.Hash, time.Hour, fam.CreatedAt().Add(time.Minute))
+				return true, f.Rotate(presented, next.Hash, refreshtoken.TokenID(ids.NewV7().String()), time.Hour, fam.CreatedAt().Add(time.Minute))
 			})
 		})
 	}()

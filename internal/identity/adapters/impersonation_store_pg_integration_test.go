@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
@@ -42,7 +43,7 @@ func TestImpersonationStorePG_SurvivesANewStoreInstance(t *testing.T) {
 	pool := repoFixture(t)
 	at := identitytest.NewClock(impersonationClockStart)
 	before := adapters.NewImpersonationStorePG(pool, pg.NewTransactor(pool), at.Now)
-	sess, err := impersonation.NewSession(uuid.NewString(), uuid.NewString(), "deploy survival ticket 7001", time.Hour, at.Now())
+	sess, err := impersonation.NewSession(ids.NewV7().String(), uuid.NewString(), uuid.NewString(), "deploy survival ticket 7001", time.Hour, at.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

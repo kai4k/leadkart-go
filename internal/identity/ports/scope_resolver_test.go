@@ -4,14 +4,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // Review G2b L4: an operator's X-Tenant-Id write is allowed into an ACTIVE company only. A
@@ -21,7 +22,7 @@ func TestTenantScopeResolver_OnlyAnActiveCompanyIsActive(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	repo := tenanttest.NewFakeRepository()
-	add := func(slugText, id string, prepare func(*tenant.Tenant)) tenant.ID {
+	add := func(slugText, id string, prepare func(*tenant.Tenant)) tenancy.ID {
 		t.Helper()
 		sl, err := slug.New(slugText)
 		if err != nil {
@@ -31,7 +32,7 @@ func TestTenantScopeResolver_OnlyAnActiveCompanyIsActive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tn, err := tenant.New(tenant.ID(id), sl, slugText+" Pvt Ltd", slugText, admin, now)
+		tn, err := tenant.New(tenancy.ID(id), sl, slugText+" Pvt Ltd", slugText, admin, now)
 		if err != nil {
 			t.Fatal(err)
 		}

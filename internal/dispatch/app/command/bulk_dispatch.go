@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxBulkDispatch is the most consignment notes one bulk call takes.
@@ -23,9 +23,9 @@ type BulkDispatchNote struct {
 
 // BulkDispatchCommand asks to dispatch each named note.
 type BulkDispatchCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	Notes       []BulkDispatchNote
-	RequestedBy membership.ID
+	RequestedBy memberid.ID
 }
 
 // SkippedNote is a note a bulk dispatch left as it was, with the refusal or failure.

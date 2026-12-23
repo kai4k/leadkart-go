@@ -1,0 +1,2 @@
+internal/demo/ports/http.go:GET /api/v1/gadgets
+internal/demo/ports/http.go:GET /api/v1/ping

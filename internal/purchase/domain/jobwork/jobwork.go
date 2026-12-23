@@ -18,8 +18,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -143,9 +143,9 @@ type ReceiptInput struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID          ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
-	Actor       membership.ID
+	Actor       memberid.ID
 	JobWorkerID string
 	ChallanDate time.Time
 	Purpose     string
@@ -156,7 +156,7 @@ type NewInput struct {
 // Challan is the aggregate root.
 type Challan struct {
 	id          ID
-	tenantID    tenant.ID
+	tenantID    tenancy.ID
 	numberSeq   int64
 	jobWorkerID string
 	challanDate time.Time
@@ -168,7 +168,7 @@ type Challan struct {
 	version     int64
 	createdAt   time.Time
 	updatedAt   time.Time
-	createdBy   membership.ID
+	createdBy   memberid.ID
 	events      []Event
 }
 
@@ -330,7 +330,7 @@ func applyReceiptLines(lines []Line, receipt []ReceiptLine) ([]Line, error) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID          ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
 	JobWorkerID string
 	ChallanDate time.Time
@@ -342,7 +342,7 @@ type Snapshot struct {
 	Version     int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
-	CreatedBy   membership.ID
+	CreatedBy   memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -356,7 +356,7 @@ func UnmarshalFromDB(s Snapshot) *Challan {
 func (c *Challan) ID() ID { return c.id }
 
 // TenantID returns the owning company.
-func (c *Challan) TenantID() tenant.ID { return c.tenantID }
+func (c *Challan) TenantID() tenancy.ID { return c.tenantID }
 
 // NumberSeq is the sequence value of the display number (JW-0001).
 func (c *Challan) NumberSeq() int64 { return c.numberSeq }
@@ -395,7 +395,7 @@ func (c *Challan) CreatedAt() time.Time { return c.createdAt }
 func (c *Challan) UpdatedAt() time.Time { return c.updatedAt }
 
 // CreatedBy returns the member that issued the challan.
-func (c *Challan) CreatedBy() membership.ID { return c.createdBy }
+func (c *Challan) CreatedBy() memberid.ID { return c.createdBy }
 
 // PullEvents drains the recorded domain events.
 func (c *Challan) PullEvents() []Event {

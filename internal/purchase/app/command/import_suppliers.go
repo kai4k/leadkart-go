@@ -13,11 +13,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
@@ -70,7 +69,7 @@ const (
 // none; ChunkID names the chunk (zero: a fresh one; the released-rows subscriber derives one, so a
 // redelivery is the same chunk to the import log).
 type ImportSuppliersCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportSupplierRow]
 	CommandID uuid.UUID
@@ -133,7 +132,7 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportSupplierRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		bulkimport.ChunkIn[ImportSupplierRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportSupplierRow]{TenantID: tenancy.ID(cmd.TenantID), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released})
 }
 
@@ -170,7 +169,7 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 }
 
 // chunkEvent is the chunk's one SuppliersImportedV1: its facts and the suppliers it made.
-func chunkEvent(tenantID tenant.ID, facts bulkimport.ChunkFacts, made []*supplier.Supplier) (integrationevents.SuppliersImportedV1, error) {
+func chunkEvent(tenantID tenancy.ID, facts bulkimport.ChunkFacts, made []*supplier.Supplier) (integrationevents.SuppliersImportedV1, error) {
 	ids := make([]string, len(made))
 	for i, s := range made {
 		ids[i] = s.ID().String()
@@ -185,7 +184,7 @@ func chunkEvent(tenantID tenant.ID, facts bulkimport.ChunkFacts, made []*supplie
 // decide judges every row of the chunk (rules 1 to 7) and builds the suppliers of the rows that land,
 // in row order, and the to-fix rows as the inbox would hold them (none on a retry: they are held
 // already). It reads only.
-func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportSupplierRow], retry bool, now time.Time) ([]bulkimport.Landed, []*supplier.Supplier, []bulkimport.Held, error) {
+func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportSupplierRow], retry bool, now time.Time) ([]bulkimport.Landed, []*supplier.Supplier, []bulkimport.Held, error) {
 	rows := req.Rows
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -285,7 +284,7 @@ func clashReason(c supplier.Clash) bulkimport.Reason {
 
 // known is the suppliers that carry keys, and the import that landed each: rule 3's lookup, and a commit's
 // check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
-func (h ImportSuppliersHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (h ImportSuppliersHandler) known(ctx context.Context, tid tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import suppliers: known keys: %w", err)
@@ -314,11 +313,11 @@ func earlierChunks(clash map[int]supplier.Clash, drafts []supplier.Draft, live m
 }
 
 // membershipOf is the importing member as the supplier records its creator; empty for an operator.
-func membershipOf(a bulkimport.Actor) membership.ID {
+func membershipOf(a bulkimport.Actor) memberid.ID {
 	if a.MembershipID == uuid.Nil {
 		return ""
 	}
-	return membership.ID(a.MembershipID.String())
+	return memberid.ID(a.MembershipID.String())
 }
 
 // supplierDraft is a row read into a supplier's details: what it keeps, the notes on what it dropped

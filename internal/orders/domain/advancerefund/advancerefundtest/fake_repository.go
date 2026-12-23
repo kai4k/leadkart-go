@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -47,7 +47,7 @@ func (r *FakeRepository) Add(_ context.Context, a *advancerefund.Refund) error {
 }
 
 // GetByID returns the tenant's row with its ReversedByID, or advancerefund.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id advancerefund.ID) (*advancerefund.Refund, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id advancerefund.ID) (*advancerefund.Refund, error) {
 	a, ok := r.Rows[id]
 	if !ok || a.TenantID() != tenantID {
 		return nil, advancerefund.ErrNotFound
@@ -56,12 +56,12 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id advan
 }
 
 // ListByReceipt returns the receipt's rows, oldest first.
-func (r *FakeRepository) ListByReceipt(_ context.Context, tenantID tenant.ID, receiptID receipt.ID) ([]*advancerefund.Refund, error) {
+func (r *FakeRepository) ListByReceipt(_ context.Context, tenantID tenancy.ID, receiptID receipt.ID) ([]*advancerefund.Refund, error) {
 	return r.list(func(a *advancerefund.Refund) bool { return a.TenantID() == tenantID && a.ReceiptID() == receiptID }), nil
 }
 
 // ListByOrder returns the rows of the order's choice, oldest first.
-func (r *FakeRepository) ListByOrder(_ context.Context, tenantID tenant.ID, orderID string) ([]*advancerefund.Refund, error) {
+func (r *FakeRepository) ListByOrder(_ context.Context, tenantID tenancy.ID, orderID string) ([]*advancerefund.Refund, error) {
 	return r.list(func(a *advancerefund.Refund) bool { return a.TenantID() == tenantID && a.OrderID() == orderID }), nil
 }
 
@@ -79,7 +79,7 @@ func (r *FakeRepository) list(keep func(*advancerefund.Refund) bool) []*advancer
 }
 
 // reversalOf is the id of the row reversing id, or "".
-func (r *FakeRepository) reversalOf(tenantID tenant.ID, id advancerefund.ID) advancerefund.ID {
+func (r *FakeRepository) reversalOf(tenantID tenancy.ID, id advancerefund.ID) advancerefund.ID {
 	for _, a := range r.Rows {
 		if a.TenantID() == tenantID && a.ReversesID() == id {
 			return a.ID()

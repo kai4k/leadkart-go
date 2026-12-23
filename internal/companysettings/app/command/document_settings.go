@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The purposes a stored image must have to be printed as the logo or the signature.
@@ -22,12 +22,12 @@ const (
 // composition root binds it.
 type FileInfoReader interface {
 	// FileInfo returns the purpose of the company's file; found is false when it has none with that id.
-	FileInfo(ctx context.Context, tenantID tenant.ID, id string) (purpose string, found bool, err error)
+	FileInfo(ctx context.Context, tenantID tenancy.ID, id string) (purpose string, found bool, err error)
 }
 
 // SaveDocumentSettingsCommand replaces what the company prints (company_settings.manage).
 type SaveDocumentSettingsCommand struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	Fields          documentsettings.Fields
 	ExpectedVersion int64
 	By              documentsettings.Author
@@ -80,7 +80,7 @@ func (h SaveDocumentSettingsHandler) Handle(ctx context.Context, cmd SaveDocumen
 	return nil
 }
 
-func (h SaveDocumentSettingsHandler) checkImage(ctx context.Context, tenantID tenant.ID, field, id, purpose string) error {
+func (h SaveDocumentSettingsHandler) checkImage(ctx context.Context, tenantID tenancy.ID, field, id, purpose string) error {
 	if id == "" {
 		return nil
 	}
@@ -96,7 +96,7 @@ func (h SaveDocumentSettingsHandler) checkImage(ctx context.Context, tenantID te
 	return nil
 }
 
-func (h SaveDocumentSettingsHandler) checkAccount(ctx context.Context, tenantID tenant.ID, id bankaccount.ID) error {
+func (h SaveDocumentSettingsHandler) checkAccount(ctx context.Context, tenantID tenancy.ID, id bankaccount.ID) error {
 	if id == "" {
 		return nil
 	}

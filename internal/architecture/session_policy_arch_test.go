@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
@@ -43,10 +44,7 @@ import (
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityapp "github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
@@ -101,7 +99,7 @@ func (liveValidator) IsFresh(context.Context, string, string, string) (bool, boo
 }
 
 // IsSessionLive makes liveValidator a authn.SessionValidator: every session is live.
-func (liveValidator) IsSessionLive(context.Context, string, string, tenant.ID) (bool, error) {
+func (liveValidator) IsSessionLive(context.Context, string, string, tenancy.ID) (bool, error) {
 	return true, nil
 }
 
@@ -139,7 +137,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator, tablehttp.NewExporter(log, tablehttp.DefaultLimits(), authn.ExportCaller, time.Now))
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
 	documentsports.AddRoutes(mux, log, documentsapp.Application{}, verifier, validator)
-	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, verifier, validator)
+	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, nil, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
 	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
@@ -535,4 +533,4 @@ func isTestHelperDir(p string) bool {
 	return strings.HasSuffix(path.Base(p), "test")
 }
 
-func (liveValidator) EndSession(context.Context, string, impersonation.EndReason) {}
+func (liveValidator) EndSession(context.Context, string, string) {}

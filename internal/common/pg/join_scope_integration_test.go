@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call carries t.Context().
-// arch-test:raw-sql-reason — reads back the settings an entry point binds for its transaction
-//   (plan_cache_mode, app.tenant_id); no typed helper reads a server setting.
 
 package pg_test
 
@@ -17,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // JoinTxPgxTenant through the real unit-of-work entry points on a real pool: the scope and tenant
@@ -32,7 +31,9 @@ func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 	tr := pg.NewTransactor(pool)
 	tenantA, tenantB := uuid.NewString(), uuid.NewString()
 	noop := func(context.Context, pgx.Tx) error { return nil }
-	join := func(ctx context.Context, tenant string) error { return tr.JoinTxPgxTenant(ctx, tenant, noop) }
+	join := func(ctx context.Context, tenant string) error {
+		return tr.JoinTxPgxTenant(ctx, tenancy.ID(tenant), noop)
+	}
 
 	tests := []struct {
 		name string
@@ -40,10 +41,10 @@ func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 		want error
 	}{
 		{"WithinTenantTx joins its own tenant", func(t *testing.T) error {
-			return tr.WithinTenantTx(t.Context(), tenantA, func(ctx context.Context) error { return join(ctx, tenantA) })
+			return tr.WithinTenantTx(t.Context(), tenancy.ID(tenantA), func(ctx context.Context) error { return join(ctx, tenantA) })
 		}, nil},
 		{"WithinTenantTx refuses another tenant", func(t *testing.T) error {
-			return tr.WithinTenantTx(t.Context(), tenantA, func(ctx context.Context) error { return join(ctx, tenantB) })
+			return tr.WithinTenantTx(t.Context(), tenancy.ID(tenantA), func(ctx context.Context) error { return join(ctx, tenantB) })
 		}, pg.ErrJoinTenantMismatch},
 		{"WithinTx(tenant) joins its own tenant", func(t *testing.T) error {
 			ctx := tenancy.WithID(t.Context(), tenancy.ID(tenantA))
@@ -58,11 +59,11 @@ func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 		}, pg.ErrJoinUnscopedTx},
 		{"platform then tenant: the inner tenant tx is joined", func(t *testing.T) error {
 			return tr.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-				return tr.WithinTenantTx(ctx, tenantA, func(ctx context.Context) error { return join(ctx, tenantA) })
+				return tr.WithinTenantTx(ctx, tenancy.ID(tenantA), func(ctx context.Context) error { return join(ctx, tenantA) })
 			})
 		}, nil},
 		{"tenant then platform: the inner platform tx is refused", func(t *testing.T) error {
-			return tr.WithinTenantTx(t.Context(), tenantA, func(ctx context.Context) error {
+			return tr.WithinTenantTx(t.Context(), tenancy.ID(tenantA), func(ctx context.Context) error {
 				return tr.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error { return join(ctx, tenantA) })
 			})
 		}, pg.ErrJoinUnscopedTx},
@@ -96,8 +97,14 @@ func TestJoinTxPgxTenantCustomPlans_BindsTheTenantAndCustomPlansForTheTransactio
 	tenant := uuid.NewString()
 	settings := func(ctx context.Context, tx pgx.Tx) (mode, bound string) {
 		t.Helper()
-		if err := tx.QueryRow(ctx, `SELECT current_setting('plan_cache_mode'), current_setting('app.tenant_id', true)`).Scan(&mode, &bound); err != nil {
-			t.Fatalf("read settings: %v", err)
+		q := tsdb.New(tx)
+		mode, err := q.ReadSetting(ctx, "plan_cache_mode")
+		if err != nil {
+			t.Fatalf("read plan_cache_mode: %v", err)
+		}
+		bound, err = q.ReadSetting(ctx, pg.GUCTenantID)
+		if err != nil {
+			t.Fatalf("read %s: %v", pg.GUCTenantID, err)
 		}
 		return mode, bound
 	}
@@ -108,25 +115,25 @@ func TestJoinTxPgxTenantCustomPlans_BindsTheTenantAndCustomPlansForTheTransactio
 		return nil
 	}
 
-	if err := tr.JoinTxPgxTenantCustomPlans(t.Context(), tenant, func(ctx context.Context, tx pgx.Tx) error {
+	if err := tr.JoinTxPgxTenantCustomPlans(t.Context(), tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		return expect(ctx, tx, "force_custom_plan", tenant)
 	}); err != nil {
 		t.Fatalf("own transaction: %v", err)
 	}
-	if err := tr.WithinTenantTx(t.Context(), tenant, func(ctx context.Context) error {
-		return tr.JoinTxPgxTenantCustomPlans(ctx, tenant, func(ctx context.Context, tx pgx.Tx) error {
+	if err := tr.WithinTenantTx(t.Context(), tenancy.ID(tenant), func(ctx context.Context) error {
+		return tr.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 			return expect(ctx, tx, "force_custom_plan", tenant)
 		})
 	}); err != nil {
 		t.Fatalf("joined transaction: %v", err)
 	}
-	if err := tr.WithinTxPgxTenant(t.Context(), tenant, func(ctx context.Context, tx pgx.Tx) error {
+	if err := tr.WithinTxPgxTenant(t.Context(), tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		return expect(ctx, tx, "auto", tenant)
 	}); err != nil {
 		t.Fatalf("next transaction: %v", err)
 	}
-	if err := tr.WithinTenantTx(t.Context(), uuid.NewString(), func(ctx context.Context) error {
-		return tr.JoinTxPgxTenantCustomPlans(ctx, tenant, func(context.Context, pgx.Tx) error { return nil })
+	if err := tr.WithinTenantTx(t.Context(), tenancy.ID(uuid.NewString()), func(ctx context.Context) error {
+		return tr.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenant), func(context.Context, pgx.Tx) error { return nil })
 	}); !errors.Is(err, pg.ErrJoinTenantMismatch) {
 		t.Fatalf("join of another tenant's transaction: err = %v, want %v", err, pg.ErrJoinTenantMismatch)
 	}

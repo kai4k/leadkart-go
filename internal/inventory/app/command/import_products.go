@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -51,7 +50,7 @@ func (r ImportProductRow) Label() string { return r.Name }
 // are those rows, in order, and nothing is held again. ChunkID fixes the chunk's id (the cascade's
 // deterministic one); zero is a fresh id.
 type ImportProductsCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportProductRow]
 	CommandID uuid.UUID
@@ -126,7 +125,7 @@ func (d productDraft) clashIndex() int { return d.clashesWith }
 func (d productDraft) built() bool     { return d.p != nil }
 
 // known is what earlier imports landed under keys: the products that carry them (rule 3).
-func (h ImportProductsHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (h ImportProductsHandler) known(ctx context.Context, tid tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	got, err := h.products.ListIDsBySourceKeys(ctx, tid, keys)
 	if err != nil {
 		return nil, fmt.Errorf("read the landed products keys: %w", err)
@@ -143,9 +142,9 @@ func (h ImportProductsHandler) known(ctx context.Context, tid tenant.ID, keys []
 // [bulkimporthttp.RetryFunc]. Errors: [bulkimport.ErrHeldRowNotFound], [bulkimport.ErrHeldRowClosed],
 // [bulkimport.ErrHeldRowMoved], [bulkimport.ErrHeldPayloadInvalid] and those of Handle.
 func (h ImportProductsHandler) Retry(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
-	return retryHeld(ctx, h.d.held, tenant.ID(tid), bulkimport.KindProducts, retry,
+	return retryHeld(ctx, h.d.held, tenancy.ID(tid), bulkimport.KindProducts, retry,
 		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, ImportProductsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
+			return h.Handle(ctx, ImportProductsCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
 		})
 }
 
@@ -250,7 +249,7 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 // clashes marks to fix every row whose SKU another product holds (any product of the company,
 // active or not: a SKU never frees up) or an earlier row of the chunk takes; a SKU an earlier chunk of the
 // import took (taken) names that chunk's row too (beside the product on a commit).
-func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, taken bulkimport.Taken, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
+func (h ImportProductsHandler) clashes(ctx context.Context, tid tenancy.ID, taken bulkimport.Taken, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
 	var skus []string
 	for i := range rows {
 		if res[i].State == "" {

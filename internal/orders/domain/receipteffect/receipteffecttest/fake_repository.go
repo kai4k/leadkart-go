@@ -5,12 +5,12 @@ package receipteffecttest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
 )
 
 type key struct {
-	tenant  tenant.ID
+	tenant  tenancy.ID
 	receipt receipteffect.ID
 }
 
@@ -37,7 +37,7 @@ func (r *FakeRepository) Add(_ context.Context, e *receipteffect.Effect) error {
 }
 
 // GetByID returns the outcome of the receipt's cancel, or receipteffect.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, receiptID receipteffect.ID) (*receipteffect.Effect, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, receiptID receipteffect.ID) (*receipteffect.Effect, error) {
 	e, ok := r.effects[key{tenantID, receiptID}]
 	if !ok {
 		return nil, receipteffect.ErrNotFound

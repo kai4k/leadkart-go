@@ -5,10 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -57,14 +58,14 @@ func TestTransferReports_HistoryRowsCarryTheInjectedBatchID(t *testing.T) {
 	}
 }
 
-func (w *transferWorld) transfer(t *testing.T, a authority.Actor, newManager membership.ID) (command.TransferReportsResult, error) {
+func (w *transferWorld) transfer(t *testing.T, a authority.Actor, newManager memberid.ID) (command.TransferReportsResult, error) {
 	t.Helper()
 	return w.h.Handle(t.Context(), command.TransferReportsCommand{
 		TenantID: awTenant, FromMembershipID: w.leaver.ID(), NewManagerID: newManager, Reason: "left the company", Actor: a,
 	})
 }
 
-func (w *transferWorld) managerOf(t *testing.T, m *membership.Membership) membership.ID {
+func (w *transferWorld) managerOf(t *testing.T, m *membership.Membership) memberid.ID {
 	t.Helper()
 	got, err := w.members.GetByID(t.Context(), awTenant, m.ID())
 	if err != nil {
@@ -91,8 +92,8 @@ func (w *transferWorld) switchOff(t *testing.T, m *membership.Membership) {
 	}
 }
 
-func skippedCodes(r command.TransferReportsResult) map[membership.ID]string {
-	out := map[membership.ID]string{}
+func skippedCodes(r command.TransferReportsResult) map[memberid.ID]string {
+	out := map[memberid.ID]string{}
 	for _, s := range r.Skipped {
 		out[s.MembershipID] = s.Code
 	}
@@ -199,10 +200,10 @@ func TestTransferReports_RefusesAWholeCallThatCannotSucceed(t *testing.T) {
 	admin := w.adminActor(t)
 	w.leave(t, w.tl2)
 	for name, tc := range map[string]struct {
-		to   membership.ID
+		to   memberid.ID
 		want error
 	}{
-		"an unknown manager": {membership.ID(awID(31337)), authority.ErrManagerNotEligible},
+		"an unknown manager": {memberid.ID(awID(31337)), authority.ErrManagerNotEligible},
 		"a manager who left": {w.tl2.ID(), authority.ErrManagerNotEligible},
 		"the leaver":         {w.leaver.ID(), authority.ErrManagerNotEligible},
 	} {
@@ -210,7 +211,7 @@ func TestTransferReports_RefusesAWholeCallThatCannotSucceed(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
-	if _, err := w.h.Handle(t.Context(), command.TransferReportsCommand{TenantID: awTenant, FromMembershipID: membership.ID(awID(31338)), Actor: admin}); !errors.Is(err, command.ErrUserNotFound) {
+	if _, err := w.h.Handle(t.Context(), command.TransferReportsCommand{TenantID: awTenant, FromMembershipID: memberid.ID(awID(31338)), Actor: admin}); !errors.Is(err, command.ErrUserNotFound) {
 		t.Errorf("unknown leaver: %v, want ErrUserNotFound", err)
 	}
 	locks := w.lock.calls

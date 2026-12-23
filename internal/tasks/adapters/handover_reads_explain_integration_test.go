@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 60,000 tasks, their assignment history and the lead owners in
-// single statements as the schema owner and reads the plans of the SHIPPED statement text (read out of
-// the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -20,7 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters"
 )
 
@@ -107,7 +104,7 @@ func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 		} {
 			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, tx, company.String())
+			rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(company.String()))
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
@@ -125,7 +122,7 @@ func TestHandoverTaskReads_AnswerWhatTheRowsSay(t *testing.T) {
 	company, batch, leaver, cands := seedHandoverTasks(t, "tr")
 	pool := sharedPG.Pool(t)
 	reads := adapters.NewHandoverReadsPG(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(company.String())
+	tid := tenancy.ID(company.String())
 
 	b, err := reads.TaskBatch(ctx, tid, batch.String(), leaver.String(), cands)
 	require.NoError(t, err)

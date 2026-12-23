@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-reason — seeds 40,000 approval requests in one statement as the schema owner (FK
-// triggers off: the plan, not the quotation graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -18,6 +16,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The keyset page of an order's write-offs reads (tenant_id, order_id, issued_at, id) under a custom
@@ -54,7 +53,7 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 	} {
 		dbtx, err := ordersPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
@@ -168,7 +167,7 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		} {
 			dbtx, err := ordersPool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)

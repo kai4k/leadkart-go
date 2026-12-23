@@ -1,9 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — sets mobile, then mobile_set_by_admin, one statement at a time: the pair
-// has to be proved to move together and the column to refuse the flag without a number, which no
-// single route write exercises.
-//
 // SQL-CONTRACT COVERAGE (lane OW): a member's mobile round-trips through every write path (one member,
 // a team import chunk, a profile write); who set it (admin-set or the member's own; round 1,
 // review I-2) round-trips beside it and the column refuses the flag without a number; uq_memberships_tenant_mobile refuses a number another current
@@ -23,10 +19,14 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/seedtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
@@ -40,13 +40,13 @@ const (
 func (r importRig) mobileMember(t *testing.T, mobile string) (*membership.Membership, error) {
 	t.Helper()
 	ps := awaiting(t, 1)
-	m, err := membership.NewImported(membership.ImportedMember{ID: membership.ID(ids.NewV7().String()), PersonID: ps[0].ID(),
+	m, err := membership.NewImported(membership.ImportedMember{ID: memberid.ID(ids.NewV7().String()), PersonID: ps[0].ID(),
 		TenantID: r.tn, ImportID: ids.NewV7().String(), RoleIDs: []role.ID{r.role}, Mobile: mobile}, testNow)
 	require.NoError(t, err)
 	return m, r.writeChunk(t, ps, []*membership.Membership{m}, nil)
 }
 
-func (r importRig) setMobile(t *testing.T, id membership.ID, mobile string) error {
+func (r importRig) setMobile(t *testing.T, id memberid.ID, mobile string) error {
 	t.Helper()
 	return r.members.UpdateByID(ctxOf(t, r.tn), r.tn, id, func(m *membership.Membership) (bool, error) {
 		return true, m.ChangeMobile(mobile, testNow)
@@ -96,7 +96,7 @@ func TestMemberMobile_TheIndexRefusesASecondCurrentHolder(t *testing.T) {
 
 	// one member added by hand (Add)
 	ps := awaiting(t, 1)
-	m, err := membership.New(membership.ID(ids.NewV7().String()), ps[0].ID(), r.tn, "", testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), ps[0].ID(), r.tn, "", testNow)
 	require.NoError(t, err)
 	require.NoError(t, m.ChangeMobile(mobileA, testNow))
 	err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
@@ -145,8 +145,7 @@ func TestMemberMobile_TheColumnHoldsOnlyAnIndianMobile(t *testing.T) {
 	require.NoError(t, err)
 	err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		tx, _ := pg.TxFromContext(ctx)
-		_, err := tx.Exec(ctx, `UPDATE identity.tenant_memberships SET mobile = '9829012345' WHERE id = $1`, m.ID().String())
-		return err
+		return seedtest.MembershipMobile(ctx, tx, "9829012345", pgconv.PgUUID(uuid.MustParse(m.ID().String())))
 	})
 	require.ErrorContains(t, err, "chk_memberships_mobile_e164")
 }
@@ -185,7 +184,7 @@ func TestMemberMobile_WhoSetItRoundTrips(t *testing.T) {
 
 	// the batch insert and Add store it too (TestMemberMobile_RoundTripsAndIsFoundByMobile reads the batch's)
 	ps := awaiting(t, 1)
-	added, err := membership.New(membership.ID(ids.NewV7().String()), ps[0].ID(), r.tn, "", testNow)
+	added, err := membership.New(memberid.ID(ids.NewV7().String()), ps[0].ID(), r.tn, "", testNow)
 	require.NoError(t, err)
 	require.NoError(t, added.ChangeMobile(mobileB, testNow))
 	require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
@@ -201,8 +200,7 @@ func TestMemberMobile_WhoSetItRoundTrips(t *testing.T) {
 	// the database refuses an admin-set flag without a number
 	err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		tx, _ := pg.TxFromContext(ctx)
-		_, err := tx.Exec(ctx, `UPDATE identity.tenant_memberships SET mobile_set_by_admin = true WHERE id = $1`, m.ID().String())
-		return err
+		return seedtest.MembershipMobileSetByAdmin(ctx, tx, pgconv.PgUUID(uuid.MustParse(m.ID().String())))
 	})
 	require.ErrorContains(t, err, "chk_memberships_mobile_set_by_admin")
 }

@@ -1,0 +1,7 @@
+package widget
+
+type Repository interface{}
+
+type Widget struct{}
+
+func NewWidget() *Widget { return &widget.Widget{} }

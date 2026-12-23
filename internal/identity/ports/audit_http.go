@@ -13,15 +13,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // handleListMyAuditEvents serves GET /api/v1/auth/me/activity.
@@ -56,8 +56,8 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   cursor,
 			PageSize: pageSize,
 			// the caller's membership in the company they are signed in to names them on its rows (C4-2)
-			CallerTenantID:     tenant.ID(c.TenantID),
-			CallerMembershipID: membership.ID(c.MembershipID),
+			CallerTenantID:     tenancy.ID(c.TenantID),
+			CallerMembershipID: memberid.ID(c.MembershipID),
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/me failed", "err", err)
@@ -109,14 +109,14 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 		if httpanswer.ListQueryProblem(w, err) {
 			return
 		}
-		var actor membership.ID
+		var actor memberid.ID
 		if v := q.Get("actor"); v != "" {
 			id, ok := authn.CanonicalID(v)
 			if !ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "actor must be a membership id (UUID)")
 				return
 			}
-			actor = membership.ID(id)
+			actor = memberid.ID(id)
 		}
 		var from, to time.Time
 		for name, dst := range map[string]*time.Time{"from": &from, "to": &to} {

@@ -19,8 +19,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is returned (wrapped) by the factories on an invariant violation.
@@ -41,7 +41,7 @@ func (i ID) String() string { return string(i) }
 // LeadNote is the aggregate root. It has no method that changes it after construction.
 type LeadNote struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	leadID    crmlead.ID
 	body      string
 	createdBy string
@@ -64,7 +64,7 @@ func uuidField(name, v string) error {
 }
 
 // New is a note a member typed on a lead, written at createdAt.
-func New(id ID, tenantID tenant.ID, leadID crmlead.ID, body, createdBy string, createdAt time.Time) (*LeadNote, error) {
+func New(id ID, tenantID tenancy.ID, leadID crmlead.ID, body, createdBy string, createdAt time.Time) (*LeadNote, error) {
 	for name, v := range map[string]string{"id": id.String(), "tenant id": tenantID.String(), "lead id": leadID.String(), "author": createdBy} {
 		if err := uuidField(name, v); err != nil {
 			return nil, err
@@ -86,7 +86,7 @@ func New(id ID, tenantID tenant.ID, leadID crmlead.ID, body, createdBy string, c
 // identify it, so the same row replayed is the same note. byName is the author's name as the file
 // wrote it, kept when no member matched it; createdBy is the member the note is filed under (the
 // importer when none matched).
-func NewImported(id ID, tenantID tenant.ID, leadID crmlead.ID, body, createdBy, byName, importID, sourceKey string, createdAt time.Time) (*LeadNote, error) {
+func NewImported(id ID, tenantID tenancy.ID, leadID crmlead.ID, body, createdBy, byName, importID, sourceKey string, createdAt time.Time) (*LeadNote, error) {
 	if err := uuidField("import id", importID); err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func NewImported(id ID, tenantID tenant.ID, leadID crmlead.ID, body, createdBy, 
 // Snapshot is what the repository reads back.
 type Snapshot struct {
 	ID                    ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	LeadID                crmlead.ID
 	Body                  string
 	CreatedByMembershipID string
@@ -128,7 +128,7 @@ func UnmarshalFromDB(s Snapshot) *LeadNote {
 func (n *LeadNote) ID() ID { return n.id }
 
 // TenantID returns the owning company.
-func (n *LeadNote) TenantID() tenant.ID { return n.tenantID }
+func (n *LeadNote) TenantID() tenancy.ID { return n.tenantID }
 
 // LeadID returns the lead the note is about.
 func (n *LeadNote) LeadID() crmlead.ID { return n.leadID }

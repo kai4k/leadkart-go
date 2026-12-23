@@ -23,7 +23,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrLeadNotFound surfaces when the lead ID does not exist in the
@@ -169,7 +168,7 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 // GetLeadQuery selects a single lead by ID under the supplied tenant
 // scope. TenantID is the explicit tenant scope per ADR 0062 (TDL canon).
 type GetLeadQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   crmlead.ID
 }
 
@@ -219,7 +218,7 @@ type TeamReader interface {
 // the scope: an owner outside it, or the pool for a caller who cannot see it, is an empty page. Left, when
 // non-nil, is the handover queue (the members who have left and whose leads the caller may see).
 type ListLeadsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Cursor   pagination.Cursor
 	PageSize int
 	Sort     listquery.Sort

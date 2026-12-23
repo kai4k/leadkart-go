@@ -3,8 +3,8 @@ package goodsreceipt
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the sealed marker every goodsreceipt domain event satisfies.
@@ -31,11 +31,11 @@ type RecordedLine struct {
 // also the request sent again by a resend.
 type Recorded struct {
 	ReceiptID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	NumberSeq  int64
 	SupplierID string
 	Lines      []RecordedLine
-	RecordedBy membership.ID
+	RecordedBy memberid.ID
 	At         time.Time
 }
 
@@ -45,7 +45,7 @@ func (Recorded) isGoodsReceiptEvent() {}
 // Inventory took them in.
 type Received struct {
 	ReceiptID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	At         time.Time
 }
@@ -55,10 +55,10 @@ func (Received) isGoodsReceiptEvent() {}
 // Failed — a pending goods receipt failed: Inventory refused and nothing came in.
 type Failed struct {
 	ReceiptID   ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
 	Failure     Failure
-	RequestedBy membership.ID
+	RequestedBy memberid.ID
 	At          time.Time
 }
 
@@ -67,7 +67,7 @@ func (Failed) isGoodsReceiptEvent() {}
 // Billed — a bill took part of a receipt.
 type Billed struct {
 	ReceiptID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	At         time.Time
 }
@@ -77,11 +77,11 @@ func (Billed) isGoodsReceiptEvent() {}
 // CancelStarted — a cancellation waits for the packing material to leave. Also that step sent again.
 type CancelStarted struct {
 	ReceiptID   ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
 	AttemptID   string
 	Materials   []MaterialQty
-	RequestedBy membership.ID
+	RequestedBy memberid.ID
 	At          time.Time
 }
 
@@ -91,11 +91,11 @@ func (CancelStarted) isGoodsReceiptEvent() {}
 // sent again.
 type CancelRequested struct {
 	ReceiptID   ID
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	NumberSeq   int64
 	AttemptID   string
 	Batches     []ReversedBatch
-	RequestedBy membership.ID
+	RequestedBy memberid.ID
 	At          time.Time
 }
 
@@ -104,12 +104,12 @@ func (CancelRequested) isGoodsReceiptEvent() {}
 // Cancelled — a goods receipt was cancelled.
 type Cancelled struct {
 	ReceiptID       ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	NumberSeq       int64
 	PurchaseOrderID string
 	Reason          string
 	OrderLines      []OrderLineQty
-	CancelledBy     membership.ID
+	CancelledBy     memberid.ID
 	At              time.Time
 }
 
@@ -119,7 +119,7 @@ func (Cancelled) isGoodsReceiptEvent() {}
 // packing material had already left and must come back.
 type CancelFailed struct {
 	ReceiptID        ID
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	NumberSeq        int64
 	AttemptID        string
 	Code             string
@@ -136,7 +136,7 @@ func (CancelFailed) isGoodsReceiptEvent() {}
 // BillingReversed — the receipt took back what a cancelled bill had billed of it.
 type BillingReversed struct {
 	ReceiptID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID string
 	BillID     string
 	At         time.Time

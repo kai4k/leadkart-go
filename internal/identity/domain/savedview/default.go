@@ -3,35 +3,35 @@ package savedview
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Default is which view one member opens a list with: one row per member per list, so there
 // is never a second default.
 type Default struct {
-	tenantID  tenant.ID
-	owner     membership.ID
+	tenantID  tenancy.ID
+	owner     memberid.ID
 	listKey   string
 	viewID    ID
 	updatedAt time.Time
 }
 
 // NewDefault creates the member's row for a list, with nothing chosen.
-func NewDefault(tenantID tenant.ID, owner membership.ID, listKey string, now time.Time) *Default {
+func NewDefault(tenantID tenancy.ID, owner memberid.ID, listKey string, now time.Time) *Default {
 	return &Default{tenantID: tenantID, owner: owner, listKey: listKey, updatedAt: now}
 }
 
 // UnmarshalDefaultFromDB rehydrates a stored row.
-func UnmarshalDefaultFromDB(tenantID tenant.ID, owner membership.ID, listKey string, viewID ID, updatedAt time.Time) *Default {
+func UnmarshalDefaultFromDB(tenantID tenancy.ID, owner memberid.ID, listKey string, viewID ID, updatedAt time.Time) *Default {
 	return &Default{tenantID: tenantID, owner: owner, listKey: listKey, viewID: viewID, updatedAt: updatedAt}
 }
 
 // TenantID returns the company.
-func (d *Default) TenantID() tenant.ID { return d.tenantID }
+func (d *Default) TenantID() tenancy.ID { return d.tenantID }
 
 // Owner returns whose default it is.
-func (d *Default) Owner() membership.ID { return d.owner }
+func (d *Default) Owner() memberid.ID { return d.owner }
 
 // ListKey returns the list.
 func (d *Default) ListKey() string { return d.listKey }

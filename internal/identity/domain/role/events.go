@@ -3,7 +3,7 @@ package role
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the marker interface for Role domain events. Sealed via
@@ -19,7 +19,7 @@ type Event interface {
 // event mapper) don't need to re-load the aggregate.
 type CreatedEvent struct {
 	RoleID          ID
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	Name            string
 	IsSystemDefault bool
 	HierarchyLevel  int
@@ -34,7 +34,7 @@ func (CreatedEvent) isRoleEvent() {}
 // the diff without re-loading prior state.
 type RenamedEvent struct {
 	RoleID   ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OldName  string
 	NewName  string
 	At       time.Time
@@ -48,7 +48,7 @@ func (RenamedEvent) isRoleEvent() {}
 // (no domain-type imports needed downstream).
 type PermissionGrantedEvent struct {
 	RoleID     ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	Permission string
 	At         time.Time
 }
@@ -59,7 +59,7 @@ func (PermissionGrantedEvent) isRoleEvent() {}
 // role's set.
 type PermissionRevokedEvent struct {
 	RoleID     ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	Permission string
 	At         time.Time
 }
@@ -69,7 +69,7 @@ func (PermissionRevokedEvent) isRoleEvent() {}
 // DeactivatedEvent fires when a role goes inactive (ADR 0073). By is the caller's person id.
 type DeactivatedEvent struct {
 	RoleID   ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	By       string
 	At       time.Time
 }
@@ -79,7 +79,7 @@ func (DeactivatedEvent) isRoleEvent() {}
 // ActivatedEvent fires when an inactive role becomes active again.
 type ActivatedEvent struct {
 	RoleID   ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	By       string
 	At       time.Time
 }

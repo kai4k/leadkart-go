@@ -1,0 +1,2 @@
+internal/tasks/domain/note/note.go:UnmarshalNoteFromDB
+internal/tasks/domain/note/note.go:New

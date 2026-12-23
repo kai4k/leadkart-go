@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -51,8 +53,8 @@ func TestInactiveRole_ConfersNothingInTheHolderAndSuperAdminReads(t *testing.T) 
 	if err := roles.Add(ctx, r); err != nil {
 		t.Fatalf("Add role: %v", err)
 	}
-	p := seedPerson(t, persons, "inactive-role-holder@example.test")
-	m, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+	p := seedPerson(t, persons, faketest.New(t).Email("inactive-role-holder"))
+	m, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 	if err := m.AssignRole(r.ID(), testNow); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
@@ -115,7 +117,7 @@ func TestActiveSuperUsers_OnlyActiveMembersWithALiveSuperAdminRole(t *testing.T)
 	superRole, plainRole, retiredRole := newRole("Super", true), newRole("Plain", false), newRole("Retired Super", true)
 	member := func(addr string, r *role.Role) *membership.Membership {
 		p := seedPerson(t, persons, addr)
-		m, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		m, _ := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
 		if err := m.AssignRole(r.ID(), testNow); err != nil {
 			t.Fatalf("assign: %v", err)
 		}
@@ -124,10 +126,10 @@ func TestActiveSuperUsers_OnlyActiveMembersWithALiveSuperAdminRole(t *testing.T)
 		}
 		return m
 	}
-	super := member("super-user@example.test", superRole)
-	member("plain-holder@example.test", plainRole)
-	leaver := member("super-leaver@example.test", superRole)
-	member("retired-super@example.test", retiredRole)
+	super := member(faketest.New(t).Email("super-user"), superRole)
+	member(faketest.New(t).Email("plain-holder"), plainRole)
+	leaver := member(faketest.New(t).Email("super-leaver"), superRole)
+	member(faketest.New(t).Email("retired-super"), retiredRole)
 	if err := memberships.UpdateByID(ctx, tn.ID(), leaver.ID(), func(m *membership.Membership) (bool, error) {
 		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {

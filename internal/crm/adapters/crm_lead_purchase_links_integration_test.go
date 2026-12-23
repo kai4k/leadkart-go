@@ -15,10 +15,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A bought number the company already holds is attached to the lead holding it: one lead, the purchase
@@ -31,7 +31,7 @@ func TestIngest_AttachesToTheLeadHoldingThePhone(t *testing.T) {
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	h := command.NewIngestPurchasedLeadHandler(repo, repo, adapters.NewAssignmentHistoryRepository(pool, pg.NewTransactor(pool)), pg.NewTransactor(pool), everyoneActive{}, time.Now, func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }, func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
 
 	holder, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{
@@ -69,6 +69,6 @@ func TestIngest_AttachesToTheLeadHoldingThePhone(t *testing.T) {
 	require.NotEqual(t, holder.ID(), out2.LeadID)
 
 	// Another company never sees the link.
-	_, err = repo.GetBySourcePurchaseID(ctx, tenant.ID(ids.NewV7().String()), purchase)
+	_, err = repo.GetBySourcePurchaseID(ctx, tenancy.ID(ids.NewV7().String()), purchase)
 	require.ErrorIs(t, err, crmlead.ErrNotFound)
 }

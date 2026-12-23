@@ -71,7 +71,7 @@ func newServerResetRig(t *testing.T) serverResetRig {
 
 func (r serverResetRig) handler() command.MfaServerResetHandler {
 	return command.NewMfaServerResetHandler(
-		command.NewMfaResetHandler(r.guard, r.members, r.logins, r.families, r.factors, r.codes, r.events, awClock), r.personsRepo(), r.audit)
+		command.NewMfaResetHandler(r.guard, r.members, r.logins, r.families, r.factors, r.codes, r.events, awClock, testNewStamp), r.personsRepo(), r.audit)
 }
 
 func serverResetEmail(t *testing.T, raw string) email.Address {

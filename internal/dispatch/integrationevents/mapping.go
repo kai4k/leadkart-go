@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalidUUID is the sentinel returned when a domain ID string
@@ -180,7 +180,7 @@ func dispatchFailedFrom(e consignmentnote.DispatchFailedEvent) (Event, error) {
 // sagaIdentities are the five ids every saga event of Dispatch carries.
 type sagaIdentities struct{ note, tenant, order, attempt, requestedBy uuid.UUID }
 
-func sagaIDs(note string, tenantID tenant.ID, order, attempt, requestedBy string) (sagaIdentities, error) {
+func sagaIDs(note string, tenantID tenancy.ID, order, attempt, requestedBy string) (sagaIdentities, error) {
 	var out sagaIdentities
 	for _, f := range []struct {
 		name string

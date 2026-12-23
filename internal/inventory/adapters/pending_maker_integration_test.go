@@ -22,7 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -249,7 +249,7 @@ func TestProductRepository_UpdateByIDs_RollsBackAsAWhole(t *testing.T) {
 
 type factsByKey map[string]command.SupplierFact
 
-func (f factsByKey) Facts(_ context.Context, _ tenant.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
+func (f factsByKey) Facts(_ context.Context, _ tenancy.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
 	out := command.SupplierFactSet{ByKey: map[string]command.SupplierFact{}, ByName: map[string]command.SupplierFact{}}
 	for _, k := range ask.Keys {
 		if s, ok := f[k]; ok {
@@ -265,7 +265,7 @@ type countingProducts struct {
 	calls []int
 }
 
-func (c *countingProducts) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
+func (c *countingProducts) UpdateByIDs(ctx context.Context, tid tenancy.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
 	c.calls = append(c.calls, len(ids))
 	return c.Repository.UpdateByIDs(ctx, tid, ids, fn)
 }
@@ -275,7 +275,7 @@ type countingBatches struct {
 	calls []int
 }
 
-func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
+func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenancy.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
 	c.calls = append(c.calls, len(ids))
 	return c.Repository.UpdateByIDs(ctx, tid, ids, fn)
 }

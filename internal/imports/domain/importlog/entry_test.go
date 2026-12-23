@@ -7,16 +7,16 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
 var (
 	t0       = time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
-	tenantA  = tenant.ID("0190a000-0000-7000-8000-00000000000a")
+	tenantA  = tenancy.ID("0190a000-0000-7000-8000-00000000000a")
 	importA  = importlog.ID("0190b000-0000-7000-8000-000000000001")
-	actorA   = importlog.Actor{MembershipID: membership.ID("0190a000-0000-7000-8000-0000000000aa")}
+	actorA   = importlog.Actor{MembershipID: memberid.ID("0190a000-0000-7000-8000-0000000000aa")}
 	fileName = "team.xlsx"
 )
 
@@ -109,7 +109,7 @@ func TestNew_Invariants(t *testing.T) {
 	ok := committed("c1", 1, t0, false)
 	cases := []struct {
 		name   string
-		tenant tenant.ID
+		tenant tenancy.ID
 		id     importlog.ID
 		kind   string
 		file   string

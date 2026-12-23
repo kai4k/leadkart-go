@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
@@ -57,7 +57,7 @@ func TestReceiveGoodsReceipt_AFaultAfterTheFirstLineCommitsNothing(t *testing.T)
 	batches := adapters.NewBatchRepository(pool, tx)
 	movements := adapters.NewStockMovementRepository(pool, tx)
 	requests := adapters.NewStockRequestRepository(pool, tx)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 
 	p, err := product.New(product.ID(ids.NewV7().String()), tid, actor,

@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -31,10 +32,10 @@ type ChangePasswordCommand struct {
 	// TenantID is the caller's own tenant from the verified token (never an
 	// operator's acted-on scope): its password policy governs NewPassword. Zero
 	// means "no tenant context" and applies the default policy.
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// MembershipID is the session's membership from the verified token: its login is the one
 	// changed (ADR 0079 amendment, goal 6: the current company's login only).
-	MembershipID    membership.ID
+	MembershipID    memberid.ID
 	CurrentPassword string
 	NewPassword     string
 }
@@ -101,6 +102,7 @@ type ChangePasswordHandler struct {
 	uow           pg.UnitOfWork
 	breachChecker passwordpolicy.Checker
 	now           func() time.Time
+	newStamp      func() person.SecurityStamp
 	gate          *argon2.Gate
 	attempts      AttemptLimiter
 
@@ -115,7 +117,7 @@ type ChangePasswordHandler struct {
 // required too: without it the route is an unlimited password oracle.
 // `now` is the explicit time source per the clock-injection refactor.
 // `now` is required.
-func NewChangePasswordHandler(persons person.Repository, logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, attempts AttemptLimiter, now func() time.Time) ChangePasswordHandler {
+func NewChangePasswordHandler(persons person.Repository, logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, attempts AttemptLimiter, now func() time.Time, newStamp func() person.SecurityStamp) ChangePasswordHandler {
 	if attempts == nil {
 		panic("command: NewChangePasswordHandler attempt budget required")
 	}
@@ -134,8 +136,8 @@ func NewChangePasswordHandler(persons person.Repository, logins login.Repository
 	if breachChecker == nil {
 		panic("command: NewChangePasswordHandler breach checker required (use passwordpolicy.Noop only in tests)")
 	}
-	if now == nil {
-		panic("command: NewChangePasswordHandler now required")
+	if now == nil || newStamp == nil {
+		panic("command: NewChangePasswordHandler now and newStamp required")
 	}
 	return ChangePasswordHandler{
 		persons:       persons,
@@ -146,6 +148,7 @@ func NewChangePasswordHandler(persons person.Repository, logins login.Repository
 		breachChecker: breachChecker,
 		attempts:      attempts,
 		now:           now,
+		newStamp:      newStamp,
 	}
 }
 
@@ -239,7 +242,7 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	now := h.now()
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		if err := h.logins.UpdateByID(ctx, l.Owner(), func(l *login.Login) (bool, error) {
-			return true, applyPasswordChange(l, verifiedHash, newHash, now)
+			return true, applyPasswordChange(l, verifiedHash, newHash, h.newStamp(), now)
 		}); err != nil {
 			if errors.Is(err, login.ErrNotFound) {
 				return ErrIncorrectCurrentPassword
@@ -268,14 +271,14 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 //
 // A temporary password past its lifetime is not changed either (re-review 2 RR2-M7): the
 // session that signed in with it cannot outlive it, as sign-in and refresh refuse it.
-func applyPasswordChange(l *login.Login, verified, newHash person.PasswordHash, now time.Time) error {
+func applyPasswordChange(l *login.Login, verified, newHash person.PasswordHash, stamp person.SecurityStamp, now time.Time) error {
 	if l.PasswordHash() != verified {
 		return ErrIncorrectCurrentPassword
 	}
 	if l.TemporaryPasswordExpired(now) {
 		return ErrTemporaryPasswordExpired
 	}
-	return l.ChangePassword(newHash, now)
+	return l.ChangePassword(newHash, stamp, now)
 }
 
 // verifyPassword is the one place the handler checks the current password.
@@ -290,7 +293,7 @@ func (h ChangePasswordHandler) verifyPassword(ctx context.Context, password, enc
 // when the command carries no tenant or the tenant row is gone (a person whose
 // tenant row is missing can still rotate the credential). Any other read
 // failure is an error, never a silent fallback to a weaker rule.
-func (h ChangePasswordHandler) policyFor(ctx context.Context, id tenant.ID) (tenant.PasswordPolicy, error) {
+func (h ChangePasswordHandler) policyFor(ctx context.Context, id tenancy.ID) (tenant.PasswordPolicy, error) {
 	if id.IsZero() {
 		return tenant.DefaultPasswordPolicy(), nil
 	}
@@ -366,7 +369,7 @@ func spendAttempt(l AttemptLimiter, key string) error {
 
 // loadLogin loads the login of the session's membership, answering one that is gone, another
 // person's or without a password the way a wrong current password is answered.
-func (h ChangePasswordHandler) loadLogin(ctx context.Context, who person.ID, id membership.ID) (*login.Login, error) {
+func (h ChangePasswordHandler) loadLogin(ctx context.Context, who person.ID, id memberid.ID) (*login.Login, error) {
 	if id.IsZero() {
 		return nil, ErrIncorrectCurrentPassword
 	}
@@ -400,7 +403,7 @@ func (h ChangePasswordHandler) loadChangeable(ctx context.Context, id person.ID)
 }
 
 // checkPolicy checks plaintext against the policy [ChangePasswordHandler.policyFor] resolves.
-func (h ChangePasswordHandler) checkPolicy(ctx context.Context, id tenant.ID, plaintext string) error {
+func (h ChangePasswordHandler) checkPolicy(ctx context.Context, id tenancy.ID, plaintext string) error {
 	policy, err := h.policyFor(ctx, id)
 	if err != nil {
 		return err

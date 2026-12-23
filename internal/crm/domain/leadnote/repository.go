@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Repository persists notes. A note is added and read, never changed.
@@ -18,5 +18,5 @@ type Repository interface {
 	Add(ctx context.Context, n *LeadNote) (added bool, err error)
 
 	// ListPageByLead is one keyset page of a lead's notes, newest first on (created_at, id).
-	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*LeadNote], error)
+	ListPageByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*LeadNote], error)
 }

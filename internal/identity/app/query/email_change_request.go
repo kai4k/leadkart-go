@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The plain reads of the email-change requests (ADR 0078). The approver queue and the
@@ -67,7 +67,7 @@ func emailChangeRequestPage(p pagination.Page[*emailchange.Request]) pagination.
 // command.AuthorizeEmailChangeRequestViewHandler allowed it), or of any company when
 // TenantID is zero (the platform surface; the route holds the platform permission).
 type GetEmailChangeRequestQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RequestID emailchange.ID
 }
 
@@ -95,8 +95,8 @@ func (h GetEmailChangeRequestHandler) Handle(ctx context.Context, q GetEmailChan
 
 // ListMyEmailChangeRequestsQuery is the requester's own history in their company.
 type ListMyEmailChangeRequestsQuery struct {
-	TenantID              tenant.ID
-	RequesterMembershipID membership.ID
+	TenantID              tenancy.ID
+	RequesterMembershipID memberid.ID
 	Cursor                pagination.Cursor
 	PageSize              int
 }

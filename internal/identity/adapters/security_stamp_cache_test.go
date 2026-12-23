@@ -3,22 +3,22 @@ package adapters_test
 import (
 	"context"
 	"errors"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
+	"github.com/redis/go-redis/v9"
 	"io"
 	"log/slog"
 	"maps"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
-
-	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // fakePersonReader is a controllable [adapters.PersonStampReader].
@@ -347,14 +347,14 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	clock := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return clock })
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store)
-	sess, err := impersonation.NewSession("op-1", "tenant-1", "audit: investigating ticket 1", 30*time.Minute, clock)
+	sess, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", "audit: investigating ticket 1", 30*time.Minute, clock)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	live := func(id, op string, tid tenant.ID) bool {
+	live := func(id, op string, tid tenancy.ID) bool {
 		t.Helper()
 		got, err := v.IsSessionLive(t.Context(), id, op, tid)
 		if err != nil {
@@ -362,26 +362,26 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 		}
 		return got
 	}
-	if !live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
+	if !live(sess.ID(), "op-1", tenancy.ID("tenant-1")) {
 		t.Error("the operator's own live session must be live")
 	}
-	if live(sess.ID(), "op-2", tenant.ID("tenant-1")) {
+	if live(sess.ID(), "op-2", tenancy.ID("tenant-1")) {
 		t.Error("another operator's session must not be live")
 	}
-	if live(sess.ID(), "op-1", tenant.ID("tenant-2")) {
+	if live(sess.ID(), "op-1", tenancy.ID("tenant-2")) {
 		t.Error("a session aimed at another tenant must not be live")
 	}
-	if live("", "op-1", tenant.ID("tenant-1")) || live("no-such-session", "op-1", tenant.ID("tenant-1")) {
+	if live("", "op-1", tenancy.ID("tenant-1")) || live("no-such-session", "op-1", tenancy.ID("tenant-1")) {
 		t.Error("a missing session must not be live")
 	}
 	if bare := adapters.NewSecurityStampValidator(fx.stamps); func() bool {
-		got, _ := bare.IsSessionLive(t.Context(), sess.ID(), "op-1", tenant.ID("tenant-1"))
+		got, _ := bare.IsSessionLive(t.Context(), sess.ID(), "op-1", tenancy.ID("tenant-1"))
 		return got
 	}() {
 		t.Error("a validator without a session store must vouch for nothing")
 	}
 	clock = clock.Add(31 * time.Minute)
-	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
+	if live(sess.ID(), "op-1", tenancy.ID("tenant-1")) {
 		t.Error("an expired session must not be live")
 	}
 	clock = clock.Add(-31 * time.Minute)
@@ -391,7 +391,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndStampRotated); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
+	if live(sess.ID(), "op-1", tenancy.ID("tenant-1")) {
 		t.Error("an ended session must not be live")
 	}
 }
@@ -437,7 +437,7 @@ func TestSecurityStampValidator_IsSessionLive_AStoreFailureIsNeverLive(t *testin
 	pid := person.ID("01999999-7777-7000-8000-000000000008")
 	fx := newHybridFixture(t, pid, testStamp1)
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(failingSessionStore{})
-	got, err := v.IsSessionLive(t.Context(), "some-session", "op-1", tenant.ID("tenant-1"))
+	got, err := v.IsSessionLive(t.Context(), "some-session", "op-1", tenancy.ID("tenant-1"))
 	if err == nil {
 		t.Fatal("a store failure was swallowed")
 	}
@@ -455,7 +455,7 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	fx := newHybridFixture(t, pid, testStamp1)
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return now })
-	sess, err := impersonation.NewSession(pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
+	sess, err := impersonation.NewSession(ids.NewV7().String(), pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -474,8 +474,8 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 			ended = append(ended, end{s.ID(), why})
 			return true, nil
 		})
-	v.EndSession(t.Context(), sess.ID(), impersonation.EndStampRotated)
-	v.EndSession(t.Context(), sess.ID(), impersonation.EndSignedInElsewhere)
+	v.EndSession(t.Context(), sess.ID(), string(impersonation.EndStampRotated))
+	v.EndSession(t.Context(), sess.ID(), string(impersonation.EndSignedInElsewhere))
 	if len(ended) != 1 || ended[0] != (end{sess.ID(), impersonation.EndStampRotated}) {
 		t.Fatalf("ended = %+v, want the session once, stamp_rotated", ended)
 	}
@@ -483,3 +483,14 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 		t.Fatalf("the session is still in the store: %v", err)
 	}
 }
+
+// The request gate names why it ended a session with plain strings; they must stay the domain's reasons.
+func TestAuthnEndReasonsMatchTheDomain(t *testing.T) {
+	t.Parallel()
+	if authn.EndStampRotated != string(impersonation.EndStampRotated) || authn.EndSignedInElsewhere != string(impersonation.EndSignedInElsewhere) {
+		t.Fatal("authn end reasons drifted from impersonation.EndReason")
+	}
+}
+
+// The gate finds the ender through an inline interface assertion, so a signature drift would fail silently.
+var _ authn.SessionValidator = (*adapters.SecurityStampValidator)(nil)

@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
@@ -21,7 +21,7 @@ import (
 func TestReceiptFactsReader_AnswersTheFactsOfEveryLineInOrder(t *testing.T) {
 	t.Parallel()
 	products, batches := producttest.NewFakeRepository(), batchtest.NewFakeRepository()
-	tid, actor := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tid, actor := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	now := time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 	p, err := product.New(product.ID(ids.NewV7().String()), tid, actor, product.Spec{SKU: "RF-1", Name: "Drug", DosageForm: "Tablet",
 		PackSize: "10", HSNCode: "3004", GSTRateBps: 500, Manufacturer: "Cipla Ltd"}, now)
@@ -53,7 +53,7 @@ func TestReceiptFactsReader_AnswersTheFactsOfEveryLineInOrder(t *testing.T) {
 // tenantTxCounter runs the closure inline and counts the transactions it would open.
 type tenantTxCounter struct{ opened int }
 
-func (u *tenantTxCounter) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (u *tenantTxCounter) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	u.opened++
 	return fn(ctx)
 }

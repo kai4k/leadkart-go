@@ -1,12 +1,10 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — the container fixture: creates the app role and resets a connection
-//   before it goes back to the pool. Schema and session administration, not row access.
-
 package pgtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql (goose)
 	"github.com/pressly/goose/v3"
@@ -241,12 +240,11 @@ func resetSession(conn *pgx.Conn) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResetLimit)
 	defer cancel()
 	if conn.PgConn().TxStatus() != 'I' {
-		if _, err := conn.Exec(ctx, "ROLLBACK"); err != nil {
+		if err := queries(conn).RollbackTransaction(ctx); err != nil {
 			return false
 		}
 	}
-	_, err := conn.Exec(ctx, "RESET ALL")
-	return err == nil
+	return queries(conn).ResetSessionSettings(ctx) == nil
 }
 
 // applyMigrations creates the application role (empty of privileges, exactly as
@@ -262,9 +260,7 @@ func applyMigrations(ctx context.Context, ownerDSN, migDir string) error {
 	defer func() { _ = gooseDB.Close() }()
 
 	// Roles belong to the whole server, where other databases and other runs may have made it already.
-	create := fmt.Sprintf(`DO $$ BEGIN CREATE ROLE %s LOGIN PASSWORD '%s' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB;
-		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`, appRoleName, appRolePasswd)
-	if _, err := gooseDB.ExecContext(ctx, create); err != nil {
+	if err := createAppRole(ctx, ownerDSN); err != nil {
 		return fmt.Errorf("create %s: %w", appRoleName, err)
 	}
 	if err := pg.EnsureGooseDialect(); err != nil {
@@ -274,6 +270,21 @@ func applyMigrations(ctx context.Context, ownerDSN, migDir string) error {
 		return fmt.Errorf("goose up: %w", err)
 	}
 	return nil
+}
+
+// createAppRole creates the application role unless it exists: a duplicate_object, or a unique_violation when two runs race to create it,
+// is the role already being there.
+func createAppRole(ctx context.Context, ownerDSN string) error {
+	conn, err := pgx.Connect(ctx, ownerDSN)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	err = typed(conn, phName, quoteName(appRoleName), phPassword, quoteLiteral(appRolePasswd)).CreateAppRole(ctx)
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && (pgErr.Code == "42710" || pgErr.Code == "23505") {
+		return nil
+	}
+	return err
 }
 
 // findMigrationsDir walks up from the current working directory until

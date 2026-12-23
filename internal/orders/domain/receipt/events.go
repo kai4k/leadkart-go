@@ -3,8 +3,8 @@ package receipt
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
@@ -20,7 +20,7 @@ type Event interface{ isReceiptEvent() }
 // is who recorded it, the author pair: the member, or the operator person with no membership).
 type Recorded struct {
 	ReceiptID      ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	Number         string
 	CustomerLeadID string
 	AmountPaise    int64
@@ -30,7 +30,7 @@ type Recorded struct {
 	By             creditapplication.Author
 	// Actor is the membership the order's token steps move with (an operator's session membership included); never the
 	// author. Empty for a receipt that is not for an order.
-	Actor membership.ID
+	Actor memberid.ID
 	At    time.Time
 }
 
@@ -39,7 +39,7 @@ func (Recorded) isReceiptEvent() {}
 // TokenHeld — the order accepted the receipt as its token: it is held for the order.
 type TokenHeld struct {
 	ReceiptID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   string
 	At        time.Time
 }
@@ -49,7 +49,7 @@ func (TokenHeld) isReceiptEvent() {}
 // TokenApplicationRetried — someone tried again on a held token whose order's invoice has not applied it: the stall clock restarted at At.
 type TokenApplicationRetried struct {
 	ReceiptID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   string
 	At        time.Time
 }
@@ -59,7 +59,7 @@ func (TokenApplicationRetried) isReceiptEvent() {}
 // TokenReleased — the receipt let go of its order, with the reason; its money is the customer's credit.
 type TokenReleased struct {
 	ReceiptID ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   string
 	Reason    ReleaseReason
 	At        time.Time
@@ -71,7 +71,7 @@ func (TokenReleased) isReceiptEvent() {}
 // account).
 type TokenApplied struct {
 	ReceiptID    ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	OrderID      string
 	AppliedPaise int64
 	At           time.Time
@@ -85,13 +85,13 @@ func (TokenApplied) isReceiptEvent() {}
 // order (their choice, and for cancel_order the money choice, the refund instruction and the money they were shown).
 type Cancelled struct {
 	ReceiptID      ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	OrderID        string
 	AmountPaise    int64
 	Reason         string
 	By             creditapplication.Author
-	Actor          membership.ID
+	Actor          memberid.ID
 	ForOrder       ForOrder
 	At             time.Time
 }

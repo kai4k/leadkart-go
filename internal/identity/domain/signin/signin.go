@@ -13,7 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -23,8 +24,8 @@ import (
 // company, the company's name and its status now (only a company whose members may sign in is
 // offered, [tenant.Status.MembersMaySignIn]).
 type Company struct {
-	MembershipID membership.ID
-	TenantID     tenant.ID
+	MembershipID memberid.ID
+	TenantID     tenancy.ID
 	Slug         string
 	DisplayName  string
 	TenantStatus tenant.Status

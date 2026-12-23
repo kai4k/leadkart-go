@@ -3,8 +3,8 @@ package realtime
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // NoopPusher is the zero-effect implementation. Wired into the worker
@@ -19,8 +19,8 @@ type NoopPusher struct{}
 var _ Pusher = NoopPusher{}
 
 // PushToMembership is a no-op.
-func (NoopPusher) PushToMembership(_ context.Context, _ tenant.ID, _ membership.ID, _ Envelope) {
+func (NoopPusher) PushToMembership(_ context.Context, _ tenancy.ID, _ memberid.ID, _ Envelope) {
 }
 
 // PushToTenant is a no-op.
-func (NoopPusher) PushToTenant(_ context.Context, _ tenant.ID, _ Envelope) {}
+func (NoopPusher) PushToTenant(_ context.Context, _ tenancy.ID, _ Envelope) {}

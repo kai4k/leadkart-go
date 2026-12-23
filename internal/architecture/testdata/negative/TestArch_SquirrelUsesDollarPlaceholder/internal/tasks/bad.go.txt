@@ -1,0 +1,5 @@
+package tasks
+
+import sq "github.com/Masterminds/squirrel"
+
+var b = sq.StatementBuilder

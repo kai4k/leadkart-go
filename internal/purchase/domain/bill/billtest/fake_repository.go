@@ -7,7 +7,7 @@ package billtest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 )
 
@@ -37,7 +37,7 @@ func (r *FakeRepository) Add(_ context.Context, b *bill.Bill) error {
 }
 
 // GetByID returns the bill of the tenant or bill.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id bill.ID) (*bill.Bill, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id bill.ID) (*bill.Bill, error) {
 	b, ok := r.Bills[id]
 	if !ok || b.TenantID() != tenantID {
 		return nil, bill.ErrNotFound
@@ -46,7 +46,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id bill.
 }
 
 // ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
-func (r *FakeRepository) ExistsInvoice(_ context.Context, tenantID tenant.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
+func (r *FakeRepository) ExistsInvoice(_ context.Context, tenantID tenancy.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
 	for _, o := range r.Bills {
 		if o.TenantID() == tenantID && o.SupplierID() == supplierID && o.InvoiceKey() == invoiceKey && o.FiscalYear() == fiscalYear {
 			return true, nil
@@ -56,7 +56,7 @@ func (r *FakeRepository) ExistsInvoice(_ context.Context, tenantID tenant.ID, su
 }
 
 // UpdateByID runs the mutator on the stored bill and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
 	b, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

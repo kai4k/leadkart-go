@@ -1,0 +1,5 @@
+package app
+
+import "github.com/google/go-cmp/cmp"
+
+var _ = cmp.Diff

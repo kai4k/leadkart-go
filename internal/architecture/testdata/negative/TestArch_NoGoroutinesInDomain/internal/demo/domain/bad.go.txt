@@ -1,0 +1,3 @@
+package domain
+
+func Bad() { go func() {}() }

@@ -11,13 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ActorDirectoryPG implements [query.ActorDirectory]. The company lookup runs under the TENANT scope
@@ -39,7 +39,7 @@ func NewActorDirectoryPG(pool *pgxpool.Pool, tx *pg.Transactor) *ActorDirectoryP
 var _ query.ActorDirectory = (*ActorDirectoryPG)(nil)
 
 // InTenant satisfies [query.ActorDirectory]: one read for the page.
-func (d *ActorDirectoryPG) InTenant(ctx context.Context, tenantID tenant.ID, people []person.ID) ([]query.ActorRef, error) {
+func (d *ActorDirectoryPG) InTenant(ctx context.Context, tenantID tenancy.ID, people []person.ID) ([]query.ActorRef, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("actor directory: tenant id: %w", err)
@@ -49,7 +49,7 @@ func (d *ActorDirectoryPG) InTenant(ctx context.Context, tenantID tenant.ID, peo
 		return nil, err
 	}
 	var out []query.ActorRef
-	err = d.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = d.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := d.q.WithTx(tx).ListActorsInTenantByPersons(ctx, db.ListActorsInTenantByPersonsParams{TenantID: pgconv.PgUUID(tid), PersonIds: asked})
 		if qerr != nil {
 			return qerr
@@ -58,7 +58,7 @@ func (d *ActorDirectoryPG) InTenant(ctx context.Context, tenantID tenant.ID, peo
 		for _, r := range rows {
 			out = append(out, query.ActorRef{
 				PersonID:     person.ID(pgconv.UUIDFromPg(r.PersonID).String()),
-				MembershipID: membership.ID(pgconv.UUIDFromPg(r.MembershipID).String()),
+				MembershipID: memberid.ID(pgconv.UUIDFromPg(r.MembershipID).String()),
 				Name:         person.JoinName(r.FirstName, r.LastName),
 			})
 		}

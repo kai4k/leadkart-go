@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -37,13 +37,13 @@ var (
 
 // ReceivableOf satisfies [query.OrderReceivableReader]: one primary-key probe of the projection;
 // [query.ErrOrderReceivableNotFound] when it holds no row for the invoice.
-func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, invoiceID string) (*query.OrderReceivableView, error) {
+func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenancy.ID, invoiceID string) (*query.OrderReceivableView, error) {
 	tp, ip, err := tenantAndID(tid, invoiceID)
 	if err != nil {
 		return nil, err
 	}
 	var out *query.OrderReceivableView
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).ReceivableOfInvoice(ctx, db.ReceivableOfInvoiceParams{TenantID: tp, InvoiceID: ip})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return query.ErrOrderReceivableNotFound
@@ -63,7 +63,7 @@ func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, in
 
 // Outstanding answers the order's invoice and what it still owes, through the transaction on ctx.
 // An order with no invoice is [command.ErrInvoiceNotFound].
-func (r *ReceivableBalances) Outstanding(ctx context.Context, tid tenant.ID, orderID order.ID) (string, int64, error) {
+func (r *ReceivableBalances) Outstanding(ctx context.Context, tid tenancy.ID, orderID order.ID) (string, int64, error) {
 	tp, op, err := tenantAndID(tid, orderID.String())
 	if err != nil {
 		return "", 0, err
@@ -72,7 +72,7 @@ func (r *ReceivableBalances) Outstanding(ctx context.Context, tid tenant.ID, ord
 		invoiceID   string
 		outstanding int64
 	)
-	err = r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).OutstandingOfOrder(ctx, db.OutstandingOfOrderParams{TenantID: tp, OrderID: op})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return command.ErrInvoiceNotFound

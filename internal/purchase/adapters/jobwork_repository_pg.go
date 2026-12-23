@@ -9,10 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 )
@@ -70,7 +70,7 @@ func (r *JobWorkRepository) Add(ctx context.Context, c *jobwork.Challan) error {
 }
 
 // GetByID returns the challan or [jobwork.ErrNotFound].
-func (r *JobWorkRepository) GetByID(ctx context.Context, tenantID tenant.ID, id jobwork.ID) (*jobwork.Challan, error) {
+func (r *JobWorkRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id jobwork.ID) (*jobwork.Challan, error) {
 	var out *jobwork.Challan
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("challan id", id.String())
@@ -88,7 +88,7 @@ func (r *JobWorkRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 }
 
 // UpdateByID row-locks the challan, runs mutator and persists the receipt history with its events.
-func (r *JobWorkRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id jobwork.ID, mutator func(*jobwork.Challan) (bool, error)) error {
+func (r *JobWorkRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id jobwork.ID, mutator func(*jobwork.Challan) (bool, error)) error {
 	uid, err := parseID("challan id", id.String())
 	if err != nil {
 		return err
@@ -138,10 +138,10 @@ func rowToChallan(row db.PurchaseJobworkChallan) (*jobwork.Challan, error) {
 		return nil, fmt.Errorf("job work repo: receipts: %w", err)
 	}
 	return jobwork.UnmarshalFromDB(jobwork.Snapshot{
-		ID: jobwork.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		ID: jobwork.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, JobWorkerID: pgconv.UUIDFromPg(row.JobWorkerID).String(), ChallanDate: pgconv.TimeFromPgDate(row.ChallanDate),
 		Purpose: row.Purpose, State: jobwork.State(row.State), Lines: lines, Receipts: receipts, TotalValue: row.TotalValuePaise,
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

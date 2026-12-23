@@ -8,13 +8,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
@@ -78,7 +77,7 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		var req CreateWorkItemRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
@@ -150,7 +149,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		params := r.URL.Query()
 		opt, err := workItemsSpec.ParseSortQuery(params)
 		if err != nil {
@@ -216,7 +215,7 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseWorkItemID(w, r)
 		if !ok {
 			return
@@ -238,7 +237,7 @@ func handleGetWorkItem(log *slog.Logger, a app.Application) http.Handler {
 // readWorkItemDto is the single-work-item read shared by GET /tasks/work-items/{id}
 // and every work-item write's answer (ADR 0074), under the caller's scope: a work item outside it
 // is query.ErrWorkItemNotFound, exactly as one that does not exist (ADR 0076 V10).
-func readWorkItemDto(ctx context.Context, a app.Application, tid tenant.ID, id workitem.ID) (WorkItemDto, error) {
+func readWorkItemDto(ctx context.Context, a app.Application, tid tenancy.ID, id workitem.ID) (WorkItemDto, error) {
 	scope, err := resolveScope(ctx, a)
 	if err != nil {
 		return WorkItemDto{}, err
@@ -264,7 +263,7 @@ func handleStartWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseWorkItemID(w, r)
 		if !ok {
 			return
@@ -292,7 +291,7 @@ func handleCompleteWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseWorkItemID(w, r)
 		if !ok {
 			return
@@ -320,7 +319,7 @@ func handleCancelWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseWorkItemID(w, r)
 		if !ok {
 			return
@@ -359,7 +358,7 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseWorkItemID(w, r)
 		if !ok {
 			return
@@ -414,7 +413,7 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		includeTeam := strings.EqualFold(r.URL.Query().Get("include_team"), "true")
 		p := permission.IdentityPermissions.Tasks.WorkItems
 		if includeTeam && !authn.CanActAcrossTenants(c) &&
@@ -482,7 +481,7 @@ func writeListProblem(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 // writeWorkItemResult answers a work-item write (ADR 0074): the work item as GET
 // /tasks/work-items/{id} returns it, to a caller who holds tasks.work_items.read;
 // otherwise 204 once the write committed.
-func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id workitem.ID, op string, err error) {
+func writeWorkItemResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id workitem.ID, op string, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[WorkItemDto]{
 		Log: log, What: "tasks: read work item after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapMutationErr(w, log, r, err, op) },

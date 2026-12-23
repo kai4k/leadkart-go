@@ -16,7 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AssignmentHistoryRepository is the pgx/sqlc-backed implementation of
@@ -41,7 +40,7 @@ func (r *AssignmentHistoryRepository) Add(ctx context.Context, e *assignmenthist
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, e)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, e.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(e.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, e)
 	})
 }
@@ -85,13 +84,13 @@ func (r *AssignmentHistoryRepository) addOnTx(ctx context.Context, tx pgx.Tx, e 
 
 // GetByID satisfies [assignmenthistory.Repository]. Tenant-scoped read —
 // GUC bound from the explicit tenantID parameter (TDL canon per ADR 0062).
-func (r *AssignmentHistoryRepository) GetByID(ctx context.Context, tenantID tenant.ID, id assignmenthistory.ID) (*assignmenthistory.Entry, error) {
+func (r *AssignmentHistoryRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id assignmenthistory.ID) (*assignmenthistory.Entry, error) {
 	hid, err := uuid.Parse(id.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm assignment_history repo: parse id %q: %w", id, err)
 	}
 	var out *assignmenthistory.Entry
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.GetAssignmentHistoryByID(ctx, pgconv.PgUUID(hid))
 		if err != nil {
@@ -110,7 +109,7 @@ func (r *AssignmentHistoryRepository) GetByID(ctx context.Context, tenantID tena
 }
 
 // ListPageByLead satisfies [assignmenthistory.Repository]: one keyset page, newest first.
-func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
+func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*assignmenthistory.Entry], error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: %w", err)
@@ -135,7 +134,7 @@ func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenant
 func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {
 	return assignmenthistory.UnmarshalFromDB(assignmenthistory.Snapshot{
 		ID:                     assignmenthistory.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:               tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:               tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		LeadID:                 crmlead.ID(pgconv.UUIDFromPg(row.LeadID).String()),
 		PreviousAssignee:       uuidStringOrEmpty(row.PreviousAssigneeMembershipID),
 		AssigneeMembershipID:   pgconv.UUIDFromPg(row.AssigneeMembershipID).String(),
@@ -150,7 +149,7 @@ func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {
 
 // AddMany satisfies [assignmenthistory.Repository]: the entries of tenantID in ONE INSERT ... SELECT FROM
 // unnest (InsertAssignmentHistories), joining the transaction on ctx when there is one.
-func (r *AssignmentHistoryRepository) AddMany(ctx context.Context, tenantID tenant.ID, es []*assignmenthistory.Entry) error {
+func (r *AssignmentHistoryRepository) AddMany(ctx context.Context, tenantID tenancy.ID, es []*assignmenthistory.Entry) error {
 	if len(es) == 0 {
 		return nil
 	}
@@ -195,5 +194,5 @@ func (r *AssignmentHistoryRepository) AddMany(ctx context.Context, tenantID tena
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }

@@ -15,10 +15,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -28,8 +28,8 @@ import (
 // stockRig seeds products and batches for one tenant through the write repos.
 type stockRig struct {
 	ctx      context.Context
-	tid      tenant.ID
-	actor    membership.ID
+	tid      tenancy.ID
+	actor    memberid.ID
 	products *adapters.ProductRepository
 	batches  *adapters.BatchRepository
 	seq      int
@@ -41,7 +41,7 @@ func newStockRig(t *testing.T) *stockRig {
 	tid := seedTenant(t, pool)
 	tx := pg.NewTransactor(pool)
 	return &stockRig{
-		ctx: tenantCtx(t, tid), tid: tid, actor: membership.ID(ids.NewV7().String()),
+		ctx: tenantCtx(t, tid), tid: tid, actor: memberid.ID(ids.NewV7().String()),
 		products: adapters.NewProductRepository(pool, tx), batches: adapters.NewBatchRepository(pool, tx),
 	}
 }

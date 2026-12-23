@@ -11,7 +11,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -32,7 +34,7 @@ func TestFromDomainEvent_EmailChangeRequestRerouted(t *testing.T) {
 	t.Parallel()
 	rid, tid, mid, pid := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
 	got, err := integrationevents.FromDomainEvent(emailchange.ReroutedEvent{
-		RequestID: emailchange.ID(rid), TenantID: tenant.ID(tid), RequesterMembershipID: membership.ID(mid), PersonID: person.ID(pid), At: fixedTime(),
+		RequestID: emailchange.ID(rid), TenantID: tenancy.ID(tid), RequesterMembershipID: memberid.ID(mid), PersonID: person.ID(pid), At: fixedTime(),
 	})
 	if err != nil {
 		t.Fatalf("map: %v", err)
@@ -51,7 +53,7 @@ func TestFromDomainEvent_EmailChangeRequestRerouted(t *testing.T) {
 
 func TestFromDomainEvent_TenantRegistered_RoundTrip(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	s, _ := slug.New("acme-pharma")
 	addr, _ := email.New("admin@acme.test")
 	at := fixedTime()
@@ -90,7 +92,7 @@ func TestFromDomainEvent_TenantRegistered_RoundTrip(t *testing.T) {
 func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	t.Parallel()
 	pid, tid, mid, by := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
-	owner := login.Owner{PersonID: person.ID(pid), TenantID: tenant.ID(tid), MembershipID: membership.ID(mid)}
+	owner := login.Owner{PersonID: person.ID(pid), TenantID: tenancy.ID(tid), MembershipID: memberid.ID(mid)}
 	got, err := integrationevents.FromDomainEvent(login.InitialPasswordIssuedEvent{Owner: owner, By: person.ID(by), At: fixedTime()})
 	if err != nil {
 		t.Fatalf("map: %v", err)
@@ -113,13 +115,13 @@ func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 
 func TestMembersRegistered_ReportsToActiveIsAFactAtRegistration(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
-	boss := membership.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
+	boss := memberid.ID(ids.NewV7().String())
 	importID := ids.NewV7().String()
 	at := fixedTime()
-	reg := func(source membership.Source, reportsTo membership.ID, active bool, imp string) membership.Registered {
+	reg := func(source membership.Source, reportsTo memberid.ID, active bool, imp string) membership.Registered {
 		return membership.Registered{
-			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			MembershipID: memberid.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
 			ReportsTo: reportsTo, ReportsToActive: active, Source: source, ImportID: imp, At: at,
 		}
 	}
@@ -169,7 +171,7 @@ func TestFromDomainEvent_RefreshTokenRotated_CarriesPersonAndTenant(t *testing.T
 	t.Parallel()
 	fid := refreshtoken.FamilyID(ids.NewV7().String())
 	pid := person.ID(ids.NewV7().String())
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	consumedID := refreshtoken.TokenID(ids.NewV7().String())
 	newID := refreshtoken.TokenID(ids.NewV7().String())
 
@@ -205,7 +207,7 @@ func TestFromDomainEvent_RefreshTokenRevoked_ReuseDetected(t *testing.T) {
 	got, err := integrationevents.FromDomainEvent(refreshtoken.RevokedEvent{
 		FamilyID: refreshtoken.FamilyID(ids.NewV7().String()),
 		PersonID: person.ID(ids.NewV7().String()),
-		TenantID: tenant.ID(ids.NewV7().String()),
+		TenantID: tenancy.ID(ids.NewV7().String()),
 		Reason:   "reuse_detected",
 		At:       fixedTime(),
 	})
@@ -231,8 +233,8 @@ func TestFromDomainEvent_UnknownType_ReturnsErrUnknown(t *testing.T) {
 }
 
 // membershipIDs is a fresh membership, person and tenant id.
-func membershipIDs() (membership.ID, person.ID, tenant.ID) {
-	return membership.ID(ids.NewV7().String()), person.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+func membershipIDs() (memberid.ID, person.ID, tenancy.ID) {
+	return memberid.ID(ids.NewV7().String()), person.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 }
 
 // ADR 0079: a switch-off travels on its own topic, ids and reason copied.
@@ -281,7 +283,7 @@ func TestMapping_ActivatedEvent(t *testing.T) {
 func TestMapping_LeftEvent_CarriesTheHandover(t *testing.T) {
 	t.Parallel()
 	mid, pid, tid := membershipIDs()
-	target := membership.ID(ids.NewV7().String())
+	target := memberid.ID(ids.NewV7().String())
 	hid := ids.NewV7().String()
 	got, err := integrationevents.FromDomainEvent(membership.LeftEvent{
 		MembershipID: mid, PersonID: pid, TenantID: tid, Reason: "job change", At: fixedTime(),
@@ -332,11 +334,11 @@ func TestMapping_SessionStarted_NamesTheCompany(t *testing.T) {
 // system path (no membership) leaves the field absent from the wire.
 func TestMembersRegistered_NamesWhoCreatedTheMembers(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
-	alice, bob := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
-	reg := func(by membership.ID) membership.Registered {
+	tid := tenancy.ID(ids.NewV7().String())
+	alice, bob := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
+	reg := func(by memberid.ID) membership.Registered {
 		return membership.Registered{
-			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			MembershipID: memberid.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
 			Source: membership.SourceManual, CreatedBy: by, At: fixedTime(),
 		}
 	}
@@ -365,10 +367,10 @@ func TestMembersRegistered_NamesWhoCreatedTheMembers(t *testing.T) {
 // owner directory); the profile update says only that it changed and whether an admin set it.
 func TestMemberMobile_NeverRidesAnEvent_OnlyWhoSetIt(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	at := fixedTime()
 	got, err := integrationevents.MembersRegistered([]membership.Registered{{
-		MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+		MembershipID: memberid.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
 		Source: membership.SourceManual, At: at,
 	}})
 	if err != nil || len(got) != 1 {
@@ -379,7 +381,7 @@ func TestMemberMobile_NeverRidesAnEvent_OnlyWhoSetIt(t *testing.T) {
 	}
 	for _, byAdmin := range []bool{true, false} {
 		mapped, err := integrationevents.FromDomainEvent(membership.ProfileUpdatedEvent{
-			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			MembershipID: memberid.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
 			Designation: "Rep", MobileChanged: true, MobileSetByAdmin: byAdmin, At: at,
 		})
 		v, ok := mapped.(integrationevents.MembershipProfileUpdatedV1)
@@ -397,7 +399,7 @@ func TestMemberMobile_NeverRidesAnEvent_OnlyWhoSetIt(t *testing.T) {
 func TestPersonEmailChanged_SaysWhetherAnotherChangedIt(t *testing.T) {
 	t.Parallel()
 	member, admin := person.ID(ids.NewV7().String()), person.ID(ids.NewV7().String())
-	mid, tid := membership.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	mid, tid := memberid.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	for _, tc := range []struct {
 		name string
 		by   person.ID

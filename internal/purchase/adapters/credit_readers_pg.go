@@ -6,10 +6,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -26,7 +26,7 @@ var (
 
 // ListPage lists one supplier's, source's or target's credit applications and reversals, newest first, each read
 // by the statement of its filter (the query handler admits exactly one).
-func (r CreditReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.CreditApplicationFilter,
+func (r CreditReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.CreditApplicationFilter,
 	p query.Page) (pagination.Page[query.CreditApplicationRow], error) {
 	var key string
 	switch {
@@ -86,11 +86,11 @@ func creditApplicationRow(x db.ListCreditApplicationsByPartyRow) query.CreditApp
 		SourceID: idStr(x.SourceID), SourceSeq: x.SourceSeq, SourceRef: x.SourceRef, TargetKind: creditapplication.TargetKind(x.TargetKind),
 		TargetID: idStr(x.TargetID), TargetRef: x.TargetRef, AmountPaise: x.AmountPaise, AppliedOn: pgconv.TimeFromPgDate(x.AppliedOn),
 		ReversesID: optionalID(x.ReversesID), ReversedByID: optionalID(x.ReversedByID), Reason: x.Reason, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
-		Author: creditapplication.Author{MembershipID: membership.ID(optionalID(x.CreatedByMembershipID)), OperatorPersonID: optionalID(x.OperatorPersonID)}}
+		Author: creditapplication.Author{MembershipID: memberid.ID(optionalID(x.CreatedByMembershipID)), OperatorPersonID: optionalID(x.OperatorPersonID)}}
 }
 
 // SupplierCredits reads a supplier's credits still to apply, through the partial indexes of the live credits.
-func (r CreditReader) SupplierCredits(ctx context.Context, tenantID tenant.ID, supplierID string) ([]query.SupplierCredit, error) {
+func (r CreditReader) SupplierCredits(ctx context.Context, tenantID tenancy.ID, supplierID string) ([]query.SupplierCredit, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err

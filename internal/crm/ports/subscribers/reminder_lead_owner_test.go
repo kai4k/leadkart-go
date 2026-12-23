@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type fakeOwnerProjection struct {
@@ -20,7 +20,7 @@ type fakeOwnerProjection struct {
 	err   error
 }
 
-func (f *fakeOwnerProjection) ProjectLeadOwner(_ context.Context, _ tenant.ID, l crmlead.ID) error {
+func (f *fakeOwnerProjection) ProjectLeadOwner(_ context.Context, _ tenancy.ID, l crmlead.ID) error {
 	f.leads = append(f.leads, l)
 	return f.err
 }

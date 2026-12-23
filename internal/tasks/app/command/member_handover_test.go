@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
@@ -51,7 +50,7 @@ func (r *taskReads) open(ctx context.Context, member string) []*workitem.WorkIte
 	return page.Items
 }
 
-func (r *taskReads) TaskLoads(ctx context.Context, _ tenant.ID, members []string) (map[string]handover.Load, error) {
+func (r *taskReads) TaskLoads(ctx context.Context, _ tenancy.ID, members []string) (map[string]handover.Load, error) {
 	r.loadReads++
 	out := map[string]handover.Load{}
 	for _, m := range members {
@@ -64,7 +63,7 @@ func (r *taskReads) TaskLoads(ctx context.Context, _ tenant.ID, members []string
 	return out, nil
 }
 
-func (r *taskReads) TaskBatch(_ context.Context, _ tenant.ID, batch, from string, receivers []string) (handover.Batch, error) {
+func (r *taskReads) TaskBatch(_ context.Context, _ tenancy.ID, batch, from string, receivers []string) (handover.Batch, error) {
 	var out handover.Batch
 	for _, evs := range r.w.repo.EmittedEventsByID {
 		for _, e := range evs {
@@ -83,7 +82,7 @@ func (r *taskReads) TaskBatch(_ context.Context, _ tenant.ID, batch, from string
 	return out, nil
 }
 
-func (r *taskReads) TasksLeftWith(ctx context.Context, _ tenant.ID, member string) (int, error) {
+func (r *taskReads) TasksLeftWith(ctx context.Context, _ tenancy.ID, member string) (int, error) {
 	n := 0
 	for _, w := range r.open(ctx, member) {
 		if w.LeadID() == "" || r.leadOwner[w.LeadID()] != member {
@@ -93,7 +92,7 @@ func (r *taskReads) TasksLeftWith(ctx context.Context, _ tenant.ID, member strin
 	return n, nil
 }
 
-func (r *taskReads) TasksOnOthersLeads(ctx context.Context, _ tenant.ID, member string, _ int) ([]command.HeldTask, error) {
+func (r *taskReads) TasksOnOthersLeads(ctx context.Context, _ tenancy.ID, member string, _ int) ([]command.HeldTask, error) {
 	var out []command.HeldTask
 	for _, w := range r.open(ctx, member) {
 		if owner := r.leadOwner[w.LeadID()]; w.LeadID() != "" && owner != "" && owner != member {
@@ -106,7 +105,7 @@ func (r *taskReads) TasksOnOthersLeads(ctx context.Context, _ tenant.ID, member 
 // taskPerms is who may work tasks; nil means everyone.
 type taskPerms map[string]bool
 
-func (p taskPerms) MayWorkTasks(_ context.Context, _ tenant.ID, m string) (bool, error) {
+func (p taskPerms) MayWorkTasks(_ context.Context, _ tenancy.ID, m string) (bool, error) {
 	if p == nil {
 		return true, nil
 	}

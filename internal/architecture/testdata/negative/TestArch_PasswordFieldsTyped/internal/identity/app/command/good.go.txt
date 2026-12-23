@@ -1,0 +1,9 @@
+package command
+
+type LoginCommand struct {
+	Password string
+}
+
+type SessionRow struct {
+	PasswordHash string
+}

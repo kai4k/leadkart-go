@@ -12,12 +12,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RoleRepository is the pgx/sqlc-backed [role.Repository]. Tenant-scoped:
@@ -42,7 +42,7 @@ func (r *RoleRepository) Add(ctx context.Context, ro *role.Role) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, ro)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, ro.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(ro.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, ro)
 	})
 }
@@ -57,15 +57,15 @@ func (r *RoleRepository) addOnTx(ctx context.Context, tx pgx.Tx, ro *role.Role) 
 
 // runInTxTenant joins an ambient UoW tx when present, else opens a tenant tx
 // (ADR 0067 UoW-join contract) - so authority checks read under the lock's tx.
-func (r *RoleRepository) runInTxTenant(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *RoleRepository) runInTxTenant(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // GetByID satisfies [role.Repository]. GUC bound from tenantID (ADR 0062).
-func (r *RoleRepository) GetByID(ctx context.Context, tenantID tenant.ID, id role.ID) (*role.Role, error) {
+func (r *RoleRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id role.ID) (*role.Role, error) {
 	var out *role.Role
 	err := r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
@@ -87,7 +87,7 @@ func (r *RoleRepository) GetByID(ctx context.Context, tenantID tenant.ID, id rol
 // GUC bound from tenantID (ADR 0062).
 func (r *RoleRepository) GetByTenantAndName(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	name string,
 ) (*role.Role, error) {
 	tid, err := parseTenantIDForRole(tenantID)
@@ -122,7 +122,7 @@ func (r *RoleRepository) GetByTenantAndName(
 
 // GetByIDs satisfies [role.Repository]. Bulk-load scoped to tenantID;
 // RLS silently drops cross-tenant IDs from the result.
-func (r *RoleRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error) {
+func (r *RoleRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -159,7 +159,7 @@ func (r *RoleRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids [
 
 // GetByIDsIncludingInactive satisfies [role.Repository]. Like GetByIDs but
 // inactive rows are returned too (authority facts only, ADR 0069).
-func (r *RoleRepository) GetByIDsIncludingInactive(ctx context.Context, tenantID tenant.ID, ids []role.ID) ([]*role.Role, error) {
+func (r *RoleRepository) GetByIDsIncludingInactive(ctx context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -197,7 +197,7 @@ func (r *RoleRepository) GetByIDsIncludingInactive(ctx context.Context, tenantID
 // hierarchy_level then name. GUC bound from tenantID.
 func (r *RoleRepository) ListByTenant(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 ) ([]*role.Role, error) {
 	tid, err := parseTenantIDForRole(tenantID)
 	if err != nil {
@@ -231,14 +231,14 @@ func (r *RoleRepository) ListByTenant(
 // created_at) are never written.
 func (r *RoleRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id role.ID,
 	updateFn func(*role.Role) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	})
 }
@@ -371,7 +371,7 @@ func drainRoleEvents(ctx context.Context, tx pgx.Tx, ro *role.Role) error {
 // trusts the data without re-validation (TDL canon).
 func rowToRole(row db.IdentityRole) (*role.Role, error) {
 	id := role.ID(pgconv.UUIDFromPg(row.ID).String())
-	tid := tenant.ID(pgconv.UUIDFromPg(row.TenantID).String())
+	tid := tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String())
 	perms, err := decodePermissions(row.Permissions)
 	if err != nil {
 		return nil, fmt.Errorf("role repo: hydrate permissions: %w", err)
@@ -427,7 +427,7 @@ func decodePermissions(payload []byte) ([]*permission.Permission, error) {
 	return out, nil
 }
 
-func parseTenantIDForRole(id tenant.ID) (uuid.UUID, error) {
+func parseTenantIDForRole(id tenancy.ID) (uuid.UUID, error) {
 	parsed, err := uuid.Parse(id.String())
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("role repo: parse tenant id %q: %w", id, err)

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -16,16 +18,16 @@ import (
 // receives one denies.
 type Member struct {
 	valid      bool
-	id         membership.ID
-	tenantID   tenant.ID
+	id         memberid.ID
+	tenantID   tenancy.ID
 	rank       Rank
 	owner      bool
 	superAdmin bool
 	active     bool
-	reportsTo  membership.ID
+	reportsTo  memberid.ID
 	// effectiveManager, when set, is the nearest active member above (ADR 0076 H5); see
 	// WithEffectiveManager. Unset means the stored link.
-	effectiveManager membership.ID
+	effectiveManager memberid.ID
 	overrides        Overrides
 	// current is the membership's own status Active or Inactive (ADR 0079: a switched-off member
 	// is still with the company), without the person state `active` also folds in: a suspended
@@ -94,7 +96,7 @@ func MemberOf(m *membership.Membership, roles []*role.Role, now time.Time, perso
 	if err != nil {
 		return Member{}, fmt.Errorf("%w: membership tenant id is not a canonical uuid", ErrNoAuthority)
 	}
-	var reportsTo membership.ID
+	var reportsTo memberid.ID
 	if m.ReportsTo() != "" {
 		if reportsTo, err = membership.ParseID(string(m.ReportsTo())); err != nil {
 			return Member{}, fmt.Errorf("%w: manager id is not a canonical uuid", ErrNoAuthority)
@@ -140,7 +142,7 @@ func liveOverrides(m *membership.Membership, now time.Time) Overrides {
 
 // checkRolesComplete: the loaded role ids equal m.RoleAssignments() as sets
 // and each role is in tenant tid.
-func checkRolesComplete(m *membership.Membership, tid tenant.ID, roles []*role.Role) error {
+func checkRolesComplete(m *membership.Membership, tid tenancy.ID, roles []*role.Role) error {
 	want := make(map[role.ID]struct{}, len(m.RoleAssignments()))
 	for _, rid := range m.RoleAssignments() {
 		c, err := role.ParseID(string(rid))
@@ -174,7 +176,7 @@ func checkRolesComplete(m *membership.Membership, tid tenant.ID, roles []*role.R
 
 // sameTenant compares two tenant ids in canonical form; an id that does not
 // canonicalise is never equal to anything.
-func sameTenant(a, b tenant.ID) bool {
+func sameTenant(a, b tenancy.ID) bool {
 	ca, errA := ids.Canonical(string(a))
 	cb, errB := ids.Canonical(string(b))
 	return errA == nil && errB == nil && ca == cb
@@ -184,10 +186,10 @@ func sameTenant(a, b tenant.ID) bool {
 func (m Member) Valid() bool { return m.valid }
 
 // ID is the membership id (canonical).
-func (m Member) ID() membership.ID { return m.id }
+func (m Member) ID() memberid.ID { return m.id }
 
 // TenantID is the membership's tenant (canonical).
-func (m Member) TenantID() tenant.ID { return m.tenantID }
+func (m Member) TenantID() tenancy.ID { return m.tenantID }
 
 // Rank is the most senior live role level (RankNone when none, and for the zero Member).
 func (m Member) Rank() Rank {
@@ -235,20 +237,20 @@ func (m Member) Overrides() Overrides {
 }
 
 // ReportsTo is the member's current manager (zero when none).
-func (m Member) ReportsTo() membership.ID { return m.reportsTo }
+func (m Member) ReportsTo() memberid.ID { return m.reportsTo }
 
 // WithEffectiveManager returns a copy of m that names who stands in for the stored manager:
 // the nearest ACTIVE member above m (ADR 0076 H5). The command that loads m computes it; the
 // policy then decides "the requester's manager" with it (W10, amending ADR 0069 D8). The
 // receiver is unchanged and the stored link is never written.
-func (m Member) WithEffectiveManager(id membership.ID) Member {
+func (m Member) WithEffectiveManager(id memberid.ID) Member {
 	m.effectiveManager = id
 	return m
 }
 
 // EffectiveManager is the member who approves for m: the one set by [Member.WithEffectiveManager],
 // else the stored manager.
-func (m Member) EffectiveManager() membership.ID {
+func (m Member) EffectiveManager() memberid.ID {
 	if !m.effectiveManager.IsZero() {
 		return m.effectiveManager
 	}

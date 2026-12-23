@@ -20,7 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -40,7 +40,7 @@ func NewOrderMoney(pool *pgxpool.Pool, tx *pg.Transactor) *OrderMoney {
 
 // GetOrderMoneyFacts reads what the order's money stands at, leaving exceptReceiptID ("" for none) out of the earmarked
 // figures, or [order.ErrNotFound]. Joins the caller's transaction when there is one.
-func (m *OrderMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error) {
+func (m *OrderMoney) GetOrderMoneyFacts(ctx context.Context, tid tenancy.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error) {
 	tenantID, oid, err := tenantAndID(tid, orderID)
 	if err != nil {
 		return order.MoneyFacts{}, order.ErrNotFound
@@ -50,7 +50,7 @@ func (m *OrderMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orde
 		return order.MoneyFacts{}, err
 	}
 	var out order.MoneyFacts
-	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = m.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := m.q.WithTx(tx).GetOrderMoneyFacts(ctx, db.GetOrderMoneyFactsParams{TenantID: tenantID, OrderID: oid, ExceptReceiptID: except})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return order.ErrNotFound
@@ -70,13 +70,13 @@ func (m *OrderMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orde
 
 // ListChequesInHandForOrder reads the cheques allocated to the order still in hand or deposited, in id order. Joins the
 // caller's transaction when there is one.
-func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error) {
+func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenancy.ID, orderID string) ([]order.ChequeRef, error) {
 	tenantID, oid, err := tenantAndID(tid, orderID)
 	if err != nil {
 		return []order.ChequeRef{}, nil // a malformed id names no order, so no cheque of one
 	}
 	var out []order.ChequeRef
-	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = m.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := m.q.WithTx(tx).ListChequesInHandForOrder(ctx, db.ListChequesInHandForOrderParams{TenantID: tenantID, OrderID: oid})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: cheques in hand for order: %w", qerr)
@@ -94,7 +94,7 @@ func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenant.I
 // PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (one
 // probe of uq_orders_payments_external_reference). An empty reference is never taken. Joins the caller's transaction when
 // there is one; a cancel reads it before any lock, so it runs on its own.
-func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenant.ID, reference string) (bool, error) {
+func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenancy.ID, reference string) (bool, error) {
 	if reference == "" {
 		return false, nil
 	}
@@ -103,7 +103,7 @@ func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenant.ID, r
 		return false, err
 	}
 	var taken bool
-	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = m.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		if taken, qerr = m.q.WithTx(tx).IsPaymentReferenceTaken(ctx, db.IsPaymentReferenceTakenParams{TenantID: tenantID, Reference: reference}); qerr != nil {
 			return fmt.Errorf("orders repo: payment reference taken: %w", qerr)
@@ -116,13 +116,13 @@ func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenant.ID, r
 // GetReturnsAfterSettlement satisfies query.SettlementAftermathReader: in one statement, the cheque returns recorded on
 // the order after settledAt and the settlement's order_transfer receipt while it stands. A malformed id names no order:
 // nothing returned.
-func (m *OrderMoney) GetReturnsAfterSettlement(ctx context.Context, tid tenant.ID, orderID string, settledAt time.Time) (query.ReturnsAfterSettlement, error) {
+func (m *OrderMoney) GetReturnsAfterSettlement(ctx context.Context, tid tenancy.ID, orderID string, settledAt time.Time) (query.ReturnsAfterSettlement, error) {
 	tenantID, oid, err := tenantAndID(tid, orderID)
 	if err != nil {
 		return query.ReturnsAfterSettlement{}, nil
 	}
 	var out query.ReturnsAfterSettlement
-	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = m.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := m.q.WithTx(tx).GetReturnsAfterSettlement(ctx, db.GetReturnsAfterSettlementParams{TenantID: tenantID, OrderID: oid,
 			SettledAt: pgconv.PgRequiredTimestamp(settledAt)})
 		if qerr != nil {
@@ -137,7 +137,7 @@ func (m *OrderMoney) GetReturnsAfterSettlement(ctx context.Context, tid tenant.I
 // ChequeReturnedSincePaise satisfies command.OrderMoneyReader: the cheque_return payments of the order recorded after
 // since (GetReturnsAfterSettlement's sum, through the order's payments index), in the caller's transaction. A
 // malformed id names no order: 0.
-func (m *OrderMoney) ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID, orderID string, since time.Time) (int64, error) {
+func (m *OrderMoney) ChequeReturnedSincePaise(ctx context.Context, tid tenancy.ID, orderID string, since time.Time) (int64, error) {
 	got, err := m.GetReturnsAfterSettlement(ctx, tid, orderID, since)
 	return got.ReturnedPaise, err
 }
@@ -145,13 +145,13 @@ func (m *OrderMoney) ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID
 // LiveTokenPaise satisfies command.TokenLiveReader: what the money an order names as its token still pays of it, in one
 // statement by the ref's kind (ReceiptTokenLivePaise, ChequeTokenLivePaise). A malformed id names no money: 0.
 // Joins the caller's transaction when there is one (the confirm's, under the customer's money lock).
-func (m *OrderMoney) LiveTokenPaise(ctx context.Context, tid tenant.ID, ref order.TokenRef) (int64, error) {
+func (m *OrderMoney) LiveTokenPaise(ctx context.Context, tid tenancy.ID, ref order.TokenRef) (int64, error) {
 	tenantID, id, err := tenantAndID(tid, ref.ID)
 	if err != nil {
 		return 0, nil
 	}
 	var live int64
-	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = m.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		switch ref.Kind {
 		case order.TokenReceipt:

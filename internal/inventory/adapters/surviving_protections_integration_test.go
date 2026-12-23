@@ -1,7 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped statements.
-// arch-test:raw-sql-reason — the two CHECK tests must write rows the domain can no longer produce (a batch whose held units exceed on hand, an expiry that is not a month end); only a raw UPDATE reaches the constraint.
 
 package adapters_test
 
@@ -11,9 +10,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -45,7 +48,9 @@ func TestBatchesTable_RefusesMoreHeldUnitsThanOnHand(t *testing.T) {
 	rig := newStockRig(t)
 	p := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	rig.batch(t, p, monthEnd(2027, time.June), 10, 6, 0)
-	err := rig.rawExec(t, `UPDATE inventory.batches SET quantity_quarantined = 5 WHERE product_id = $1`, string(p))
+	err := rig.onTenant(t, func(q *ownerseed.Queries) error {
+		return q.QuarantineBatchesOfProduct(rig.ctx, ownerseed.QuarantineBatchesOfProductParams{Quantity: 5, ProductID: string(p)})
+	})
 	require.ErrorContains(t, err, "chk_batches_held_le_onhand")
 }
 
@@ -55,20 +60,21 @@ func TestBatchesTable_RefusesAnExpiryThatIsNotAMonthEnd(t *testing.T) {
 	rig := newStockRig(t)
 	p := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	rig.batch(t, p, monthEnd(2027, time.June), 10, 0, 0)
-	err := rig.rawExec(t, `UPDATE inventory.batches SET expiry_date = DATE '2027-06-15' WHERE product_id = $1`, string(p))
+	err := rig.onTenant(t, func(q *ownerseed.Queries) error {
+		return q.SetExpiryOfBatchesOfProduct(rig.ctx, ownerseed.SetExpiryOfBatchesOfProductParams{
+			Expiry: pgtype.Date{Time: time.Date(2027, time.June, 15, 0, 0, 0, 0, time.UTC), Valid: true}, ProductID: string(p)})
+	})
 	require.ErrorContains(t, err, "chk_batches_expiry_is_month_end")
 }
 
-// rawExec runs one statement under the rig tenant scope (RLS applies as on the request path).
-func (r *stockRig) rawExec(t *testing.T, sql string, args ...any) error {
+// onTenant runs one write under the rig tenant scope (RLS applies as on the request path).
+func (r *stockRig) onTenant(t *testing.T, write func(q *ownerseed.Queries) error) error {
 	t.Helper()
 	tx, err := repoFixture(t).Begin(r.ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(context.WithoutCancel(r.ctx)) }()
-	_, err = tx.Exec(r.ctx, `SELECT set_config('app.tenant_id', $1, true)`, r.tid.String())
-	require.NoError(t, err)
-	_, err = tx.Exec(r.ctx, sql, args...)
-	return err
+	rlstest.SetSessionTenant(t, r.ctx, tx, tenancy.ID(r.tid.String()))
+	return write(ownerseed.New(tx))
 }
 
 // ADR 0073 (review G2j M1): an INACTIVE product raises no reorder alert (its stock may still expire,

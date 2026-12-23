@@ -3,13 +3,13 @@ package query
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
 // OpeningPayableGetter reads one opening payable.
 type OpeningPayableGetter interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error)
 }
 
 // OpeningPayableView is one opening payable (what the company owed a supplier at the cut-over) with its
@@ -21,7 +21,7 @@ type OpeningPayableView struct {
 
 // GetOpeningPayableQuery is the input of GET /purchase/opening-payables/{id}.
 type GetOpeningPayableQuery struct {
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	OpeningPayableID openingpayable.ID
 }
 

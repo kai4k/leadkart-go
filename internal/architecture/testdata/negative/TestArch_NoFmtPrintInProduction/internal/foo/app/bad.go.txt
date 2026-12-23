@@ -1,0 +1,5 @@
+package app
+
+import "fmt"
+
+func Bad() { fmt.Println("x") }

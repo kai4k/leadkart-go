@@ -6,9 +6,9 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadAssigner assigns a lead; [AssignLeadHandler] is the one that does.
@@ -18,7 +18,7 @@ type LeadAssigner interface {
 
 // AssignRoutedLeadCommand is the member the rules chose for a lead.
 type AssignRoutedLeadCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	LeadID    crmlead.ID
 	Member    string
 	RuleIndex int

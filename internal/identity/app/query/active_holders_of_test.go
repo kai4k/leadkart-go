@@ -4,14 +4,14 @@ import (
 	"context"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-type fixedActiveHolders []membership.ID
+type fixedActiveHolders []memberid.ID
 
-func (f fixedActiveHolders) ActiveMembershipsHoldingAny(context.Context, tenant.ID, []string) ([]membership.ID, error) {
+func (f fixedActiveHolders) ActiveMembershipsHoldingAny(context.Context, tenancy.ID, []string) ([]memberid.ID, error) {
 	return f, nil
 }
 

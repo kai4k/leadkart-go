@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MaxPricedProducts bounds one price read (a quotation's distinct products).
@@ -42,7 +42,7 @@ type ProductPrice struct {
 // one expiry bound (a batch is sellable exactly when its expiry is on or after it). The ids are
 // distinct: the read answers one row per id it is given, so a repeated id would answer twice.
 type ProductPriceReader interface {
-	ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string, minSellable time.Time) ([]ProductPrice, error)
+	ProductPrices(ctx context.Context, tenantID tenancy.ID, ids []string, minSellable time.Time) ([]ProductPrice, error)
 }
 
 // ProductPricesHandler answers Orders' pricing question: the composition root binds Orders'
@@ -65,7 +65,7 @@ func NewProductPricesHandler(reader ProductPriceReader, policy PolicyReader, now
 
 // ProductPricesQuery names the products to price.
 type ProductPricesQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ProductIDs []string
 }
 

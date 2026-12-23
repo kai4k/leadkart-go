@@ -4,9 +4,9 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrCredentialsStaffOnly means the member's sign-in (email, password) is changed, and their
@@ -26,7 +26,7 @@ func StaffDecidesCredentials(t Member) bool { return t.valid && (t.owner || t.su
 // Administrator tier or above ([ErrAdminTierOnly] below it, however the permission was
 // granted). Commands ask it on the token's actor before they read anything about the
 // target, spend an attempt or hash (review ACR-M1, ACR-M3).
-func (a Actor) MayManageCredentialsIn(tenantID tenant.ID) error {
+func (a Actor) MayManageCredentialsIn(tenantID tenancy.ID) error {
 	switch {
 	case !a.valid:
 		return ErrNoAuthority
@@ -74,7 +74,7 @@ func (a Actor) MayManageCredentials(t Member) error {
 // staffActsIn reports whether a acts in tenantID as LeadKart staff rather than as a member of
 // its own company: in another company (an operator scope), or in the platform tenant, whose
 // members are LeadKart staff.
-func (a Actor) staffActsIn(tenantID tenant.ID) bool {
+func (a Actor) staffActsIn(tenantID tenancy.ID) bool {
 	return !sameTenant(tenantID, a.tenantID) || a.inPlatformTenant(tenantID)
 }
 
@@ -84,7 +84,7 @@ func (a Actor) staffActsIn(tenantID tenant.ID) bool {
 // holding platform.users.manage, with the person behind the call known, never an
 // impersonation session. Asked on the token's actor before the member is read, an attempt
 // spent or a password hashed.
-func (a Actor) MayReturnMembersIn(tenantID tenant.ID) error {
+func (a Actor) MayReturnMembersIn(tenantID tenancy.ID) error {
 	if !a.staffActsIn(tenantID) {
 		return a.MayManageCredentialsIn(tenantID)
 	}

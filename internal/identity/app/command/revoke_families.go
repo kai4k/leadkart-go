@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // revokeFamilies ends every active refresh family of the person but except (zero:
@@ -30,7 +30,7 @@ func revokeFamilies(ctx context.Context, families refreshtoken.Repository, perso
 // revokeTenantFamilies revokes the active refresh families of personID in tenantID only, with
 // reason, in the caller's transaction (ADR 0079 amendment: a credential change in one company
 // ends the sessions there; the person's sessions in other companies survive).
-func revokeTenantFamilies(ctx context.Context, families refreshtoken.Repository, personID person.ID, tenantID tenant.ID, reason string, now time.Time) error {
+func revokeTenantFamilies(ctx context.Context, families refreshtoken.Repository, personID person.ID, tenantID tenancy.ID, reason string, now time.Time) error {
 	return revokeFamiliesWhere(ctx, families, personID, func(f *refreshtoken.Family) bool { return f.TenantID() == tenantID }, reason, now)
 }
 

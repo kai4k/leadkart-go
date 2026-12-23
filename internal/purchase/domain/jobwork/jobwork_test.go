@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 )
 
@@ -16,8 +16,8 @@ var now = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 
 func challan(t *testing.T) *jobwork.Challan {
 	t.Helper()
-	c, err := jobwork.New(jobwork.NewInput{ID: jobwork.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), NumberSeq: 1,
-		Actor: membership.ID(ids.NewV7().String()), JobWorkerID: ids.NewV7().String(), ChallanDate: now, Purpose: "packing of batch 77",
+	c, err := jobwork.New(jobwork.NewInput{ID: jobwork.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), NumberSeq: 1,
+		Actor: memberid.ID(ids.NewV7().String()), JobWorkerID: ids.NewV7().String(), ChallanDate: now, Purpose: "packing of batch 77",
 		Lines: []jobwork.LineInput{
 			{MaterialID: ids.NewV7().String(), UQC: "NOS", QtySent: 1000, ValuePaise: 20000},
 			{MaterialID: ids.NewV7().String(), UQC: "KGS", QtySent: 50, ValuePaise: 10000},
@@ -38,8 +38,8 @@ func TestNew(t *testing.T) {
 func TestNew_Refusals(t *testing.T) {
 	t.Parallel()
 	m := ids.NewV7().String()
-	in := jobwork.NewInput{ID: jobwork.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), NumberSeq: 1,
-		Actor: membership.ID(ids.NewV7().String()), JobWorkerID: ids.NewV7().String(), ChallanDate: now, Now: now}
+	in := jobwork.NewInput{ID: jobwork.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()), NumberSeq: 1,
+		Actor: memberid.ID(ids.NewV7().String()), JobWorkerID: ids.NewV7().String(), ChallanDate: now, Now: now}
 	_, err := jobwork.New(in)
 	require.ErrorIs(t, err, jobwork.ErrInvalid, "no lines")
 	in.Lines = []jobwork.LineInput{{MaterialID: m, UQC: "NOS", QtySent: 1}, {MaterialID: m, UQC: "NOS", QtySent: 2}}

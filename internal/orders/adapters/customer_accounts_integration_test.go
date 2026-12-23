@@ -2,7 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — customer accounts, the credit exposure read and the credit gate on real Postgres under RLS.
-// arch-test:raw-sql-reason — counts the append-only history and plans the SHIPPED exposure statement as the schema owner.
 
 package adapters_test
 
@@ -24,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -31,9 +31,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/adapterstest"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -55,9 +54,9 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	lead := uuid.NewString()
-	actor := membership.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
 	a, err := repo.GetByID(ctx, tid, lead)
@@ -83,7 +82,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	require.Equal(t, customeraccount.HoldAuto, a.Hold())
 
 	// the other company's lead of the same id reads as defaults (RLS + the tenant predicate)
-	other := tenant.ID(uuid.NewString())
+	other := tenancy.ID(uuid.NewString())
 	b, err := repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead)
 	require.NoError(t, err)
 	require.Zero(t, b.Version())
@@ -91,9 +90,9 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
-	var rows int
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FROM orders.customer_account_history WHERE tenant_id = $1 AND customer_lead_id = $2`, tid.String(), lead).Scan(&rows))
-	require.Equal(t, 2, rows, "one history row per change")
+	rows, err := adapterstest.CustomerHistoryCount(t.Context(), owner, tenancy.ID(tid.String()), lead)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, rows, "one history row per change")
 }
 
 // The exposure is what the customer owes now: the open receivables, their oldest due date, the part
@@ -103,8 +102,8 @@ func TestCustomerExposure_OpenReceivables(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	seedInvoiceGraph(t, tx, other, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -140,8 +139,8 @@ func TestCustomerAccounts_ListOwingFirstThenAccountsOnly(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	seedInvoiceGraph(t, tx, other, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -288,44 +287,12 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	// each table, copied from company 0
 	tables := []string{"orders.receivables", "orders.customer_accounts", "orders.receipts"}
 	tail := pgtest.Tail{Seed: "ca", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ca", 0)}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'INV/' || g, now(),
-		       1000, CASE WHEN g % 10 = 0 THEN 0 ELSE 1000 END, 0, CASE WHEN g % 10 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), current_date + (g % 90)
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
-	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
-	// one in ten an opening credit, one in ten paid
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'OLD-' || g, now(),
-		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
-		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
-		FROM generate_series(1, 25000) g`)
-	require.NoError(t, err)
-	// 6,000 receipts a company over the same customers: one in ten with money on account, one in fifty cancelled, one in
-	// fifty pending or held for an order (whole), the rest set against bills
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
-			on_account_paise, order_id, earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		SELECT gen_random_uuid(), md5('ca' || (g % 5))::uuid, g, md5('cal' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
-		       CASE WHEN g % 10 = 0 OR g % 50 = 7 OR g % 50 IN (3, 28) THEN 100 ELSE 0 END,
-		       CASE WHEN g % 50 IN (3, 28) THEN gen_random_uuid() END,
-		       CASE WHEN g % 50 = 3 THEN 'held' WHEN g % 50 = 28 THEN 'pending' ELSE 'none' END,
-		       now() - (g || ' minutes')::interval, gen_random_uuid(),
-		       CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'keyed twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
-		FROM generate_series(1, 30000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, terms_days, hold, version,
-			created_by_membership_id, updated_by_membership_id, updated_at)
-		SELECT md5('ca' || (g % 5))::uuid, md5('cal' || g)::uuid, 30, 'auto', 1, gen_random_uuid(), gen_random_uuid(), now()
-		FROM generate_series(1, 2000) g`)
-	require.NoError(t, err)
+	require.NoError(t, adapterstest.ReplicaRole(ctx, owner))
+	require.NoError(t, adapterstest.SeedCustomerList(ctx, owner))
 	pgtest.SeedTail(t, owner, tail, tables...) // and analysed
-	var tid, customer, body string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ca1')::uuid::text, md5('cal1')::uuid::text`).Scan(&tid, &customer))
-	require.NoError(t, owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid = 'orders.customer_credit_to_apply_paise(uuid, uuid)'::regprocedure`).Scan(&body))
+	tid, customer := pgtest.Company("ca", 1), pgtest.Company("cal", 1)
+	body, err := adapterstest.CreditToApplyBody(ctx, owner)
+	require.NoError(t, err)
 	body = regexp.MustCompile(`\bp_tenant\b`).ReplaceAllString(body, "$$1::uuid")
 	body = regexp.MustCompile(`\bp_customer\b`).ReplaceAllString(body, "$$2::uuid")
 	credit := pgtest.Statement{SQL: body}
@@ -353,10 +320,9 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	for _, restricted := range []bool{false, true} {
 		leads := []string{}
 		if restricted { // a rep's scope: 40 of the company's customers
-			rows, err := owner.Query(ctx, `SELECT md5('cal' || (1 + 5 * k))::uuid::text FROM generate_series(0, 39) k`)
-			require.NoError(t, err)
-			leads, err = pgx.CollectRows(rows, pgx.RowTo[string])
-			require.NoError(t, err)
+			for k := range 40 {
+				leads = append(leads, pgtest.Company("cal", 1+5*k))
+			}
 		}
 		args := st.Args(t, nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": restricted, "lead_ids": leads,
 			"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51})
@@ -367,7 +333,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 			what := fmt.Sprintf("%s plan (restricted=%v)", mode, restricted)
 			dbtx, err := ordersPool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
@@ -389,7 +355,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		args := st.Args(t, nil, named)
 		dbtx, err := ordersPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid))
 		got, err := st.Plan(ctx, dbtx, args...)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
@@ -399,7 +365,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 }
 
 // storeCreditPolicy writes the company's policy replica with the credit gate on.
-func storeCreditPolicy(t *testing.T, tx *pg.Transactor, tid tenant.ID, limit int64) {
+func storeCreditPolicy(t *testing.T, tx *pg.Transactor, tid tenancy.ID, limit int64) {
 	t.Helper()
 	pol := commercepolicy.Default()
 	pol.Credit.Enabled, pol.Credit.Enforcement, pol.Credit.DefaultLimitPaise = true, commercepolicy.CreditBlock, limit
@@ -410,7 +376,7 @@ func storeCreditPolicy(t *testing.T, tx *pg.Transactor, tid tenant.ID, limit int
 }
 
 // tokenPaidOrder stores a token-paid order of the customer for the credit gate to judge.
-func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string, actor membership.ID) order.ID {
+func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenancy.ID, lead string, actor memberid.ID) order.ID {
 	t.Helper()
 	o, err := order.New(order.NewInput{
 		NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
@@ -435,8 +401,8 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	lead := uuid.NewString()
 	const limit = 100_000 // one order asks 69,500 (94,500 less its held token); two ask 139,000
 	storeCreditPolicy(t, tx, tid, limit)
@@ -478,8 +444,8 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	lead := uuid.NewString()
 	storeCreditPolicy(t, tx, tid, 60_000)
 	orders := adapters.NewOrderRepository(pool, tx)
@@ -577,73 +543,10 @@ func TestCustomerExposure_PlanGate(t *testing.T) {
 	// each table, copied from company 0
 	tables := []string{"orders.receivables", "orders.orders", "orders.payments", "orders.receipts"}
 	tail := pgtest.Tail{Seed: "ce", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ce", 0)}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'INV/' || g, now(),
-		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
-		FROM generate_series(1, 60000) g`)
-	require.NoError(t, err)
-	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
-	// one in ten an opening credit, one in ten paid: the open ones are read with the invoices, by the customer index
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
-		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
-		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
-		FROM generate_series(1, 25000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
-			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
-			company_state_code, place_of_supply, round_off_rule)
-		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
-		       (ARRAY['complete','complete','complete','complete','confirmed','packed','cancelled'])[1 + g % 7], '[]'::jsonb,
-		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid(), '29', '29', false
-		FROM generate_series(1, 40000) g`)
-	require.NoError(t, err)
-	// the open window (invoiced, dispatching, dispatched): 30,000 orders over the same companies and customers, half of them
-	// with their receivable row, half awaiting it, so idx_orders_orders_customer_invoicing holds rows when the plan is taken
-	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
-			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
-			company_state_code, place_of_supply, round_off_rule, invoice_id)
-		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
-		       (ARRAY['invoiced','dispatching','dispatched'])[1 + g % 3], '[]'::jsonb,
-		       1000, 0, 1000, now(), gen_random_uuid(), 40000 + g, gen_random_uuid(), '29', '29', false, md5('inv' || g)::uuid
-		FROM generate_series(1, 30000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
-			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
-		SELECT md5('ce' || (g % 5))::uuid, md5('inv' || g)::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'WIN-' || g, now(),
-		       1000, 0, 0, 1000, now(), gen_random_uuid(), current_date + (g % 90)
-		FROM generate_series(1, 30000) g WHERE g % 2 = 0`)
-	require.NoError(t, err)
-	// every order that was not cancelled was paid in full, once, by a cleared cheque (a full payment is a cheque
-	// clearance's line): the unbilled part reads an order's payments, and the statistics of that table are this test's
-	// own (a payments table an earlier test emptied and vacuumed makes a scan of it the cheapest plan)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
-			cheque_id, cheque_presentation, customer_lead_id)
-		SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'cheque', o.grand_total_paise, now(), now(), gen_random_uuid(), gen_random_uuid(), 1, o.customer_lead_id
-		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g) AND o.state <> 'cancelled'`)
-	require.NoError(t, err)
-	// 6,000 receipts a company over the same customers: one in ten with money on account, one in fifty cancelled, the
-	// rest set against bills; and every other confirmed or packed order holds a token receipt (whole: on account = amount)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
-			on_account_paise, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, g, md5('cl' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
-		       CASE WHEN g % 10 = 0 OR g % 50 = 7 THEN 100 ELSE 0 END, now() - (g || ' minutes')::interval, gen_random_uuid(),
-		       CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'keyed twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
-		FROM generate_series(1, 30000) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
-			on_account_paise, order_id, earmark, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), o.tenant_id, 100000 + o.number_seq, o.customer_lead_id, 300, 'upi', current_date, 300, o.id, 'held', now(), gen_random_uuid()
-		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)
-		AND o.state IN ('confirmed', 'packed') AND o.number_seq % 2 = 0`)
-	require.NoError(t, err)
+	require.NoError(t, adapterstest.ReplicaRole(ctx, owner))
+	require.NoError(t, adapterstest.SeedExposure(ctx, owner))
 	pgtest.SeedTail(t, owner, tail, tables...) // and analysed
-	var tid, lead, body string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ce1')::uuid::text, md5('cl1')::uuid::text`).Scan(&tid, &lead))
+	tid, lead := pgtest.Company("ce", 1), pgtest.Company("cl", 1)
 
 	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "CustomerExposure")
 	args := st.Args(t, nil, map[string]any{"tenant_id": tid, "customer_lead_id": lead, "overdue_before": "2027-01-01"})
@@ -654,7 +557,8 @@ func TestCustomerExposure_PlanGate(t *testing.T) {
 		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, plan)
 	}
 
-	require.NoError(t, owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid = 'orders.customer_credit_to_apply_paise(uuid, uuid)'::regprocedure`).Scan(&body))
+	body, err := adapterstest.CreditToApplyBody(ctx, owner)
+	require.NoError(t, err)
 	body = regexp.MustCompile(`\bp_tenant\b`).ReplaceAllString(body, "$$1::uuid")
 	body = regexp.MustCompile(`\bp_customer\b`).ReplaceAllString(body, "$$2::uuid")
 	credit := pgtest.Statement{SQL: body}
@@ -674,9 +578,9 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
-	member, operator := membership.ID(uuid.NewString()), uuid.New()
+	member, operator := memberid.ID(uuid.NewString()), uuid.New()
 	byMember, byOperator, rolledBack := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	limit := int64(2_500_000)
@@ -708,7 +612,7 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	boom := errors.New("later step failed")
 	c, err := customeraccount.NewImported(tid, rolledBack, intPtr(15), nil, accountOrigin(t, "K-rolled"), member, uuid.Nil, now)
 	require.NoError(t, err)
-	err = tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
+	err = tx.WithinTenantTx(ctx, tenancy.ID(tid), func(ctx context.Context) error {
 		if err := repo.AddMany(ctx, tid, []*customeraccount.Account{c}); err != nil {
 			return err
 		}
@@ -722,13 +626,11 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
-	var imported, operatorRows, total int
-	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE reason = 'Imported' AND version = 1),
-		count(*) FILTER (WHERE operator_person_id = $2 AND created_by_membership_id IS NULL), count(*)
-		FROM orders.customer_account_history WHERE tenant_id = $1`, tid.String(), operator.String()).Scan(&imported, &operatorRows, &total))
-	require.Equal(t, 2, imported, "one Imported history row per account")
-	require.Equal(t, 1, operatorRows)
-	require.Equal(t, 3, total, "plus the member's later change")
+	imported, operatorRows, total, err := adapterstest.CustomerHistoryImportCounts(t.Context(), owner, operator.String(), tenancy.ID(tid.String()))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, imported, "one Imported history row per account")
+	require.EqualValues(t, 1, operatorRows)
+	require.EqualValues(t, 3, total, "plus the member's later change")
 }
 
 // An opening_bills import reads the terms its customers' accounts set, in one statement: an account
@@ -739,14 +641,14 @@ func TestCustomerAccount_ListTermsDays(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	limit := int64(100)
 	own, zero, limitOnly, none, foreign := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	add := func(tid tenant.ID, lead string, terms *int, limit *int64) {
+	add := func(tid tenancy.ID, lead string, terms *int, limit *int64) {
 		t.Helper()
-		a, err := customeraccount.NewImported(tid, lead, terms, limit, accountOrigin(t, "K-"+lead), membership.ID(uuid.NewString()), uuid.Nil, now)
+		a, err := customeraccount.NewImported(tid, lead, terms, limit, accountOrigin(t, "K-"+lead), memberid.ID(uuid.NewString()), uuid.Nil, now)
 		require.NoError(t, err)
 		require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, []*customeraccount.Account{a}))
 	}
@@ -780,12 +682,12 @@ func TestCustomerAccountRepository_SourceKeyIsUnique(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	member := membership.ID(uuid.NewString())
+	member := memberid.ID(uuid.NewString())
 	first, second, third := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	build := func(tid tenant.ID, lead, key string) *customeraccount.Account {
+	build := func(tid tenancy.ID, lead, key string) *customeraccount.Account {
 		t.Helper()
 		a, err := customeraccount.NewImported(tid, lead, intPtr(30), nil, accountOrigin(t, key), member, uuid.Nil, now)
 		require.NoError(t, err)
@@ -828,7 +730,7 @@ func TestCustomerAccount_RegisteredOnlyWhenStored(t *testing.T) {
 	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewCustomerAccountRepository(pool, pg.NewTransactor(pool))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	lead := uuid.NewString()
 	registered := func() int {
@@ -848,7 +750,7 @@ func TestCustomerAccount_RegisteredOnlyWhenStored(t *testing.T) {
 	ten := 10
 	require.NoError(t, repo.UpdateByID(ctx, tid, lead, -1, func(a *customeraccount.Account) (bool, error) {
 		return true, a.Change(customeraccount.ChangeInput{TermsDays: &ten, Hold: customeraccount.HoldAuto, Reason: "set",
-			By: membership.ID(uuid.NewString()), Now: time.Now().UTC()})
+			By: memberid.ID(uuid.NewString()), Now: time.Now().UTC()})
 	}))
 	require.Equal(t, 1, registered())
 }

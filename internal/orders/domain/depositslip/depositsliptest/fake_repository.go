@@ -4,7 +4,7 @@ package depositsliptest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -48,7 +48,7 @@ func (r *FakeRepository) onOtherDraft(s *depositslip.Slip) bool {
 }
 
 // OpenSlipOf answers the draft slip a cheque is on (the command package's OpenSlipReader).
-func (r *FakeRepository) OpenSlipOf(_ context.Context, tid tenant.ID, chequeID cheque.ID) (string, bool, error) {
+func (r *FakeRepository) OpenSlipOf(_ context.Context, tid tenancy.ID, chequeID cheque.ID) (string, bool, error) {
 	for _, s := range r.rows {
 		if s.TenantID != tid || s.State != depositslip.StateDraft {
 			continue
@@ -72,7 +72,7 @@ func (r *FakeRepository) Add(_ context.Context, s *depositslip.Slip) error {
 }
 
 // GetByID returns the slip.
-func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id depositslip.ID) (*depositslip.Slip, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tid tenancy.ID, id depositslip.ID) (*depositslip.Slip, error) {
 	s, ok := r.rows[id]
 	if !ok || s.TenantID != tid {
 		return nil, depositslip.ErrNotFound
@@ -81,7 +81,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id depositsli
 }
 
 // UpdateByID runs fn on a copy and stores it when fn says so.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, id depositslip.ID, fn func(*depositslip.Slip) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenancy.ID, id depositslip.ID, fn func(*depositslip.Slip) (bool, error)) error {
 	s, err := r.GetByID(ctx, tid, id)
 	if err != nil {
 		return err

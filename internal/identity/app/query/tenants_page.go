@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -97,7 +98,7 @@ func (h ListTenantsPageHandler) Handle(ctx context.Context, q ListTenantsPageQue
 
 // platformTenant is the platform company when it passes the filters of the query.
 func (h ListTenantsPageHandler) platformTenant(ctx context.Context, q ListTenantsPageQuery) (TenantView, bool, error) {
-	s, err := slug.New(tenant.PlatformSlug)
+	s, err := slug.New(tenancy.PlatformSlug)
 	if err != nil {
 		return TenantView{}, false, fmt.Errorf("list_tenants_page: platform slug: %w", err)
 	}
@@ -122,11 +123,11 @@ func (h ListTenantsPageHandler) platformTenant(ctx context.Context, q ListTenant
 }
 
 // licensedAmong answers, in one read, which of the companies hold a licence in force today.
-func (h ListTenantsPageHandler) licensedAmong(ctx context.Context, rows []*tenant.Tenant) (map[tenant.ID]bool, error) {
+func (h ListTenantsPageHandler) licensedAmong(ctx context.Context, rows []*tenant.Tenant) (map[tenancy.ID]bool, error) {
 	if len(rows) == 0 {
-		return map[tenant.ID]bool{}, nil
+		return map[tenancy.ID]bool{}, nil
 	}
-	ids := make([]tenant.ID, len(rows))
+	ids := make([]tenancy.ID, len(rows))
 	for i, t := range rows {
 		ids[i] = t.ID()
 	}

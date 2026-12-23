@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -64,7 +64,7 @@ func creditNoteView(orderID order.ID, n *creditnote.CreditNote) CreditNoteView {
 // ListCreditNotesByOrderQuery selects the credit notes of an order. Scope is the caller's lead scope
 // for the order, as for [GetInvoiceByOrderQuery].
 type ListCreditNotesByOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	Scope    leadscope.Scope
 }

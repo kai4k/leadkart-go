@@ -6,10 +6,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 )
@@ -30,7 +30,7 @@ var _ docnumber.Allocator = (*DocumentNumberAllocator)(nil)
 
 // Allocate returns the next number of (tenant, kind): one upsert that creates the counter at 1 or
 // increments it, holding the row lock until the surrounding transaction ends.
-func (a *DocumentNumberAllocator) Allocate(ctx context.Context, tenantID tenant.ID, actor membership.ID, kind docnumber.Kind) (int64, error) {
+func (a *DocumentNumberAllocator) Allocate(ctx context.Context, tenantID tenancy.ID, actor memberid.ID, kind docnumber.Kind) (int64, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return 0, ErrNoTx

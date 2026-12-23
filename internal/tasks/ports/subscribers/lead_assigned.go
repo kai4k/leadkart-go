@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 )
 
@@ -43,7 +43,7 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *integrationeve
 		from = evt.PreviousAssignee.String()
 	}
 	cmd := command.MoveLeadWorkItemsCommand{
-		TenantID: tenant.ID(evt.TenantIDClaim.String()),
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()),
 		LeadID:   evt.LeadID.String(),
 		From:     from,
 		To:       evt.AssigneeMembershipID.String(),

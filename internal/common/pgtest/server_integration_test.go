@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — the harness is under test: database names, roles and grants are read from the server itself.
-
 package pgtest_test
 
 import (
@@ -12,20 +10,28 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest/pgtestdb"
 )
 
-func queryOne[T any](ctx context.Context, t *testing.T, dsn, sql string, args ...any) T {
+// queryOne connects to dsn and runs one generated pgtestdb read on it.
+func queryOne[T any](ctx context.Context, t *testing.T, dsn string, read func(*pgtestdb.Queries, context.Context) (T, error)) T {
 	t.Helper()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	var v T
-	if err := conn.QueryRow(ctx, sql, args...).Scan(&v); err != nil {
-		t.Fatalf("%s: %v", sql, err)
+	v, err := read(pgtestdb.New(conn), ctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
 	}
 	return v
+}
+
+// databaseExists asks the server behind dsn whether a database of that name is there.
+func databaseExists(ctx context.Context, t *testing.T, dsn, name string) bool {
+	t.Helper()
+	return queryOne(ctx, t, dsn, func(q *pgtestdb.Queries, ctx context.Context) (bool, error) { return q.DatabaseExists(ctx, name) })
 }
 
 // One server, one database per test: each is migrated, carries production's grants, is invisible to
@@ -49,25 +55,23 @@ func TestServer_GivesEachTestItsOwnMigratedDatabase(t *testing.T) {
 		if db.Name == keeper.Name {
 			t.Fatalf("two tests share database %s", db.Name)
 		}
-		queryOne[int](ctx, t, db.OwnerDSN, `SELECT count(*) FROM goose_db_version WHERE version_id > 0 HAVING count(*) > 100`)
-		if !queryOne[bool](ctx, t, db.AppDSN, `SELECT has_table_privilege('identity.persons', 'SELECT, INSERT, UPDATE, DELETE')`) {
+		queryOne(ctx, t, db.OwnerDSN, (*pgtestdb.Queries).GooseMigrationsApplied)
+		if !queryOne(ctx, t, db.AppDSN, (*pgtestdb.Queries).AppRoleHasPersonsGrants) {
 			t.Fatal("the clone lacks the application role's grants")
 		}
-		if got := queryOne[string](ctx, t, db.AppDSN, `SELECT current_user || '@' || current_database()`); got != "leadkart_app@"+db.Name {
+		if got := queryOne(ctx, t, db.AppDSN, (*pgtestdb.Queries).CurrentUserAtDatabase); got != "leadkart_app@"+db.Name {
 			t.Fatalf("app connection is %s", got)
 		}
 		conn, err := pgx.Connect(ctx, db.OwnerDSN) // left open: the drop must not wait for it
 		if err != nil {
 			t.Fatalf("connect: %v", err)
 		}
-		if _, err := conn.Exec(ctx, `CREATE TABLE public.only_here (id int)`); err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if queryOne[bool](ctx, t, keeper.OwnerDSN, `SELECT to_regclass('public.only_here') IS NOT NULL`) {
+		runFixture(t, conn, "only_here")
+		if queryOne(ctx, t, keeper.OwnerDSN, (*pgtestdb.Queries).OnlyHereExists) {
 			t.Fatal("a sibling database sees this test's table")
 		}
 	})
-	if queryOne[bool](ctx, t, keeper.OwnerDSN, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, gone) {
+	if databaseExists(ctx, t, keeper.OwnerDSN, gone) {
 		t.Fatalf("database %s outlived its test", gone)
 	}
 }
@@ -88,7 +92,7 @@ func TestServer_EmptyDatabaseTakesItsRolesWithIt(t *testing.T) {
 
 	t.Run("makes a role", func(t *testing.T) { // arch-test:serial — the check after it needs the database already dropped
 		db := srv.EmptyDatabase(t, "leadkart_app")
-		if queryOne[bool](ctx, t, db.OwnerDSN, `SELECT to_regnamespace('identity') IS NOT NULL`) {
+		if queryOne(ctx, t, db.OwnerDSN, (*pgtestdb.Queries).IdentitySchemaExists) {
 			t.Fatal("the database is not empty")
 		}
 		conn, err := pgx.Connect(ctx, db.OwnerDSN)
@@ -96,11 +100,9 @@ func TestServer_EmptyDatabaseTakesItsRolesWithIt(t *testing.T) {
 			t.Fatalf("connect: %v", err)
 		}
 		defer func() { _ = conn.Close(ctx) }()
-		if _, err := conn.Exec(ctx, `CREATE ROLE leadkart_app; GRANT CREATE ON SCHEMA public TO leadkart_app`); err != nil {
-			t.Fatalf("role: %v", err)
-		}
+		runFixture(t, conn, "app_role")
 	})
-	if queryOne[bool](ctx, t, keeper.OwnerDSN, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'leadkart_app')`) {
+	if queryOne(ctx, t, keeper.OwnerDSN, (*pgtestdb.Queries).AppRoleExists) {
 		t.Fatal("the role outlived its test")
 	}
 }

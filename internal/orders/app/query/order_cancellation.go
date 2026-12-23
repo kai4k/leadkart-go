@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 )
 
@@ -40,7 +40,7 @@ type CancellationView struct {
 
 // SettlementLoader reads an order's cancel settlement.
 type SettlementLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, orderID cancelsettlement.ID) (*cancelsettlement.Settlement, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, orderID cancelsettlement.ID) (*cancelsettlement.Settlement, error)
 }
 
 // ReturnsAfterSettlement is what the bank returned on a cancelled order after its settlement: the cheque returns recorded
@@ -53,12 +53,12 @@ type ReturnsAfterSettlement struct {
 // SettlementAftermathReader reads, in one statement from the order's own rows, the cheque returns recorded on the order
 // after settledAt and the order_transfer receipt the settlement wrote, if it stands.
 type SettlementAftermathReader interface {
-	GetReturnsAfterSettlement(ctx context.Context, tid tenant.ID, orderID string, settledAt time.Time) (ReturnsAfterSettlement, error)
+	GetReturnsAfterSettlement(ctx context.Context, tid tenancy.ID, orderID string, settledAt time.Time) (ReturnsAfterSettlement, error)
 }
 
 // OrderCancellationQuery is the order as the order read loaded it.
 type OrderCancellationQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Order    OrderView
 }
 

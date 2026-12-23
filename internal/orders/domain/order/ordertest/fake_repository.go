@@ -9,7 +9,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -51,7 +51,7 @@ func (r *FakeRepository) Add(_ context.Context, o *order.Order) error {
 
 // GetByID satisfies [order.Repository].
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id order.ID,
+	_ context.Context, tenantID tenancy.ID, id order.ID,
 ) (*order.Order, error) {
 	o, ok := r.Store[id]
 	if !ok || o.TenantID() != tenantID {
@@ -61,7 +61,7 @@ func (r *FakeRepository) GetByID(
 }
 
 // GetByIDs satisfies [order.Repository].
-func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []order.ID) ([]*order.Order, error) {
+func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenancy.ID, ids []order.ID) ([]*order.Order, error) {
 	sorted := slices.Clone(ids)
 	slices.Sort(sorted)
 	out := make([]*order.Order, 0, len(sorted))
@@ -75,7 +75,7 @@ func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []o
 
 // UpdateByID satisfies [order.Repository].
 func (r *FakeRepository) UpdateByID(
-	ctx context.Context, tenantID tenant.ID, id order.ID,
+	ctx context.Context, tenantID tenancy.ID, id order.ID,
 	mutator func(*order.Order) (bool, error),
 ) error {
 	o, err := r.GetByID(ctx, tenantID, id)

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -15,7 +15,7 @@ import (
 func confirmedUnder(t *testing.T, request string) *order.Order {
 	t.Helper()
 	o := tokenOrderAt(t, order.StateTokenPaid, receiptRef(), "")
-	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: membership.ID(ids.NewV7().String()), Now: fixedNow(), ReservationRequestID: request}))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: memberid.ID(ids.NewV7().String()), Now: fixedNow(), ReservationRequestID: request}))
 	_ = o.PullEvents()
 	return o
 }
@@ -57,7 +57,7 @@ func TestOrder_ReturnToQuotationClearsTheStockState(t *testing.T) {
 	o := tokenOrderAt(t, order.StateConfirmed, ref, request)
 	require.True(t, o.StockShort(request, shortLine(), nil, fixedNow()))
 
-	moved, err := o.ReturnToQuotation(ref, ids.NewV7().String(), membership.ID(ids.NewV7().String()), fixedNow().Add(time.Hour))
+	moved, err := o.ReturnToQuotation(ref, ids.NewV7().String(), memberid.ID(ids.NewV7().String()), fixedNow().Add(time.Hour))
 
 	require.NoError(t, err)
 	require.True(t, moved)
@@ -69,7 +69,7 @@ func TestOrder_CancelClearsAnUnansweredStockState(t *testing.T) {
 	request := ids.NewV7().String()
 	o := confirmedUnder(t, request)
 
-	require.NoError(t, o.Cancel("x", "", nil, membership.ID(ids.NewV7().String()), "", fixedNow()))
+	require.NoError(t, o.Cancel("x", "", nil, memberid.ID(ids.NewV7().String()), "", fixedNow()))
 
 	requireNoStock(t, o)
 	require.False(t, o.StockReserved(request, fixedNow()), "a late answer finds a cancelled order")
@@ -86,7 +86,7 @@ func requireNoStock(t *testing.T, o *order.Order) {
 
 func TestOrder_RetryReservation(t *testing.T) {
 	t.Parallel()
-	request, next, actor := ids.NewV7().String(), ids.NewV7().String(), membership.ID(ids.NewV7().String())
+	request, next, actor := ids.NewV7().String(), ids.NewV7().String(), memberid.ID(ids.NewV7().String())
 	later := fixedNow().Add(time.Hour)
 	o := confirmedUnder(t, request)
 	require.NoError(t, o.RetryReservation(next, actor, later), "awaiting")

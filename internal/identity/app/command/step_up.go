@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -34,7 +34,7 @@ var ErrStepUpRequired = errors.New("mfa: a recent step-up is required")
 // last step-up, and whether it is a staff member's.
 type SignedInSession struct {
 	PersonID person.ID
-	LoginID  membership.ID
+	LoginID  memberid.ID
 	FamilyID refreshtoken.FamilyID
 	StepUpAt time.Time
 	// Platform is a session of the platform company: a staff member's (self enrolment is theirs only).
@@ -114,7 +114,7 @@ func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, g gue
 	if err != nil {
 		return err
 	}
-	return h.attemptCode(ctx, s.PersonID, []membership.ID{s.LoginID}, counter, g, func(ctx context.Context, a codeAttempt) error {
+	return h.attemptCode(ctx, s.PersonID, []memberid.ID{s.LoginID}, counter, g, func(ctx context.Context, a codeAttempt) error {
 		return h.codeInTx(ctx, s, counter, a, prove, then)
 	})
 }

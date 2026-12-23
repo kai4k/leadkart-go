@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/goleak"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 )
@@ -64,7 +65,7 @@ func fixtureForm(t *testing.T) leadform.Form {
 	f, err := leadform.New(leadform.Input{
 		ContactName:    "Acme Pharma Integration",
 		MobileE164:     "+919876543210",
-		Email:          "ops@acme.test",
+		Email:          faketest.New(t).Email("ops"),
 		Pincode:        "411001",
 		City:           "Pune",
 		District:       "Pune",

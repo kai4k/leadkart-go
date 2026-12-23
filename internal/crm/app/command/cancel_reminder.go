@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CancelReminderCommand carries a cancellation request. Reason is
@@ -15,7 +15,7 @@ import (
 //
 // TenantID is the caller's tenant scope (TDL canon per ADR 0062).
 type CancelReminderCommand struct {
-	TenantID                tenant.ID
+	TenantID                tenancy.ID
 	ReminderID              reminder.ID
 	CancelledByMembershipID string
 	Reason                  string

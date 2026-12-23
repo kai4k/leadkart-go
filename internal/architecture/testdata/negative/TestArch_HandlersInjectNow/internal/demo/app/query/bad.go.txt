@@ -1,0 +1,7 @@
+package query
+
+import "time"
+
+type BadHandler struct{}
+
+func (h *BadHandler) Handle() time.Time { return time.Now() }

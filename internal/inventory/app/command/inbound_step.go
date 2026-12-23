@@ -3,7 +3,7 @@ package command
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -23,7 +23,7 @@ type inboundStep struct {
 
 // inboundLine is what one inbound movement records on the ledger.
 type inboundLine struct {
-	Actor           membership.ID
+	Actor           memberid.ID
 	Quantity        int64
 	Reason          string
 	SourceReference *string

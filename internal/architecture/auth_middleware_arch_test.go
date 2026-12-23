@@ -6,43 +6,37 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
-// publicRoutesAllowList enumerates routes that legitimately ship with NO auth
-// gate at all: the endpoints that pre-date the JWT exchange (login, refresh,
-// logout) or serve non-product surface (docs, openapi). Asserted
-// exactly: an unlisted route without a gate fails, a listed one that is not
-// registered (or has a gate) fails. health/alive/ready are registered by
-// internal/common/obs, outside the scanned surface.
-// arch-relaxation: TestArch_EveryAuthenticatedRouteHasMiddleware | Public routes without an auth gate: sign-in, refresh, logout-adjacent, docs and the root redirect. Asserted exactly: a listed route that gains a gate fails too.
-var publicRoutesAllowList = map[string]bool{
-	"GET /{$}":                  true, // root redirect to docs
-	"GET /favicon.ico":          true,
-	"GET /docs":                 true,
-	"GET /docs/":                true,
-	"GET /openapi.yaml":         true,
-	"POST /api/v1/auth/login":   true,
-	"POST /api/v1/auth/refresh": true,
-	"POST /api/v1/auth/logout":  true,
-	// ADR 0093: the sign-in captcha challenge, fetched before there is any credential.
-	"GET /api/v1/auth/login/challenges": true,
-	// ADR 0079: the company choice; the signed company-choice token is the credential.
-	"POST /api/v1/auth/login/companies": true,
-	"POST /api/v1/auth/login/company":   true,
-	// Staff two-step sign-in (production lane Task 14): the signed MFA challenge token a right
-	// password earned is the credential.
-	"POST /api/v1/auth/login/mfa":                        true,
-	"POST /api/v1/auth/login/mfa/enrolment":              true,
-	"POST /api/v1/auth/login/mfa/enrolment/confirmation": true,
-	// ADR 0091: a shared document; the unguessable expiring share token in the path is the credential.
-	"GET /api/v1/shared-documents/{shareTokenId}": true,
+// publicAPIRoutes reads the unauthenticated API routes from the contract itself: an operation that
+// declares `security: []` in api/openapi.yaml is public (login, refresh, logout, the sign-in steps, a
+// shared document whose token is the credential). Anything else under /api/ must carry an auth gate.
+// Routes outside /api/ (root redirect, favicon, docs, the spec file) are the host's own surface, not the
+// product API, and are not examined.
+func publicAPIRoutes(t *testing.T) map[string]bool {
+	t.Helper()
+	return publicAPIRoutesIn(loadSpec(t))
+}
+
+func publicAPIRoutesIn(doc map[string]any) map[string]bool {
+	out := map[string]bool{}
+	paths, _ := doc["paths"].(map[string]any)
+	for path, raw := range paths {
+		methods, _ := raw.(map[string]any)
+		for method, opRaw := range methods {
+			op, _ := opRaw.(map[string]any)
+			if sec, ok := op["security"].([]any); ok && len(sec) == 0 {
+				out[strings.ToUpper(method)+" "+path] = true
+			}
+		}
+	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -56,29 +50,42 @@ var publicRoutesAllowList = map[string]bool{
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryAuthenticatedRouteHasMiddleware(t *testing.T) {
 	t.Parallel()
-	routes, offences := scanAllRoutes(t)
+	runGate(t, "TestArch_EveryAuthenticatedRouteHasMiddleware", checkEveryAuthenticatedRouteHasMiddleware)
+}
+
+func checkEveryAuthenticatedRouteHasMiddleware(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	routes, offences := fxaRoutes(t, root, ext)
 	failOnOffences(t, offences)
 	if len(routes) == 0 {
 		t.Fatal("scanner found no routes")
 	}
+	var out []finding
+	public := publicAPIRoutesIn(fxaSpec(t, root, ext))
 	registered := map[string]routeReg{}
 	for _, reg := range routes {
 		registered[reg.Pattern] = reg
-		if publicRoutesAllowList[reg.Pattern] {
+		_, path, _ := strings.Cut(reg.Pattern, " ")
+		if !strings.HasPrefix(path, "/api/") {
+			continue
+		}
+		key := reg.File + ":" + reg.Pattern
+		if public[reg.Pattern] {
 			if reg.firstGate() >= 0 {
-				t.Errorf("publicRoutesAllowList entry %q carries an auth gate — remove it from the list", reg.Pattern)
+				out = append(out, finding{key, fmt.Sprintf("%s:%d â€” %s declares `security: []` in the OpenAPI spec but carries an auth gate", reg.File, reg.Line, reg.Pattern)})
 			}
 			continue
 		}
 		if reg.firstGate() < 0 {
-			t.Errorf("%s:%d — %s lacks an authn.Require* gate (add the gate, or list it in publicRoutesAllowList if it is intentionally unauthenticated)", reg.File, reg.Line, reg.Pattern)
+			out = append(out, finding{key, fmt.Sprintf("%s:%d â€” %s lacks an authn.Require* gate (add the gate, or declare `security: []` on the operation in api/openapi.yaml if it is intentionally unauthenticated)", reg.File, reg.Line, reg.Pattern)})
 		}
 	}
-	for key := range publicRoutesAllowList {
+	for key := range public {
 		if _, ok := registered[key]; !ok {
-			t.Errorf("publicRoutesAllowList entry %q is not registered — remove it", key)
+			out = append(out, finding{"openapi:" + key, fmt.Sprintf("OpenAPI operation %q declares `security: []` but no route is registered for it", key)})
 		}
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -97,54 +104,38 @@ func TestArch_EveryAuthenticatedRouteHasMiddleware(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PermissionConstantsFromCatalog(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PermissionConstantsFromCatalog", checkPermissionConstantsFromCatalog)
+}
 
-	type violation struct {
-		file string
-		line int
-		fn   string
-		lit  string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		portsDir := filepath.Join(internalDir(t), mod, "ports")
-		walkGoFiles(t, portsDir, false, func(path string, src []byte) {
-			fset, f := parseFile(t, path, src)
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				name := callName(call.Fun)
-				if name != "RequirePermission" && name != "RequireAnyPermission" {
-					return true
-				}
-				for _, arg := range call.Args {
-					lit, ok := arg.(*ast.BasicLit)
-					if !ok {
-						continue
-					}
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(lit.Pos()).Line,
-						fn:   name,
-						lit:  lit.Value,
-					})
-				}
-				return true
-			})
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("PERMISSION-STRING-LITERAL VIOLATIONS — %d", len(violations))
-		t.Logf("Use a constant from permission.IdentityPermissions.* —")
-		t.Logf("string literals bypass the closed-set catalogue + break")
-		t.Logf("rename refactors.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s called with string literal %s", v.file, v.line, v.fn, v.lit)
+func checkPermissionConstantsFromCatalog(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if mod, rest, ok := internalModuleOf(goModule + rel); !ok || mod == "common" || mod == "architecture" || !under(rest, "ports") {
+			return
 		}
-	}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := callName(call.Fun)
+			if name != "RequirePermission" && name != "RequireAnyPermission" {
+				return true
+			}
+			for _, arg := range call.Args {
+				if lit, ok := arg.(*ast.BasicLit); ok {
+					out = append(out, finding{key: rel + ":" + name, msg: name + " called with string literal " + lit.Value + "; use a constant from the permission catalogue"})
+				}
+			}
+			return true
+		})
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -162,41 +153,40 @@ func TestArch_PermissionConstantsFromCatalog(t *testing.T) {
 // in this order.
 func TestArch_MiddlewareOrderCanonical(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MiddlewareOrderCanonical", checkMiddlewareOrderCanonical)
+}
 
+func checkMiddlewareOrderCanonical(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	canonical := []string{"Correlation", "RequestLog", "Recover", "ipLimiter", "Middleware"}
-	// We accept a relaxed shape: the body must contain each marker
-	// substring in order. `ipLimiter.Middleware()` registers the rate-
-	// limit middleware; `idempotency.Middleware(...)` registers the
-	// idempotency middleware. The marker check is substring-presence.
 
-	chainPath := filepath.Join(internalDir(t), "common", "httpmw", "chain.go")
+	chainPath := filepath.Join(root, "internal", "common", "httpmw", "chain"+ext)
 	raw, err := readFileBytes(chainPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", chainPath, err)
 	}
 	text := string(raw)
-	// Locate the PublicChain function body — we slice from the func
-	// signature to the trailing closing `}`.
 	start := strings.Index(text, "func PublicChain(")
 	if start < 0 {
 		t.Fatal("could not locate PublicChain in chain.go")
 	}
-	// Take the next 2000 bytes — sufficient to span the func body.
 	end := start + 2000
 	if end > len(text) {
 		end = len(text)
 	}
 	body := text[start:end]
 
+	var out []finding
 	pos := 0
 	for _, marker := range canonical {
 		next := strings.Index(body[pos:], marker)
 		if next < 0 {
-			t.Errorf("PublicChain body missing marker %q at or after offset %d", marker, pos)
+			out = append(out, finding{"internal/common/httpmw/chain.go:" + marker, fmt.Sprintf("PublicChain body missing marker %q at or after offset %d", marker, pos)})
 			continue
 		}
 		pos += next + len(marker)
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -209,32 +199,20 @@ func TestArch_MiddlewareOrderCanonical(t *testing.T) {
 // the original response without re-executing.
 func TestArch_IdempotencyOnMutationEndpoints(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IdempotencyOnMutationEndpoints", checkIdempotencyOnMutationEndpoints)
+}
 
-	raw, err := readFileBytes(apiSpecPath(t))
-	if err != nil {
-		t.Fatalf("read openapi.yaml: %v", err)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("unmarshal openapi.yaml: %v", err)
-	}
+func checkIdempotencyOnMutationEndpoints(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	doc := fxaSpec(t, root, ext)
 	paths, _ := doc["paths"].(map[string]any)
 	if paths == nil {
 		t.Fatal("openapi.yaml has no paths object")
 	}
 
-	// Everything under /api/v1/auth/ ignores X-Command-Id (ADR 0068 D11): login and
-	// refresh answers carry plaintext refresh tokens, request bodies carry passwords,
-	// and a credential exchange is not a command to replay. The header is therefore
-	// not declared there; the middleware ignores it and stores nothing
-	// (authn.IdempotencyCallerKeyer returns idempotency.Ineligible).
 	exempt := map[string]bool{}
 
-	type violation struct {
-		op string
-	}
-	var violations []violation
-
+	var out []finding
 	for pathKey, raw := range paths {
 		methods, _ := raw.(map[string]any)
 		for method, opRaw := range methods {
@@ -251,31 +229,21 @@ func TestArch_IdempotencyOnMutationEndpoints(t *testing.T) {
 			hasXCmdID := false
 			for _, p := range params {
 				pm, _ := p.(map[string]any)
-				// Inline form: `{ name: X-Command-Id, in: header, ... }`.
 				if name, _ := pm["name"].(string); strings.EqualFold(name, "X-Command-Id") {
 					hasXCmdID = true
 					break
 				}
-				// $ref form: `{ $ref: '#/components/parameters/XCommandId' }`.
-				// Stripe / Auth0 canon: shared parameter components are reused
-				// across operations via $ref, NOT inlined on every op.
 				if ref, _ := pm["$ref"].(string); strings.HasSuffix(ref, "/parameters/XCommandId") {
 					hasXCmdID = true
 					break
 				}
 			}
 			if !hasXCmdID {
-				violations = append(violations, violation{op: key})
+				out = append(out, finding{key, "openapi.yaml: POST/PUT/PATCH op missing X-Command-Id parameter â€” add `parameters: [{$ref: '#/components/parameters/XCommandId'}]` (Stripe canon + ADR 0031)"})
 			}
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Errorf("openapi.yaml: %d POST/PUT/PATCH op(s) missing X-Command-Id parameter — add `parameters: [{$ref: '#/components/parameters/XCommandId'}]` (Stripe canon + ADR 0031):", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s", v.op)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -292,6 +260,11 @@ func TestArch_IdempotencyOnMutationEndpoints(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PasswordFieldsTyped(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PasswordFieldsTyped", checkPasswordFieldsTyped)
+}
+
+func checkPasswordFieldsTyped(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	inputSuffixes := []string{"Command", "Request", "Input", "Cmd", "Body", "Payload"}
 	// arch-relaxation: TestArch_PasswordFieldsTyped | Domain value objects, config structs and the one-time temporary-password responses that legitimately carry a string password (ADR 0078, ADR 0079: no-store, never logged).
@@ -314,15 +287,13 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 		"ReactivateUserResponse": true,
 	}
 
-	type violation struct {
-		file string
-		line int
-		typ  string
-	}
-	var violations []violation
+	var out []finding
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			ts, ok := n.(*ast.TypeSpec)
 			if !ok {
@@ -357,11 +328,7 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 						}
 					}
 					if !ok {
-						violations = append(violations, violation{
-							file: path,
-							line: fset.Position(field.Pos()).Line,
-							typ:  ts.Name.Name + "." + fn.Name,
-						})
+						out = append(out, finding{key: rel + ":" + ts.Name.Name + "." + fn.Name, msg: "a plain-text password string on a non-input struct; keep it to command-input DTOs"})
 					}
 				}
 			}
@@ -369,15 +336,7 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("PASSWORD-FIELD ON NON-INPUT-DTO VIOLATIONS — %d", len(violations))
-		t.Logf("Plain-text passwords belong only on command-input DTOs (the")
-		t.Logf("type that received the request body). Response / response-DTO")
-		t.Logf("structs must use hashed form or omit entirely.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s (string) on non-input struct", v.file, v.line, v.typ)
-		}
-	}
+	return out
 }
 
 // ============================================================================
@@ -394,19 +353,23 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 // + Auth0 best practices canon.
 func TestArch_AccessTokenTTLBounded(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AccessTokenTTLBounded", checkAccessTokenTTLBounded)
+}
 
-	path := filepath.Join(repoRoot(t), "internal", "identity", "app", "jwt", "jwt.go")
+func checkAccessTokenTTLBounded(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	const key = "internal/identity/app/jwt/jwt.go"
+	path := filepath.Join(root, "internal", "identity", "app", "jwt", "jwt"+ext)
 	src, err := readFileBytes(path)
 	if err != nil {
 		t.Fatalf("read jwt.go: %v", err)
 	}
 	body := string(src)
 
-	// Find the AccessTokenTTL = <duration> line.
 	re := regexp.MustCompile(`AccessTokenTTL\s*=\s*([\d]+)\s*\*\s*time\.(Minute|Hour|Second)`)
 	m := re.FindStringSubmatch(body)
 	if m == nil {
-		t.Fatal("AccessTokenTTL constant not declared in canonical `N * time.Unit` form")
+		return []finding{{key, "AccessTokenTTL constant not declared in canonical `N * time.Unit` form"}}
 	}
 	n := atoi(m[1])
 	var minutes int
@@ -419,8 +382,9 @@ func TestArch_AccessTokenTTLBounded(t *testing.T) {
 		minutes = n * 60
 	}
 	if minutes > 30 {
-		t.Fatalf("AccessTokenTTL = %d minutes (cap 30; OAuth 2.1 + Auth0 best-practice)", minutes)
+		return []finding{{key, fmt.Sprintf("AccessTokenTTL = %d minutes (cap 30; OAuth 2.1 + Auth0 best-practice)", minutes)}}
 	}
+	return nil
 }
 
 // ----------------------------------------------------------------------------
@@ -436,17 +400,18 @@ func TestArch_AccessTokenTTLBounded(t *testing.T) {
 // constant declarations and bound them.
 func TestArch_RefreshTokenTTLBounded(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RefreshTokenTTLBounded", checkRefreshTokenTTLBounded)
+}
 
+func checkRefreshTokenTTLBounded(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	maxMinutes := 14 * 24 * 60 // 14 days
 
 	re := regexp.MustCompile(`(?i)refresh\w*TTL\s*=\s*([\d]+)\s*\*\s*([\d]+)?\s*\*?\s*time\.(Hour|Minute|Second)`)
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, filepath.Join(root, "identity"), true, func(path string, src []byte) {
-		body := string(src)
-		for _, m := range re.FindAllStringSubmatch(body, -1) {
+	var out []finding
+	walkSources(t, root, "internal/identity", ext, true, func(rel string, src []byte) {
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
 			n := atoi(m[1])
 			mult := 1
 			if m[2] != "" {
@@ -462,15 +427,11 @@ func TestArch_RefreshTokenTTLBounded(t *testing.T) {
 				minutes = n * mult * 60
 			}
 			if minutes > maxMinutes {
-				bad = append(bad, pathToSlash(path)+": "+m[0])
+				out = append(out, finding{key: rel, msg: "refresh-token TTL exceeds 14d (security.md): " + m[0]})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("refresh-token TTL exceeds 14d (security.md):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -486,7 +447,12 @@ func TestArch_RefreshTokenTTLBounded(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_JWTSigningMethodHS256OrRS256(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_JWTSigningMethodHS256OrRS256", checkJWTSigningMethodHS256OrRS256)
+}
 
+func checkJWTSigningMethodHS256OrRS256(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	allowed := map[string]bool{
 		"SigningMethodHS256": true,
 		"SigningMethodHS384": true,
@@ -497,25 +463,20 @@ func TestArch_JWTSigningMethodHS256OrRS256(t *testing.T) {
 	}
 
 	re := regexp.MustCompile(`SigningMethod\w+`)
-	root := internalDir(t)
-	var bad []string
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		body := stripGoComments(string(src))
 		for _, m := range re.FindAllString(body, -1) {
 			if m == "SigningMethod" {
 				continue
 			}
 			if !allowed[m] {
-				bad = append(bad, pathToSlash(path)+": "+m)
+				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + m})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("non-canonical JWT signing method (HS* or RS* only; `none` banned per CVE-2015-9235):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -528,19 +489,26 @@ func TestArch_JWTSigningMethodHS256OrRS256(t *testing.T) {
 // can't route to it).
 func TestArch_JWTKidHeaderRequired(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_JWTKidHeaderRequired", checkJWTKidHeaderRequired)
+}
 
-	path := filepath.Join(repoRoot(t), "internal", "identity", "app", "jwt", "jwt.go")
+func checkJWTKidHeaderRequired(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	const key = "internal/identity/app/jwt/jwt.go"
+	path := filepath.Join(root, "internal", "identity", "app", "jwt", "jwt"+ext)
 	src, err := readFileBytes(path)
 	if err != nil {
 		t.Fatalf("read jwt.go: %v", err)
 	}
 	body := string(src)
+	var out []finding
 	if !strings.Contains(body, `Header["kid"]`) {
-		t.Fatal("jwt.go does not set Header[\"kid\"] on issued tokens (rotation breaks)")
+		out = append(out, finding{key + ":issue", `jwt.go does not set Header["kid"] on issued tokens (rotation breaks)`})
 	}
 	if !strings.Contains(body, `t.Header["kid"]`) {
-		t.Fatal("jwt.go does not read Header[\"kid\"] on Verify (no key-routing)")
+		out = append(out, finding{key + ":verify", `jwt.go does not read Header["kid"] on Verify (no key-routing)`})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -552,11 +520,15 @@ func TestArch_JWTKidHeaderRequired(t *testing.T) {
 // format is the only acceptable hash format in the codebase.
 func TestArch_NoBcryptOrScrypt(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoBcryptOrScrypt", checkNoBcryptOrScrypt)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoBcryptOrScrypt(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, true, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, true, func(path string, src []byte) {
 		for _, im := range parseImports(t, path, src) {
 			if strings.HasSuffix(im, "/bcrypt") || strings.HasSuffix(im, "/scrypt") {
 				// Allow tests that explicitly assert non-use.
@@ -564,15 +536,11 @@ func TestArch_NoBcryptOrScrypt(t *testing.T) {
 					strings.Contains(string(src), "// arch-test:asserts-non-use") {
 					continue
 				}
-				bad = append(bad, pathToSlash(path)+": imports "+im)
+				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": imports " + im})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("bcrypt/scrypt imported (ADR 0012 locks Argon2id):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -586,8 +554,13 @@ func TestArch_NoBcryptOrScrypt(t *testing.T) {
 // replacement, not constrained-hardware.
 func TestArch_Argon2ParamsMeetOWASP(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_Argon2ParamsMeetOWASP", checkArgon2ParamsMeetOWASP)
+}
 
-	path := filepath.Join(repoRoot(t), "internal", "identity", "app", "argon2", "argon2.go")
+func checkArgon2ParamsMeetOWASP(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	const key = "internal/identity/app/argon2/argon2.go"
+	path := filepath.Join(root, "internal", "identity", "app", "argon2", "argon2"+ext)
 	src, err := readFileBytes(path)
 	if err != nil {
 		t.Fatalf("read argon2.go: %v", err)
@@ -602,7 +575,7 @@ func TestArch_Argon2ParamsMeetOWASP(t *testing.T) {
 	iterM := iterRE.FindStringSubmatch(body)
 	parM := parRE.FindStringSubmatch(body)
 	if memM == nil || iterM == nil || parM == nil {
-		t.Fatal("argon2.go missing canonical Memory/Iterations/Parallel constants")
+		return []finding{{key, "argon2.go missing canonical Memory/Iterations/Parallel constants"}}
 	}
 
 	mem := atoi(memM[1])
@@ -612,15 +585,17 @@ func TestArch_Argon2ParamsMeetOWASP(t *testing.T) {
 	iter := atoi(iterM[1])
 	par := atoi(parM[1])
 
+	var out []finding
 	if mem < 19*1024 {
-		t.Errorf("Argon2 Memory = %d KiB; OWASP 2025 floor 19456 KiB (19 MiB)", mem)
+		out = append(out, finding{key + ":Memory", fmt.Sprintf("Argon2 Memory = %d KiB; OWASP 2025 floor 19456 KiB (19 MiB)", mem)})
 	}
 	if iter < 2 {
-		t.Errorf("Argon2 Iterations = %d; OWASP 2025 floor 2", iter)
+		out = append(out, finding{key + ":Iterations", fmt.Sprintf("Argon2 Iterations = %d; OWASP 2025 floor 2", iter)})
 	}
 	if par < 1 {
-		t.Errorf("Argon2 Parallel = %d; minimum 1", par)
+		out = append(out, finding{key + ":Parallel", fmt.Sprintf("Argon2 Parallel = %d; minimum 1", par)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -634,11 +609,15 @@ func TestArch_Argon2ParamsMeetOWASP(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoCryptoMd5OrSha1ForSecurity(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoCryptoMd5OrSha1ForSecurity", checkNoCryptoMd5OrSha1ForSecurity)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoCryptoMd5OrSha1ForSecurity(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		for _, im := range parseImports(t, path, src) {
 			if im != "crypto/md5" && im != "crypto/sha1" {
 				continue
@@ -646,14 +625,10 @@ func TestArch_NoCryptoMd5OrSha1ForSecurity(t *testing.T) {
 			if strings.Contains(string(src), "arch-test:non-security-hash") {
 				continue
 			}
-			bad = append(bad, pathToSlash(path)+": imports "+im)
+			out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": imports " + im})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("crypto/md5 or crypto/sha1 used without // arch-test:non-security-hash opt-out (collision-broken):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // helper: simple base-10 string->int (avoids strconv import where one symbol is needed).

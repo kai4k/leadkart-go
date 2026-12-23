@@ -1,6 +1,3 @@
-// arch-test:raw-sql-reason — reads the audit row the writer committed (its user, outcome, failure reason, payload), and counts
-//   the rows of one action matching a payload: the stored row is the subject of the assertion, and no query handler exposes it.
-
 // Package audittest holds typed read-side helpers for integration
 // tests that need to assert on the common.audit_log_entry
 // state — without each test re-deriving the same raw SQL.
@@ -24,13 +21,15 @@
 package audittest
 
 import (
-	"fmt"
-	"slices"
-	"strings"
+	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // CountByAction returns the number of audit_log_entry rows matching
@@ -41,16 +40,64 @@ import (
 // returned count as authoritative.
 func CountByAction(t testing.TB, pool *pgxpool.Pool, action string) int64 {
 	t.Helper()
-	var n int64
-	const q = `
-		SELECT count(*) FROM common.audit_log_entry
-		WHERE  action = $1
-		  AND  succeeded = true
-	`
-	if err := pool.QueryRow(t.Context(), q, action).Scan(&n); err != nil {
+	n, err := tsdb.New(pool).CountSucceededAuditByAction(t.Context(), action)
+	if err != nil {
 		t.Fatalf("audittest.CountByAction(%q): %v", action, err)
 	}
 	return n
+}
+
+// CountAnyOutcomeByAction is [CountByAction] without the succeeded filter.
+func CountAnyOutcomeByAction(t testing.TB, pool *pgxpool.Pool, action string) int64 {
+	t.Helper()
+	n, err := tsdb.New(pool).CountAuditByAction(t.Context(), action)
+	if err != nil {
+		t.Fatalf("audittest.CountAnyOutcomeByAction(%q): %v", action, err)
+	}
+	return n
+}
+
+// CountFailedByAction counts the rows of action that record a failure.
+func CountFailedByAction(t testing.TB, pool *pgxpool.Pool, action string) int64 {
+	t.Helper()
+	n, err := tsdb.New(pool).CountFailedAuditByAction(t.Context(), action)
+	if err != nil {
+		t.Fatalf("audittest.CountFailedByAction(%q): %v", action, err)
+	}
+	return n
+}
+
+// CountActorlessByExactPayload counts the succeeded rows of action that have no actor and whose payload equals
+// payload exactly (jsonb equality: key order is irrelevant).
+func CountActorlessByExactPayload(t testing.TB, pool *pgxpool.Pool, action string, payload map[string]string) int64 {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("audittest.CountActorlessByExactPayload: marshal: %v", err)
+	}
+	n, err := tsdb.New(pool).CountActorlessSucceededAuditByExactPayload(t.Context(),
+		tsdb.CountActorlessSucceededAuditByExactPayloadParams{Action: action, Payload: raw})
+	if err != nil {
+		t.Fatalf("audittest.CountActorlessByExactPayload(%q, %v): %v", action, payload, err)
+	}
+	return n
+}
+
+// Act is the delegated-act trio of an audit row; a nil field is a NULL column.
+type Act struct {
+	OperatorID *uuid.UUID
+	SessionID  *uuid.UUID
+	Reason     *string
+}
+
+// ActByAction returns the act columns of the one audit row written for action.
+func ActByAction(t testing.TB, pool *pgxpool.Pool, action string) Act {
+	t.Helper()
+	r, err := tsdb.New(pool).AuditActFieldsByAction(t.Context(), action)
+	if err != nil {
+		t.Fatalf("audittest.ActByAction(%q): %v", action, err)
+	}
+	return Act{OperatorID: r.ActOperatorID, SessionID: r.ActSessionID, Reason: r.ActReason}
 }
 
 // CountByActionPayload returns the number of audit_log_entry rows for action
@@ -63,20 +110,12 @@ func CountByAction(t testing.TB, pool *pgxpool.Pool, action string) int64 {
 // count as authoritative.
 func CountByActionPayload(t testing.TB, pool *pgxpool.Pool, action string, payload map[string]string) int64 {
 	t.Helper()
-	keys := make([]string, 0, len(payload))
-	for k := range payload {
-		keys = append(keys, k)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("audittest.CountByActionPayload: marshal: %v", err)
 	}
-	slices.Sort(keys) // one SQL text per payload shape, whatever the map's order
-	var b strings.Builder
-	args := []any{action}
-	b.WriteString("SELECT count(*) FROM common.audit_log_entry WHERE action = $1")
-	for _, k := range keys {
-		args = append(args, k, payload[k])
-		fmt.Fprintf(&b, " AND payload->>$%d = $%d", len(args)-1, len(args))
-	}
-	var n int64
-	if err := pool.QueryRow(t.Context(), b.String(), args...).Scan(&n); err != nil {
+	n, err := tsdb.New(pool).CountAuditByActionPayload(t.Context(), tsdb.CountAuditByActionPayloadParams{Action: action, Payload: raw})
+	if err != nil {
 		t.Fatalf("audittest.CountByActionPayload(%q, %v): %v", action, payload, err)
 	}
 	return n
@@ -105,22 +144,12 @@ type Row struct {
 // written yet (the caller polls).
 func RowByAction(t testing.TB, pool *pgxpool.Pool, action string) (Row, bool) {
 	t.Helper()
-	var r Row
-	const q = `
-		SELECT user_id, succeeded, failure_reason, payload FROM common.audit_log_entry
-		WHERE  action = $1
-		LIMIT  1
-	`
-	rows, err := pool.Query(t.Context(), q, action)
+	r, err := tsdb.New(pool).FirstAuditRowByAction(t.Context(), action)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Row{}, false
+	}
 	if err != nil {
 		t.Fatalf("audittest.RowByAction(%q): %v", action, err)
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		return Row{}, false
-	}
-	if err := rows.Scan(&r.UserID, &r.Succeeded, &r.FailureReason, &r.Payload); err != nil {
-		t.Fatalf("audittest.RowByAction(%q) scan: %v", action, err)
-	}
-	return r, true
+	return Row{UserID: r.UserID, Succeeded: r.Succeeded, FailureReason: r.FailureReason, Payload: r.Payload}, true
 }

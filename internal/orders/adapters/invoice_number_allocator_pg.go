@@ -18,7 +18,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
@@ -50,7 +50,7 @@ var ErrNoTx = errors.New("orders: invoice-number allocation must run inside a Uo
 // interleaves (the serial order and the prefix order agree). All inside the
 // ctx tx.
 func (a *InvoiceNumberAllocator) Allocate(
-	ctx context.Context, tenantID tenant.ID, at time.Time, kind invoicenumber.Kind,
+	ctx context.Context, tenantID tenancy.ID, at time.Time, kind invoicenumber.Kind,
 ) (invoicenumber.Number, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {

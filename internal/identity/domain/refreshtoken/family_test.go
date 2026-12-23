@@ -8,9 +8,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // baseTime is the deterministic instant every refreshtoken test passes
@@ -27,9 +27,9 @@ func newPersonID(t *testing.T) person.ID {
 	return person.ID(ids.NewV7().String())
 }
 
-func newTenantID(t *testing.T) tenant.ID {
+func newTenantID(t *testing.T) tenancy.ID {
 	t.Helper()
-	return tenant.ID(ids.NewV7().String())
+	return tenancy.ID(ids.NewV7().String())
 }
 
 func hash(s string) refreshtoken.TokenHash {
@@ -53,7 +53,7 @@ func TestNewFamily_AcceptsValid(t *testing.T) {
 	tid := newTenantID(t)
 	tokenHash := hash("first")
 
-	f, err := refreshtoken.NewFamily(id, pid, tid, "Chrome on MacBook", tokenHash, 14*24*time.Hour, baseTime)
+	f, err := refreshtoken.NewFamily(id, refreshtoken.TokenID(ids.NewV7().String()), pid, tid, "Chrome on MacBook", tokenHash, 14*24*time.Hour, baseTime)
 	if err != nil {
 		t.Fatalf("NewFamily: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestNewFamily_AcceptsValid(t *testing.T) {
 func TestNewFamily_EmitsCreatedEvent(t *testing.T) {
 	t.Parallel()
 
-	f, err := refreshtoken.NewFamily(newFamilyID(t), newPersonID(t), newTenantID(t), "Chrome", hash("a"), 14*24*time.Hour, baseTime)
+	f, err := refreshtoken.NewFamily(newFamilyID(t), refreshtoken.TokenID(ids.NewV7().String()), newPersonID(t), newTenantID(t), "Chrome", hash("a"), 14*24*time.Hour, baseTime)
 	if err != nil {
 		t.Fatalf("NewFamily: %v", err)
 	}
@@ -111,13 +111,13 @@ func TestNewFamily_RejectsInvalid(t *testing.T) {
 		name        string
 		id          refreshtoken.FamilyID
 		pid         person.ID
-		tid         tenant.ID
+		tid         tenancy.ID
 		deviceLabel string
 		hash        refreshtoken.TokenHash
 	}{
 		{"zero family id", refreshtoken.FamilyID(""), newPersonID(t), newTenantID(t), "Chrome", hash("a")},
 		{"zero person id", newFamilyID(t), person.ID(""), newTenantID(t), "Chrome", hash("a")},
-		{"zero tenant id", newFamilyID(t), newPersonID(t), tenant.ID(""), "Chrome", hash("a")},
+		{"zero tenant id", newFamilyID(t), newPersonID(t), tenancy.ID(""), "Chrome", hash("a")},
 		{"empty device", newFamilyID(t), newPersonID(t), newTenantID(t), "", hash("a")},
 		{"zero hash", newFamilyID(t), newPersonID(t), newTenantID(t), "Chrome", refreshtoken.TokenHash{}},
 	}
@@ -125,7 +125,7 @@ func TestNewFamily_RejectsInvalid(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := refreshtoken.NewFamily(tc.id, tc.pid, tc.tid, tc.deviceLabel, tc.hash, 14*24*time.Hour, baseTime)
+			_, err := refreshtoken.NewFamily(tc.id, refreshtoken.TokenID(ids.NewV7().String()), tc.pid, tc.tid, tc.deviceLabel, tc.hash, 14*24*time.Hour, baseTime)
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -138,11 +138,11 @@ func TestNewFamily_RejectsInvalid(t *testing.T) {
 
 func TestNewFamily_RejectsZeroOrNegativeTTL(t *testing.T) {
 	t.Parallel()
-	_, err := refreshtoken.NewFamily(newFamilyID(t), newPersonID(t), newTenantID(t), "Chrome", hash("a"), 0, baseTime)
+	_, err := refreshtoken.NewFamily(newFamilyID(t), refreshtoken.TokenID(ids.NewV7().String()), newPersonID(t), newTenantID(t), "Chrome", hash("a"), 0, baseTime)
 	if err == nil {
 		t.Fatal("expected error on zero TTL")
 	}
-	_, err = refreshtoken.NewFamily(newFamilyID(t), newPersonID(t), newTenantID(t), "Chrome", hash("a"), -time.Second, baseTime)
+	_, err = refreshtoken.NewFamily(newFamilyID(t), refreshtoken.TokenID(ids.NewV7().String()), newPersonID(t), newTenantID(t), "Chrome", hash("a"), -time.Second, baseTime)
 	if err == nil {
 		t.Fatal("expected error on negative TTL")
 	}
@@ -160,7 +160,7 @@ func TestRotate_HappyPath_ConsumeCurrent_IssueNext(t *testing.T) {
 	newHash := hash("second")
 	rotateAt := baseTime.Add(1 * time.Hour)
 
-	if err := f.Rotate(original.Hash(), newHash, 14*24*time.Hour, rotateAt); err != nil {
+	if err := f.Rotate(original.Hash(), newHash, refreshtoken.TokenID(ids.NewV7().String()), 14*24*time.Hour, rotateAt); err != nil {
 		t.Fatalf("Rotate: %v", err)
 	}
 
@@ -201,7 +201,7 @@ func TestRotate_PresentingNonCurrentToken_DoesNothing_ReturnsError(t *testing.T)
 	_ = f.PullEvents()
 
 	bogus := hash("not-in-family")
-	err := f.Rotate(bogus, hash("new"), 14*24*time.Hour, baseTime)
+	err := f.Rotate(bogus, hash("new"), refreshtoken.TokenID(ids.NewV7().String()), 14*24*time.Hour, baseTime)
 	if err == nil {
 		t.Fatal("expected ErrUnknownToken")
 	}
@@ -220,14 +220,14 @@ func TestRotate_PresentingConsumedToken_RevokesFamily_ReuseDetected(t *testing.T
 	_ = f.PullEvents()
 
 	original := f.CurrentToken()
-	if err := f.Rotate(original.Hash(), hash("second"), 14*24*time.Hour, baseTime); err != nil {
+	if err := f.Rotate(original.Hash(), hash("second"), refreshtoken.TokenID(ids.NewV7().String()), 14*24*time.Hour, baseTime); err != nil {
 		t.Fatalf("first rotate: %v", err)
 	}
 	_ = f.PullEvents()
 
 	// Now an attacker (or a buggy client) presents the ALREADY CONSUMED gen-0
 	// token. RFC 9700 §4.13: REUSE DETECTED → revoke entire family.
-	err := f.Rotate(original.Hash(), hash("third"), 14*24*time.Hour, baseTime.Add(time.Second))
+	err := f.Rotate(original.Hash(), hash("third"), refreshtoken.TokenID(ids.NewV7().String()), 14*24*time.Hour, baseTime.Add(time.Second))
 	if err == nil {
 		t.Fatal("expected ErrReuseDetected")
 	}
@@ -258,7 +258,7 @@ func TestRotate_AfterRevoke_Fails(t *testing.T) {
 	_ = f.Revoke("user_revoked", baseTime) // arch-test:ignore-err - test fixture setup
 	_ = f.PullEvents()
 
-	err := f.Rotate(f.CurrentToken().Hash(), hash("new"), 14*24*time.Hour, baseTime)
+	err := f.Rotate(f.CurrentToken().Hash(), hash("new"), refreshtoken.TokenID(ids.NewV7().String()), 14*24*time.Hour, baseTime)
 	if err == nil {
 		t.Fatal("expected error rotating revoked family")
 	}
@@ -281,7 +281,7 @@ func TestRotate_AfterTheSessionWasReplaced_NamesIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.PullEvents()
-		_, err := f.RotateWithGrace(refreshtoken.RotationParams{Presented: current, Candidate: hash("new"), TTL: time.Hour, GraceWindow: 30 * time.Second, Now: baseTime})
+		_, err := f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: current, Candidate: hash("new"), TTL: time.Hour, GraceWindow: 30 * time.Second, Now: baseTime})
 		if !errors.Is(err, refreshtoken.ErrRevoked) || errors.Is(err, refreshtoken.ErrSessionReplaced) != wantReplaced {
 			t.Errorf("revoked as %q: err = %v, want ErrRevoked and ErrSessionReplaced=%v", reason, err, wantReplaced)
 		}
@@ -299,7 +299,7 @@ func TestRotate_AfterTokenExpiry_Fails(t *testing.T) {
 
 	// One month past the family's baseTime — well past the 14-day TTL.
 	expired := baseTime.AddDate(0, 1, 0)
-	err := f.Rotate(f.CurrentToken().Hash(), hash("new"), 14*24*time.Hour, expired)
+	err := f.Rotate(f.CurrentToken().Hash(), hash("new"), refreshtoken.TokenID(ids.NewV7().String()), 14*24*time.Hour, expired)
 	if err == nil {
 		t.Fatal("expected error rotating expired token")
 	}
@@ -393,7 +393,7 @@ func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 
 func newFamily(t *testing.T) *refreshtoken.Family {
 	t.Helper()
-	f, err := refreshtoken.NewFamily(newFamilyID(t), newPersonID(t), newTenantID(t), "Chrome", hash("a"), 14*24*time.Hour, baseTime)
+	f, err := refreshtoken.NewFamily(newFamilyID(t), refreshtoken.TokenID(ids.NewV7().String()), newPersonID(t), newTenantID(t), "Chrome", hash("a"), 14*24*time.Hour, baseTime)
 	if err != nil {
 		t.Fatalf("newFamily: %v", err)
 	}
@@ -505,7 +505,7 @@ func rotateGrace(f *refreshtoken.Family, presented, candidate refreshtoken.Token
 
 // rotateAs is one presentation by the named client binding.
 func rotateAs(f *refreshtoken.Family, client string, presented, candidate refreshtoken.TokenHash, ttl, grace time.Duration, now time.Time) (refreshtoken.RotationOutcome, error) {
-	return f.RotateWithGrace(refreshtoken.RotationParams{Presented: presented, Candidate: candidate, TTL: ttl, GraceWindow: grace, Client: client, Now: now})
+	return f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: presented, Candidate: candidate, TTL: ttl, GraceWindow: grace, Client: client, Now: now})
 }
 
 // ----- Absolute lifetime (fix round 13, item 12) ------------------------------
@@ -514,7 +514,7 @@ func TestRotateWithGrace_AbsoluteLifetime(t *testing.T) {
 	t.Parallel()
 	const ttl, abs, grace = 14 * 24 * time.Hour, 24 * time.Hour, 30 * time.Second
 	present := func(f *refreshtoken.Family, presented, candidate refreshtoken.TokenHash, at time.Time) (refreshtoken.RotationOutcome, error) {
-		return f.RotateWithGrace(refreshtoken.RotationParams{Presented: presented, Candidate: candidate, TTL: ttl, AbsoluteTTL: abs, GraceWindow: grace, Now: at})
+		return f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: presented, Candidate: candidate, TTL: ttl, AbsoluteTTL: abs, GraceWindow: grace, Now: at})
 	}
 	t.Run("one second before the deadline still rotates, and the new token never outlives it", func(t *testing.T) {
 		t.Parallel()
@@ -578,11 +578,11 @@ func TestRotateWithGrace_ExpiredHeadInsideTheWindowIsReuse(t *testing.T) {
 	const shortTTL, grace = 10 * time.Second, 30 * time.Second
 	f := newFamily(t)
 	first := f.CurrentToken().Hash()
-	if _, err := f.RotateWithGrace(refreshtoken.RotationParams{Presented: first, Candidate: hash("s1"), TTL: shortTTL, GraceWindow: grace, Now: baseTime}); err != nil {
+	if _, err := f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: first, Candidate: hash("s1"), TTL: shortTTL, GraceWindow: grace, Now: baseTime}); err != nil {
 		t.Fatal(err)
 	}
 	// 20 s later: inside the 30 s window, past the successor's 10 s life.
-	_, err := f.RotateWithGrace(refreshtoken.RotationParams{Presented: first, Candidate: hash("s1"), TTL: shortTTL, GraceWindow: grace, Now: baseTime.Add(20 * time.Second)})
+	_, err := f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: first, Candidate: hash("s1"), TTL: shortTTL, GraceWindow: grace, Now: baseTime.Add(20 * time.Second)})
 	if !errors.Is(err, refreshtoken.ErrReuseDetected) || !f.IsRevoked() {
 		t.Fatalf("replay onto an expired head: %v revoked=%v, want reuse + revoked", err, f.IsRevoked())
 	}
@@ -672,14 +672,14 @@ func TestRotateWithGrace_IdleTimeout(t *testing.T) {
 	const idle, abs = 2 * time.Hour, 14 * 24 * time.Hour
 	newIdleFamily := func(t *testing.T) *refreshtoken.Family {
 		t.Helper()
-		f, err := refreshtoken.NewFamily(newFamilyID(t), newPersonID(t), newTenantID(t), "Chrome", hash("a"), idle, baseTime)
+		f, err := refreshtoken.NewFamily(newFamilyID(t), refreshtoken.TokenID(ids.NewV7().String()), newPersonID(t), newTenantID(t), "Chrome", hash("a"), idle, baseTime)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return f
 	}
 	present := func(f *refreshtoken.Family, presented, candidate refreshtoken.TokenHash, at time.Time) (refreshtoken.RotationOutcome, error) {
-		return f.RotateWithGrace(refreshtoken.RotationParams{Presented: presented, Candidate: candidate, TTL: idle, AbsoluteTTL: abs, GraceWindow: 30 * time.Second, Now: at})
+		return f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: presented, Candidate: candidate, TTL: idle, AbsoluteTTL: abs, GraceWindow: 30 * time.Second, Now: at})
 	}
 
 	t.Run("a token unused past its idle lifetime ends the session and revokes the family", func(t *testing.T) {
@@ -735,11 +735,11 @@ func TestRotateWithGrace_IdleTimeout(t *testing.T) {
 		f := newIdleFamily(t)
 		first := f.CurrentToken().Hash()
 		rotatedAt := baseTime.Add(time.Hour)
-		if _, err := f.RotateWithGrace(refreshtoken.RotationParams{Presented: first, Candidate: hash("s1"), TTL: idle, AbsoluteTTL: abs, GraceWindow: 30 * time.Second, Client: "c", Now: rotatedAt}); err != nil {
+		if _, err := f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: first, Candidate: hash("s1"), TTL: idle, AbsoluteTTL: abs, GraceWindow: 30 * time.Second, Client: "c", Now: rotatedAt}); err != nil {
 			t.Fatal(err)
 		}
 		before := f.CurrentToken().ExpiresAt()
-		out, err := f.RotateWithGrace(refreshtoken.RotationParams{Presented: first, Candidate: hash("s1"), TTL: idle, AbsoluteTTL: abs, GraceWindow: 30 * time.Second, Client: "c", Now: rotatedAt.Add(10 * time.Second)})
+		out, err := f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: first, Candidate: hash("s1"), TTL: idle, AbsoluteTTL: abs, GraceWindow: 30 * time.Second, Client: "c", Now: rotatedAt.Add(10 * time.Second)})
 		if err != nil || out != refreshtoken.RotationGraceReplay {
 			t.Fatalf("replay: %v %v", out, err)
 		}
@@ -753,7 +753,7 @@ func TestRotateWithGrace_ConsumedTokenAfterTheDeadlineIsReuse(t *testing.T) {
 	t.Parallel()
 	const ttl, abs, grace = 14 * 24 * time.Hour, 24 * time.Hour, 30 * time.Second
 	present := func(f *refreshtoken.Family, presented, candidate refreshtoken.TokenHash, client string, at time.Time) (refreshtoken.RotationOutcome, error) {
-		return f.RotateWithGrace(refreshtoken.RotationParams{Presented: presented, Candidate: candidate, TTL: ttl, AbsoluteTTL: abs, GraceWindow: grace, Client: client, Now: at})
+		return f.RotateWithGrace(refreshtoken.RotationParams{NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: presented, Candidate: candidate, TTL: ttl, AbsoluteTTL: abs, GraceWindow: grace, Client: client, Now: at})
 	}
 	t.Run("an old consumed token presented after the deadline is recorded as reuse", func(t *testing.T) {
 		t.Parallel()
@@ -792,7 +792,7 @@ func TestRotateWithGrace_ConsumedTokenAfterTheDeadlineIsReuse(t *testing.T) {
 // switch goes only to one of them while its stamp is unchanged.
 func TestNewFamilyWithProof_ProvesOnlyWhatTheSignInProved(t *testing.T) {
 	t.Parallel()
-	f, err := refreshtoken.NewFamilyWithProof("f-1", "p-1", "t-1", "Chrome", hash("h"), time.Hour,
+	f, err := refreshtoken.NewFamilyWithProof("f-1", refreshtoken.TokenID(ids.NewV7().String()), "p-1", "t-1", "Chrome", hash("h"), time.Hour,
 		[]refreshtoken.Proof{{MembershipID: "m-x", Stamp: "s-x"}, {MembershipID: "m-y", Stamp: "s-y"}}, baseTime)
 	if err != nil {
 		t.Fatal(err)
@@ -804,7 +804,7 @@ func TestNewFamilyWithProof_ProvesOnlyWhatTheSignInProved(t *testing.T) {
 	if !back.Proves("m-x", "s-x") {
 		t.Fatal("rehydration lost the proof")
 	}
-	if _, err := refreshtoken.NewFamilyWithProof("f-2", "p-1", "t-1", "Chrome", hash("h"), time.Hour,
+	if _, err := refreshtoken.NewFamilyWithProof("f-2", refreshtoken.TokenID(ids.NewV7().String()), "p-1", "t-1", "Chrome", hash("h"), time.Hour,
 		[]refreshtoken.Proof{{MembershipID: "m-x"}}, baseTime); !errors.Is(err, refreshtoken.ErrInvalid) {
 		t.Fatalf("a proof without its stamp: %v", err)
 	}

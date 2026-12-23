@@ -5,15 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Staff two-step sign-in, signed in (production lane Task 15): the command layer over fakes. The
@@ -26,14 +26,14 @@ func signedInWithFactor(t *testing.T, rig mfaRig) (command.SignedInSession, *jwt
 	return signedInAt(t, rig, "acme")
 }
 
-// signedInAt is signedInWithFactor in the company slug names (tenant.PlatformSlug: a staff member).
+// signedInAt is signedInWithFactor in the company slug names (tenancy.PlatformSlug: a staff member).
 func signedInAt(t *testing.T, rig mfaRig, slug string) (command.SignedInSession, *jwt.Claims, string) {
 	t.Helper()
 	const plain = "correct horse battery staple"
 	p := newUUIDPerson(t)
 	tn := newTenantWithSlug(t, slug)
-	if slug == tenant.PlatformSlug {
-		rig.router.slugs = map[tenant.ID]string{tn.ID(): tenant.PlatformSlug}
+	if slug == tenancy.PlatformSlug {
+		rig.router.slugs = map[tenancy.ID]string{tn.ID(): tenancy.PlatformSlug}
 	}
 	seedLoginCandidate(t, rig.wiredLoginRig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
@@ -54,7 +54,7 @@ func signedInAt(t *testing.T, rig mfaRig, slug string) (command.SignedInSession,
 		t.Fatalf("Verify: %v", err)
 	}
 	return command.SignedInSession{
-		PersonID: p.ID(), LoginID: membership.ID(c.MembershipID), FamilyID: refreshtoken.FamilyID(c.FamilyID), Platform: c.IsPlatform,
+		PersonID: p.ID(), LoginID: memberid.ID(c.MembershipID), FamilyID: refreshtoken.FamilyID(c.FamilyID), Platform: c.IsPlatform,
 	}, c, secret
 }
 
@@ -85,7 +85,7 @@ func TestStepUpHandler_ACodeStepsUpTheSessionAndAWrongOneCounts(t *testing.T) {
 func TestMeMfaEnrolmentHandler_ReplacingAFactorNeedsAFreshStepUp(t *testing.T) {
 	t.Parallel()
 	rig := newMfaRig(t, false)
-	s, _, _ := signedInAt(t, rig, tenant.PlatformSlug)
+	s, _, _ := signedInAt(t, rig, tenancy.PlatformSlug)
 	if _, err := rig.handler.NewMeMfaEnrolment().Handle(t.Context(), s); !errors.Is(err, command.ErrStepUpRequired) {
 		t.Fatalf("no step-up: %v, want ErrStepUpRequired", err)
 	}
@@ -131,7 +131,7 @@ func TestMfaStatusHandler_ReportsTheConfirmedFactor(t *testing.T) {
 func TestMfaResetHandler_RefusesWithoutAReasonOrAuthority(t *testing.T) {
 	t.Parallel()
 	rig := newMfaRig(t, false)
-	h := command.NewMfaResetHandler(command.PersonChangeGuard{}, rig.memberships, rig.logins, rig.families, rig.factors, rig.codes, rig.events, func() time.Time { return testNow })
+	h := command.NewMfaResetHandler(command.PersonChangeGuard{}, rig.memberships, rig.logins, rig.families, rig.factors, rig.codes, rig.events, func() time.Time { return testNow }, testNewStamp)
 	p := newUUIDPerson(t)
 	if err := h.Handle(t.Context(), command.MfaResetCommand{PersonID: p.ID(), Reason: "short"}); !errors.Is(err, command.ErrMfaResetReason) {
 		t.Fatalf("a 5-character reason: %v, want ErrMfaResetReason", err)

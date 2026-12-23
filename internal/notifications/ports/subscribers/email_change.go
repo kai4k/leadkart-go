@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -80,14 +80,14 @@ type approverNotice struct {
 
 // tellApprovers tells everyone who may decide the request that it waits.
 func (h *EmailChangeSubscriber) tellApprovers(ctx context.Context, n approverNotice) error {
-	inbox, link, kind := tenant.ID(n.tenantID.String()), emailChangeDeepLinkCompany, SourceEmailChangeRequested
-	var to []membership.ID
+	inbox, link, kind := tenancy.ID(n.tenantID.String()), emailChangeDeepLinkCompany, SourceEmailChangeRequested
+	var to []memberid.ID
 	var err error
 	if n.approver == emailChangeApproverPlatform {
 		link, kind = emailChangeDeepLinkStaff, SourceStaffEmailChangeRequested
-		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx, inbox, membership.ID(n.requester.String()))
+		inbox, to, err = h.approvers.StaffEmailChangeApprovers(ctx, inbox, memberid.ID(n.requester.String()))
 	} else {
-		to, err = h.approvers.CompanyEmailChangeApprovers(ctx, inbox, membership.ID(n.requester.String()), n.rank)
+		to, err = h.approvers.CompanyEmailChangeApprovers(ctx, inbox, memberid.ID(n.requester.String()), n.rank)
 	}
 	if err != nil {
 		return fmt.Errorf("notifications email-change-requested: approvers: %w", err)
@@ -131,8 +131,8 @@ func (h *EmailChangeSubscriber) HandleEmailChanged(ctx context.Context, evt *ide
 		body = "Your request was approved. " + body
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.NotifyTenantID),
-		RecipientMembershipID: membership.ID(evt.NotifyMembershipID),
+		TenantID:              tenancy.ID(evt.NotifyTenantID),
+		RecipientMembershipID: memberid.ID(evt.NotifyMembershipID),
 		Category:              notification.CategoryEmailChange,
 		Title:                 "Your sign-in email was changed",
 		Body:                  body,
@@ -150,8 +150,8 @@ func (h *EmailChangeSubscriber) HandleEmailChanged(ctx context.Context, evt *ide
 // HandleDenied is the typed cqrs handler for identity.email_change_request_denied.v1.
 func (h *EmailChangeSubscriber) HandleDenied(ctx context.Context, evt *identityevents.EmailChangeRequestDeniedV1) error {
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
-		RecipientMembershipID: membership.ID(evt.RequesterMembershipID.String()),
+		TenantID:              tenancy.ID(evt.TenantIDClaim.String()),
+		RecipientMembershipID: memberid.ID(evt.RequesterMembershipID.String()),
 		Category:              notification.CategoryEmailChange,
 		Title:                 "Your email change was not approved",
 		Body:                  evt.Reason,
@@ -159,7 +159,7 @@ func (h *EmailChangeSubscriber) HandleDenied(ctx context.Context, evt *identitye
 		SourceEntityType:      SourceEmailChangeDenied,
 		SourceEntityID:        evt.RequestID.String(),
 		DeepLink:              emailChangeDeepLinkAccount,
-		CreatedByMembershipID: membership.ID(midString(evt.DecidedByMembership)),
+		CreatedByMembershipID: memberid.ID(midString(evt.DecidedByMembership)),
 	})
 	if err != nil {
 		return fmt.Errorf("notifications email-change-denied: %w", err)

@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command/commandtest"
@@ -26,7 +25,7 @@ import (
 
 type inlineUoW struct{}
 
-func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (inlineUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
@@ -79,7 +78,7 @@ func TestIdentityChunks_RecordEachChunkOnce(t *testing.T) {
 			t.Fatalf("handle: %v", err)
 		}
 	}
-	e, err := repo.GetByID(t.Context(), tenant.ID(tid.String()), importlog.ID(importID.String()))
+	e, err := repo.GetByID(t.Context(), tenancy.ID(tid.String()), importlog.ID(importID.String()))
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}

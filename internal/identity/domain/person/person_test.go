@@ -2,14 +2,14 @@ package person_test
 
 import (
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/leadkart/leadkart-go/internal/common/email"
-	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 // testNow is the deterministic instant test fixtures pass to domain
@@ -524,4 +524,141 @@ func TestUpdateProfile_NamesAreTrimmedAndAnUnchangedStoredValueStaysAccepted(t *
 	if !ok || ev.NewFirstName != "Anil" || ev.NewLastName != "Kumar" {
 		t.Errorf("event = %#v, want the trimmed new names", ev)
 	}
+}
+
+// An imported person raises no event of their own (the import
+// emits one event per chunk), and keep the same name and email rules as New.
+func TestNewAwaitingActivation_NoCredential(t *testing.T) {
+	t.Parallel()
+	e := mustEmail(t, "imported@example.com")
+	p, err := person.NewAwaitingActivation(newID(t), e, "  Asha ", " Verma  ", testNow)
+	if err != nil {
+		t.Fatalf("NewAwaitingActivation: %v", err)
+	}
+	if !p.MaySignIn() {
+		t.Error("MaySignIn() = false, want true: the credential is the membership's login (ADR 0079 amendment)")
+	}
+	if !p.IsActive() {
+		t.Error("IsActive() = false, want true (an imported member is an eligible manager before activation, pre-flight F16)")
+	}
+	if evs := p.PullEvents(); len(evs) != 0 {
+		t.Errorf("PullEvents() = %v, want none", evs)
+	}
+	if p.FirstName() != "Asha" || p.LastName() != "Verma" {
+		t.Errorf("names = %q %q, want trimmed Asha Verma", p.FirstName(), p.LastName())
+	}
+	if p.Email() != e || !p.CreatedAt().Equal(testNow) {
+		t.Errorf("email %v, created %v: want the email and the creation instant", p.Email(), p.CreatedAt())
+	}
+
+	for name, build := range map[string]func() error{
+		"blank first name": func() error {
+			_, err := person.NewAwaitingActivation(newID(t), e, "  ", "Verma", testNow)
+			return err
+		},
+		"blank last name": func() error {
+			_, err := person.NewAwaitingActivation(newID(t), e, "Asha", "", testNow)
+			return err
+		},
+		"no id": func() error {
+			_, err := person.NewAwaitingActivation("", e, "Asha", "Verma", testNow)
+			return err
+		},
+	} {
+		if err := build(); !errors.Is(err, person.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+// The columns check length() <= 100, which counts characters; so does the domain.
+func TestPersonNames_AreCountedInCharacters(t *testing.T) {
+	t.Parallel()
+	ok, over := strings.Repeat("अ", 100), strings.Repeat("अ", 101)
+	p, err := person.New(newID(t), mustEmail(t, "hindi@example.test"), ok, ok, testNow)
+	if err != nil {
+		t.Fatalf("100 characters (300 bytes) refused on create: %v", err)
+	}
+	if _, err := person.New(newID(t), mustEmail(t, "h2@example.test"), over, "K", testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("create with a 101-character first name: err = %v", err)
+	}
+	if _, err := person.New(newID(t), mustEmail(t, "h3@example.test"), "K", over, testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("create with a 101-character last name: err = %v", err)
+	}
+	if err := p.UpdateProfile(ok, ok, testNow); err != nil {
+		t.Fatalf("100 characters refused on update: %v", err)
+	}
+	if err := p.UpdateProfile(over, ok, testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("update with a 101-character first name: err = %v", err)
+	}
+	if err := p.UpdateProfile(ok, over, testNow); !errors.Is(err, person.ErrInvalid) {
+		t.Errorf("update with a 101-character last name: err = %v", err)
+	}
+}
+
+// An unchanged stored name is not measured again; a changed one still over the cap is refused.
+func TestUpdateProfile_OnlyAChangedOverlongNameIsRefused(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("n", 150)
+	fresh := func() *person.Person {
+		return person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "long@example.test"), FirstName: long, LastName: long, IsActive: true, CreatedAt: testNow})
+	}
+	p := fresh()
+	if err := p.UpdateProfile(long, long, testNow); err != nil {
+		t.Fatalf("re-sending the stored over-long names: %v", err)
+	}
+	p = fresh()
+	if err := p.UpdateProfile(long, "Kumar", testNow); err != nil {
+		t.Fatalf("changing only the last name beside an over-long first name: %v", err)
+	}
+	p = fresh()
+	if err := p.UpdateProfile("Ravi", long, testNow); err != nil {
+		t.Fatalf("changing only the first name beside an over-long last name: %v", err)
+	}
+	for name, args := range map[string][2]string{"first": {long + "x", "Kumar"}, "last": {"Ravi", long + "x"}} {
+		err := fresh().UpdateProfile(args[0], args[1], testNow)
+		var he *humantext.Error
+		if !errors.Is(err, person.ErrInvalid) || !errors.As(err, &he) || he.WireCode() != "too_long" {
+			t.Errorf("a changed over-long %s name: err = %v, want too_long", name, err)
+		}
+	}
+}
+
+var rlo = string(rune(0x202e))
+
+var rloName = "Amit" + rlo + "Rao"
+
+func requireInvalidCharacters(t *testing.T, err error, field string) {
+	t.Helper()
+	var he *humantext.Error
+	if !errors.Is(err, person.ErrInvalid) || !errors.As(err, &he) || he.Field != field {
+		t.Fatalf("err = %v, want person.ErrInvalid + humantext.Error for %q", err, field)
+	}
+}
+
+func TestNew_RefusesNamesWithDirectionOverrideOrControlCharacters(t *testing.T) {
+	t.Parallel()
+	_, err := person.New(newID(t), mustEmail(t, "a@b.io"), rloName, "B", testNow)
+	requireInvalidCharacters(t, err, "first_name")
+	_, err = person.New(newID(t), mustEmail(t, "a@b.io"), "A", "B\x00", testNow)
+	requireInvalidCharacters(t, err, "last_name")
+}
+
+func TestUpdateProfile_RefusesAChangedNameButAcceptsAnUnchangedLegacyOne(t *testing.T) {
+	t.Parallel()
+	p := person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "a@b.io"), FirstName: rloName, LastName: "Rao", IsActive: true, CreatedAt: testNow})
+
+	if err := p.UpdateProfile(rloName, "Rao", testNow); err != nil {
+		t.Fatalf("unchanged legacy first name must be accepted: %v", err)
+	}
+	requireInvalidCharacters(t, p.UpdateProfile(rloName+"x", "Rao", testNow), "first_name")
+	requireInvalidCharacters(t, p.UpdateProfile(rloName, "Rao"+string(rune(0x200b)), testNow), "last_name")
+	if p.FirstName() != rloName || p.LastName() != "Rao" {
+		t.Fatal("a refused update must change nothing")
+	}
+}
+
+func TestSuspend_RefuseReasonsWithControlCharacters(t *testing.T) {
+	t.Parallel()
+	requireInvalidCharacters(t, newPerson(t).GloballySuspend("fraud"+rlo+"claim", testNow), "reason")
 }

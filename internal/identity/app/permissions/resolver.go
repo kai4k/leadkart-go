@@ -22,11 +22,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Resolver computes a Membership's effective permission set. Pure
@@ -71,8 +72,8 @@ func NewResolver(memberships membership.Repository, roles role.Repository, now f
 // `multi-tenancy.md` RLS canon.
 func (r *Resolver) Resolve(
 	ctx context.Context,
-	tenantID tenant.ID,
-	membershipID membership.ID,
+	tenantID tenancy.ID,
+	membershipID memberid.ID,
 ) ([]*permission.Permission, error) {
 	m, err := r.memberships.GetByID(ctx, tenantID, membershipID)
 	if err != nil {
@@ -153,7 +154,7 @@ func (r *Resolver) ResolveAuth(
 
 func (r *Resolver) loadRolesForMembership(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	ids []role.ID,
 ) ([]*role.Role, error) {
 	if len(ids) == 0 {

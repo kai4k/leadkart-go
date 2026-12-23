@@ -13,10 +13,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -121,7 +120,7 @@ func (h GetApprovalHandler) Handle(ctx context.Context, q GetApprovalQuery) (*Ap
 // OldestDecidableQuery selects the Home window of the caller's decide boxes: Window rows of each
 // kind are counted, and Rows of them (the longest-waiting across the kinds) are shown.
 type OldestDecidableQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Caller   approval.Caller
 	Window   int
 	Rows     int
@@ -142,7 +141,7 @@ func (h OldestDecidableApprovalsHandler) Handle(ctx context.Context, q OldestDec
 
 // QuotationDiscountQuery selects a revision's discount summary for the caller.
 type QuotationDiscountQuery struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	QuotationID string
 	Revision    int64
 	Bps         int32
@@ -165,7 +164,7 @@ func (h QuotationDiscountHandler) Handle(ctx context.Context, q QuotationDiscoun
 // ListApprovalsQuery selects one page of a box. Kind is required for to_decide (each kind has its
 // own permission and limit) and optional for mine.
 type ListApprovalsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Caller   approval.Caller
 	Box      string
 	Kind     approval.Kind
@@ -242,9 +241,9 @@ func narrowRequesters(f *approval.ListFilter, asked []string) bool {
 		return slices.Contains(asked, f.Caller.String())
 	}
 	bounded := f.Requesters != nil
-	keep := []membership.ID{}
+	keep := []memberid.ID{}
 	for _, raw := range asked {
-		if id := membership.ID(raw); !bounded || slices.Contains(f.Requesters, id) {
+		if id := memberid.ID(raw); !bounded || slices.Contains(f.Requesters, id) {
 			keep = append(keep, id)
 		}
 	}
@@ -275,7 +274,7 @@ func endAtDays(rows []*approval.Request, ascending bool, from, to *time.Time) []
 
 // GetApprovalQuery selects one request.
 type GetApprovalQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ID       approval.ID
 	Caller   approval.Caller
 }
@@ -328,7 +327,7 @@ type KindCount struct {
 // counted; read models are built only for the rows the Home shows (the rows longest-waiting across
 // the kinds, and each kind's own oldest), so the member-name and customer reads cover at most
 // rows + one per kind, never the whole window (APR-I6).
-func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c approval.Caller, window, rows int) (Decidable, error) {
+func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenancy.ID, c approval.Caller, window, rows int) (Decidable, error) {
 	facts, err := h.facts(ctx, tid, c, true)
 	if err != nil {
 		return Decidable{}, fmt.Errorf("orders oldest_decidable: %w", err)
@@ -381,7 +380,7 @@ func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c app
 }
 
 // views maps requests to read models with ONE member-name read and ONE customer read per page.
-func (h ApprovalReads) views(ctx context.Context, tid tenant.ID, facts approval.DecisionFacts, rows []*approval.Request) ([]ApprovalView, error) {
+func (h ApprovalReads) views(ctx context.Context, tid tenancy.ID, facts approval.DecisionFacts, rows []*approval.Request) ([]ApprovalView, error) {
 	out := make([]ApprovalView, 0, len(rows))
 	members, leads := []string{}, []string{}
 	for _, r := range rows {
@@ -447,7 +446,7 @@ type DiscountApprovalView struct {
 }
 
 // Discount reads the summary for a revision whose largest line discount is bps.
-func (h ApprovalReads) discount(ctx context.Context, tid tenant.ID, quotationID string, revision int64, bps int32, c approval.Caller) (DiscountView, error) {
+func (h ApprovalReads) discount(ctx context.Context, tid tenancy.ID, quotationID string, revision int64, bps int32, c approval.Caller) (DiscountView, error) {
 	p, err := h.policy(ctx, tid)
 	if err != nil {
 		return DiscountView{}, fmt.Errorf("orders quotation_discount: %w", err)
@@ -497,7 +496,7 @@ func NewListWriteOffsByOrderHandler(orders OrderLoader, writeOffs WriteOffLoader
 
 // ListWriteOffsByOrderQuery selects one page of an order's write-offs.
 type ListWriteOffsByOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 	Scope    leadscope.Scope
 	Cursor   pagination.Cursor
@@ -530,7 +529,7 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 }
 
 // policy reads the company's commerce policy from Orders' replica.
-func (h ApprovalReads) policy(ctx context.Context, tid tenant.ID) (commercepolicy.Policy, error) {
+func (h ApprovalReads) policy(ctx context.Context, tid tenancy.ID) (commercepolicy.Policy, error) {
 	p, err := h.policyRd.ReadPolicy(ctx, tid)
 	if err != nil {
 		return commercepolicy.Policy{}, fmt.Errorf("read policy: %w", err)
@@ -541,12 +540,12 @@ func (h ApprovalReads) policy(ctx context.Context, tid tenant.ID) (commercepolic
 // facts reads the caller's decide facts: the policy always, and the reporting tree below the caller
 // when withTree and the caller is not above everyone (the decide box and the Home window bound their
 // pages by it; the caller's own requests need no walk).
-func (h ApprovalReads) facts(ctx context.Context, tid tenant.ID, c approval.Caller, withTree bool) (approval.DecisionFacts, error) {
+func (h ApprovalReads) facts(ctx context.Context, tid tenancy.ID, c approval.Caller, withTree bool) (approval.DecisionFacts, error) {
 	p, err := h.policy(ctx, tid)
 	if err != nil {
 		return approval.DecisionFacts{}, err
 	}
-	var below []membership.ID
+	var below []memberid.ID
 	if withTree && approval.SubtreeNeededForBox(c) {
 		nodes, err := h.team.Subtree(ctx, tenancy.ID(tid), c.MembershipID.String())
 		if err != nil {

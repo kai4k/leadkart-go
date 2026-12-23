@@ -5,21 +5,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy/rolehierarchytest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func seedEdge(now time.Time) *rolehierarchy.Edge {
 	return rolehierarchy.UnmarshalFromDB(rolehierarchy.Snapshot{
 		ID:                        rolehierarchy.ID("55555555-5555-5555-5555-555555555555"),
-		TenantID:                  tenant.ID("11111111-1111-1111-1111-111111111111"),
+		TenantID:                  tenancy.ID("11111111-1111-1111-1111-111111111111"),
 		ChildRoleID:               role.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
 		ParentRoleID:              role.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
 		EstablishedAt:             now,
-		EstablishedByMembershipID: membership.ID("33333333-3333-3333-3333-333333333333"),
+		EstablishedByMembershipID: memberid.ID("33333333-3333-3333-3333-333333333333"),
 	})
 }
 
@@ -38,7 +38,7 @@ func TestFakeRepository_UpdateByID_CommitFalseDiscardsMutations(t *testing.T) {
 	}
 
 	err := repo.UpdateByID(t.Context(), e.TenantID(), e.ID(), func(ed *rolehierarchy.Edge) (bool, error) {
-		if rerr := ed.Remove(membership.ID(""), "", now); rerr != nil {
+		if rerr := ed.Remove(memberid.ID(""), "", now); rerr != nil {
 			return false, rerr
 		}
 		return false, nil // DO NOT PERSIST
@@ -69,7 +69,7 @@ func TestFakeRepository_UpdateByID_CommitTruePersists(t *testing.T) {
 	}
 
 	err := repo.UpdateByID(t.Context(), e.TenantID(), e.ID(), func(ed *rolehierarchy.Edge) (bool, error) {
-		if rerr := ed.Remove(membership.ID(""), "", now); rerr != nil {
+		if rerr := ed.Remove(memberid.ID(""), "", now); rerr != nil {
 			return false, rerr
 		}
 		return true, nil

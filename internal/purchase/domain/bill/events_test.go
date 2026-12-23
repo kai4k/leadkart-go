@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 )
 
@@ -25,6 +25,6 @@ func TestBill_StepsRecordTheirFact(t *testing.T) {
 	held, err := bill.New(in)
 	require.NoError(t, err)
 	held.PullEvents()
-	require.NoError(t, held.AcceptVariance(membership.ID(ids.NewV7().String()), now))
+	require.NoError(t, held.AcceptVariance(memberid.ID(ids.NewV7().String()), now))
 	require.IsType(t, bill.VarianceAccepted{}, held.PullEvents()[0])
 }

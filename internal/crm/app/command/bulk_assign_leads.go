@@ -11,8 +11,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MaxBulkLeads is the most leads one bulk call moves (ADR 0076 L6): one transaction, bounded.
@@ -29,7 +29,7 @@ const SkipCodeLeadNotFound = "lead_not_found"
 // source member holds (optionally only some stages), in any stage including converted and lost
 // (ADR 0076 L6, W6).
 type BulkAssignLeadsCommand struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ToAssignee string
 	ActedBy    string
 	// ActOperatorID is the platform person behind a call made by platform staff, who has no member

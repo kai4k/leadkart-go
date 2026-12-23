@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
@@ -23,7 +22,7 @@ import (
 // requireLeadInScope is the scope probe of a write that names a customer (a receipt's, an apply's party): the lead must
 // be there and in the caller's lead scope, else 404 lead_not_found; the lead is read for a whole-company caller too, so
 // no write lands on a customer that does not exist (final contract review I1; precedent G4 M-1).
-func requireLeadInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, lead, op string) bool {
+func requireLeadInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, lead, op string) bool {
 	scope, err := orderScope(r.Context(), a)
 	if err != nil {
 		internal(w, log, r, op+": scope", err)
@@ -65,7 +64,7 @@ func requireCreditDocumentsInScope(w http.ResponseWriter, log *slog.Logger, r *h
 
 // requireReceiptInScope is the scope probe of a write on a receipt: 404 receipt_not_found when it is not there or its
 // customer is outside the caller's lead scope.
-func requireReceiptInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id receipt.ID, op string) bool {
+func requireReceiptInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id receipt.ID, op string) bool {
 	err := func() error {
 		scope, err := orderScope(r.Context(), a)
 		if err != nil {

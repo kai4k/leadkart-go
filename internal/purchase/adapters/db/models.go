@@ -22,7 +22,7 @@ type CommonAdminImpersonationAudit struct {
 	IsGodMode      bool
 }
 
-// Auto-written per command via Watermill AuditLoggingMiddleware. Append-only and kept forever (ADR 0071): the application role holds SELECT and INSERT only.
+// no-author: audit log sink
 type CommonAuditLogEntry struct {
 	ID            pgtype.UUID
 	Action        string
@@ -265,7 +265,7 @@ type CrmCrmLead struct {
 	ImportedAssigneeMembershipID pgtype.UUID
 }
 
-// What the distribution rules decided for a lead (marketplace 2.11): written once, so a replayed routing step finds it. Append-only. Tenant-scoped FORCE RLS.
+// no-author: append-only log of what the rules decided for a lead; the rules author is on crm.distribution_rules
 type CrmDistributionPick struct {
 	TenantID  pgtype.UUID
 	LeadID    pgtype.UUID
@@ -299,7 +299,7 @@ type CrmLeadNote struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
-// A purchase attached to the lead that already held its number (marketplace 13c). Append-only. Tenant-scoped FORCE RLS.
+// no-author: append-only link written by the purchase ingest; the lead it joins carries the actor
 type CrmLeadPurchaseLink struct {
 	PurchaseID     pgtype.UUID
 	TenantID       pgtype.UUID
@@ -607,7 +607,7 @@ type IdentityMembershipLogin struct {
 	LockAnnouncedUntil pgtype.Timestamptz
 }
 
-// Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.
+// no-author: permission family overlay state; its own audit columns
 type IdentityMembershipPermissionOverride struct {
 	MembershipID   pgtype.UUID
 	PermissionName string
@@ -662,7 +662,7 @@ type IdentityMfaRecoveryCode struct {
 	RevokedAt pgtype.Timestamptz
 }
 
-// ADR 0055 — permission-elevation approval workflow. Stores Requested → Approved/Denied/Cancelled history; approved grants land on identity.membership_permission_overrides with expires_at bounded.
+// no-author: permission request workflow; carries approver_membership_id
 type IdentityPermissionRequest struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
@@ -733,7 +733,7 @@ type IdentityRefreshToken struct {
 	GraceReplays int16
 }
 
-// Refresh-token family per RFC 9700 §4.13 + ADR 0011. NOT tenant-scoped — session-management infrastructure.
+// no-author: session infrastructure (RFC 9700)
 type IdentityRefreshTokenFamily struct {
 	ID           pgtype.UUID
 	PersonID     pgtype.UUID
@@ -880,7 +880,7 @@ type IdentityTenantMembership struct {
 	MobileSetByAdmin bool
 }
 
-// Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).
+// no-author: event-fed read model of source keys, written only by the chunk-event subscriber (ADR 0084)
 type ImportsClaimedKey struct {
 	TenantID  pgtype.UUID
 	Kind      string
@@ -889,7 +889,7 @@ type ImportsClaimedKey struct {
 	CreatedAt pgtype.Timestamptz
 }
 
-// Natural-key ledger of the chunks recorded on a line: each chunk counts once; append-only.
+// no-author: system-written dedup ledger; chunk_id PK (ADR 0080)
 type ImportsImportChunk struct {
 	ChunkID    pgtype.UUID
 	ImportID   pgtype.UUID
@@ -944,7 +944,7 @@ type ImportsInboxRow struct {
 	EditedAt                    pgtype.Timestamptz
 }
 
-// Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.
+// no-author: system-emitted dedup ledger; subject_id+kind+day PK
 type InventoryAlertEmission struct {
 	TenantID    pgtype.UUID
 	Kind        string
@@ -996,7 +996,7 @@ type InventoryBatch struct {
 	RebatchInTransit []byte
 }
 
-// Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
+// no-author: event-fed projection of the company policy (ADR 0070); the actor is in companysettings.policy_history
 type InventoryPolicyReplica struct {
 	TenantID  pgtype.UUID
 	Version   int64
@@ -1042,7 +1042,7 @@ type InventoryProduct struct {
 	NameKey          string
 }
 
-// Projection of inventory.batches per product, recomputed by Inventory subscribers. stock_value_paise is at purchase price. Tenant-scoped, FORCE RLS.
+// no-author: event-fed projection recomputed from inventory.batches; the batch and movement writes carry the actor
 type InventoryProductStockFact struct {
 	TenantID        pgtype.UUID
 	ProductID       pgtype.UUID
@@ -1313,7 +1313,7 @@ type OrdersDispatchRequest struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
-// Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
+// no-author: gap-free QT-/SO- counter infra; (tenant, kind) PK
 type OrdersDocumentNumberSequence struct {
 	TenantID pgtype.UUID
 	Kind     string
@@ -1365,7 +1365,7 @@ type OrdersInvoiceDueDateChange struct {
 	ChangedAt             pgtype.Timestamptz
 }
 
-// Gapless invoice-number counters per (tenant, financial_year, kind) per ADR 0063 §3. Allocator increments last_used inside the order UoW tx; rollback rolls back the increment.
+// no-author: gapless counter infra; (tenant, fy, kind) PK (ADR 0063 section 3)
 type OrdersInvoiceNumberSequence struct {
 	TenantID      pgtype.UUID
 	FinancialYear string
@@ -1528,7 +1528,7 @@ type OrdersPaymentReminderLog struct {
 	RemindedAt            pgtype.Timestamptz
 }
 
-// Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
+// no-author: event-fed projection of the company policy (ADR 0070); the actor is in companysettings.policy_history
 type OrdersPolicyReplica struct {
 	TenantID  pgtype.UUID
 	Version   int64
@@ -1746,7 +1746,7 @@ type PlatformDoNotContactNumber struct {
 	SetAt      pgtype.Timestamptz
 }
 
-// A company's marketplace account: wallet in paisa + the entitlement staff set (design w2-marketplace, call 2). One aggregate under one row lock. Tenant reads own row, writes are platform-scoped. Never deleted.
+// no-author: per-company account created by the registration event; staff entitlement changes carry entitlement_set_by_person_id and the audit log
 type PlatformLeadAccount struct {
 	TenantID                 pgtype.UUID
 	CompanyName              string
@@ -1767,7 +1767,7 @@ type PlatformLeadAccount struct {
 	CompanyNameKey           *string
 }
 
-// The lead account's append-only ledger, one row per purchase_id: the account's final answer, so a redelivered request finds its row and is a no-op. SELECT and INSERT only.
+// no-author: append-only ledger written by the purchase saga; the purchase is the author
 type PlatformLeadAccountEntry struct {
 	ID                 pgtype.UUID
 	TenantID           pgtype.UUID
@@ -2156,7 +2156,7 @@ type PurchaseOpeningPayable struct {
 	AppliedPaise int64
 }
 
-// Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
+// no-author: event-fed projection of the company policy (ADR 0070 D6); the actor is in companysettings.policy_history
 type PurchasePolicyReplica struct {
 	TenantID  pgtype.UUID
 	Version   int64
@@ -2247,7 +2247,7 @@ type SharedProductCategoryGstDefault struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
-// ADR 0076 W7. Per-lead watermark of the lead-assigned events the Tasks module has applied: the assignee and the time of the newest one. A stale (older) event is skipped.
+// no-author: system watermark of applied lead-assigned events; the lead history names the actor
 type TasksLeadOwner struct {
 	TenantID             pgtype.UUID
 	LeadID               pgtype.UUID

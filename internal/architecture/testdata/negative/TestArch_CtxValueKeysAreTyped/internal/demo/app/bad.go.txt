@@ -1,0 +1,3 @@
+package app
+
+func f(ctx context.Context) any { return ctx.Value("user") }

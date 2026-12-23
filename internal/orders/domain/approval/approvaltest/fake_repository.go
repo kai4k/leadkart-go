@@ -6,8 +6,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
 
@@ -46,7 +46,7 @@ func sameSubject(a, b *approval.Request) bool {
 }
 
 // GetByID returns the request or [approval.ErrNotFound].
-func (f *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id approval.ID) (*approval.Request, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tid tenancy.ID, id approval.ID) (*approval.Request, error) {
 	r, ok := f.Store[id]
 	if !ok || r.TenantID() != tid {
 		return nil, approval.ErrNotFound
@@ -55,7 +55,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id approval.I
 }
 
 // UpdateByID runs mutator on the stored request.
-func (f *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, id approval.ID, mutator func(*approval.Request) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(ctx context.Context, tid tenancy.ID, id approval.ID, mutator func(*approval.Request) (bool, error)) error {
 	r, err := f.GetByID(ctx, tid, id)
 	if err != nil {
 		return err
@@ -71,7 +71,7 @@ func (f *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, id appro
 }
 
 // ListOpenByQuotation lists the quotation's pending and approved discount requests.
-func (f *FakeRepository) ListOpenByQuotation(_ context.Context, tid tenant.ID, quotationID string) ([]approval.ID, error) {
+func (f *FakeRepository) ListOpenByQuotation(_ context.Context, tid tenancy.ID, quotationID string) ([]approval.ID, error) {
 	var out []approval.ID
 	for _, id := range f.order {
 		r := f.Store[id]
@@ -84,7 +84,7 @@ func (f *FakeRepository) ListOpenByQuotation(_ context.Context, tid tenant.ID, q
 }
 
 // ExistsApprovedForRevision reports an approved request on the revision.
-func (f *FakeRepository) ExistsApprovedForRevision(_ context.Context, tid tenant.ID, quotationID string, revision int64) (bool, error) {
+func (f *FakeRepository) ExistsApprovedForRevision(_ context.Context, tid tenancy.ID, quotationID string, revision int64) (bool, error) {
 	for _, r := range f.Store {
 		if r.TenantID() == tid && r.Kind() == approval.KindDiscount && r.State() == approval.StateApproved &&
 			r.Subject().QuotationID == quotationID && r.Subject().RevisionNumber == revision {
@@ -95,7 +95,7 @@ func (f *FakeRepository) ExistsApprovedForRevision(_ context.Context, tid tenant
 }
 
 // GetLatestForRevision returns the newest request on the revision, or nil.
-func (f *FakeRepository) GetLatestForRevision(_ context.Context, tid tenant.ID, quotationID string, revision int64) (*approval.Request, error) {
+func (f *FakeRepository) GetLatestForRevision(_ context.Context, tid tenancy.ID, quotationID string, revision int64) (*approval.Request, error) {
 	for i := len(f.order) - 1; i >= 0; i-- {
 		r := f.Store[f.order[i]]
 		if r.TenantID() == tid && r.Kind() == approval.KindDiscount && r.Subject().QuotationID == quotationID && r.Subject().RevisionNumber == revision {
@@ -106,7 +106,7 @@ func (f *FakeRepository) GetLatestForRevision(_ context.Context, tid tenant.ID, 
 }
 
 // ListByFilter applies the filter in its order (requests are added oldest first).
-func (f *FakeRepository) ListByFilter(_ context.Context, tid tenant.ID, lf approval.ListFilter) ([]*approval.Request, error) {
+func (f *FakeRepository) ListByFilter(_ context.Context, tid tenancy.ID, lf approval.ListFilter) ([]*approval.Request, error) {
 	var out []*approval.Request
 	for i := len(f.order) - 1; i >= 0; i-- {
 		r := f.Store[f.order[i]]
@@ -122,7 +122,7 @@ func (f *FakeRepository) ListByFilter(_ context.Context, tid tenant.ID, lf appro
 		if r.State() != approval.StatePending || r.Requester() == lf.Caller || r.RequesterRank() <= lf.CallerRank {
 			continue
 		}
-		if lf.Requesters != nil && !slices.Contains(lf.Requesters, membership.ID(r.Requester())) {
+		if lf.Requesters != nil && !slices.Contains(lf.Requesters, memberid.ID(r.Requester())) {
 			continue
 		}
 		if lf.MaxValue != nil && r.RequestedValue() > *lf.MaxValue {

@@ -9,12 +9,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ChunkIn is one chunk of a per-row kind into TenantID by Actor: the rows to land (Request), or, with
 // Retry, the held rows to read and land under their own import (Request then carries none).
 type ChunkIn[R any] struct { // arch-test:bare-any-generic — R is a kind's row DTO; it is only carried.
-	TenantID  string
+	TenantID  tenancy.ID
 	Actor     Actor
 	Request   LandingRequest[R]
 	CommandID uuid.UUID
@@ -31,7 +32,7 @@ type ChunkIn[R any] struct { // arch-test:bare-any-generic — R is a kind's row
 type ChunkSteps[R any] struct { // arch-test:bare-any-generic — R is a kind's row DTO; it is only carried.
 	Kind Kind
 	// InTenantTx runs fn in one transaction of the company.
-	InTenantTx func(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error
+	InTenantTx func(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context) error) error
 	// Read reads one held row of the company from the Import inbox.
 	Read func(ctx context.Context, tenantID string, rowID uuid.UUID) (HeldRowView, error)
 	Dry  func(ctx context.Context, req LandingRequest[R]) ([]Landed, error)
@@ -121,7 +122,7 @@ func AuthorOf(a Actor) string {
 // the rest lands; a row that is not the release's to land fails the release.
 func readRetryRows[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (HeldRows[R], error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
 	read := func(ctx context.Context, id uuid.UUID) (HeldRowView, error) {
-		return s.Read(ctx, in.TenantID, id)
+		return s.Read(ctx, in.TenantID.String(), id)
 	}
 	if !in.Released {
 		return ReadHeldRows[R](ctx, read, s.Kind, in.Retry.Rows)

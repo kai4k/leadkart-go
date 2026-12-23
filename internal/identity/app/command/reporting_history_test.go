@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -12,7 +13,7 @@ import (
 )
 
 // historyOf lists every stored row of one member, newest first.
-func historyOf(t *testing.T, w *authzWorld, id membership.ID) []membership.ReportingChange {
+func historyOf(t *testing.T, w *authzWorld, id memberid.ID) []membership.ReportingChange {
 	t.Helper()
 	rows, err := w.history.ListForMember(t.Context(), awTenant, id, awClock().Add(24*3600e9), "~", 100)
 	if err != nil {
@@ -33,7 +34,7 @@ func TestReportingHistory_ManagerSetReplaceAndClearAreRecorded(t *testing.T) {
 	admin := w.adminActor(t)
 	h := w.handlers()
 
-	set := func(mgr membership.ID, reason string) {
+	set := func(mgr memberid.ID, reason string) {
 		t.Helper()
 		if err := h.setMgr.Handle(t.Context(), command.AssignUserManagerCommand{TenantID: awTenant, MembershipID: exec.ID(), ManagerID: mgr, Reason: reason, Actor: admin}); err != nil {
 			t.Fatalf("set manager: %v", err)
@@ -131,7 +132,7 @@ func TestReportingHistory_PlatformStaffChangesCarryTheOperatorNotAMember(t *test
 	exec := w.member(t, w.exec)
 	op := person.ID(awID(8123))
 	r := authority.RankOwner.Int()
-	staff, err := authority.NewActor(authority.ActorInput{MembershipID: membership.ID(awID(9999)), TenantID: "44444444-4444-4444-4444-444444444444",
+	staff, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(awID(9999)), TenantID: "44444444-4444-4444-4444-444444444444",
 		Rank: &r, IsSuperUser: true, MayManageRoles: true, OperatorPersonID: op})
 	if err != nil {
 		t.Fatalf("NewActor: %v", err)
@@ -165,7 +166,7 @@ func TestReportingHistory_TransferWritesOneBatchRowPerMovedReport(t *testing.T) 
 	if batch == "" {
 		t.Fatal("transfer rows carry no batch id")
 	}
-	seen := map[membership.ID]bool{}
+	seen := map[memberid.ID]bool{}
 	for _, r := range all {
 		seen[r.MembershipID] = true
 		if r.BatchID != batch || r.Reason != "left the company" || r.PreviousManagerID != w.leaver.ID() || r.ManagerID != w.tl2.ID() || r.ChangedBy != admin.MembershipID() {

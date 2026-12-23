@@ -14,9 +14,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SettingsHistoryReader is the pgx/sqlc-backed [query.HistoryReader]: the
@@ -37,7 +37,7 @@ var _ query.HistoryReader = (*SettingsHistoryReader)(nil)
 
 // ListHistory pages the history by version; the cursor id carries the version
 // of the last row of the previous page.
-func (r *SettingsHistoryReader) ListHistory(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[query.HistoryEntry], error) {
+func (r *SettingsHistoryReader) ListHistory(ctx context.Context, tenantID tenancy.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[query.HistoryEntry], error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return pagination.Page[query.HistoryEntry]{}, fmt.Errorf("settings history: parse tenant id: %w", err)
@@ -61,7 +61,7 @@ func (r *SettingsHistoryReader) ListHistory(ctx context.Context, tenantID tenant
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = run(ctx, tx)
 	} else {
-		err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+		err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 	}
 	if err != nil {
 		return pagination.Page[query.HistoryEntry]{}, fmt.Errorf("settings history: list: %w", err)

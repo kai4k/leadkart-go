@@ -1,0 +1,3 @@
+package httpmw
+
+var _ = []string{"X-Content-Type-Options", "X-Frame-Options", "Strict-Transport-Security"}

@@ -6,11 +6,12 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // handleSearch serves GET /api/v1/search?q=...&limit=...
@@ -49,6 +50,9 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 		// Limit parsing — invalid / negative falls through to handler
 		// default (5). Above 20 gets capped to 20.
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit > 0 {
+			limit = pagination.ClampPageSize(limit) // the query narrows it to its per-category cap
+		}
 
 		// Each category needs its own permission. No ?include= returns the
 		// authorised subset; an explicitly requested category the caller may not

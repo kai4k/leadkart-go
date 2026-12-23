@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
@@ -66,7 +66,7 @@ func (r *FakeRepository) Add(_ context.Context, n *notification.Notification) er
 
 // GetByID satisfies [notification.Repository].
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id notification.ID,
+	_ context.Context, tenantID tenancy.ID, id notification.ID,
 ) (*notification.Notification, error) {
 	n, ok := r.Store[id]
 	if !ok || n.TenantID() != tenantID {
@@ -77,7 +77,7 @@ func (r *FakeRepository) GetByID(
 
 // UpdateByID satisfies [notification.Repository].
 func (r *FakeRepository) UpdateByID(
-	ctx context.Context, tenantID tenant.ID, id notification.ID,
+	ctx context.Context, tenantID tenancy.ID, id notification.ID,
 	mutator func(*notification.Notification) (bool, error),
 ) error {
 	n, err := r.GetByID(ctx, tenantID, id)
@@ -98,7 +98,7 @@ func (r *FakeRepository) UpdateByID(
 // ListPageForRecipient satisfies [notification.Repository]. Returns
 // recipient inbox ordered newest first.
 func (r *FakeRepository) ListPageForRecipient(
-	_ context.Context, tenantID tenant.ID, recipient membership.ID,
+	_ context.Context, tenantID tenancy.ID, recipient memberid.ID,
 	filter notification.ListFilter, _ pagination.Cursor, pageSize int,
 ) (pagination.Page[*notification.Notification], error) {
 	if pageSize <= 0 {
@@ -139,7 +139,7 @@ func (r *FakeRepository) ListPageForRecipient(
 
 // CountUnreadForRecipient satisfies [notification.Repository].
 func (r *FakeRepository) CountUnreadForRecipient(
-	_ context.Context, tenantID tenant.ID, recipient membership.ID,
+	_ context.Context, tenantID tenancy.ID, recipient memberid.ID,
 ) (int64, error) {
 	var count int64
 	for _, n := range r.Store {
@@ -157,7 +157,7 @@ func (r *FakeRepository) CountUnreadForRecipient(
 // signature takes int64 unix-nano per the canonical Postgres
 // timestamptz translation; tests pass time.Now().UnixNano().
 func (r *FakeRepository) UpdateAllUnreadForRecipient(
-	_ context.Context, tenantID tenant.ID, recipient membership.ID, readAt int64,
+	_ context.Context, tenantID tenancy.ID, recipient memberid.ID, readAt int64,
 ) (int64, error) {
 	var affected int64
 	at := time.Unix(0, readAt).UTC()

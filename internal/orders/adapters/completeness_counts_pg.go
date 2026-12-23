@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
@@ -35,12 +34,12 @@ func NewCompletenessCounts(pool *pgxpool.Pool, tx *pg.Transactor) CompletenessCo
 // the receivables list shows) and the bills among them without a number. One aggregate statement in a
 // tenant transaction.
 func (c CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([]completeness.Total, []completeness.Count, error) {
-	tid, err := parseTenantUUID(tenant.ID(string(tenantID)))
+	tid, err := parseTenantUUID(tenancy.ID(string(tenantID)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("orders completeness: %w", err)
 	}
 	var row db.CompletenessOpeningReceivableCountsRow
-	err = c.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = c.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		row, qerr = c.q.WithTx(tx).CompletenessOpeningReceivableCounts(ctx, tid)
 		return qerr

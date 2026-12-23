@@ -1,0 +1,3 @@
+package app
+
+var fixedNow = time.Now()

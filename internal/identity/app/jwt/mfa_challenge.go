@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
 	"time"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
@@ -141,8 +142,8 @@ func (i *Issuer) VerifyMfaChallenge(token string) (MfaChallengeClaims, error) {
 
 // AmrPassword and AmrOTP are the RFC 8176 method values the access token's amr claim carries.
 const (
-	AmrPassword = "pwd"
-	AmrOTP      = "otp"
+	AmrPassword = tokenclaims.AmrPassword
+	AmrOTP      = tokenclaims.AmrOTP
 )
 
 // AmrOf is the amr claim of a session whose sign-in gave its second factor at mfaAt (zero: none).
@@ -151,27 +152,6 @@ func AmrOf(mfaAt time.Time) []string {
 		return []string{AmrPassword}
 	}
 	return []string{AmrPassword, AmrOTP}
-}
-
-// HasSecondFactor reports whether the token's sign-in gave a second factor (amr carries otp).
-func (c *Claims) HasSecondFactor() bool {
-	if c == nil {
-		return false
-	}
-	for _, m := range c.Amr {
-		if m == AmrOTP {
-			return true
-		}
-	}
-	return false
-}
-
-// StepUpTime is the token's step_up_at as a time (zero when it never stepped up).
-func (c *Claims) StepUpTime() time.Time {
-	if c == nil || c.StepUpAt == 0 {
-		return time.Time{}
-	}
-	return time.Unix(c.StepUpAt, 0).UTC()
 }
 
 // unixOrZero is t in unix seconds, zero for the zero time.

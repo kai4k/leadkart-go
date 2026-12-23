@@ -5,17 +5,17 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // LeadHolderReader reads which of some members hold leads now (are the assignee of at least one).
 type LeadHolderReader interface {
-	Holding(ctx context.Context, tenantID tenant.ID, members []string) (map[string]bool, error)
+	Holding(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]bool, error)
 }
 
 // LeadOwnersAmongQuery names the members.
 type LeadOwnersAmongQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Members  []string
 }
 

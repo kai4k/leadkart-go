@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // retryFileName is the file a retry names: the held row's import named its own when it was held.
@@ -20,7 +20,7 @@ const retryFileName = "Import inbox"
 // read again from the inbox, not taken from the event. CascadeKinds are the release's own snapshot of
 // the kinds the retrying person could import.
 type RetryReleasedCommand struct {
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	Actor        bulkimport.Actor
 	ImportID     uuid.UUID
 	ChunkID      uuid.UUID
@@ -36,7 +36,7 @@ type RetryReleasedResult struct {
 }
 
 // heldRead binds the module's held-row reader to the company, as the kernel's read.
-func heldRead(reader HeldRowReader, tid tenant.ID) bulkimport.HeldRowRead {
+func heldRead(reader HeldRowReader, tid tenancy.ID) bulkimport.HeldRowRead {
 	return func(ctx context.Context, rowID uuid.UUID) (bulkimport.HeldRowView, error) {
 		return reader.HeldRow(ctx, tid, rowID)
 	}
@@ -45,7 +45,7 @@ func heldRead(reader HeldRowReader, tid tenant.ID) bulkimport.HeldRowRead {
 // retryHeld is the one retry of held rows of any catalogue kind: read them through the inbox (all or
 // nothing, strict: [bulkimport.ReadHeldRows]) and land them under the import that held them, through
 // land, in retry mode.
-func retryHeld[R bulkimport.Keyed](ctx context.Context, reader HeldRowReader, tid tenant.ID, kind bulkimport.Kind, retry *bulkimport.RetryOf,
+func retryHeld[R bulkimport.Keyed](ctx context.Context, reader HeldRowReader, tid tenancy.ID, kind bulkimport.Kind, retry *bulkimport.RetryOf,
 	land func(ctx context.Context, req bulkimport.LandingRequest[R], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error),
 ) (bulkimport.LandingResult, error) {
 	held, err := bulkimport.ReadHeldRows[R](ctx, heldRead(reader, tid), kind, retry.Rows)

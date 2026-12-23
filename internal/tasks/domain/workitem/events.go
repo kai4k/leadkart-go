@@ -3,7 +3,7 @@ package workitem
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Event is the SEALED marker interface for WorkItem domain events.
@@ -23,7 +23,7 @@ type Event interface {
 // [NewAutoCreated]. Source* fields are empty for manual-created tasks.
 type CreatedEvent struct {
 	WorkItemID             ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	Type                   Type
 	Priority               Priority
 	Title                  string
@@ -43,7 +43,7 @@ func (CreatedEvent) isWorkItemEvent() {}
 // StartedEvent fires when [Start] flips state to in_progress.
 type StartedEvent struct {
 	WorkItemID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ActorID    string
 	At         time.Time
 }
@@ -53,7 +53,7 @@ func (StartedEvent) isWorkItemEvent() {}
 // CompletedEvent fires when [Complete] terminally closes the task.
 type CompletedEvent struct {
 	WorkItemID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ActorID    string
 	At         time.Time
 }
@@ -64,7 +64,7 @@ func (CompletedEvent) isWorkItemEvent() {}
 // Reason is mandatory (per BRD §6.8 audit doctrine).
 type CancelledEvent struct {
 	WorkItemID ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	ActorID    string
 	Reason     string
 	At         time.Time
@@ -78,7 +78,7 @@ func (CancelledEvent) isWorkItemEvent() {}
 // right inboxes per BRD §6.8.
 type OverdueEvent struct {
 	WorkItemID             ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	AssignedToMembershipID string
 	DueAt                  time.Time
 	At                     time.Time
@@ -90,7 +90,7 @@ func (OverdueEvent) isWorkItemEvent() {}
 // different membership. PreviousAssignee is the prior owner.
 type ReassignedEvent struct {
 	WorkItemID               ID
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	PreviousAssignee         string
 	NewAssigneeMembershipID  string
 	ReassignedByMembershipID string // empty when platform staff made the move

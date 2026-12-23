@@ -14,7 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
@@ -39,7 +39,7 @@ var _ command.MoneyLocker = (*SupplierMoneyLock)(nil)
 
 // LockMoney satisfies [command.MoneyLocker]: the supplier's money lock for the rest of the transaction on ctx
 // ([ErrNoTx] outside one: a transaction-scoped lock taken outside a transaction would end at once).
-func (l *SupplierMoneyLock) LockMoney(ctx context.Context, tenantID tenant.ID, supplierID string) error {
+func (l *SupplierMoneyLock) LockMoney(ctx context.Context, tenantID tenancy.ID, supplierID string) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return ErrNoTx
@@ -58,7 +58,7 @@ func (l *SupplierMoneyLock) LockMoney(ctx context.Context, tenantID tenant.ID, s
 // transaction for a supplier reads pg_locks (SupplierMoneyLockHeld); a lock held is held to the transaction's end, so
 // the answer is remembered for the rest of the transaction ([heldMemoOf]) and pg_locks, whose read takes every
 // lock-manager partition, is read once per transaction and supplier.
-func requireMoneyLock(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, supplierID string) error {
+func requireMoneyLock(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, supplierID string) error {
 	key, err := supplierMoneyKey(tenantID, supplierID)
 	if err != nil {
 		return err
@@ -104,7 +104,7 @@ func heldMemoOf(tx pgx.Tx) *heldMemo {
 }
 
 // supplierMoneyKey is the lock's (tenant, supplier) pair as the driver's uuids.
-func supplierMoneyKey(tenantID tenant.ID, supplierID string) (db.LockSupplierMoneyParams, error) {
+func supplierMoneyKey(tenantID tenancy.ID, supplierID string) (db.LockSupplierMoneyParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return db.LockSupplierMoneyParams{}, err

@@ -12,7 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -38,7 +38,7 @@ func NewStockFacts(pool *pgxpool.Pool, tx *pg.Transactor) *StockFacts {
 
 // Recompute writes the facts of the named products, and of the products of the named batches, from the
 // live batches. Running it again writes the same facts.
-func (s *StockFacts) Recompute(ctx context.Context, tenantID tenant.ID, productIDs []product.ID, batchIDs []batch.ID) error {
+func (s *StockFacts) Recompute(ctx context.Context, tenantID tenancy.ID, productIDs []product.ID, batchIDs []batch.ID) error {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return fmt.Errorf("stock facts: %w", err)
@@ -59,7 +59,7 @@ func (s *StockFacts) Recompute(ctx context.Context, tenantID tenant.ID, productI
 		}
 		batches = append(batches, u)
 	}
-	err = s.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		all := slices.Clone(ids)
 		if len(batches) > 0 {

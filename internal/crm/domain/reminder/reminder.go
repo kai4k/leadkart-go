@@ -30,9 +30,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // validateUUIDString returns ErrInvalid wrapping a clear message when
@@ -106,7 +106,7 @@ const (
 //   - For [TypeMatureLead] + [TypeManual], SourceCallLogID is empty.
 type Reminder struct {
 	id                     ID
-	tenantID               tenant.ID
+	tenantID               tenancy.ID
 	leadID                 crmlead.ID
 	assignedToMembershipID string
 	// responsibleMembershipID is the assignee's nearest active manager while the assignee has left
@@ -151,7 +151,7 @@ type Reminder struct {
 // LoggedBy is the audit anchor.
 func NewCallbackReminder(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	leadID crmlead.ID,
 	assignedTo string,
 	createdBy string,
@@ -175,7 +175,7 @@ func NewCallbackReminder(
 // assigned-to membership is the lead's current assignee.
 func NewMatureLeadReminder(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	leadID crmlead.ID,
 	assignedTo string,
 	dueAt time.Time,
@@ -190,7 +190,7 @@ func NewMatureLeadReminder(
 // assignee + due date + optional notes.
 func NewManualReminder(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	leadID crmlead.ID,
 	assignedTo string,
 	createdBy string,
@@ -207,7 +207,7 @@ func NewManualReminder(
 
 // NewFirstCallReminder is the factory of the reminder the company's distribution rules raise when a lead is assigned (design call 23):
 // call it by dueAt. System-created: no creator.
-func NewFirstCallReminder(id ID, tenantID tenant.ID, leadID crmlead.ID, assignedTo string, dueAt time.Time, notes string, now time.Time) (*Reminder, error) {
+func NewFirstCallReminder(id ID, tenantID tenancy.ID, leadID crmlead.ID, assignedTo string, dueAt time.Time, notes string, now time.Time) (*Reminder, error) {
 	return newReminder(id, tenantID, leadID, assignedTo, "", "", TypeFirstCall, dueAt, notes, now)
 }
 
@@ -216,7 +216,7 @@ func NewFirstCallReminder(id ID, tenantID tenant.ID, leadID crmlead.ID, assigned
 // [CreatedEvent] (drained by the repository on Add).
 func newReminder(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	leadID crmlead.ID,
 	assignedTo string,
 	createdBy string,
@@ -291,7 +291,7 @@ func newReminder(
 // [UnmarshalFromDB] — keeps the adapter free of internal field knowledge.
 type Snapshot struct {
 	ID                       ID
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	LeadID                   crmlead.ID
 	AssignedToMembershipID   string
 	ResponsibleMembershipID  string
@@ -350,7 +350,7 @@ func (r *Reminder) LeadOwnerProjection() string { return r.leadOwner }
 func (r *Reminder) ID() ID { return r.id }
 
 // TenantID returns the owning tenant.
-func (r *Reminder) TenantID() tenant.ID { return r.tenantID }
+func (r *Reminder) TenantID() tenancy.ID { return r.tenantID }
 
 // LeadID returns the parent lead.
 func (r *Reminder) LeadID() crmlead.ID { return r.leadID }

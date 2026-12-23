@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -23,7 +23,7 @@ var ErrNothingPending = errors.New("orders: nothing is pending")
 
 // ResendOrderCancellationCommand names the cancelled order whose settlement is asked for again.
 type ResendOrderCancellationCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  order.ID
 }
 
@@ -75,9 +75,9 @@ func (h ResendOrderCancellationHandler) Handle(ctx context.Context, cmd ResendOr
 // ResendTokenReceiptCommand names the token receipt whose next step is sent again, and the member trying
 // again (an operator's session membership included): the actor the order's steps then move with.
 type ResendTokenReceiptCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID receipt.ID
-	By        membership.ID
+	By        memberid.ID
 }
 
 // ResendTokenReceiptHandler is "Try again" of a token that did not finish its way (ADR 0086 section 5), under the customer's
@@ -151,7 +151,7 @@ func (h ResendTokenReceiptHandler) Handle(ctx context.Context, cmd ResendTokenRe
 // DismissReceiptEffectCommand dismisses the failed order step of a cancelled receipt: who dismisses (the member, or LeadKart's
 // operator person), and why.
 type DismissReceiptEffectCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID receipt.ID
 	Author    creditapplication.Author
 	Reason    string
@@ -209,7 +209,7 @@ func (h DismissReceiptEffectHandler) Handle(ctx context.Context, cmd DismissRece
 
 // ResendReceiptCancelCommand names the cancelled receipt whose word to its order is sent again.
 type ResendReceiptCancelCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID receipt.ID
 }
 

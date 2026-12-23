@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -19,7 +18,7 @@ func (*custodyStoreSpy) PendingHolders(context.Context) ([]jobs.PendingHolder, e
 	return nil, nil
 }
 
-func (s *custodyStoreSpy) SetResponsible(_ context.Context, _ tenant.ID, assignee, responsible string) (int, error) {
+func (s *custodyStoreSpy) SetResponsible(_ context.Context, _ tenancy.ID, assignee, responsible string) (int, error) {
 	s.wrote = append(s.wrote, assignee+"->"+responsible)
 	return 1, nil
 }

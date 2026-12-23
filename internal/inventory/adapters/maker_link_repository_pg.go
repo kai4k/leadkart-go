@@ -10,7 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -35,7 +35,7 @@ func distinctKeys(rows []*string) []string {
 }
 
 // ListIDsByPendingMakerKeys satisfies [batch.Repository].
-func (r *BatchRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]batch.ID, error) {
+func (r *BatchRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string][]batch.ID, error) {
 	out := make(map[string][]batch.ID, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -44,7 +44,7 @@ func (r *BatchRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantI
 	if err != nil {
 		return nil, fmt.Errorf("batch repo: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListBatchIDsByPendingMakerKeys(ctx, db.ListBatchIDsByPendingMakerKeysParams{TenantID: tid, Keys: keys})
 		if qerr != nil {
 			return fmt.Errorf("batch repo: list ids by pending maker key: %w", qerr)
@@ -63,7 +63,7 @@ func (r *BatchRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantI
 }
 
 // ListPendingMakerKeys satisfies [batch.Repository].
-func (r *BatchRepository) ListPendingMakerKeys(ctx context.Context, tenantID tenant.ID, ids []batch.ID) ([]string, error) {
+func (r *BatchRepository) ListPendingMakerKeys(ctx context.Context, tenantID tenancy.ID, ids []batch.ID) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -72,7 +72,7 @@ func (r *BatchRepository) ListPendingMakerKeys(ctx context.Context, tenantID ten
 		return nil, fmt.Errorf("batch repo: %w", err)
 	}
 	var out []string
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListPendingMakerKeysOfBatches(ctx, db.ListPendingMakerKeysOfBatchesParams{TenantID: tid, Ids: uuidsOf(ids)})
 		if qerr != nil {
 			return fmt.Errorf("batch repo: pending maker keys: %w", qerr)
@@ -84,14 +84,14 @@ func (r *BatchRepository) ListPendingMakerKeys(ctx context.Context, tenantID ten
 }
 
 // UpdateByIDs satisfies [batch.Repository].
-func (r *BatchRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []batch.ID, updateFn func(*batch.Batch) (bool, error)) error {
+func (r *BatchRepository) UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []batch.ID, updateFn func(*batch.Batch) (bool, error)) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateManyOnTx(ctx, tx, ids, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateManyOnTx(ctx, tx, ids, updateFn)
 	})
 }
@@ -144,7 +144,7 @@ func (r *BatchRepository) updateManyOnTx(ctx context.Context, tx pgx.Tx, ids []b
 // ListIDsByPendingMakerKeys: see [product.Repository] (already in product_repository_pg.go).
 
 // ListPendingMakerKeys satisfies [product.Repository].
-func (r *ProductRepository) ListPendingMakerKeys(ctx context.Context, tenantID tenant.ID, ids []product.ID) ([]string, error) {
+func (r *ProductRepository) ListPendingMakerKeys(ctx context.Context, tenantID tenancy.ID, ids []product.ID) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -153,7 +153,7 @@ func (r *ProductRepository) ListPendingMakerKeys(ctx context.Context, tenantID t
 		return nil, fmt.Errorf("product repo: %w", err)
 	}
 	var out []string
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListPendingMakerKeysOfProducts(ctx, db.ListPendingMakerKeysOfProductsParams{TenantID: tid, Ids: uuidsOf(ids)})
 		if qerr != nil {
 			return fmt.Errorf("product repo: pending maker keys: %w", qerr)
@@ -165,14 +165,14 @@ func (r *ProductRepository) ListPendingMakerKeys(ctx context.Context, tenantID t
 }
 
 // UpdateByIDs satisfies [product.Repository].
-func (r *ProductRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []product.ID, updateFn func(*product.Product) (bool, error)) error {
+func (r *ProductRepository) UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []product.ID, updateFn func(*product.Product) (bool, error)) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateManyOnTx(ctx, tx, ids, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateManyOnTx(ctx, tx, ids, updateFn)
 	})
 }
@@ -223,7 +223,7 @@ func (r *ProductRepository) updateManyOnTx(ctx context.Context, tx pgx.Tx, ids [
 
 // drainManyEvents maps the domain events of one write and writes them to the outbox together, in the
 // transaction of the write.
-func drainManyEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, events []any, what string) error {
+func drainManyEvents(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, events []any, what string) error {
 	if len(events) == 0 {
 		return nil
 	}

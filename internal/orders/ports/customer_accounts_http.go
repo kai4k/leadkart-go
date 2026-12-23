@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -153,7 +153,7 @@ func parseLeadID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
-func readCustomerAccount(ctx context.Context, a app.Application, tid tenant.ID, leadID string) (query.CustomerAccountView, error) {
+func readCustomerAccount(ctx context.Context, a app.Application, tid tenancy.ID, leadID string) (query.CustomerAccountView, error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return query.CustomerAccountView{}, err

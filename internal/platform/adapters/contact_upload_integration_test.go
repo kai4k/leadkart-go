@@ -3,8 +3,6 @@
 // arch-test:no-synctest — the proofs run against a real Postgres; there is no clock-only seam to fake.
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-parallel — the fixtures truncate the shared database.
-// arch-test:raw-sql-reason — the explain gate seeds thousands of upload rows as the schema owner in one statement, copied from
-//   one real row, for realistic statistics; the repository writes one row at a time.
 
 package adapters_test
 
@@ -14,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
@@ -112,14 +110,7 @@ func TestContactUploadStatements_WalkTheirIndex(t *testing.T) {
 	seed, err := contactupload.New(contactupload.ID(ids.NewV7().String()), "seed.xlsx", staff, nowUTC())
 	require.NoError(t, err)
 	require.NoError(t, adapters.NewContactUploadRepository(pool, tx).Add(t.Context(), seed))
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	defer func() { _ = owner.Close(t.Context()) }()
-	_, err = owner.Exec(t.Context(), `INSERT INTO platform.contact_uploads
-		SELECT (jsonb_populate_record(NULL::platform.contact_uploads, to_jsonb(t) || jsonb_build_object(
-		  'id', md5('u-' || g)::uuid, 'uploaded_at', timestamptz '2026-12-01' - (g || ' minutes')::interval))).*
-		FROM platform.contact_uploads t, generate_series(1, 3000) g
-		WHERE t.id = (SELECT id FROM platform.contact_uploads LIMIT 1)`)
+	err = ownerseed.New(ownerConn(t)).SeedContactUploads(t.Context(), 3000)
 	require.NoError(t, err)
 	sharedPG.Analyze(t, "platform.contact_uploads")
 

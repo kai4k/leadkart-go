@@ -1,0 +1,5 @@
+package app
+
+import "time"
+
+func Parse(s string) (time.Time, error) { return time.Parse("2006-01-02T15:04:05Z07:00", s) }

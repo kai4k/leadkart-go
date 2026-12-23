@@ -23,9 +23,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid is the sentinel for invariant violations (ctor + mutator).
@@ -128,7 +128,7 @@ type Revision struct {
 	Items               []LineItem
 	Note                string
 	RevisedAt           time.Time
-	RevisedByMembership membership.ID
+	RevisedByMembership memberid.ID
 	// TaxBasis is the place of supply, the company's state and the round-off rule the revision is
 	// taxed on, read when the revision was made: the order made from it copies it.
 	TaxBasis TaxBasis
@@ -180,17 +180,17 @@ func ParseState(raw string) (State, error) {
 // (tenant_id, quotation_id, number).
 type Quotation struct {
 	id                     ID
-	tenantID               tenant.ID
+	tenantID               tenancy.ID
 	customerLeadID         CustomerLeadID
 	state                  State
 	revisions              []Revision
 	approvedAt             *time.Time
-	approvedByMembershipID *membership.ID
+	approvedByMembershipID *memberid.ID
 	rejectedAt             *time.Time
-	rejectedByMembershipID *membership.ID
+	rejectedByMembershipID *memberid.ID
 	rejectionReason        string
 	createdAt              time.Time
-	createdByMembershipID  membership.ID
+	createdByMembershipID  memberid.ID
 
 	// numberSeq is the quotation's place in the company's quotation sequence (LB-8): QT-0935 is seq 935.
 	numberSeq int64
@@ -217,11 +217,11 @@ func (q *Quotation) CreditTermsDays() *int { return q.creditTermsDays }
 // NewInput is the constructor input for a fresh draft quotation.
 type NewInput struct {
 	ID                    ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	CustomerLeadID        CustomerLeadID
 	InitialItems          []LineItem
 	InitialNote           string
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 	Now                   time.Time
 	// NumberSeq is the allocated quotation number (documentnumber.Allocator), positive.
 	NumberSeq int64
@@ -311,17 +311,17 @@ func New(in NewInput) (*Quotation, error) {
 // Snapshot is the persistence-layer DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                     ID
-	TenantID               tenant.ID
+	TenantID               tenancy.ID
 	CustomerLeadID         CustomerLeadID
 	State                  State
 	Revisions              []Revision
 	ApprovedAt             *time.Time
-	ApprovedByMembershipID *membership.ID
+	ApprovedByMembershipID *memberid.ID
 	RejectedAt             *time.Time
-	RejectedByMembershipID *membership.ID
+	RejectedByMembershipID *memberid.ID
 	RejectionReason        string
 	CreatedAt              time.Time
-	CreatedByMembershipID  membership.ID
+	CreatedByMembershipID  memberid.ID
 	NumberSeq              int64
 	CreditTermsDays        *int
 }
@@ -358,7 +358,7 @@ func (q *Quotation) ID() ID { return q.id }
 func (q *Quotation) NumberSeq() int64 { return q.numberSeq }
 
 // TenantID returns the owning tenant.
-func (q *Quotation) TenantID() tenant.ID { return q.tenantID }
+func (q *Quotation) TenantID() tenancy.ID { return q.tenantID }
 
 // CustomerLeadID returns the source CRM lead.
 func (q *Quotation) CustomerLeadID() CustomerLeadID { return q.customerLeadID }
@@ -380,13 +380,13 @@ func (q *Quotation) CurrentRevision() Revision { return q.revisions[len(q.revisi
 func (q *Quotation) ApprovedAt() *time.Time { return q.approvedAt }
 
 // ApprovedByMembershipID returns the approver, or nil.
-func (q *Quotation) ApprovedByMembershipID() *membership.ID { return q.approvedByMembershipID }
+func (q *Quotation) ApprovedByMembershipID() *memberid.ID { return q.approvedByMembershipID }
 
 // RejectedAt returns the rejection timestamp, or nil when not rejected.
 func (q *Quotation) RejectedAt() *time.Time { return q.rejectedAt }
 
 // RejectedByMembershipID returns the rejector, or nil.
-func (q *Quotation) RejectedByMembershipID() *membership.ID { return q.rejectedByMembershipID }
+func (q *Quotation) RejectedByMembershipID() *memberid.ID { return q.rejectedByMembershipID }
 
 // RejectionReason returns the operator-supplied reason on reject.
 func (q *Quotation) RejectionReason() string { return q.rejectionReason }
@@ -395,7 +395,7 @@ func (q *Quotation) RejectionReason() string { return q.rejectionReason }
 func (q *Quotation) CreatedAt() time.Time { return q.createdAt }
 
 // CreatedByMembershipID returns the actor who raised the quote.
-func (q *Quotation) CreatedByMembershipID() membership.ID { return q.createdByMembershipID }
+func (q *Quotation) CreatedByMembershipID() memberid.ID { return q.createdByMembershipID }
 
 // ----- State transitions ----------------------------------------------------
 
@@ -404,7 +404,7 @@ func (q *Quotation) CreatedByMembershipID() membership.ID { return q.createdByMe
 type ReviseInput struct {
 	Items               []LineItem
 	Note                string
-	RevisedByMembership membership.ID
+	RevisedByMembership memberid.ID
 	Now                 time.Time
 	// CreditTermsDays is the credit terms the revision asks for, like its items: a revision is whole,
 	// so nil goes back to the customer's standard terms (RCV-M12).
@@ -472,7 +472,7 @@ func (q *Quotation) Revise(in ReviseInput) error {
 // Approve flips state to approved, freezing the tip as the
 // authoritative snapshot. Idempotent (re-approve is a no-op, no event);
 // errors if already rejected.
-func (q *Quotation) Approve(approverID membership.ID, now time.Time) error {
+func (q *Quotation) Approve(approverID memberid.ID, now time.Time) error {
 	if q.state == StateApproved {
 		return nil
 	}
@@ -501,7 +501,7 @@ func (q *Quotation) Approve(approverID membership.ID, now time.Time) error {
 
 // Reject flips state to rejected with the given reason. Idempotent;
 // errors if already approved.
-func (q *Quotation) Reject(rejectorID membership.ID, reason string, now time.Time) error {
+func (q *Quotation) Reject(rejectorID memberid.ID, reason string, now time.Time) error {
 	if q.state == StateRejected {
 		return nil
 	}

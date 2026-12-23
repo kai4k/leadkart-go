@@ -6,8 +6,6 @@
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-reason — seeds 100,000 inbox rows as the schema owner (the plan, not the hold
-//   path, is under test) and plans the SHIPPED statements.
 
 package adapters_test
 
@@ -25,6 +23,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Five companies of 20,000 rows each (a first MARG import of a mid-size distributor holds about that):
@@ -91,7 +90,7 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 		} {
 			dbtx, err := importsPool(t).Begin(ctx)
 			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err, tc.query)
@@ -145,7 +144,7 @@ func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
 	} {
 		dbtx, err := importsPool(t).Begin(ctx)
 		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tid.String()))
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)

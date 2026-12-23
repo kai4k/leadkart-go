@@ -6,10 +6,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CI-stable handler names. DO NOT rename.
@@ -37,7 +37,7 @@ func NewLeadProjectionSubscriber(proj command.LeadProjection) *LeadProjectionSub
 // HandleCallLogged is the typed handler for `crm.call_logged.v1`: the lead was contacted when the call
 // was logged.
 func (s *LeadProjectionSubscriber) HandleCallLogged(ctx context.Context, evt *integrationevents.CrmCallLoggedV1) error {
-	if err := s.proj.SetLastContacted(ctx, tenant.ID(evt.TenantIDClaim.String()), crmlead.ID(evt.LeadID.String()), evt.OccurredAtUTC); err != nil {
+	if err := s.proj.SetLastContacted(ctx, tenancy.ID(evt.TenantIDClaim.String()), crmlead.ID(evt.LeadID.String()), evt.OccurredAtUTC); err != nil {
 		return fmt.Errorf("crm subscribers: set last contacted: %w", err) // retry
 	}
 	return nil
@@ -48,7 +48,7 @@ func (s *LeadProjectionSubscriber) recompute(ctx context.Context, tenantID uuid.
 		if l == uuid.Nil {
 			continue
 		}
-		if err := s.proj.RecomputeNextFollowUp(ctx, tenant.ID(tenantID.String()), crmlead.ID(l.String())); err != nil {
+		if err := s.proj.RecomputeNextFollowUp(ctx, tenancy.ID(tenantID.String()), crmlead.ID(l.String())); err != nil {
 			return fmt.Errorf("crm subscribers: recompute next follow-up: %w", err) // retry
 		}
 	}
@@ -86,7 +86,7 @@ func (s *LeadProjectionSubscriber) HandleReminderRescheduled(ctx context.Context
 // was last contacted when the call happened (the column only moves forward, so an older call changes nothing).
 func (s *LeadProjectionSubscriber) HandleFollowUpsImported(ctx context.Context, evt *integrationevents.FollowUpsImportedV1) error {
 	for _, t := range evt.Touches {
-		if err := s.proj.SetLastContacted(ctx, tenant.ID(evt.TenantIDClaim.String()), crmlead.ID(t.LeadID.String()), t.At); err != nil {
+		if err := s.proj.SetLastContacted(ctx, tenancy.ID(evt.TenantIDClaim.String()), crmlead.ID(t.LeadID.String()), t.At); err != nil {
 			return fmt.Errorf("crm subscribers: set last contacted of an imported call: %w", err) // retry
 		}
 	}

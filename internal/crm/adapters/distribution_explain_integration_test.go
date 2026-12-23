@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 20,000 leads, their picks and another company's waiting leads as the schema owner, copied from one real
-// row, and reads the plan of the SHIPPED statement text; the repositories write one aggregate at a time.
 
 package adapters_test
 
@@ -20,9 +18,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The cap's count runs inside the rules lock on every routed lead. Beside a company with 20,000 picked and assigned leads and a
@@ -32,7 +30,7 @@ func TestCountOpenLeadsByMember_ReadsPicksOfTheWaitingLeadsOnly(t *testing.T) {
 	ctx := t.Context()
 	pool := crmRepoFixture(t)
 	tid, member := uuid.MustParse(ids.NewV7().String()), uuid.NewString()
-	l := manualLeadFor(t, tenant.ID(tid.String()), crmlead.Profile{ContactName: "Plan", PhoneE164: "+919876509999"})
+	l := manualLeadFor(t, tenancy.ID(tid.String()), crmlead.Profile{ContactName: "Plan", PhoneE164: "+919876509999"})
 	require.NoError(t, adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool)).Add(ctx, l))
 
 	// Another company's waiting leads: the planner takes company and "unassigned" as independent, so it then expects thousands
@@ -67,7 +65,7 @@ func TestCountOpenLeadsByMember_ReadsPicksOfTheWaitingLeadsOnly(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	rlstest.SetSessionTenant(t, ctx, tx, tid.String())
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid.String()))
 	plan, err := st.Analyze(ctx, tx, args...)
 	require.NoError(t, err)
 	t.Log(plan)

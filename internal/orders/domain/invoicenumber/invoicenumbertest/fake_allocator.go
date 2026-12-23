@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
 
@@ -48,7 +48,7 @@ var _ invoicenumber.Allocator = (*FakeAllocator)(nil)
 // Allocate satisfies [invoicenumber.Allocator]. Increments the
 // per-tuple counter + returns a fresh Number.
 func (f *FakeAllocator) Allocate(
-	_ context.Context, tenantID tenant.ID, at time.Time, kind invoicenumber.Kind,
+	_ context.Context, tenantID tenancy.ID, at time.Time, kind invoicenumber.Kind,
 ) (invoicenumber.Number, error) {
 	if f.ForceError != nil {
 		err := f.ForceError

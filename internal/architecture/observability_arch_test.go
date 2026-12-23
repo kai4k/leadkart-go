@@ -19,6 +19,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"regexp"
@@ -160,14 +161,19 @@ func isLogger(e ast.Expr) bool {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ErrorWrappingUsesPercentW(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ErrorWrappingUsesPercentW", checkErrorWrappingUsesPercentW)
+}
 
+func checkErrorWrappingUsesPercentW(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -211,13 +217,10 @@ func TestArch_ErrorWrappingUsesPercentW(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("ERROR-WRAPPING-NOT-%%w VIOLATIONS — %d", len(violations))
-		t.Logf("Use %%w when wrapping errors. %%v / %%s loses errors.Is/As chain.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — fmt.Errorf wraps an error with %%v/%%s (use %%w)", v.file, v.line)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s:%d — fmt.Errorf wraps an error with %%v/%%s (use %%w)", v.file, v.line)})
 	}
+	return out
 }
 
 // exprText returns a best-effort textual representation of an ast
@@ -243,7 +246,12 @@ func exprText(e ast.Expr) string {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoFmtPrintInProduction(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoFmtPrintInProduction", checkNoFmtPrintInProduction)
+}
 
+func checkNoFmtPrintInProduction(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -251,7 +259,7 @@ func TestArch_NoFmtPrintInProduction(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -274,13 +282,10 @@ func TestArch_NoFmtPrintInProduction(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Logf("fmt.Print* IN PRODUCTION VIOLATIONS — %d", len(violations))
-		t.Logf("Use slog. fmt.Print* writes to stdout outside the structured pipeline.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s", v.file, v.line, v.call)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s", v.call)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -293,20 +298,20 @@ func TestArch_NoFmtPrintInProduction(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoSensitiveFieldsInLogArgs(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSensitiveFieldsInLogArgs", checkNoSensitiveFieldsInLogArgs)
+}
 
+func checkNoSensitiveFieldsInLogArgs(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	sensitiveRE := regexp.MustCompile(`(?i)(password|secret|api_key|private_key)`)
 	// We exclude "token" and "jwt" because LeadKart logs token METADATA
 	// (token_id, jwt_kid) regularly — flagging those would noise the test.
-
-	type violation struct {
-		file string
-		line int
-		key  string
-	}
-	var violations []violation
-
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -318,29 +323,15 @@ func TestArch_NoSensitiveFieldsInLogArgs(t *testing.T) {
 			}
 			for _, arg := range call.Args {
 				lit, ok := arg.(*ast.BasicLit)
-				if !ok {
+				if !ok || !sensitiveRE.MatchString(lit.Value) {
 					continue
 				}
-				if !sensitiveRE.MatchString(lit.Value) {
-					continue
-				}
-				violations = append(violations, violation{
-					file: path,
-					line: fset.Position(lit.Pos()).Line,
-					key:  lit.Value,
-				})
+				out = append(out, finding{key: rel + ":" + lit.Value, msg: "slog arg " + lit.Value + " contains sensitive key name"})
 			}
 			return true
 		})
 	})
-
-	if len(violations) > 0 {
-		t.Logf("SENSITIVE-KEY-IN-LOG VIOLATIONS — %d", len(violations))
-		t.Logf("slog args must not pass password/secret/api_key as field keys.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — slog arg %s contains sensitive key name", v.file, v.line, v.key)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -356,7 +347,12 @@ func TestArch_NoSensitiveFieldsInLogArgs(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_CorrelationIDPropagation(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CorrelationIDPropagation", checkCorrelationIDPropagation)
+}
 
+func checkCorrelationIDPropagation(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	contextlessRE := regexp.MustCompile(`^(Debug|Info|Warn|Error)$`)
 
 	type violation struct {
@@ -366,7 +362,7 @@ func TestArch_CorrelationIDPropagation(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		// Skip common/* — those are libraries; ctx-less callers may
 		// legitimately accept the ctx-less slog API for callers who
 		// haven't threaded ctx through.
@@ -416,9 +412,10 @@ func TestArch_CorrelationIDPropagation(t *testing.T) {
 	})
 
 	for _, v := range violations {
-		t.Errorf("%s:%d — %s: slog.<Level> in ctx-bearing function; use slog.<Level>Context(ctx, ...) so OTel trace_id + correlation_id flow",
-			v.file, v.line, v.fn)
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.fn, msg: fmt.Sprintf("%s:%d — %s: slog.<Level> in ctx-bearing function; use slog.<Level>Context(ctx, ...) so OTel trace_id + correlation_id flow",
+			v.file, v.line, v.fn)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -451,31 +448,29 @@ func TestArch_CorrelationIDPropagation(t *testing.T) {
 // test fails immediately.
 func TestArch_OTelInstrumentationViaLibraries(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OTelInstrumentationViaLibraries", checkOTelInstrumentationViaLibraries)
+}
 
-	root := repoRoot(t)
-
-	poolPath := filepath.Join(root, "internal", "common", "pg", "pool.go")
-	poolSrc, err := readFileBytes(poolPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", poolPath, err)
+func checkOTelInstrumentationViaLibraries(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	need := func(rel string, wants ...[2]string) {
+		raw, err := readFileBytes(filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(rel, ".go")+ext)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		for _, w := range wants {
+			if !strings.Contains(string(raw), w[0]) {
+				out = append(out, finding{key: rel, msg: "does not wire " + w[0] + " — " + w[1]})
+			}
+		}
 	}
-	poolText := string(poolSrc)
-	if !strings.Contains(poolText, "otelpgx.NewTracer") {
-		t.Errorf("%s does not wire otelpgx.NewTracer — every pgx connection must carry the library tracer (canonical Go OTel pattern; exaring/otelpgx README)", poolPath)
-	}
-	if !strings.Contains(poolText, "otelpgx.RecordStats") {
-		t.Errorf("%s does not wire otelpgx.RecordStats — pool-stat metrics must be recorded so connection saturation is observable (exaring/otelpgx README §RecordStats)", poolPath)
-	}
-
-	mainPath := filepath.Join(root, "cmd", "api", "main.go")
-	mainSrc, err := readFileBytes(mainPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", mainPath, err)
-	}
-	mainText := string(mainSrc)
-	if !strings.Contains(mainText, "otelhttp.NewHandler") {
-		t.Errorf("%s does not wrap the public mux with otelhttp.NewHandler — every inbound HTTP request must open an OTel span (go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp canonical wiring)", mainPath)
-	}
+	need("internal/common/pg/pool.go",
+		[2]string{"otelpgx.NewTracer", "every pgx connection must carry the library tracer (exaring/otelpgx README)"},
+		[2]string{"otelpgx.RecordStats", "pool-stat metrics must be recorded so connection saturation is observable"})
+	need("internal/host/run.go",
+		[2]string{"otelhttp.NewHandler", "every inbound HTTP request must open an OTel span"})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -487,8 +482,13 @@ func TestArch_OTelInstrumentationViaLibraries(t *testing.T) {
 // contract; presence is asserted on the spec, not on each handler.
 func TestArch_EveryProblemDetailHasType(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryProblemDetailHasType", checkEveryProblemDetailHasType)
+}
 
-	raw, err := readFileBytes(apiSpecPath(t))
+func checkEveryProblemDetailHasType(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	raw, err := readFileBytes(filepath.Join(root, "api", "openapi.yaml"))
 	if err != nil {
 		t.Fatalf("read openapi.yaml: %v", err)
 	}
@@ -510,10 +510,11 @@ func TestArch_EveryProblemDetailHasType(t *testing.T) {
 		// `properties:` block — the `type:` key must appear as `      type:`
 		// indented under properties.
 		if regexp.MustCompile(`(?m)^\s{4,}type:`).MatchString(body) {
-			return
+			return out
 		}
 	}
-	t.Errorf("openapi.yaml: neither ErrorResponse nor ProblemDetails declares a `type:` property (RFC 9457 §3.1.1)")
+	out = append(out, finding{key: "api/openapi.yaml", msg: "neither ErrorResponse nor ProblemDetails declares a `type:` property (RFC 9457 §3.1.1)"})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -531,7 +532,12 @@ func TestArch_EveryProblemDetailHasType(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AuditLogWritesForAuthnEvents(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AuditLogWritesForAuthnEvents", checkAuditLogWritesForAuthnEvents)
+}
 
+func checkAuditLogWritesForAuthnEvents(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// Handler files whose names hint at authn / authz state changes.
 	// We assert the file mentions either an outbox write or an
 	// audit-write call.
@@ -540,9 +546,9 @@ func TestArch_AuditLogWritesForAuthnEvents(t *testing.T) {
 	type violation struct{ file string }
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(internalDir(t), mod, "app", "command")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		dir := filepath.Join(filepath.Join(root, "internal"), mod, "app", "command")
+		fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 			slashPath := pathToSlash(path)
 			if !authzFileRE.MatchString(slashPath) {
 				return
@@ -562,13 +568,8 @@ func TestArch_AuditLogWritesForAuthnEvents(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("AUTHN-HANDLER-WITHOUT-AUDIT VIOLATIONS — %d", len(violations))
-		t.Logf("Login / logout / password / role / permission handlers must")
-		t.Logf("either emit an integration event (consumed by AuditMiddleware)")
-		t.Logf("or write an audit log entry directly.")
-		for _, v := range violations {
-			t.Errorf("%s — no audit/outbox/event surface", v.file)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file), msg: fmt.Sprintf("%s — no audit/outbox/event surface", v.file)})
 	}
+	return out
 }

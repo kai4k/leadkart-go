@@ -5,7 +5,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 )
 
@@ -48,7 +48,7 @@ func (r *FakeRepository) Add(_ context.Context, c *cheque.Cheque) error {
 }
 
 // GetByID returns the cheque.
-func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id cheque.ID) (*cheque.Cheque, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tid tenancy.ID, id cheque.ID) (*cheque.Cheque, error) {
 	s, ok := r.rows[id]
 	if !ok || s.TenantID != tid {
 		return nil, cheque.ErrNotFound
@@ -57,7 +57,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id cheque.ID)
 }
 
 // ListByIDs returns the named cheques of the tenant in id order; an unknown id is absent.
-func (r *FakeRepository) ListByIDs(_ context.Context, tid tenant.ID, ids []cheque.ID) ([]*cheque.Cheque, error) {
+func (r *FakeRepository) ListByIDs(_ context.Context, tid tenancy.ID, ids []cheque.ID) ([]*cheque.Cheque, error) {
 	sorted := slices.Clone(ids)
 	slices.Sort(sorted)
 	var out []*cheque.Cheque
@@ -70,7 +70,7 @@ func (r *FakeRepository) ListByIDs(_ context.Context, tid tenant.ID, ids []chequ
 }
 
 // UpdateByID runs fn on a copy and stores it when fn says so.
-func (r *FakeRepository) UpdateByID(_ context.Context, tid tenant.ID, id cheque.ID, fn func(*cheque.Cheque) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, tid tenancy.ID, id cheque.ID, fn func(*cheque.Cheque) (bool, error)) error {
 	s, ok := r.rows[id]
 	if !ok || s.TenantID != tid {
 		return cheque.ErrNotFound

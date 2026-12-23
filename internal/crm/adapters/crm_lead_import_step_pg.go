@@ -9,9 +9,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var _ command.ImportStepStore = (*CrmLeadRepository)(nil)
@@ -20,7 +20,7 @@ var _ command.ImportStepStore = (*CrmLeadRepository)(nil)
 
 // PendingSteps satisfies [command.ImportStepStore]: the leads among ids that still carry the next step their
 // import row named, in one statement (ListImportedLeadsPendingStep).
-func (r *CrmLeadRepository) PendingSteps(ctx context.Context, tenantID tenant.ID, ids []string) ([]command.PendingStep, error) {
+func (r *CrmLeadRepository) PendingSteps(ctx context.Context, tenantID tenancy.ID, ids []string) ([]command.PendingStep, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -58,11 +58,11 @@ func (r *CrmLeadRepository) PendingSteps(ctx context.Context, tenantID tenant.ID
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return out, run(ctx, tx)
 	}
-	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return out, r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // ClearStep satisfies [command.ImportStepStore]: the lead forgets the next step its row named (idempotent).
-func (r *CrmLeadRepository) ClearStep(ctx context.Context, tenantID tenant.ID, leadID string) error {
+func (r *CrmLeadRepository) ClearStep(ctx context.Context, tenantID tenancy.ID, leadID string) error {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return fmt.Errorf("crm lead repo: %w", err)
@@ -80,5 +80,5 @@ func (r *CrmLeadRepository) ClearStep(ctx context.Context, tenantID tenant.ID, l
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }

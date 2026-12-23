@@ -21,6 +21,7 @@ package architecture_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,7 +50,10 @@ func loadSpec(t *testing.T) map[string]any {
 // specPaths returns the (lowered) HTTP methods + path keys in the spec.
 func specPaths(t *testing.T) []string {
 	t.Helper()
-	doc := loadSpec(t)
+	return specPathsIn(loadSpec(t))
+}
+
+func specPathsIn(doc map[string]any) []string {
 	paths, _ := doc["paths"].(map[string]any)
 	out := []string{}
 	for pathKey, raw := range paths {
@@ -64,9 +68,11 @@ func specPaths(t *testing.T) []string {
 
 // codeRoutes returns the "METHOD /path" patterns of every registration the
 // shared scanner reads; unreadable registrations fail the calling test.
-func codeRoutes(t *testing.T) []string {
+func codeRoutes(t *testing.T) []string { return codeRoutesIn(t, repoRoot(t), ".go") }
+
+func codeRoutesIn(t *testing.T, root, ext string) []string {
 	t.Helper()
-	routes, offences := scanAllRoutes(t)
+	routes, offences := fxaRoutes(t, root, ext)
 	failOnOffences(t, offences)
 	out := make([]string, 0, len(routes))
 	for _, r := range routes {
@@ -91,6 +97,11 @@ func codeRoutes(t *testing.T) []string {
 // `GET /docs`, `GET /openapi.yaml`) live OUTSIDE the spec on purpose.
 func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RouteHasSpecOperation", checkRouteHasSpecOperation)
+}
+
+func checkRouteHasSpecOperation(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	infraRoutes := map[string]bool{
 		"GET /":             true,
@@ -105,7 +116,7 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 	apiPrefix := "/api/v1/"
 
 	codeSet := map[string]bool{}
-	for _, k := range codeRoutes(t) {
+	for _, k := range codeRoutesIn(t, root, ext) {
 		_, p, _ := strings.Cut(k, " ")
 		if infraRoutes[k] {
 			continue
@@ -116,7 +127,7 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 		codeSet[k] = true
 	}
 	specSet := map[string]bool{}
-	for _, k := range specPaths(t) {
+	for _, k := range specPathsIn(fxaSpec(t, root, ext)) {
 		_, p, _ := strings.Cut(k, " ")
 		if !strings.HasPrefix(p, apiPrefix) {
 			continue
@@ -138,15 +149,14 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 	slices.Sort(codeOnly)
 	slices.Sort(specOnly)
 
-	if len(codeOnly) > 0 || len(specOnly) > 0 {
-		t.Logf("ROUTE / SPEC DRIFT — code-only=%d spec-only=%d", len(codeOnly), len(specOnly))
-		for _, k := range codeOnly {
-			t.Errorf("code route has no spec operation: %s", k)
-		}
-		for _, k := range specOnly {
-			t.Errorf("spec operation has no code route: %s", k)
-		}
+	var out []finding
+	for _, k := range codeOnly {
+		out = append(out, finding{"code:" + k, "code route has no spec operation: " + k})
 	}
+	for _, k := range specOnly {
+		out = append(out, finding{"spec:" + k, "spec operation has no code route: " + k})
+	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -193,6 +203,11 @@ func TestArch_SpecHasNoNullNodes(t *testing.T) {
 // root `/`, `/docs`, `/openapi.yaml`, `/favicon.ico`.
 func TestArch_RoutesPrefixedAPIV1(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RoutesPrefixedAPIV1", checkRoutesPrefixedAPIV1)
+}
+
+func checkRoutesPrefixedAPIV1(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// arch-relaxation: TestArch_RoutesPrefixedAPIV1 | Root, docs, openapi, favicon and the probe routes sit outside /api/v1.
 	exempt := map[string]bool{
@@ -205,27 +220,20 @@ func TestArch_RoutesPrefixedAPIV1(t *testing.T) {
 		"/ready":        true,
 	}
 
-	type violation struct{ path string }
-	var violations []violation
+	var out []finding
 
-	doc := loadSpec(t)
+	doc := fxaSpec(t, root, ext)
 	paths, _ := doc["paths"].(map[string]any)
 	for k := range paths {
 		if exempt[k] {
 			continue
 		}
 		if !strings.HasPrefix(k, "/api/v1/") {
-			violations = append(violations, violation{path: k})
+			out = append(out, finding{k, k + " — must start with /api/v1/"})
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("PATH-PREFIX VIOLATIONS — %d", len(violations))
-		t.Logf("Every spec path starts with /api/v1/ (per ADR 0046).")
-		for _, v := range violations {
-			t.Errorf("%s — must start with /api/v1/", v.path)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -240,6 +248,11 @@ func TestArch_RoutesPrefixedAPIV1(t *testing.T) {
 // `<plural>/{id}`. Singular collection names (`/user`) cause confusion.
 func TestArch_RoutesUsePluralNouns(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RoutesUsePluralNouns", checkRoutesUsePluralNouns)
+}
+
+func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// Irregular plurals + collective nouns + verbs-as-resource that are
 	// canonically singular + module-namespace prefixes.
@@ -370,13 +383,9 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"export": true,
 	}
 
-	type violation struct {
-		path string
-		seg  string
-	}
-	var violations []violation
+	var out []finding
 
-	doc := loadSpec(t)
+	doc := fxaSpec(t, root, ext)
 	paths, _ := doc["paths"].(map[string]any)
 	for k := range paths {
 		segs := strings.Split(strings.Trim(k, "/"), "/")
@@ -399,19 +408,11 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 			if len(seg) <= 2 {
 				continue
 			}
-			violations = append(violations, violation{path: k, seg: seg})
+			out = append(out, finding{k, fmt.Sprintf("%s — segment %q is not plural", k, seg)})
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("SINGULAR-COLLECTION VIOLATIONS — %d", len(violations))
-		t.Logf("Per Stripe/GitHub: collections are plural nouns. Add a")
-		t.Logf("singular noun to the test's `irregular` allow-list when")
-		t.Logf("the segment is a verb-as-resource (/login) or sub-resource.")
-		for _, v := range violations {
-			t.Errorf("%s — segment %q is not plural", v.path, v.seg)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -424,28 +425,20 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 // No path is exempt: the by-slug route was removed (ADR 0049, ADR 0052; pre-launch, no shim).
 func TestArch_NoByXPathLookups(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoByXPathLookups", checkNoByXPathLookups)
+}
 
+func checkNoByXPathLookups(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	byXRE := regexp.MustCompile(`/by-[a-z-]+/\{`)
-
-	type violation struct{ path string }
-	var violations []violation
-
-	doc := loadSpec(t)
-	paths, _ := doc["paths"].(map[string]any)
+	var out []finding
+	paths, _ := fxaSpec(t, root, ext)["paths"].(map[string]any)
 	for k := range paths {
 		if byXRE.MatchString(k) {
-			violations = append(violations, violation{path: k})
+			out = append(out, finding{k, k + " — uses /by-X/{...} path shape (ADR 0049: lookups by non-PK use query params)"})
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Logf("BY-X PATH-LOOKUP VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0049: lookups by non-PK use query params, not")
-		t.Logf("path segments. Stripe/GitHub canon.")
-		for _, v := range violations {
-			t.Errorf("%s — uses /by-X/{...} path shape", v.path)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -457,60 +450,36 @@ func TestArch_NoByXPathLookups(t *testing.T) {
 // any param named offset or limit.
 func TestArch_CursorParamsCanonical(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_CursorParamsCanonical", checkCursorParamsCanonical)
+}
 
-	bannedNames := map[string]bool{
-		"offset": true,
-		"limit":  true,
-	}
-	// Omni-search uses `limit` (max results per category) — per ADR
-	// 0040 this is a CAP, not cursor pagination. Tracked in
-	// KNOWN_VIOLATIONS.md if the team decides to rename later.
-	// arch-relaxation: TestArch_CursorParamsCanonical | Typeahead and omni-search take a hard `limit` cap, not a page size (ADR 0040).
-	opAllowList := map[string]bool{
-		"GET /api/v1/search": true,
-		// The member picker is a top-N typeahead like the omni-search: `limit` is a
-		// hard cap (max 20), not a page size.
-		"GET /api/v1/users/search": true,
-	}
-
-	type violation struct {
-		op    string
-		param string
-	}
-	var violations []violation
-
-	doc := loadSpec(t)
-	paths, _ := doc["paths"].(map[string]any)
+func checkCursorParamsCanonical(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	bannedNames := map[string]bool{"offset": true, "limit": true}
+	var out []finding
+	paths, _ := fxaSpec(t, root, ext)["paths"].(map[string]any)
 	for pathKey, raw := range paths {
 		methods, _ := raw.(map[string]any)
 		for method, opRaw := range methods {
 			opKey := strings.ToUpper(method) + " " + pathKey
-			if opAllowList[opKey] {
-				continue
-			}
 			op, _ := opRaw.(map[string]any)
 			params, _ := op["parameters"].([]any)
 			for _, p := range params {
 				pm, _ := p.(map[string]any)
 				name, _ := pm["name"].(string)
 				low := strings.ToLower(name)
+				if capped, _ := pm["x-result-cap"].(bool); capped && low == "limit" {
+					if sch, _ := pm["schema"].(map[string]any); sch["maximum"] != nil {
+						continue
+					}
+				}
 				if bannedNames[low] {
-					violations = append(violations, violation{
-						op:    opKey,
-						param: name,
-					})
+					out = append(out, finding{opKey + ":" + name, fmt.Sprintf("%s — parameter %q (use cursor + page_size; ADR 0038)", opKey, name)})
 				}
 			}
 		}
 	}
-
-	if len(violations) > 0 {
-		t.Logf("OFFSET-PAGINATION VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0038: opaque keyset cursors only. No offset/limit.")
-		for _, v := range violations {
-			t.Errorf("%s — parameter %q (use cursor + page_size)", v.op, v.param)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -522,19 +491,20 @@ func TestArch_CursorParamsCanonical(t *testing.T) {
 // ProblemDetails); no raw inline object types.
 func TestArch_ProblemDetailsErrorShape(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ProblemDetailsErrorShape", checkProblemDetailsErrorShape)
+}
+
+func checkProblemDetailsErrorShape(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	canonicalRefs := map[string]bool{
 		"#/components/schemas/ErrorResponse":  true,
 		"#/components/schemas/ProblemDetails": true,
 	}
 
-	type violation struct {
-		op     string
-		status string
-	}
-	var violations []violation
+	var out []finding
 
-	doc := loadSpec(t)
+	doc := fxaSpec(t, root, ext)
 	paths, _ := doc["paths"].(map[string]any)
 	for pathKey, raw := range paths {
 		methods, _ := raw.(map[string]any)
@@ -552,23 +522,15 @@ func TestArch_ProblemDetailsErrorShape(t *testing.T) {
 					schema, _ := mediaResp["schema"].(map[string]any)
 					ref, _ := schema["$ref"].(string)
 					if ref == "" || (!canonicalRefs[ref] && !extendsErrorResponse(doc, ref)) {
-						violations = append(violations, violation{
-							op:     strings.ToUpper(method) + " " + pathKey,
-							status: status,
-						})
+						op := strings.ToUpper(method) + " " + pathKey
+						out = append(out, finding{op + ":" + status, op + " status " + status + " — not $ref ErrorResponse/ProblemDetails"})
 					}
 				}
 			}
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("ERROR-SHAPE VIOLATIONS — %d", len(violations))
-		t.Logf("Per RFC 9457: every 4xx/5xx references the canonical error schema.")
-		for _, v := range violations {
-			t.Errorf("%s status %s — not $ref ErrorResponse/ProblemDetails", v.op, v.status)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -582,11 +544,17 @@ func TestArch_ProblemDetailsErrorShape(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_HTTPMethodExplicit(t *testing.T) {
 	t.Parallel()
-	// The shared scanner reports a method-less pattern (and every other
-	// registration it cannot read) as an offence; HandleFunc, any receiver name,
-	// variables and loops included.
-	_, offences := scanAllRoutes(t)
-	failOnOffences(t, offences)
+	runGate(t, "TestArch_HTTPMethodExplicit", checkHTTPMethodExplicit)
+}
+
+func checkHTTPMethodExplicit(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	_, offences := fxaRoutes(t, root, ext)
+	var out []finding
+	for _, o := range offences {
+		out = append(out, finding{o.File, o.String()})
+	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -598,15 +566,16 @@ func TestArch_HTTPMethodExplicit(t *testing.T) {
 // ambiguous unless in a non-controversial nested context.
 func TestArch_PathParamNamingCanonical(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PathParamNamingCanonical", checkPathParamNamingCanonical)
+}
+
+func checkPathParamNamingCanonical(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	paramRE := regexp.MustCompile(`\{([^}]+)\}`)
-	type violation struct {
-		path  string
-		param string
-	}
-	var violations []violation
+	var out []finding
 
-	doc := loadSpec(t)
+	doc := fxaSpec(t, root, ext)
 	paths, _ := doc["paths"].(map[string]any)
 	for k := range paths {
 		for _, m := range paramRE.FindAllStringSubmatch(k, -1) {
@@ -621,18 +590,11 @@ func TestArch_PathParamNamingCanonical(t *testing.T) {
 			if name == "id" {
 				continue
 			}
-			violations = append(violations, violation{path: k, param: name})
+			out = append(out, finding{k, fmt.Sprintf("%s — {%s} should be camelCase + Id suffix", k, name)})
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("PATH-PARAM NAMING VIOLATIONS — %d", len(violations))
-		t.Logf("Path params should be camelCase + `Id` suffix")
-		t.Logf("({tenantId}, {userId}, {roleId}).")
-		for _, v := range violations {
-			t.Errorf("%s — {%s} should be camelCase + Id suffix", v.path, v.param)
-		}
-	}
+	return out
 }
 
 // ============================================================================
@@ -655,13 +617,17 @@ func TestArch_PathParamNamingCanonical(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_MaxBytesReaderOnWrites(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MaxBytesReaderOnWrites", checkMaxBytesReaderOnWrites)
+}
 
-	root := internalDir(t)
+func checkMaxBytesReaderOnWrites(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 	bodyReadRE := regexp.MustCompile(`r\.Body\b`)
 	maxBytesRE := regexp.MustCompile(`(?:http\.MaxBytesReader|MaxBodyBytes)`)
-	var bad []string
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		if !strings.Contains(slash, "/ports/") {
 			return
@@ -687,13 +653,9 @@ func TestArch_MaxBytesReaderOnWrites(t *testing.T) {
 			// upstream of the json decoder. Allowed.
 			return
 		}
-		bad = append(bad, slash)
+		out = append(out, finding{key: fxaKey(root, path), msg: slash})
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("handler reads r.Body without MaxBytesReader wrap (OWASP API4 OOM risk):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -741,18 +703,22 @@ func TestArch_NoIoReadAllOnRequestBody(t *testing.T) {
 // Project canon.
 func TestArch_SecurityHeadersMiddlewarePresent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SecurityHeadersMiddlewarePresent", checkSecurityHeadersMiddlewarePresent)
+}
+
+func checkSecurityHeadersMiddlewarePresent(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// Look for the headers anywhere in the httpmw package (where the
 	// SecurityHeaders middleware lives) or in cmd/api/main.go (the
 	// composition root where they could also be set inline). Substring-
 	// match on the header name string is sufficient; we don't try to
 	// parse the value beyond presence.
-	root := repoRoot(t)
-	candidates := []string{filepath.Join(root, "cmd", "api", "main.go")}
+	candidates := []string{filepath.Join(root, "internal", "host", "run"+ext)}
 	httpmwDir := filepath.Join(root, "internal", "common", "httpmw")
 	if entries, err := os.ReadDir(httpmwDir); err == nil {
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ext) || strings.HasSuffix(e.Name(), "_test"+ext) {
 				continue
 			}
 			candidates = append(candidates, filepath.Join(httpmwDir, e.Name()))
@@ -765,7 +731,7 @@ func TestArch_SecurityHeadersMiddlewarePresent(t *testing.T) {
 		"Referrer-Policy",
 	}
 
-	var missing []string
+	var out []finding
 	for _, h := range headers {
 		found := false
 		for _, c := range candidates {
@@ -777,14 +743,11 @@ func TestArch_SecurityHeadersMiddlewarePresent(t *testing.T) {
 			}
 		}
 		if !found {
-			missing = append(missing, h)
+			out = append(out, finding{h, "composition root missing OWASP security header " + h + " — wire SecurityHeaders() in httpmw.PublicChain"})
 		}
 	}
 
-	if len(missing) > 0 {
-		t.Errorf("composition root missing OWASP security headers — wire SecurityHeaders() in httpmw.PublicChain (or set the header explicitly): %s",
-			strings.Join(missing, ", "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -796,22 +759,28 @@ func TestArch_SecurityHeadersMiddlewarePresent(t *testing.T) {
 // SIGTERM during a rolling deploy drops in-flight requests.
 func TestArch_GracefulShutdownViaErrgroup(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_GracefulShutdownViaErrgroup", checkGracefulShutdownViaErrgroup)
+}
 
-	for _, p := range []string{"cmd/api/main.go", "cmd/worker/main.go"} {
-		path := filepath.Join(repoRoot(t), p)
-		src, err := readFileBytes(path)
+func checkGracefulShutdownViaErrgroup(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	for _, p := range []string{"internal/host/run", "cmd/worker/main"} {
+		key := p + ".go"
+		src, err := readFileBytes(filepath.Join(root, p+ext))
 		if err != nil {
-			t.Errorf("read %s: %v", p, err)
+			out = append(out, finding{key, fmt.Sprintf("read %s: %v", key, err)})
 			continue
 		}
 		body := string(src)
 		if !strings.Contains(body, "errgroup") {
-			t.Errorf("%s missing errgroup wiring (graceful shutdown)", p)
+			out = append(out, finding{key, key + " missing errgroup wiring (graceful shutdown)"})
 		}
 		if !strings.Contains(body, "signal.NotifyContext") {
-			t.Errorf("%s missing signal.NotifyContext (SIGTERM handling)", p)
+			out = append(out, finding{key, key + " missing signal.NotifyContext (SIGTERM handling)"})
 		}
 	}
+	return out
 }
 
 // extendsErrorResponse reports whether the schema ref names a component that is the canonical ErrorResponse plus

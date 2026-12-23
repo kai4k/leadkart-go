@@ -6,12 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/app"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -89,7 +89,7 @@ func handleListImports(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		page, err := a.Queries.ListImports.Handle(r.Context(), query.ListImportsQuery{
-			TenantID: tenant.ID(effTenant), Kind: string(kind), Cursor: cursor, PageSize: size,
+			TenantID: tenancy.ID(effTenant), Kind: string(kind), Cursor: cursor, PageSize: size,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list imports failed", "err", err)
@@ -138,7 +138,7 @@ func handleGetImport(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		v, err := a.Queries.GetImport.Handle(r.Context(), query.GetImportQuery{TenantID: tenant.ID(effTenant), ID: id})
+		v, err := a.Queries.GetImport.Handle(r.Context(), query.GetImportQuery{TenantID: tenancy.ID(effTenant), ID: id})
 		switch {
 		case errors.Is(err, query.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeImportNotFound, "")

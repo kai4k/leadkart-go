@@ -1,0 +1,3 @@
+package app
+
+import _ "crypto/md5" // arch-test:non-security-hash

@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -19,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
@@ -33,7 +35,7 @@ func (w *credWorld) activator() command.ActivateUsersHandler {
 }
 
 func (w *credWorld) activatorWithin(attempts command.AttemptLimiter) command.ActivateUsersHandler {
-	return command.NewActivateUsersHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
+	return command.NewActivateUsersHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, testNewStamp, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 // adminActing is an Active Administrator of the world and their actor.
@@ -76,7 +78,7 @@ func named(t *testing.T, first, last, addr string) func(id person.ID) *person.Pe
 	}
 }
 
-func activate(t *testing.T, h command.ActivateUsersHandler, a authority.Actor, ids ...membership.ID) command.ActivateUsersResult {
+func activate(t *testing.T, h command.ActivateUsersHandler, a authority.Actor, ids ...memberid.ID) command.ActivateUsersResult {
 	t.Helper()
 	res, err := h.Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: ids, Actor: a})
 	if err != nil {
@@ -94,7 +96,7 @@ func activateAll(t *testing.T, h command.ActivateUsersHandler, a authority.Actor
 	return res
 }
 
-func (w *credWorld) statusOf(t *testing.T, id membership.ID) membership.Status {
+func (w *credWorld) statusOf(t *testing.T, id memberid.ID) membership.Status {
 	t.Helper()
 	m, err := w.members.GetByID(t.Context(), awTenant, id)
 	if err != nil {
@@ -103,8 +105,8 @@ func (w *credWorld) statusOf(t *testing.T, id membership.ID) membership.Status {
 	return m.Status()
 }
 
-func activatedIDs(res command.ActivateUsersResult) []membership.ID {
-	out := make([]membership.ID, 0, len(res.Activated))
+func activatedIDs(res command.ActivateUsersResult) []memberid.ID {
+	out := make([]memberid.ID, 0, len(res.Activated))
 	for _, a := range res.Activated {
 		out = append(out, a.MembershipID)
 	}
@@ -123,13 +125,13 @@ func TestActivateUsers_IssuesEachMemberATemporaryPassword(t *testing.T) {
 	expired := w.switchedOff(t, nil)
 	seedTemporaryPassword(t, w.logins, expired, "Expired-Temp-Passw0rd", testNow.Add(-time.Hour))
 	none := w.switchedOff(t, func(id person.ID) *person.Person {
-		p, err := person.NewAwaitingActivation(id, mustAddr(t, "awaiting@authz.test"), "No", "Credential", testNow)
+		p, err := person.NewAwaitingActivation(id, mustAddr(t, faketest.New(t).Email("awaiting")), "No", "Credential", testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return p
 	})
-	fams := map[membership.ID]refreshtoken.FamilyID{}
+	fams := map[memberid.ID]refreshtoken.FamilyID{}
 	for _, m := range []*membership.Membership{own, expired, none} {
 		fams[m.ID()] = seedFamilyIn(t, w.families, m.PersonID(), awTenant)
 	}
@@ -159,7 +161,7 @@ func TestActivateUsers_TheTakeoverChainIsClosed(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	inY := w.switchedOff(t, func(id person.ID) *person.Person {
-		p, err := person.NewAwaitingActivation(id, mustAddr(t, "imported@authz.test"), "Imported", "Member", testNow)
+		p, err := person.NewAwaitingActivation(id, mustAddr(t, faketest.New(t).Email("imported")), "Imported", "Member", testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +197,7 @@ func TestActivateUsers_NamesEachActivatedMember(t *testing.T) {
 	ravi := w.switchedOff(t, named(t, "Ravi", "Kumar", "ravi@authz.test"))
 
 	res := activate(t, w.activator(), admin, priya.ID(), ravi.ID())
-	want := map[membership.ID][2]string{priya.ID(): {"Priya Sharma", "priya@authz.test"}, ravi.ID(): {"Ravi Kumar", "ravi@authz.test"}}
+	want := map[memberid.ID][2]string{priya.ID(): {"Priya Sharma", "priya@authz.test"}, ravi.ID(): {"Ravi Kumar", "ravi@authz.test"}}
 	if len(res.Activated) != 2 {
 		t.Fatalf("activated %d, want 2", len(res.Activated))
 	}
@@ -212,12 +214,12 @@ func TestActivateUsers_AllInactive_PagesByCap(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
-	var all []membership.ID
+	var all []memberid.ID
 	for range 120 {
 		all = append(all, w.switchedOff(t, nil).ID())
 	}
 	h := w.activator()
-	var seen []membership.ID
+	var seen []memberid.ID
 	for i, want := range []struct{ activated, remaining int }{{50, 70}, {50, 20}, {20, 0}} {
 		res := activateAll(t, h, admin)
 		if len(res.Activated) != want.activated || res.Remaining != want.remaining || res.NotAllowed != 0 {
@@ -241,7 +243,7 @@ func TestActivateUsers_AllInactive_ReadsEveryListPage(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	const switchedOff = 1020 // two full pages of 500, then 20
-	all := make([]membership.ID, 0, switchedOff)
+	all := make([]memberid.ID, 0, switchedOff)
 	for range switchedOff {
 		all = append(all, w.switchedOff(t, nil).ID())
 	}
@@ -267,7 +269,7 @@ func TestActivateUsers_SkipsWhatItMayNot(t *testing.T) {
 	left := w.inStatus(t, membership.StatusLeft, nil, w.exec)
 	owner := w.inStatus(t, membership.StatusInactive, nil, w.owner)
 	ok := w.switchedOff(t, nil)
-	unknown := membership.ID(awID(4444))
+	unknown := memberid.ID(awID(4444))
 
 	res := activate(t, w.activator(), admin, active.ID(), left.ID(), owner.ID(), ok.ID(), unknown)
 	want := []command.SkippedUser{
@@ -289,7 +291,7 @@ func TestActivateUsers_SkipsWhatItMayNot(t *testing.T) {
 	if !slices.Equal(codes, want) {
 		t.Fatalf("skipped %v, want %v", res.Skipped, want)
 	}
-	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{ok.ID()}) {
+	if got := activatedIDs(res); !slices.Equal(got, []memberid.ID{ok.ID()}) {
 		t.Fatalf("activated %v, want only %s", got, ok.ID())
 	}
 	if w.statusOf(t, left.ID()) != membership.StatusLeft || w.statusOf(t, owner.ID()) != membership.StatusInactive {
@@ -314,7 +316,7 @@ func TestActivateUsers_AllInactive_NotAllowedCounted(t *testing.T) {
 	if res.NotAllowed != 1 || res.Remaining != 0 || len(res.Skipped) != 0 {
 		t.Fatalf("not allowed %d, remaining %d, skipped %v, want 1, 0, none", res.NotAllowed, res.Remaining, res.Skipped)
 	}
-	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{a.ID(), b.ID()}) {
+	if got := activatedIDs(res); !slices.Equal(got, []memberid.ID{a.ID(), b.ID()}) {
 		t.Fatalf("activated %v, want %s and %s", got, a.ID(), b.ID())
 	}
 	if w.statusOf(t, owner.ID()) != membership.StatusInactive {
@@ -337,7 +339,7 @@ func TestActivateUsers_RefusedInImpersonation(t *testing.T) {
 	}
 	limiter := &budget{allow: 100}
 	for name, cmd := range map[string]command.ActivateUsersCommand{
-		"named":        {TenantID: awTenant, MembershipIDs: []membership.ID{m.ID()}, Actor: impersonating},
+		"named":        {TenantID: awTenant, MembershipIDs: []memberid.ID{m.ID()}, Actor: impersonating},
 		"all inactive": {TenantID: awTenant, AllInactive: true, Actor: impersonating},
 	} {
 		if _, err := w.activatorWithin(limiter).Handle(t.Context(), cmd); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
@@ -358,7 +360,7 @@ func TestActivateUsers_OneAttemptPerCall(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
-	var ids []membership.ID
+	var ids []memberid.ID
 	for range command.ActivationBatchMax {
 		ids = append(ids, w.switchedOff(t, nil).ID())
 	}
@@ -368,7 +370,7 @@ func TestActivateUsers_OneAttemptPerCall(t *testing.T) {
 		t.Fatalf("activated %d with %d attempts, want %d with 1", len(res.Activated), len(limiter.keys), command.ActivationBatchMax)
 	}
 	extra := w.switchedOff(t, nil)
-	_, err := w.activatorWithin(limiter).Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: []membership.ID{extra.ID()}, Actor: admin})
+	_, err := w.activatorWithin(limiter).Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: []memberid.ID{extra.ID()}, Actor: admin})
 	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) || w.statusOf(t, extra.ID()) != membership.StatusInactive {
 		t.Fatalf("over the budget: %v, status %s, want signin.TooManyAttemptsError and inactive", err, w.statusOf(t, extra.ID()))
@@ -381,16 +383,16 @@ func TestActivateUsers_RequestShape(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	m := w.switchedOff(t, nil)
-	tooMany := make([]membership.ID, command.ActivationBatchMax+1)
+	tooMany := make([]memberid.ID, command.ActivationBatchMax+1)
 	for i := range tooMany {
-		tooMany[i] = membership.ID(awID(6000 + i))
+		tooMany[i] = memberid.ID(awID(6000 + i))
 	}
 	limiter := &budget{allow: 100}
 	for name, cmd := range map[string]command.ActivateUsersCommand{
 		"neither":    {TenantID: awTenant, Actor: admin},
-		"both":       {TenantID: awTenant, MembershipIDs: []membership.ID{m.ID()}, AllInactive: true, Actor: admin},
+		"both":       {TenantID: awTenant, MembershipIDs: []memberid.ID{m.ID()}, AllInactive: true, Actor: admin},
 		"51 ids":     {TenantID: awTenant, MembershipIDs: tooMany, Actor: admin},
-		"a repeated": {TenantID: awTenant, MembershipIDs: []membership.ID{m.ID(), m.ID()}, Actor: admin},
+		"a repeated": {TenantID: awTenant, MembershipIDs: []memberid.ID{m.ID(), m.ID()}, Actor: admin},
 	} {
 		if _, err := w.activatorWithin(limiter).Handle(t.Context(), cmd); !errors.Is(err, command.ErrActivationRequestInvalid) {
 			t.Errorf("%s: %v, want ErrActivationRequestInvalid", name, err)
@@ -408,17 +410,17 @@ func TestActivateUsers_RollsBackOnFailure(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	ms := []*membership.Membership{w.switchedOff(t, nil), w.switchedOff(t, nil), w.switchedOff(t, nil)}
-	before := map[membership.ID]loginState{}
+	before := map[memberid.ID]loginState{}
 	for _, m := range ms {
 		w.withPassword(t, m)
 		before[m.ID()] = w.loginOf(t, m.ID())
 	}
 	journal := &txJournal{}
 	logins := failingLogins{journalLogins: journalLogins{FakeRepository: w.logins, j: journal}, fail: ms[2].ID()}
-	h := command.NewActivateUsersHandler(journalUoW{journal}, w.lock, journalMembers{FakeRepository: w.members, j: journal}, w.roles, w.personsRepo(), logins,
+	h := command.NewActivateUsersHandler(journalUoW{journal}, w.lock, journalMembers{FakeRepository: w.members, j: journal}, w.roles, w.personsRepo(), logins, testNewStamp,
 		w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 
-	res, err := h.Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: []membership.ID{ms[0].ID(), ms[1].ID(), ms[2].ID()}, Actor: admin})
+	res, err := h.Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: []memberid.ID{ms[0].ID(), ms[1].ID(), ms[2].ID()}, Actor: admin})
 	if !errors.Is(err, errLoginWrite) {
 		t.Fatalf("err %v, want the failing write", err)
 	}
@@ -447,13 +449,13 @@ func TestActivateUsers_ChangedSinceTheCheckIsSkipped(t *testing.T) {
 	m := w.switchedOff(t, nil)
 	ok := w.switchedOff(t, nil)
 	members := &activatedUnder{FakeRepository: w.members, target: m.ID()}
-	h := command.NewActivateUsersHandler(fakeUoW{}, w.lock, members, w.roles, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
+	h := command.NewActivateUsersHandler(fakeUoW{}, w.lock, members, w.roles, w.personsRepo(), w.logins, testNewStamp, w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 
 	res := activate(t, h, admin, m.ID(), ok.ID())
 	if len(res.Skipped) != 1 || res.Skipped[0].MembershipID != m.ID() || res.Skipped[0].Code != command.SkipChanged {
 		t.Fatalf("skipped %v, want %s changed", res.Skipped, m.ID())
 	}
-	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{ok.ID()}) {
+	if got := activatedIDs(res); !slices.Equal(got, []memberid.ID{ok.ID()}) {
 		t.Fatalf("activated %v, want only %s", got, ok.ID())
 	}
 	if w.loginOf(t, m.ID()).mustChange {
@@ -465,11 +467,11 @@ func TestActivateUsers_ChangedSinceTheCheckIsSkipped(t *testing.T) {
 // transaction writes it.
 type activatedUnder struct {
 	*membershiptest.FakeRepository
-	target membership.ID
+	target memberid.ID
 	done   bool
 }
 
-func (a *activatedUnder) UpdateByID(ctx context.Context, tenantID tenant.ID, id membership.ID, fn func(*membership.Membership) (bool, error)) error {
+func (a *activatedUnder) UpdateByID(ctx context.Context, tenantID tenancy.ID, id memberid.ID, fn func(*membership.Membership) (bool, error)) error {
 	if id == a.target && !a.done {
 		a.done = true
 		if err := a.FakeRepository.UpdateByID(ctx, tenantID, id, func(m *membership.Membership) (bool, error) {
@@ -522,7 +524,7 @@ type journalMembers struct {
 	j *txJournal
 }
 
-func (r journalMembers) UpdateByID(ctx context.Context, tenantID tenant.ID, id membership.ID, fn func(*membership.Membership) (bool, error)) error {
+func (r journalMembers) UpdateByID(ctx context.Context, tenantID tenancy.ID, id memberid.ID, fn func(*membership.Membership) (bool, error)) error {
 	return r.FakeRepository.UpdateByID(ctx, tenantID, id, func(m *membership.Membership) (bool, error) {
 		before := *m
 		r.j.record(func() {
@@ -551,7 +553,7 @@ func (r journalLogins) UpdateByID(ctx context.Context, owner login.Owner, fn fun
 // failingLogins fails every write that changes the login of membership fail.
 type failingLogins struct {
 	journalLogins
-	fail membership.ID
+	fail memberid.ID
 }
 
 func (r failingLogins) UpdateByID(ctx context.Context, owner login.Owner, fn func(*login.Login) (bool, error)) error {
@@ -573,10 +575,10 @@ func TestActivateUsers_NamesEachSkippedMember(t *testing.T) {
 	admin := w.adminActing(t)
 	active := w.inStatus(t, membership.StatusActive, named(t, "Asha", "Rao", "asha@skipped.test"), w.exec)
 	left := w.inStatus(t, membership.StatusLeft, named(t, "Ravi", "Iyer", "ravi@skipped.test"), w.exec)
-	unknown := membership.ID(awID(4445))
+	unknown := memberid.ID(awID(4445))
 
 	res := activate(t, w.activator(), admin, active.ID(), left.ID(), unknown)
-	got := map[membership.ID]command.SkippedUser{}
+	got := map[memberid.ID]command.SkippedUser{}
 	for _, s := range res.Skipped {
 		got[s.MembershipID] = s
 	}

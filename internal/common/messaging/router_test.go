@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — // counts the inbox and audit rows the subscriber itself committed: that commit
-// is the subject, and no query handler exposes the count.
 // arch-test:no-timeout-needed — Tests use bounded deadlines via runRouter()
 // (context.WithCancel + 5s done-channel timeout) + tight per-step time.After
 // guards. testcontainers spin-up timeout lives in shared inbox_test.go fixture.
@@ -32,7 +30,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
 	"github.com/leadkart/leadkart-go/internal/common/actor"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/audit/audittest"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
@@ -137,13 +137,7 @@ func TestRouter_FullStack_TenantContextAndAuditAndIdempotency(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	// arch-test:wait-justified — polling a Postgres inbox row inserted by an async subscriber; bounded by `deadline`; synctest is N/A across the SQL driver boundary
 	for time.Now().Before(deadline) {
-		var n int
-		const q = `
-			SELECT count(*) FROM identity.processed_messages
-			WHERE  message_id = $1 AND handler_name = 'test.handler'
-		`
-		_ = pool.QueryRow(t.Context(), q, msgID).Scan(&n) // arch-test:ignore-err — poll loop; non-1 count just keeps polling until deadline
-		if n == 1 {
+		if messagingtest.InboxCountForMessage(t, pool, msgID, "test.handler") == 1 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified — wait-until poll for async router dispatch
@@ -168,26 +162,13 @@ func TestRouter_FullStack_TenantContextAndAuditAndIdempotency(t *testing.T) {
 	o.mu.Unlock()
 
 	// Audit row written for the one processed message.
-	var auditCount int
-	err = pool.QueryRow(t.Context(), `
-		SELECT count(*) FROM common.audit_log_entry WHERE action = 'test.event.v1'
-	`).Scan(&auditCount)
-	if err != nil {
-		t.Fatalf("audit count: %v", err)
-	}
+	auditCount := audittest.CountAnyOutcomeByAction(t, pool, "test.event.v1")
 	if auditCount != 1 {
 		t.Fatalf("audit rows: got %d want 1", auditCount)
 	}
 
 	// Inbox row for the (message, handler) pair.
-	var inboxCount int
-	err = pool.QueryRow(t.Context(), `
-		SELECT count(*) FROM identity.processed_messages
-		WHERE  message_id = $1 AND handler_name = 'test.handler'
-	`, msgID).Scan(&inboxCount)
-	if err != nil {
-		t.Fatalf("inbox count: %v", err)
-	}
+	inboxCount := messagingtest.InboxCountForMessage(t, pool, msgID, "test.handler")
 	if inboxCount != 1 {
 		t.Fatalf("inbox rows: got %d want 1", inboxCount)
 	}
@@ -249,36 +230,19 @@ func TestRouter_AuditMiddleware_PopulatesActFields_WhenMessageMetadataCarriesAct
 	deadline := time.Now().Add(3 * time.Second)
 	// arch-test:wait-justified — polling a Postgres inbox row inserted by an async subscriber; bounded by `deadline`; synctest is N/A across the SQL driver boundary
 	for time.Now().Before(deadline) {
-		var n int
-		const q = `
-			SELECT count(*) FROM common.audit_log_entry
-			WHERE  action = 'test.act.v1'
-		`
-		_ = pool.QueryRow(t.Context(), q).Scan(&n) // arch-test:ignore-err — poll loop; non-1 count just keeps polling until deadline
-		if n == 1 {
+		if audittest.CountAnyOutcomeByAction(t, pool, "test.act.v1") == 1 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified — wait-until poll for async audit write
 	}
 
-	var (
-		gotOperator uuid.UUID
-		gotSession  uuid.UUID
-		gotReason   *string
-	)
-	err = pool.QueryRow(t.Context(), `
-		SELECT act_operator_id, act_session_id, act_reason
-		FROM   common.audit_log_entry
-		WHERE  action = 'test.act.v1'
-	`).Scan(&gotOperator, &gotSession, &gotReason)
-	if err != nil {
-		t.Fatalf("audit row: %v", err)
+	act := audittest.ActByAction(t, pool, "test.act.v1")
+	gotReason := act.Reason
+	if act.OperatorID == nil || *act.OperatorID != operatorID {
+		t.Errorf("act_operator_id = %v, want %s", act.OperatorID, operatorID)
 	}
-	if gotOperator != operatorID {
-		t.Errorf("act_operator_id = %s, want %s", gotOperator, operatorID)
-	}
-	if gotSession != sessionID {
-		t.Errorf("act_session_id = %s, want %s", gotSession, sessionID)
+	if act.SessionID == nil || *act.SessionID != sessionID {
+		t.Errorf("act_session_id = %v, want %s", act.SessionID, sessionID)
 	}
 	if gotReason == nil || *gotReason != reason {
 		t.Errorf("act_reason = %v, want %q", gotReason, reason)
@@ -333,36 +297,19 @@ func TestRouter_AuditMiddleware_LeavesActFieldsEmpty_WhenNoMetadata(t *testing.T
 	deadline := time.Now().Add(3 * time.Second)
 	// arch-test:wait-justified — polling a Postgres inbox row inserted by an async subscriber; bounded by `deadline`; synctest is N/A across the SQL driver boundary
 	for time.Now().Before(deadline) {
-		var n int
-		const q = `
-			SELECT count(*) FROM common.audit_log_entry
-			WHERE  action = 'test.noact.v1'
-		`
-		_ = pool.QueryRow(t.Context(), q).Scan(&n) // arch-test:ignore-err — poll loop; non-1 count just keeps polling until deadline
-		if n == 1 {
+		if audittest.CountAnyOutcomeByAction(t, pool, "test.noact.v1") == 1 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified — wait-until poll for async audit write
 	}
 
-	var (
-		gotOperator *string
-		gotSession  *string
-		gotReason   *string
-	)
-	err = pool.QueryRow(t.Context(), `
-		SELECT act_operator_id::text, act_session_id::text, act_reason
-		FROM   common.audit_log_entry
-		WHERE  action = 'test.noact.v1'
-	`).Scan(&gotOperator, &gotSession, &gotReason)
-	if err != nil {
-		t.Fatalf("audit row: %v", err)
+	act := audittest.ActByAction(t, pool, "test.noact.v1")
+	gotReason := act.Reason
+	if act.OperatorID != nil {
+		t.Errorf("act_operator_id = %v, want NULL", *act.OperatorID)
 	}
-	if gotOperator != nil {
-		t.Errorf("act_operator_id = %v, want NULL", *gotOperator)
-	}
-	if gotSession != nil {
-		t.Errorf("act_session_id = %v, want NULL", *gotSession)
+	if act.SessionID != nil {
+		t.Errorf("act_session_id = %v, want NULL", *act.SessionID)
 	}
 	if gotReason != nil {
 		t.Errorf("act_reason = %v, want NULL", *gotReason)
@@ -425,31 +372,14 @@ func TestRouter_HandlerError_DoesNotRecordInbox_AuditMarksFailure(t *testing.T) 
 	}
 
 	// No inbox row — handler errored.
-	var inboxCount int
-	if err := pool.QueryRow(t.Context(), `
-		SELECT count(*) FROM identity.processed_messages WHERE message_id = $1
-	`, msgID).Scan(&inboxCount); err != nil {
-		t.Fatalf("inbox count: %v", err)
-	}
+	inboxCount := messagingtest.InboxCountForMessageAnyHandler(t, pool, msgID)
 	if inboxCount != 0 {
 		t.Fatalf("inbox row recorded despite handler error: got %d want 0", inboxCount)
 	}
 
 	// At least one audit row — Succeeded=false.
-	var auditCount, failedCount int
-	err = pool.QueryRow(t.Context(), `
-		SELECT count(*) FROM common.audit_log_entry WHERE action = 'test.failure.v1'
-	`).Scan(&auditCount)
-	if err != nil {
-		t.Fatalf("audit count: %v", err)
-	}
-	err = pool.QueryRow(t.Context(), `
-		SELECT count(*) FROM common.audit_log_entry
-		WHERE  action = 'test.failure.v1' AND succeeded = false
-	`).Scan(&failedCount)
-	if err != nil {
-		t.Fatalf("failed count: %v", err)
-	}
+	auditCount := audittest.CountAnyOutcomeByAction(t, pool, "test.failure.v1")
+	failedCount := audittest.CountFailedByAction(t, pool, "test.failure.v1")
 	if auditCount < 1 {
 		t.Fatalf("audit rows: got %d want ≥1", auditCount)
 	}
@@ -493,10 +423,7 @@ func waitDeadLetter(t *testing.T, pool *pgxpool.Pool, messageID string) (reason,
 	deadline := time.Now().Add(3 * time.Second)
 	// arch-test:wait-justified — polling a Postgres row written by an async DLQ subscriber; bounded by deadline; synctest N/A across the SQL driver boundary.
 	for time.Now().Before(deadline) {
-		err := pool.QueryRow(t.Context(), `
-			SELECT reason, handler_name FROM common.dead_letter WHERE message_id = $1
-		`, messageID).Scan(&reason, &handler)
-		if err == nil {
+		if reason, handler, ok := messagingtest.DeadLetterReasonOf(t.Context(), t, pool, messageID); ok {
 			return reason, handler
 		}
 		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified — wait-until poll for async DLQ persist
@@ -550,12 +477,7 @@ func TestRouter_PermanentFailure_DeadLetters(t *testing.T) {
 
 	// Inbox stays clean — a dead-lettered message is NOT marked processed,
 	// so a future DLQ replay can reprocess it.
-	var inbox int
-	if err := pool.QueryRow(t.Context(), `
-		SELECT count(*) FROM identity.processed_messages WHERE message_id = $1
-	`, msgID).Scan(&inbox); err != nil {
-		t.Fatalf("inbox count: %v", err)
-	}
+	inbox := messagingtest.InboxCountForMessageAnyHandler(t, pool, msgID)
 	if inbox != 0 {
 		t.Errorf("inbox row for dead-lettered message: got %d want 0 (must stay replayable)", inbox)
 	}

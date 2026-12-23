@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -22,7 +22,7 @@ type FakeDeviceCounts struct {
 }
 
 type deviceRow struct {
-	id     membership.ID
+	id     memberid.ID
 	device login.DeviceDigest
 }
 
@@ -44,9 +44,9 @@ func (f *FakeDeviceCounts) On(d login.DeviceDigest) login.AttemptCounter {
 }
 
 // Trusted is the password epoch d is trusted at on each of ids it is trusted on.
-func (f *FakeDeviceCounts) Trusted(_ context.Context, d login.DeviceDigest, ids []membership.ID, now time.Time) (map[membership.ID]time.Time, error) {
+func (f *FakeDeviceCounts) Trusted(_ context.Context, d login.DeviceDigest, ids []memberid.ID, now time.Time) (map[memberid.ID]time.Time, error) {
 	f.trustCalls++
-	out := make(map[membership.ID]time.Time, len(ids))
+	out := make(map[memberid.ID]time.Time, len(ids))
 	for _, id := range ids {
 		if t, ok := f.trust[deviceRow{id, d}]; ok && !t.at.Before(now.Add(-login.DeviceTrustTTL)) {
 			out[id] = t.passwordSetAt
@@ -65,7 +65,7 @@ func (f *FakeDeviceCounts) Trust(_ context.Context, d login.DeviceDigest, grants
 }
 
 // TrustedAt is the password epoch d is trusted at on login id (zero: not trusted).
-func (f *FakeDeviceCounts) TrustedAt(id membership.ID, d login.DeviceDigest) time.Time {
+func (f *FakeDeviceCounts) TrustedAt(id memberid.ID, d login.DeviceDigest) time.Time {
 	return f.trust[deviceRow{id, d}].passwordSetAt
 }
 
@@ -81,7 +81,7 @@ func (f *FakeDeviceCounts) Calls() int {
 func (f *FakeDeviceCounts) TrustCalls() int { return f.trustCalls }
 
 // State is the counter of browser d on login id as stored (zero when it has no row).
-func (f *FakeDeviceCounts) State(id membership.ID, d login.DeviceDigest) person.LockoutState {
+func (f *FakeDeviceCounts) State(id memberid.ID, d login.DeviceDigest) person.LockoutState {
 	if c := f.rows[deviceRow{id, d}]; c != nil {
 		return c.State()
 	}
@@ -94,7 +94,7 @@ func (f *FakeDeviceCounts) Rows() int {
 }
 
 // ClearLogin deletes every browser's counter row of login id, as the admin reset does in the adapter.
-func (f *FakeDeviceCounts) ClearLogin(id membership.ID) {
+func (f *FakeDeviceCounts) ClearLogin(id memberid.ID) {
 	for k := range f.rows {
 		if k.id == id {
 			delete(f.rows, k)
@@ -107,9 +107,9 @@ type fakeDeviceCounter struct {
 	d login.DeviceDigest
 }
 
-func (c *fakeDeviceCounter) UpdateByIDsOnFailedLogins(_ context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+func (c *fakeDeviceCounter) UpdateByIDsOnFailedLogins(_ context.Context, ids []memberid.ID, p login.LockoutPolicy, now time.Time) (map[memberid.ID]person.LockoutOutcome, error) {
 	c.f.calls++
-	out := make(map[membership.ID]person.LockoutOutcome, len(ids))
+	out := make(map[memberid.ID]person.LockoutOutcome, len(ids))
 	for _, id := range ids {
 		row := c.f.rows[deviceRow{id, c.d}]
 		if row == nil {
@@ -124,7 +124,7 @@ func (c *fakeDeviceCounter) UpdateByIDsOnFailedLogins(_ context.Context, ids []m
 }
 
 // UpdateByIDOnSuccessfulLogin deletes the row (a counter, not a record) unless another attempt's lock stands.
-func (c *fakeDeviceCounter) UpdateByIDOnSuccessfulLogin(_ context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+func (c *fakeDeviceCounter) UpdateByIDOnSuccessfulLogin(_ context.Context, id memberid.ID, now, ownLock time.Time) (person.LockoutClear, error) {
 	c.f.calls++
 	row := c.f.rows[deviceRow{id, c.d}]
 	if row == nil {
@@ -138,7 +138,7 @@ func (c *fakeDeviceCounter) UpdateByIDOnSuccessfulLogin(_ context.Context, id me
 }
 
 // UpdateByIDOnAcceptedElsewhere reverts the attempt's count, and deletes a row it leaves empty.
-func (c *fakeDeviceCounter) UpdateByIDOnAcceptedElsewhere(_ context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+func (c *fakeDeviceCounter) UpdateByIDOnAcceptedElsewhere(_ context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
 	c.f.calls++
 	if row := c.f.rows[deviceRow{id, c.d}]; row != nil {
 		row.Revert(registered, at)
@@ -149,7 +149,7 @@ func (c *fakeDeviceCounter) UpdateByIDOnAcceptedElsewhere(_ context.Context, id 
 	return nil
 }
 
-func (c *fakeDeviceCounter) AddLockEvents(context.Context, map[membership.ID]person.LockoutOutcome, time.Time) error {
+func (c *fakeDeviceCounter) AddLockEvents(context.Context, map[memberid.ID]person.LockoutOutcome, time.Time) error {
 	c.f.calls++
 	return nil
 }

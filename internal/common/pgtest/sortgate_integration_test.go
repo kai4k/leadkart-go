@@ -1,12 +1,10 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-reason — builds the throwaway table and indexes the gate plans against; the gate is under test.
 
 package pgtest_test
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -34,32 +32,10 @@ const sortgateCompanies, sortgateRowsEach = 40, 500
 func sortgateTable(t *testing.T) string {
 	t.Helper()
 	owner := ownerConn(t)
-	ctx := t.Context()
-	for _, stmt := range []string{
-		`CREATE SCHEMA IF NOT EXISTS pgtest_sortgate`,
-		`CREATE TABLE pgtest_sortgate.items (
-			id        uuid PRIMARY KEY,
-			tenant_id uuid NOT NULL,
-			name      text NOT NULL,
-			note      text NOT NULL,
-			label     text NOT NULL)`,
-		`CREATE INDEX idx_sortgate_tenant_name ON pgtest_sortgate.items (tenant_id, name, id)`,
-		`CREATE INDEX idx_sortgate_note ON pgtest_sortgate.items (note)`,
-		fmt.Sprintf(`INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
-			SELECT md5('item-' || g)::uuid, md5('company-' || (g %% %d))::uuid, md5('name-' || g), md5('note-' || g), md5('label-' || g)
-			FROM generate_series(1, %d) g`, sortgateCompanies, sortgateCompanies*sortgateRowsEach),
-	} {
-		if _, err := owner.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
-	}
+	runFixture(t, owner, "sortgate_items")
 	pgtest.Analyze(t, owner, "pgtest_sortgate.items")
-	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate CASCADE`) })
-	var company string
-	if err := owner.QueryRow(ctx, `SELECT md5('company-1')::uuid::text`).Scan(&company); err != nil {
-		t.Fatalf("company: %v", err)
-	}
-	return company
+	runFixtureAfter(t, owner, "sortgate_drop")
+	return md5UUID("company-1")
 }
 
 // The gate refuses a plan that reads through another index than the row names, a sequential scan, a
@@ -347,13 +323,8 @@ func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
 	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
-	ctx := t.Context()
-	if _, err := db.Exec(ctx, `SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; SET min_parallel_index_scan_size = 0`); err != nil {
-		t.Fatalf("force parallel plans: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size; RESET min_parallel_index_scan_size`)
-	})
+	runFixture(t, db, "parallel_on")
+	runFixtureAfter(t, db, "parallel_off")
 	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
 	rec := &gateRecorder{TB: t}
 	plan, _ := readsUnder(rec, db, company, pgtest.Custom, count, nil)
@@ -372,7 +343,6 @@ func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.
 	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
-	ctx := t.Context()
 
 	filtered := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNoteWithAFilterInTheSeek")
 	_, reads := readsUnder(t, db, company, pgtest.Custom, filtered, filtered.Args(t, nil, map[string]any{"steps": int32(100), "label": "8"}))
@@ -391,12 +361,8 @@ func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.
 		t.Errorf("a count of the table read %d, want exactly %d", reads, sortgateCompanies*sortgateRowsEach)
 	}
 
-	if _, err := db.Exec(ctx, `SET enable_indexscan = off; SET enable_seqscan = off; SET enable_indexonlyscan = off`); err != nil {
-		t.Fatalf("force a bitmap scan: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET enable_indexscan; RESET enable_seqscan; RESET enable_indexonlyscan`)
-	})
+	runFixture(t, db, "bitmap_on")
+	runFixtureAfter(t, db, "bitmap_off")
 	bitmap := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ItemsOfACompany")
 	plan, reads := readsUnder(t, db, company, pgtest.Custom, bitmap, bitmap.Args(t, nil, map[string]any{"tenant_id": company}))
 	if !strings.Contains(plan, "Bitmap Heap Scan") || reads != sortgateRowsEach {
@@ -501,10 +467,7 @@ func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing
 	if got := run(); len(got) != 0 {
 		t.Fatalf("the analysed table is refused: %v", got)
 	}
-	if _, err := owner.Exec(t.Context(), `INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
-		SELECT md5('later-' || g)::uuid, md5('company-1')::uuid, md5('later-name-' || g), md5('later-note-' || g), md5('later-label-' || g) FROM generate_series(1, 5000) g`); err != nil {
-		t.Fatalf("grow: %v", err)
-	}
+	runFixture(t, owner, "sortgate_grow")
 	if got := run(); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "the last ANALYZE saw") {
 		t.Fatalf("a table that grew after its ANALYZE is not refused: %v", got)
 	}
@@ -519,9 +482,7 @@ func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing
 	if got := run(); len(got) != 0 {
 		t.Fatalf("the table analysed again is refused: %v", got)
 	}
-	if _, err := owner.Exec(t.Context(), `CREATE TABLE pgtest_sortgate.fresh (id uuid PRIMARY KEY, tenant_id uuid NOT NULL); CREATE INDEX idx_sortgate_fresh ON pgtest_sortgate.fresh (tenant_id, id)`); err != nil {
-		t.Fatalf("fresh: %v", err)
-	}
+	runFixture(t, owner, "sortgate_fresh")
 	fresh := pgtest.SortGateRow{
 		Name: "fresh", Statement: pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListFreshByTenant"), Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom},
 		WantIndexes: []string{"idx_sortgate_fresh"}, Named: map[string]any{"tenant_id": company},
@@ -546,24 +507,9 @@ func TestStaleStatistics_TrustsOnlyWhatTheTestSeededAndAnalysed(t *testing.T) {
 	t.Parallel()
 	sortgateTable(t)
 	owner, db := ownerConn(t), ownerConn(t)
-	ctx := t.Context()
-	for _, stmt := range []string{
-		`CREATE TABLE pgtest_sortgate.others (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
-		`INSERT INTO pgtest_sortgate.others SELECT md5('o' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
-		`CREATE TABLE pgtest_sortgate.vacuumed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
-		`INSERT INTO pgtest_sortgate.vacuumed SELECT md5('v' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
-		`CREATE SCHEMA pgtest_sortgate_twin`,
-		`CREATE TABLE pgtest_sortgate_twin.items (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, name text NOT NULL)`,
-		`INSERT INTO pgtest_sortgate_twin.items SELECT md5('t' || g)::uuid, md5('c')::uuid, 'n' FROM generate_series(1, 300) g`,
-		`ANALYZE pgtest_sortgate_twin.items`,
-		`ANALYZE pgtest_sortgate.others`, // analysed, by someone who is not this test's seed
-		`VACUUM pgtest_sortgate.vacuumed`,
-	} {
-		if _, err := owner.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
-	}
-	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate_twin CASCADE`) })
+	runFixture(t, owner, "stale_tables")
+	runFixture(t, owner, "stale_vacuum")
+	runFixtureAfter(t, owner, "stale_drop")
 	pgtest.Seeded(t, owner, "pgtest_sortgate.vacuumed")
 	plan := func(node string) string { return `[{"Plan": ` + node + `}]` }
 	scan := func(schema, rel string) string {
@@ -644,19 +590,8 @@ func TestSeeded_RefusesStatisticsAnotherTestWrote(t *testing.T) {
 	sortgateTable(t) // the schema
 	owner := ownerConn(t)
 	ctx := t.Context()
-	for _, stmt := range []string{
-		`CREATE TABLE pgtest_sortgate.claimed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
-		`INSERT INTO pgtest_sortgate.claimed SELECT md5('k' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
-		`CREATE TABLE pgtest_sortgate.unanalysed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
-		`ANALYZE pgtest_sortgate.claimed`, // before this test "began": somebody else's
-	} {
-		if _, err := owner.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
-	}
-	t.Cleanup(func() {
-		_, _ = owner.Exec(context.WithoutCancel(ctx), `DROP TABLE pgtest_sortgate.claimed, pgtest_sortgate.unanalysed`)
-	})
+	runFixture(t, owner, "claimed_up")
+	runFixtureAfter(t, owner, "claimed_drop")
 	pgtest.RecordStart(t, owner)
 	got, err := pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.claimed")
 	if err != nil || !strings.Contains(got, "before this test began") {
@@ -665,9 +600,7 @@ func TestSeeded_RefusesStatisticsAnotherTestWrote(t *testing.T) {
 	if got, err = pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.unanalysed"); err != nil || got != "" {
 		t.Fatalf("a table with no statistics is judged by the gate, not here: %q, %v", got, err)
 	}
-	if _, err := owner.Exec(ctx, `ANALYZE pgtest_sortgate.claimed`); err != nil {
-		t.Fatal(err)
-	}
+	runFixture(t, owner, "claimed_analyze")
 	if got, err = pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.claimed"); err != nil || got != "" {
 		t.Fatalf("the test's own ANALYZE is refused: %q, %v", got, err)
 	}

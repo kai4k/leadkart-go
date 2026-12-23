@@ -15,16 +15,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
-func importedUnder(t *testing.T, tid tenant.ID, name, key string, importID uuid.UUID) *supplier.Supplier {
+func importedUnder(t *testing.T, tid tenancy.ID, name, key string, importID uuid.UUID) *supplier.Supplier {
 	t.Helper()
 	s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
 		Details: supplier.Details{Name: name, Kind: supplier.KindPacking, StateCode: "27"}, Now: supplierImportedAt},
@@ -34,7 +34,7 @@ func importedUnder(t *testing.T, tid tenant.ID, name, key string, importID uuid.
 }
 
 // registeredOf is the suppliers_registered events of one company in the outbox, in order.
-func registeredOf(t *testing.T, tid tenant.ID) []integrationevents.SuppliersRegisteredV1 {
+func registeredOf(t *testing.T, tid tenancy.ID) []integrationevents.SuppliersRegisteredV1 {
 	t.Helper()
 	var out []integrationevents.SuppliersRegisteredV1
 	rows := messagingtest.DrainOutbox(t.Context(), t, purchasePool(t))
@@ -55,7 +55,7 @@ func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	imp := uuid.New()
 
 	first := importedUnder(t, tid, "First Co", "S1", imp)
@@ -69,11 +69,11 @@ func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
 	_, err = repo.GetByID(ctx, tid, fresh.ID())
 	require.ErrorIs(t, err, supplier.ErrNotFound, "one statement: nothing of the chunk is written")
 
-	other := tenant.ID(ids.NewV7().String())
+	other := tenancy.ID(ids.NewV7().String())
 	require.NoError(t, repo.AddMany(ctx, other, []*supplier.Supplier{importedUnder(t, other, "Other Co", "S1", uuid.New())}),
 		"a key is unique per company")
 
-	byHand, err := supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Actor: membership.ID(ids.NewV7().String()),
+	byHand, err := supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
 		Details: supplier.Details{Name: "Hand Co", Kind: supplier.KindPacking, StateCode: "27"}, Now: supplierImportedAt})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(ctx, byHand))
@@ -84,7 +84,7 @@ func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
 	keys, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"S1", "S2", "S3"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]supplier.Keyed{"S1": {ID: first.ID(), ImportID: imp}}, keys, "the key answers its record and the import that landed it")
-	none, err := repo.ListIDsBySourceKeys(ctx, tenant.ID(ids.NewV7().String()), []string{"S1"})
+	none, err := repo.ListIDsBySourceKeys(ctx, tenancy.ID(ids.NewV7().String()), []string{"S1"})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company's keys are not this one's")
 }
@@ -95,7 +95,7 @@ func TestSupplierRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	imp := uuid.New()
 	a, b, c := importedUnder(t, tid, "A Co", "A", imp), importedUnder(t, tid, "B Co", "B", imp), importedUnder(t, tid, "C Co", "C", imp)
 	require.NoError(t, repo.AddMany(ctx, tid, []*supplier.Supplier{a, b, c}))
@@ -108,7 +108,7 @@ func TestSupplierRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 	require.Equal(t, a.ID().String(), evs[0].Items[0].SupplierID.String())
 	require.Equal(t, "packing", evs[0].Items[0].Kind)
 
-	byHand, err := supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Actor: membership.ID(ids.NewV7().String()),
+	byHand, err := supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
 		Details: supplier.Details{Name: "Hand Co", Kind: supplier.KindPacking, StateCode: "27"}, Now: supplierImportedAt})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(ctx, byHand))
@@ -125,7 +125,7 @@ func TestSupplierRepository_ListPaymentTermsByIDs(t *testing.T) {
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	s := importedUnder(t, tid, "Terms Co", "T1", uuid.New())
 	require.NoError(t, repo.AddMany(ctx, tid, []*supplier.Supplier{s}))
 
@@ -133,7 +133,7 @@ func TestSupplierRepository_ListPaymentTermsByIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[supplier.ID]supplier.PaymentTerms{s.ID(): {Days: s.Details().PaymentTermsDays, MSME: s.Details().MSMECategory}}, got)
 
-	other, err := repo.ListPaymentTermsByIDs(ctx, tenant.ID(ids.NewV7().String()), []supplier.ID{s.ID()})
+	other, err := repo.ListPaymentTermsByIDs(ctx, tenancy.ID(ids.NewV7().String()), []supplier.ID{s.ID()})
 	require.NoError(t, err)
 	require.Empty(t, other)
 }

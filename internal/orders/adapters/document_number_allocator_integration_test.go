@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
@@ -27,7 +27,7 @@ var docSeq atomic.Int64
 
 func nextDocSeq() int64 { return docSeq.Add(1) }
 
-func allocateDoc(t *testing.T, tx *pg.Transactor, tid tenant.ID, kind documentnumber.Kind) int64 {
+func allocateDoc(t *testing.T, tx *pg.Transactor, tid tenancy.ID, kind documentnumber.Kind) int64 {
 	t.Helper()
 	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 	var got int64
@@ -43,7 +43,7 @@ func allocateDoc(t *testing.T, tx *pg.Transactor, tid tenant.ID, kind documentnu
 func TestDocumentNumberAllocator_CountsPerCompanyAndKind(t *testing.T) {
 	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 
 	require.EqualValues(t, 1, allocateDoc(t, tx, tid, documentnumber.KindQuotation))
 	require.EqualValues(t, 2, allocateDoc(t, tx, tid, documentnumber.KindQuotation))
@@ -58,7 +58,7 @@ func TestDocumentNumberAllocator_CountsPerCompanyAndKind(t *testing.T) {
 func TestDocumentNumberAllocator_EveryKindIsCounted(t *testing.T) {
 	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	for _, k := range []documentnumber.Kind{
 		documentnumber.KindQuotation, documentnumber.KindSalesOrder, documentnumber.KindWriteOff, documentnumber.KindDepositSlip,
 	} {
@@ -73,7 +73,7 @@ func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.
 	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 
 	require.EqualValues(t, 1, allocateDoc(t, tx, tid, documentnumber.KindQuotation))
 	boom := errors.New("the quotation insert failed")
@@ -91,7 +91,7 @@ func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.
 func TestDocumentNumberAllocator_NeedsATransaction(t *testing.T) {
 	t.Parallel()
 	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
-	_, err := alloc.Allocate(t.Context(), tenant.ID(uuid.NewString()), documentnumber.KindSalesOrder)
+	_, err := alloc.Allocate(t.Context(), tenancy.ID(uuid.NewString()), documentnumber.KindSalesOrder)
 	require.ErrorIs(t, err, adapters.ErrNoTx)
 }
 
@@ -101,7 +101,7 @@ func TestDocumentNumberAllocator_ConcurrentCreatesAreUniqueAndGapFree(t *testing
 	t.Parallel()
 	const racers, perRacer = 8, 5
 	tx := pg.NewTransactor(ordersPool(t))
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	results := make(chan int64, racers*perRacer)
 	errs := make(chan error, racers*perRacer)
 	var wg sync.WaitGroup

@@ -13,7 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -45,7 +45,7 @@ func (r *storeImportReader) docs(importID, supplier string) []settlement.ImportD
 	return out
 }
 
-func (r *storeImportReader) ImportDocuments(_ context.Context, _ tenant.ID, importID string) ([]settlement.ImportDocument, error) {
+func (r *storeImportReader) ImportDocuments(_ context.Context, _ tenancy.ID, importID string) ([]settlement.ImportDocument, error) {
 	if r.unknown {
 		return nil, settlement.ErrImportNotFound
 	}
@@ -53,7 +53,7 @@ func (r *storeImportReader) ImportDocuments(_ context.Context, _ tenant.ID, impo
 	return r.docs(importID, ""), nil
 }
 
-func (r *storeImportReader) ImportPartyDocuments(_ context.Context, _ tenant.ID, importID, supplier string) ([]settlement.ImportDocument, error) {
+func (r *storeImportReader) ImportPartyDocuments(_ context.Context, _ tenancy.ID, importID, supplier string) ([]settlement.ImportDocument, error) {
 	if r.lockedAtParty == nil {
 		r.lockedAtParty = map[string]bool{}
 	}
@@ -66,7 +66,7 @@ func (r *storeImportReader) ImportPartyDocuments(_ context.Context, _ tenant.ID,
 
 type supplierNames map[string]string
 
-func (n supplierNames) SupplierNames(_ context.Context, _ tenant.ID, ids []string) (map[string]string, error) {
+func (n supplierNames) SupplierNames(_ context.Context, _ tenancy.ID, ids []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, id := range ids {
 		out[id] = n[id]

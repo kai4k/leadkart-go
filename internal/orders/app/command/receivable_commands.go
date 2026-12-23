@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
@@ -19,7 +19,7 @@ import (
 type ReceivableLedger interface {
 	// DueDateOf locks the invoice's receivable row and returns the instant the invoice was
 	// issued and its current due date, or [receivable.ErrNotFound].
-	DueDateOf(ctx context.Context, tenantID tenant.ID, invoiceID string) (issuedAt, dueOn time.Time, err error)
+	DueDateOf(ctx context.Context, tenantID tenancy.ID, invoiceID string) (issuedAt, dueOn time.Time, err error)
 	// ExtendDueDate sets the receivable's due date and appends the history row.
 	ExtendDueDate(ctx context.Context, change DueDateChange) error
 	// AddReminder appends a reminder-log row and stamps the receivable's last_reminded_at.
@@ -29,33 +29,33 @@ type ReceivableLedger interface {
 // DueDateChange is one extension of a due date.
 type DueDateChange struct {
 	ID        string
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID string
 	From, To  time.Time
 	Reason    string
-	By        membership.ID
+	By        memberid.ID
 	At        time.Time
 }
 
 // ReminderEntry is one reminder sent to a customer.
 type ReminderEntry struct {
 	ID        string
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID string
 	Channel   receivable.Channel
 	Note      string
-	By        membership.ID
+	By        memberid.ID
 	At        time.Time
 }
 
 // ChangeDueDateCommand moves an invoice's due date (orders.credit.manage). The printed due date
 // on the invoice never changes; only the receivable's current one does, with its history.
 type ChangeDueDateCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID string
 	DueOn     time.Time
 	Reason    string
-	By        membership.ID
+	By        memberid.ID
 }
 
 // ChangeDueDateHandler runs the extension in one transaction.
@@ -108,11 +108,11 @@ func (h ChangeDueDateHandler) Handle(ctx context.Context, cmd ChangeDueDateComma
 // LogReminderCommand records that a customer was reminded about an invoice
 // (orders.payments.record).
 type LogReminderCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	InvoiceID string
 	Channel   receivable.Channel
 	Note      string
-	By        membership.ID
+	By        memberid.ID
 }
 
 // LogReminderHandler appends the log row and stamps the receivable.

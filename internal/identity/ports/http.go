@@ -3,6 +3,7 @@ package ports
 import (
 	"encoding/json"
 	"errors"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"math"
 	"net/http"
@@ -10,22 +11,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // AddRoutes registers Identity HTTP handlers on mux. Mat Ryer 2024 canon:
@@ -446,7 +449,7 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			AdminLastName:  req.AdminLastName,
 			// Re-review 2 RR2-M2: the operator is named when a returning owner's
 			// credential is replaced (pinned end to end by re-review 3 N4's e2e).
-			IssuedBy: authn.AuthorityFrom(r.Context()).OperatorPersonID(),
+			IssuedBy: identityquery.AuthorityFrom(r.Context()).OperatorPersonID(),
 		})
 		switch {
 		case writePasswordPolicyError(w, "admin_password", err):
@@ -869,10 +872,10 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 			PersonID: person.ID(c.Subject),
 			// The caller's OWN tenant from the token, not an operator's acted-on
 			// scope: change-password is self-service.
-			TenantID: tenant.ID(c.TenantID),
+			TenantID: tenancy.ID(c.TenantID),
 			// ADR 0079 amendment: the password changed is the login of the token's own
 			// membership (a login is (company, email)); the other companies' are untouched.
-			MembershipID:    membership.ID(c.MembershipID),
+			MembershipID:    memberid.ID(c.MembershipID),
 			CurrentPassword: req.CurrentPassword,
 			NewPassword:     req.NewPassword,
 		})
@@ -923,6 +926,10 @@ func handleListSessions(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
 		views, err := a.Queries.ListSessions.Handle(r.Context(), query.ListSessionsQuery{
 			PersonID:        person.ID(c.Subject),
 			CurrentFamilyID: c.FamilyID,
@@ -932,8 +939,9 @@ func handleListSessions(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		out := ListSessionsResponse{Sessions: make([]SessionDto, 0, len(views))}
-		for _, v := range views {
+		page := pagination.FirstPage(views, size)
+		out := ListSessionsResponse{Sessions: make([]SessionDto, 0, len(page.Items)), HasMore: page.HasMore}
+		for _, v := range page.Items {
 			out.Sessions = append(out.Sessions, SessionDto{
 				FamilyID:    v.FamilyID,
 				TenantID:    v.TenantID,

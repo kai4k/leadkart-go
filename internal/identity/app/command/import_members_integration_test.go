@@ -33,10 +33,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -45,7 +47,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // importIntegrationRig is a company registered through the real repositories on a pool of the
@@ -124,10 +125,10 @@ func (r *importIntegrationRig) register(t *testing.T, name string) command.Regis
 		t.Fatalf("email: %v", err)
 	}
 	res, err := command.NewRegisterTenantHandler(r.tx, adapters.NewTenantRepository(r.pool, r.tx), r.persons, r.members, r.roles,
-		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewLoginRepository(r.pool, r.tx), r.now,
-		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
+		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, r.now,
+		func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
-		func() membership.ID { return membership.ID(ids.NewV7().String()) },
+		func() memberid.ID { return memberid.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{}).Handle(t.Context(), command.RegisterTenantCommand{
 		Slug: sl, LegalName: "Import " + name + " Pharma Pvt Ltd", DisplayName: "Import " + name,
 		AdminEmail: admin, AdminPassword: rigOldPassword, AdminFirstName: "Owner", AdminLastName: name,
@@ -138,19 +139,19 @@ func (r *importIntegrationRig) register(t *testing.T, name string) command.Regis
 	return res
 }
 
-func (r *importIntegrationRig) handler(newPersonID func() person.ID, newMembershipID func() membership.ID) command.ImportMembersHandler {
+func (r *importIntegrationRig) handler(newPersonID func() person.ID, newMembershipID func() memberid.ID) command.ImportMembersHandler {
 	return command.NewImportMembersHandler(r.tx, r.persons, r.members, r.roles, r.history, adapters.NewAuthorityLockPG(), adapters.NewOutboxEnqueuer(),
 		r.now, newPersonID, newMembershipID, func() uuid.UUID { return r.chunk })
 }
 
-func newV7PersonID() person.ID         { return person.ID(ids.NewV7().String()) }
-func newV7MembershipID() membership.ID { return membership.ID(ids.NewV7().String()) }
+func newV7PersonID() person.ID       { return person.ID(ids.NewV7().String()) }
+func newV7MembershipID() memberid.ID { return memberid.ID(ids.NewV7().String()) }
 
 func (r *importIntegrationRig) importRows(ctx context.Context, dryRun bool, rows []command.ImportMemberRow) (command.ImportMembersResult, error) {
 	return importChunk(ctx, r.handler(newV7PersonID, newV7MembershipID), r.home.TenantID, r.owner, dryRun, rows)
 }
 
-func importChunk(ctx context.Context, h command.ImportMembersHandler, tenantID tenant.ID, actor authority.Actor, dryRun bool, rows []command.ImportMemberRow) (command.ImportMembersResult, error) {
+func importChunk(ctx context.Context, h command.ImportMembersHandler, tenantID tenancy.ID, actor authority.Actor, dryRun bool, rows []command.ImportMemberRow) (command.ImportMembersResult, error) {
 	return h.Handle(ctx, command.ImportMembersCommand{TenantID: tenantID, Actor: actor, CommandID: uuid.New(),
 		Request: bulkimport.Request[command.ImportMemberRow]{ImportID: uuid.New(), FileName: "team.csv", LastChunk: true, DryRun: dryRun, Rows: rows},
 	})
@@ -187,14 +188,14 @@ func TestImportMembers_CommitsOnTheImportsOwnConnection(t *testing.T) {
 	if len(results[2].Warnings) != 0 || len(results[0].Warnings) != 0 {
 		t.Errorf("warnings = %v / %v, want none (ADR 0079 amendment: person_existed is gone)", results[0].Warnings, results[2].Warnings)
 	}
-	rep, err := r.members.GetByID(t.Context(), r.home.TenantID, membership.ID(results[0].ID))
+	rep, err := r.members.GetByID(t.Context(), r.home.TenantID, memberid.ID(results[0].ID))
 	if err != nil {
 		t.Fatalf("the report: %v", err)
 	}
-	if rep.Status() != membership.StatusInactive || rep.ReportsTo() != membership.ID(results[1].ID) {
+	if rep.Status() != membership.StatusInactive || rep.ReportsTo() != memberid.ID(results[1].ID) {
 		t.Errorf("report status %v reports to %q, want Inactive under %q", rep.Status(), rep.ReportsTo(), results[1].ID)
 	}
-	joined, err := r.members.GetByID(t.Context(), r.home.TenantID, membership.ID(results[2].ID))
+	joined, err := r.members.GetByID(t.Context(), r.home.TenantID, memberid.ID(results[2].ID))
 	if err != nil || joined.PersonID() != elsewhere.PersonID || joined.ReportsTo() != r.home.MembershipID {
 		t.Fatalf("joined member %v (err %v), want the existing person under the owner", joined, err)
 	}
@@ -206,7 +207,7 @@ func TestImportMembers_CommitsOnTheImportsOwnConnection(t *testing.T) {
 		t.Errorf("their login in the other company changed (err %v)", err)
 	}
 	for _, id := range []string{results[0].ID, results[2].ID} {
-		if _, err := logins.GetByID(t.Context(), membership.ID(id)); !errors.Is(err, login.ErrNotFound) {
+		if _, err := logins.GetByID(t.Context(), memberid.ID(id)); !errors.Is(err, login.ErrNotFound) {
 			t.Errorf("imported membership %s: %v, want no login until activation", id, err)
 		}
 	}
@@ -310,7 +311,7 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 
 	// Two Inactive members of the other company: person ids ascending, membership ids descending.
 	pids := []person.ID{newV7PersonID(), newV7PersonID()}
-	mids := []membership.ID{newV7MembershipID(), newV7MembershipID()}
+	mids := []memberid.ID{newV7MembershipID(), newV7MembershipID()}
 	seq := func(xs ...string) func() string {
 		i := -1
 		return func() string { i++; return xs[i] }
@@ -328,7 +329,7 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 		}
 	}
 	people := []string{r.addr("first"), r.addr("second")}
-	seed, err := importChunk(ctx, r.handler(func() person.ID { return person.ID(nextPerson()) }, func() membership.ID { return membership.ID(nextMember()) }),
+	seed, err := importChunk(ctx, r.handler(func() person.ID { return person.ID(nextPerson()) }, func() memberid.ID { return memberid.ID(nextMember()) }),
 		elsewhere.TenantID, ownerOf(t, elsewhere), false, []command.ImportMemberRow{
 			{FirstName: "First", LastName: "Person", Email: people[0], RoleIDs: []string{elsewhereExec}},
 			{FirstName: "Second", LastName: "Person", Email: people[1], RoleIDs: []string{elsewhereExec}},
@@ -340,14 +341,14 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	locked, proceed := make(chan struct{}), make(chan struct{})
 	persons := pausingPersons{Repository: r.persons, once: &sync.Once{}, locked: locked, proceed: proceed}
 	activation := command.NewActivateUsersHandler(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, persons,
-		adapters.NewLoginRepository(r.pool, r.tx), adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewTenantRepository(r.pool, r.tx), unlimitedAttempts{}, r.now)
+		adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewTenantRepository(r.pool, r.tx), unlimitedAttempts{}, r.now)
 	type activationOutcome struct {
 		res command.ActivateUsersResult
 		err error
 	}
 	activated := make(chan activationOutcome, 1)
 	go func() {
-		res, err := activation.Handle(ctx, command.ActivateUsersCommand{TenantID: elsewhere.TenantID, MembershipIDs: []membership.ID{mids[1], mids[0]},
+		res, err := activation.Handle(ctx, command.ActivateUsersCommand{TenantID: elsewhere.TenantID, MembershipIDs: []memberid.ID{mids[1], mids[0]},
 			Reason: "back at work", Actor: ownerOf(t, elsewhere)})
 		activated <- activationOutcome{res, err}
 	}()

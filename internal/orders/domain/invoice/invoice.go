@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -108,7 +108,7 @@ func summarise(items []quotation.LineItem, amounts []quotation.LineAmount) ([]Ta
 // Issuer is who issued an invoice, an author pair (plan 1's shape): the member who issued it, or the LeadKart
 // operator's person who issued it inside the company's operator scope (ADR 0080), with no membership. Exactly one is set.
 type Issuer struct {
-	MembershipID     membership.ID
+	MembershipID     memberid.ID
 	OperatorPersonID string
 }
 
@@ -130,7 +130,7 @@ type Buyer struct {
 // Invoice is the aggregate root. Append-only.
 type Invoice struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	orderID   order.ID
 	number    invoicenumber.Number
 	lineItems []quotation.LineItem
@@ -151,7 +151,7 @@ const MaxTermsDays = 365
 // after allocating the Number via [invoicenumber.Allocator].
 type NewInput struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	Buyer     Buyer
 	Number    invoicenumber.Number
@@ -267,7 +267,7 @@ func New(in NewInput) (*Invoice, error) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	Buyer     Buyer
 	Number    invoicenumber.Number
@@ -308,7 +308,7 @@ func UnmarshalFromDB(s Snapshot) *Invoice {
 func (inv *Invoice) ID() ID { return inv.id }
 
 // TenantID returns the owning tenant.
-func (inv *Invoice) TenantID() tenant.ID { return inv.tenantID }
+func (inv *Invoice) TenantID() tenancy.ID { return inv.tenantID }
 
 // Buyer returns the customer as the invoice was issued to them; it never changes.
 func (inv *Invoice) Buyer() Buyer { return inv.buyer }

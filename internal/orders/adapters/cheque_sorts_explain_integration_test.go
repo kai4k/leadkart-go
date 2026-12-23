@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
-// arch-test:raw-sql-reason — seeds 116,000 cheques as the schema owner (FK triggers off: the plan, not the cheque
-// graph, is under test) for realistic statistics.
 
 package adapters_test
 
@@ -18,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -56,7 +54,7 @@ func TestChequeSorts_ReadTheirIndex(t *testing.T) {
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	tid := tenant.ID(tidText)
+	tid := tenancy.ID(tidText)
 
 	middle := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	amount := int64(500000)

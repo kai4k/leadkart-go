@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
 )
@@ -17,12 +17,12 @@ const MaxJudgedLines = 500
 // ReceiptFactsReader reads what receipt lines are judged against: for each line, the product's standing
 // and the batch its number names. The answer is aligned with the lines asked.
 type ReceiptFactsReader interface {
-	ReceiptFacts(ctx context.Context, tenantID tenant.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error)
+	ReceiptFacts(ctx context.Context, tenantID tenancy.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error)
 }
 
 // JudgeReceiptQuery names the lines of a goods receipt about to be posted.
 type JudgeReceiptQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Lines    []receiving.ReceiptLine
 }
 

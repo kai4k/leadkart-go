@@ -1,0 +1,2 @@
+internal/architecture/bad_test.go:TestArch_Bad
+internal/architecture/bad_test.go:TestArch_BadSources

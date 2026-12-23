@@ -11,9 +11,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The fake agrees with the adapter on phones (adapters/imported_customer_integration_test.go runs the
@@ -27,7 +27,7 @@ const phone = "+919829012345"
 
 func newID() crmlead.ID { return crmlead.ID(uuid.NewString()) }
 
-func purchased(t *testing.T, tid tenant.ID, mobile string, now time.Time) *crmlead.CrmLead {
+func purchased(t *testing.T, tid tenancy.ID, mobile string, now time.Time) *crmlead.CrmLead {
 	t.Helper()
 	l, err := crmlead.NewFromPurchaseSnapshot(newID(), tid, crmlead.PurchaseSnapshot{
 		PurchaseID: uuid.NewString(), PlatformLeadID: uuid.NewString(), ContactName: "Bought Store", MobileE164: mobile,
@@ -37,7 +37,7 @@ func purchased(t *testing.T, tid tenant.ID, mobile string, now time.Time) *crmle
 	return l
 }
 
-func imported(t *testing.T, tid tenant.ID, name, mobile string) *crmlead.CrmLead {
+func imported(t *testing.T, tid tenancy.ID, name, mobile string) *crmlead.CrmLead {
 	t.Helper()
 	l, err := crmlead.NewImported(newID(), tid, crmlead.Profile{ContactName: name, PhoneE164: mobile}, bulkimport.Origin{ImportID: uuid.New(), SourceKey: uuid.NewString()}, uuid.NewString(), uuid.Nil, at)
 	require.NoError(t, err)
@@ -47,7 +47,7 @@ func imported(t *testing.T, tid tenant.ID, name, mobile string) *crmlead.CrmLead
 func TestFakeAddMany_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testing.T) {
 	t.Parallel()
 	repo := crmleadtest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	bought := purchased(t, tid, phone, at.Add(-time.Hour)) // older: it is the one named
 	require.NoError(t, repo.Add(t.Context(), bought))
 
@@ -62,7 +62,7 @@ func TestFakeAddMany_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testing.T
 func TestFakeAddMany_APhoneAHandEnteredLeadHoldsIsTaken(t *testing.T) {
 	t.Parallel()
 	repo := crmleadtest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	manual, err := crmlead.New(newID(), tid, crmlead.Profile{ContactName: "Held", PhoneE164: phone}, uuid.NewString(), at)
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), manual))
@@ -76,7 +76,7 @@ func TestFakeAddMany_APhoneAHandEnteredLeadHoldsIsTaken(t *testing.T) {
 func TestFakeAddMany_TwoImportedCustomersWithOnePhoneAreTaken(t *testing.T) {
 	t.Parallel()
 	repo := crmleadtest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	a, b := imported(t, tid, "First", phone), imported(t, tid, "Second", phone)
 	require.ErrorIs(t, repo.AddMany(t.Context(), tid, []*crmlead.CrmLead{a, b}), crmlead.ErrPhoneTaken)
 	require.NoError(t, repo.AddMany(t.Context(), tid, []*crmlead.CrmLead{a}))
@@ -86,7 +86,7 @@ func TestFakeAddMany_TwoImportedCustomersWithOnePhoneAreTaken(t *testing.T) {
 func TestFakeListByPhones_TheOldestHolderOfEachPhone(t *testing.T) {
 	t.Parallel()
 	repo := crmleadtest.NewFakeRepository()
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	older := purchased(t, tid, phone, at.Add(-time.Hour))
 	newer := purchased(t, tid, phone, at)
 	elsewhere := purchased(t, other, "+919829054321", at)
@@ -101,7 +101,7 @@ func TestFakeListByPhones_TheOldestHolderOfEachPhone(t *testing.T) {
 func TestFakeUpdateByID_AFailedOrDeclinedUpdateChangesNothing(t *testing.T) {
 	t.Parallel()
 	repo := crmleadtest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	l, err := crmlead.New(newID(), tid, crmlead.Profile{ContactName: "Kept", PhoneE164: phone}, uuid.NewString(), at)
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), l))
@@ -123,7 +123,7 @@ func TestFakeUpdateByID_AFailedOrDeclinedUpdateChangesNothing(t *testing.T) {
 func TestFakeListSorted_ServesTheSortAskedOrSaysItCannot(t *testing.T) {
 	t.Parallel()
 	repo := crmleadtest.NewFakeRepository()
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	var created []string
 	for i := range 3 {
 		l, err := crmlead.New(newID(), tid, crmlead.Profile{ContactName: "L", PhoneE164: "+9198000000" + string(rune('1'+i)) + "0"}, uuid.NewString(), at.Add(time.Duration(i)*time.Hour))

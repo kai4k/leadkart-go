@@ -21,10 +21,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -39,8 +38,8 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	seller, bystander := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	seller, bystander := memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	billed := commercepolicy.TargetsBilled
 
 	invID := seedInvoiceGraph(t, tx, tid, seller)
@@ -80,15 +79,15 @@ func TestTargetPlans_SaveReadAndKeepHistory(t *testing.T) {
 	repo := adapters.NewTargetPlanRepository(pool, tx)
 	reader := adapters.NewTargetReader(pool, tx)
 	facts := adapters.NewHomeFacts(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	manager, rep, linesOnly := membership.ID(uuid.NewString()), membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	manager, rep, linesOnly := memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	product := uuid.NewString()
 	period := targetplan.Period("2026-06")
 	now := nowUTC()
 	ten := int64(1000000)
 
-	save := func(m membership.ID, value *int64, expected int, lines ...targetplan.Line) error {
-		return repo.UpdateByPeriod(t.Context(), tid, period, []membership.ID{m}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+	save := func(m memberid.ID, value *int64, expected int, lines ...targetplan.Line) error {
+		return repo.UpdateByPeriod(t.Context(), tid, period, []memberid.ID{m}, func(plans map[memberid.ID]*targetplan.Plan) (bool, error) {
 			_, err := plans[m].Set(targetplan.SetInput{ValuePaise: value, Lines: lines, ExpectedVersion: expected, Change: targetplan.Change{Actor: manager, Reason: "set"}, Now: now})
 			return true, err
 		})
@@ -137,14 +136,14 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
 	reader := adapters.NewTargetReader(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	manager, rep := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	manager, rep := memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	period := targetplan.Period("2026-07")
 	now := nowUTC()
 	v := func(n int64) *int64 { return &n }
 
 	var planID string
-	require.NoError(t, repo.UpdateByPeriod(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+	require.NoError(t, repo.UpdateByPeriod(t.Context(), tid, period, []memberid.ID{rep}, func(plans map[memberid.ID]*targetplan.Plan) (bool, error) {
 		planID = plans[rep].ID()
 		_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: v(100), Change: targetplan.Change{Actor: manager}, Now: now})
 		return true, err
@@ -162,7 +161,7 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 	require.EqualValues(t, 200, *history[0].ValuePaise)
 
 	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, uuid.NewString(), func(*targetplan.Plan) (bool, error) { return true, nil }), targetplan.ErrNotFound)
-	require.ErrorIs(t, repo.UpdateByID(t.Context(), tenant.ID(uuid.NewString()), planID, func(*targetplan.Plan) (bool, error) { return true, nil }),
+	require.ErrorIs(t, repo.UpdateByID(t.Context(), tenancy.ID(uuid.NewString()), planID, func(*targetplan.Plan) (bool, error) { return true, nil }),
 		targetplan.ErrNotFound, "another company's plan is not found")
 }
 
@@ -173,8 +172,8 @@ func TestTargetPlans_ConcurrentFirstSaves_OneWinsTheOtherConflicts(t *testing.T)
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	rep := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	rep := memberid.ID(uuid.NewString())
 	period := targetplan.Period("2026-12")
 	now := nowUTC()
 
@@ -185,7 +184,7 @@ func TestTargetPlans_ConcurrentFirstSaves_OneWinsTheOtherConflicts(t *testing.T)
 		wg.Go(func() {
 			<-start
 			value := int64(1000 * (i + 1))
-			errs[i] = repo.UpdateByPeriod(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+			errs[i] = repo.UpdateByPeriod(t.Context(), tid, period, []memberid.ID{rep}, func(plans map[memberid.ID]*targetplan.Plan) (bool, error) {
 				_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: &value, Now: now})
 				return true, err
 			})
@@ -225,17 +224,17 @@ func TestSetTargets_AcrossMonths_IsOneTransaction(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
 	reader := adapters.NewTargetReader(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	manager, rep := uuid.NewString(), uuid.NewString()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	now := func() time.Time { return time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC) }
-	h := command.NewSetTargetsHandler(tx, repo, onePerson{id: rep}, noProducts{}, func(context.Context, tenant.ID) (int, error) { return 330, nil }, now)
+	h := command.NewSetTargetsHandler(tx, repo, onePerson{id: rep}, noProducts{}, func(context.Context, tenancy.ID) (int, error) { return 330, nil }, now)
 	nodes, err := underMe{manager: manager, rep: rep}.Subtree(ctx, tenancy.ID(tid.String()), manager)
 	require.NoError(t, err)
 	reach := leadscope.ResolveReach(leadscope.ReachInput{MembershipID: manager, Team: true}, nodes)
 	v := func(n int64) *int64 { return &n }
 	spread := func(marchVersion int) command.SetTargetsCommand {
-		return command.SetTargetsCommand{TenantID: tid, Actor: membership.ID(manager), Reach: reach, Plans: []command.TargetPlanInput{
+		return command.SetTargetsCommand{TenantID: tid, Actor: memberid.ID(manager), Reach: reach, Plans: []command.TargetPlanInput{
 			{MembershipID: rep, Period: "2027-01", ValuePaise: v(100)},
 			{MembershipID: rep, Period: "2027-02", ValuePaise: v(100)},
 			{MembershipID: rep, Period: "2027-03", ValuePaise: v(101), ExpectedVersion: marchVersion},
@@ -259,23 +258,23 @@ func TestSetTargets_AcrossMonths_IsOneTransaction(t *testing.T) {
 // onePerson is a company of one active rep.
 type onePerson struct{ id string }
 
-func (p onePerson) Members(_ context.Context, _ tenant.ID, ids []string, _ bool) ([]targetplan.Member, error) {
+func (p onePerson) Members(_ context.Context, _ tenancy.ID, ids []string, _ bool) ([]targetplan.Member, error) {
 	if slices.Contains(ids, p.id) {
 		return []targetplan.Member{{MembershipID: p.id, Name: "Rep", Active: true, Rank: 50}}, nil
 	}
 	return nil, nil
 }
 
-func (p onePerson) Sellers(context.Context, tenant.ID, []string) (map[string]bool, error) {
+func (p onePerson) Sellers(context.Context, tenancy.ID, []string) (map[string]bool, error) {
 	return map[string]bool{p.id: true}, nil
 }
 
 type noProducts struct{}
 
-func (noProducts) ProductNames(context.Context, tenant.ID, []string) (map[string]string, error) {
+func (noProducts) ProductNames(context.Context, tenancy.ID, []string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
-func (noProducts) ActiveProducts(context.Context, tenant.ID, []string) (map[string]bool, error) {
+func (noProducts) ActiveProducts(context.Context, tenancy.ID, []string) (map[string]bool, error) {
 	return map[string]bool{}, nil
 }
 
@@ -296,8 +295,8 @@ func TestTargetPlanRepository_UpdateByPeriodLocksInOneOrder(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	a, b := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	a, b := memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString())
 	period := targetplan.Period("2026-11")
 	now := nowUTC()
 
@@ -306,11 +305,11 @@ func TestTargetPlanRepository_UpdateByPeriodLocksInOneOrder(t *testing.T) {
 		start := make(chan struct{})
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
-		for i, order := range [][]membership.ID{{a, b}, {b, a}} {
+		for i, order := range [][]memberid.ID{{a, b}, {b, a}} {
 			wg.Go(func() {
 				<-start
 				value := int64(100 * (i + 1))
-				errs[i] = repo.UpdateByPeriod(t.Context(), tid, period, order, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+				errs[i] = repo.UpdateByPeriod(t.Context(), tid, period, order, func(plans map[memberid.ID]*targetplan.Plan) (bool, error) {
 					for _, m := range order {
 						if _, err := plans[m].Set(targetplan.SetInput{ValuePaise: &value, Now: now}); err != nil {
 							return false, err

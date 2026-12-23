@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
@@ -21,7 +21,7 @@ type FakeRepository struct {
 }
 
 type key struct {
-	tenant tenant.ID
+	tenant tenancy.ID
 	id     inbox.ID
 }
 
@@ -57,7 +57,7 @@ func (f *FakeRepository) AddMany(_ context.Context, rows ...*inbox.Row) (int, er
 }
 
 // ListOpenTwins satisfies [inbox.Repository].
-func (f *FakeRepository) ListOpenTwins(_ context.Context, tenantID tenant.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
+func (f *FakeRepository) ListOpenTwins(_ context.Context, tenantID tenancy.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
 	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		return s.Status == inbox.StatusOpen && slices.ContainsFunc(rows, func(r *inbox.Row) bool {
 			return r.Kind() == s.Kind && r.SourceKey() == s.SourceKey && bytes.Equal(r.Fingerprint(), s.Fingerprint)
@@ -77,7 +77,7 @@ func (f *FakeRepository) openTwin(s inbox.RowSnapshot) (key, bool) {
 }
 
 // GetByID satisfies [inbox.Repository].
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id inbox.ID) (*inbox.Row, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id inbox.ID) (*inbox.Row, error) {
 	s, ok := f.rows[key{tenantID, id}]
 	if !ok {
 		return nil, inbox.ErrNotFound
@@ -86,7 +86,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id inbox
 }
 
 // UpdateByID satisfies [inbox.Repository].
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id inbox.ID, fn func(*inbox.Row) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id inbox.ID, fn func(*inbox.Row) (bool, error)) error {
 	s, ok := f.rows[key{tenantID, id}]
 	if !ok {
 		return inbox.ErrNotFound
@@ -109,7 +109,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id in
 }
 
 // UpdateByIDs satisfies [inbox.Repository]: every row is applied, or none (the first error).
-func (f *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []inbox.ID, fn func(*inbox.Row) (bool, error)) error {
+func (f *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenancy.ID, ids []inbox.ID, fn func(*inbox.Row) (bool, error)) error {
 	rows := f.match(tenantID, func(s inbox.RowSnapshot) bool { return slices.Contains(ids, s.ID) })
 	return f.applyAll(rows, fn)
 }
@@ -145,20 +145,20 @@ func (f *FakeRepository) store(was inbox.RowSnapshot, r *inbox.Row) {
 }
 
 // UpdateOpenByKeys satisfies [inbox.Repository]: every row is applied, or none (the first error).
-func (f *FakeRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string, fn func(*inbox.Row) (bool, error)) error {
+func (f *FakeRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenancy.ID, kind string, keys []string, fn func(*inbox.Row) (bool, error)) error {
 	rows, _ := f.ListOpenByKeys(ctx, tenantID, kind, keys)
 	return f.applyAll(rows, fn)
 }
 
 // ListOpenByKeys satisfies [inbox.Repository].
-func (f *FakeRepository) ListOpenByKeys(_ context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
+func (f *FakeRepository) ListOpenByKeys(_ context.Context, tenantID tenancy.ID, kind string, keys []string) ([]*inbox.Row, error) {
 	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		return s.Status == inbox.StatusOpen && s.Kind == kind && slices.Contains(keys, s.SourceKey)
 	}), nil
 }
 
 // ListOpenWaitingOn satisfies [inbox.Repository]: oldest first.
-func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
+func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenancy.ID, kind string, keys []string) ([]*inbox.Row, error) {
 	out := f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		return s.Status == inbox.StatusOpen && s.WaitingFor != nil && s.WaitingFor.Kind == kind && slices.Contains(keys, s.WaitingFor.SourceKey)
 	})
@@ -167,25 +167,25 @@ func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenant.ID
 }
 
 // ListWaitingOn satisfies [inbox.Repository]: oldest first, at most limit.
-func (f *FakeRepository) ListWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error) {
+func (f *FakeRepository) ListWaitingOn(_ context.Context, tenantID tenancy.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error) {
 	out := f.waitingOn(tenantID, parent, kinds)
 	slices.Reverse(out)
 	return out[:min(limit, len(out))], nil
 }
 
 // CountWaitingOn satisfies [inbox.Repository].
-func (f *FakeRepository) CountWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error) {
+func (f *FakeRepository) CountWaitingOn(_ context.Context, tenantID tenancy.ID, parent inbox.Ref, kinds []string) (int, error) {
 	return len(f.waitingOn(tenantID, parent, kinds)), nil
 }
 
-func (f *FakeRepository) waitingOn(tenantID tenant.ID, parent inbox.Ref, kinds []string) []*inbox.Row {
+func (f *FakeRepository) waitingOn(tenantID tenancy.ID, parent inbox.Ref, kinds []string) []*inbox.Row {
 	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		return s.WaitingFor != nil && *s.WaitingFor == parent && slices.Contains(kinds, s.Kind)
 	})
 }
 
 // ListByFilter satisfies [inbox.Repository]: newest first by (created_at, id), after the cursor.
-func (f *FakeRepository) ListByFilter(_ context.Context, tenantID tenant.ID, filter inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
+func (f *FakeRepository) ListByFilter(_ context.Context, tenantID tenancy.ID, filter inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
 	out := f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		switch {
 		case len(filter.Kinds) > 0 && !slices.Contains(filter.Kinds, s.Kind):
@@ -209,7 +209,7 @@ func (f *FakeRepository) ListByFilter(_ context.Context, tenantID tenant.ID, fil
 }
 
 // match answers the tenant's rows that keep holds for, newest first by (created_at, id).
-func (f *FakeRepository) match(tenantID tenant.ID, keep func(inbox.RowSnapshot) bool) []*inbox.Row {
+func (f *FakeRepository) match(tenantID tenancy.ID, keep func(inbox.RowSnapshot) bool) []*inbox.Row {
 	var out []*inbox.Row
 	for k, s := range f.rows {
 		if k.tenant == tenantID && keep(s) {

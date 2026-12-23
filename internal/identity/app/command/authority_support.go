@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // AuthorityLocker serialises every authority-changing write within one tenant
@@ -26,7 +26,7 @@ import (
 // change before the write commits. Consumer-side interface;
 // adapters.AuthorityLockPG implements it.
 type AuthorityLocker interface {
-	LockTenantAuthority(ctx context.Context, tenantID tenant.ID) error
+	LockTenantAuthority(ctx context.Context, tenantID tenancy.ID) error
 }
 
 // ErrMemberRolesInconsistent surfaces when a membership's assigned roles
@@ -42,7 +42,7 @@ var ErrMemberRolesInconsistent = errors.New("authority: the member's assigned ro
 // NOT unwrap to the cause: the cause is an authority sentinel (ErrNoAuthority)
 // and the wire answer for this state is its own 409, not a 403.
 type memberRolesInconsistentError struct {
-	membershipID membership.ID
+	membershipID memberid.ID
 	cause        error
 }
 
@@ -67,7 +67,7 @@ type authorityFacts struct {
 // member projects m through every role it holds (soft-deleted included) and
 // its person's state, decided at now. A role set that does not load
 // completely is [ErrMemberRolesInconsistent].
-func (f authorityFacts) member(ctx context.Context, tenantID tenant.ID, m *membership.Membership, now time.Time) (authority.Member, error) {
+func (f authorityFacts) member(ctx context.Context, tenantID tenancy.ID, m *membership.Membership, now time.Time) (authority.Member, error) {
 	out, _, err := f.project(ctx, tenantID, m, now)
 	return out, err
 }
@@ -75,7 +75,7 @@ func (f authorityFacts) member(ctx context.Context, tenantID tenant.ID, m *membe
 // project is [authorityFacts.member] that also returns the roles it loaded
 // (soft-deleted included, exactly the roles m is assigned), so a caller that
 // needs the effective permissions does not load them a second time.
-func (f authorityFacts) project(ctx context.Context, tenantID tenant.ID, m *membership.Membership, now time.Time) (authority.Member, []*role.Role, error) {
+func (f authorityFacts) project(ctx context.Context, tenantID tenancy.ID, m *membership.Membership, now time.Time) (authority.Member, []*role.Role, error) {
 	if now.IsZero() {
 		return authority.Member{}, nil, fmt.Errorf("%w: the decision instant is required", authority.ErrNoAuthority)
 	}
@@ -113,7 +113,7 @@ type memberResult struct {
 // projectMany projects every membership in ms with a FIXED number of reads
 // however many there are (see [authorityFacts.projectBatch]); the first
 // membership that does not project fails the call.
-func (f authorityFacts) projectMany(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership, now time.Time) ([]authority.Member, error) {
+func (f authorityFacts) projectMany(ctx context.Context, tenantID tenancy.ID, ms []*membership.Membership, now time.Time) ([]authority.Member, error) {
 	results, err := f.projectBatch(ctx, tenantID, ms, now)
 	if err != nil {
 		return nil, err
@@ -133,7 +133,7 @@ func (f authorityFacts) projectMany(ctx context.Context, tenantID tenant.ID, ms 
 // person read for the union of their persons (an empty ms reads nothing). A role
 // set that is inconsistent or a person that does not load fails only that
 // membership's result; a failed read fails the call.
-func (f authorityFacts) projectBatch(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership, now time.Time) ([]memberResult, error) {
+func (f authorityFacts) projectBatch(ctx context.Context, tenantID tenancy.ID, ms []*membership.Membership, now time.Time) ([]memberResult, error) {
 	if now.IsZero() {
 		return nil, fmt.Errorf("%w: the decision instant is required", authority.ErrNoAuthority)
 	}
@@ -191,7 +191,7 @@ func (f authorityFacts) projectBatch(ctx context.Context, tenantID tenant.ID, ms
 
 // memberByID loads a membership and projects it. membership.ErrNotFound
 // passes through unchanged.
-func (f authorityFacts) memberByID(ctx context.Context, tenantID tenant.ID, id membership.ID, now time.Time) (*membership.Membership, authority.Member, error) {
+func (f authorityFacts) memberByID(ctx context.Context, tenantID tenancy.ID, id memberid.ID, now time.Time) (*membership.Membership, authority.Member, error) {
 	m, err := f.memberships.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return nil, authority.Member{}, err
@@ -206,7 +206,7 @@ func (f authorityFacts) memberByID(ctx context.Context, tenantID tenant.ID, id m
 // role loads a role of the tenant by id, soft-deleted ones included (the
 // policy decides what a deleted role may still be used for). role.ErrNotFound
 // when the tenant has no such row.
-func (f authorityFacts) role(ctx context.Context, tenantID tenant.ID, id role.ID) (*role.Role, error) {
+func (f authorityFacts) role(ctx context.Context, tenantID tenancy.ID, id role.ID) (*role.Role, error) {
 	got, err := f.roles.GetByIDsIncludingInactive(ctx, tenantID, []role.ID{id})
 	if err != nil {
 		return nil, fmt.Errorf("authority facts: load role: %w", err)
@@ -221,7 +221,7 @@ func (f authorityFacts) role(ctx context.Context, tenantID tenant.ID, id role.ID
 
 // owners lists every membership of the tenant holding the system Company Owner
 // role (active or not), each projected like any other member.
-func (f authorityFacts) owners(ctx context.Context, tenantID tenant.ID, now time.Time) ([]authority.Member, error) {
+func (f authorityFacts) owners(ctx context.Context, tenantID tenancy.ID, now time.Time) ([]authority.Member, error) {
 	ownerRole, err := f.roles.GetByTenantAndName(ctx, tenantID, role.SystemRoles.Tenant.CompanyOwner)
 	if errors.Is(err, role.ErrNotFound) {
 		return nil, nil
@@ -253,7 +253,7 @@ func (f authorityFacts) owners(ctx context.Context, tenantID tenant.ID, now time
 // currentManager is the Member that sub reports to. found is false when sub
 // has no manager, and also when its manager cannot be loaded: the policy then
 // denies (a member with a manager is never decided without it), see [asCurrent].
-func (f authorityFacts) currentManager(ctx context.Context, tenantID tenant.ID, sub *membership.Membership, now time.Time) (cur authority.Member, found bool, err error) {
+func (f authorityFacts) currentManager(ctx context.Context, tenantID tenancy.ID, sub *membership.Membership, now time.Time) (cur authority.Member, found bool, err error) {
 	if sub.ReportsTo().IsZero() {
 		return authority.Member{}, false, nil
 	}
@@ -273,7 +273,7 @@ func (f authorityFacts) currentManager(ctx context.Context, tenantID tenant.ID, 
 // member with nobody active above keeps the stored link, and the Administrator tier decides by
 // rank. The stored link is never written. A manager whose roles do not load consistently is not
 // guessed about: the walk stops and the stored link stands.
-func (f authorityFacts) withEffectiveManager(ctx context.Context, tenantID tenant.ID, m *membership.Membership, mem authority.Member, now time.Time) (authority.Member, error) {
+func (f authorityFacts) withEffectiveManager(ctx context.Context, tenantID tenancy.ID, m *membership.Membership, mem authority.Member, now time.Time) (authority.Member, error) {
 	id, found, err := f.effectiveManagerID(ctx, tenantID, m, now)
 	if err != nil || !found {
 		return mem, err
@@ -283,7 +283,7 @@ func (f authorityFacts) withEffectiveManager(ctx context.Context, tenantID tenan
 
 // effectiveManagerID walks up from m and returns the nearest active member above it. found is
 // false when nobody above is active (or the chain cannot be read), which is not an error.
-func (f authorityFacts) effectiveManagerID(ctx context.Context, tenantID tenant.ID, m *membership.Membership, now time.Time) (id membership.ID, found bool, err error) {
+func (f authorityFacts) effectiveManagerID(ctx context.Context, tenantID tenancy.ID, m *membership.Membership, now time.Time) (id memberid.ID, found bool, err error) {
 	cur := m.ReportsTo()
 	for range hierarchy.MaxReportingDepth {
 		if cur.IsZero() {
@@ -318,7 +318,7 @@ func asCurrent(cur authority.Member, found bool) *authority.Member {
 // a tree deeper than [hierarchy.MaxReportingDepth] (ADR 0076 H8): the manager's
 // depth from its root, plus one, plus the height of the subtree under the
 // subordinate.
-func (f authorityFacts) rejectManagerCycle(ctx context.Context, tenantID tenant.ID, manager *membership.Membership, subordinate membership.ID) error {
+func (f authorityFacts) rejectManagerCycle(ctx context.Context, tenantID tenancy.ID, manager *membership.Membership, subordinate memberid.ID) error {
 	depth, err := f.depthAbove(ctx, tenantID, manager, subordinate)
 	if err != nil {
 		return err
@@ -330,7 +330,7 @@ func (f authorityFacts) rejectManagerCycle(ctx context.Context, tenantID tenant.
 // subordinate means the new link would close a cycle (a zero subordinate, a member not stored yet,
 // is never reached); a chain longer than [hierarchy.MaxReportingDepth] is refused. Both are
 // [authority.ErrManagerNotEligible].
-func (f authorityFacts) depthAbove(ctx context.Context, tenantID tenant.ID, manager *membership.Membership, subordinate membership.ID) (int, error) {
+func (f authorityFacts) depthAbove(ctx context.Context, tenantID tenancy.ID, manager *membership.Membership, subordinate memberid.ID) (int, error) {
 	cur := manager.ReportsTo()
 	depth := 0 // how many members sit above the manager
 	for range hierarchy.MaxReportingDepth {
@@ -355,7 +355,7 @@ func (f authorityFacts) depthAbove(ctx context.Context, tenantID tenant.ID, mana
 
 // rejectTooDeep refuses the link when the subordinate, sitting one below a manager that has
 // managerDepth members above it, would put the deepest member under them past the cap.
-func (f authorityFacts) rejectTooDeep(ctx context.Context, tenantID tenant.ID, subordinate membership.ID, managerDepth int) error {
+func (f authorityFacts) rejectTooDeep(ctx context.Context, tenantID tenancy.ID, subordinate memberid.ID, managerDepth int) error {
 	height, err := f.memberships.GetSubtreeHeight(ctx, tenantID, subordinate)
 	if err != nil {
 		return fmt.Errorf("authority facts: subtree height: %w", err)
@@ -383,14 +383,14 @@ type loadedHolders struct {
 // (ListReportingLinks); the cost is bounded by the holders' reporting lines
 // (their direct reports plus their distinct managers), never by the size of the
 // tenant.
-func (f authorityFacts) roleHolders(ctx context.Context, tenantID tenant.ID, roleID role.ID, now time.Time, withReporting bool) (loadedHolders, error) {
+func (f authorityFacts) roleHolders(ctx context.Context, tenantID tenancy.ID, roleID role.ID, now time.Time, withReporting bool) (loadedHolders, error) {
 	holders, err := f.memberships.ListHoldingRole(ctx, tenantID, roleID)
 	if err != nil {
 		return loadedHolders{}, fmt.Errorf("list holders: %w", err)
 	}
 	var linked []*membership.Membership
 	if withReporting && len(holders) > 0 {
-		holderIDs := make([]membership.ID, 0, len(holders))
+		holderIDs := make([]memberid.ID, 0, len(holders))
 		for _, m := range holders {
 			holderIDs = append(holderIDs, m.ID())
 		}
@@ -417,6 +417,8 @@ type authorityWriter struct {
 	// logins is set on the writers of commands that end a member's access tokens
 	// ([authorityWriter.rotating]); nil on the others.
 	logins login.Repository
+	// newStamp mints the stamp those commands rotate to; set together with logins.
+	newStamp func() person.SecurityStamp
 }
 
 func newAuthorityWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) authorityWriter {
@@ -431,11 +433,11 @@ func newAuthorityWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, m 
 
 // rotating is w with the logins whose stamps its command rotates (ADR 0079 amendment: the
 // security stamp is the login's, one per membership).
-func (w authorityWriter) rotating(ctor string, l login.Repository) authorityWriter {
-	if l == nil {
-		panic("command: " + ctor + " logins required")
+func (w authorityWriter) rotating(ctor string, l login.Repository, newStamp func() person.SecurityStamp) authorityWriter {
+	if l == nil || newStamp == nil {
+		panic("command: " + ctor + " logins and newStamp required")
 	}
-	w.logins = l
+	w.logins, w.newStamp = l, newStamp
 	return w
 }
 
@@ -465,7 +467,7 @@ func newTenantLockWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, n
 // Actors that need no fresh read ([authority.Actor.NeedsFreshFacts]: the zero
 // actor, super users, impersonation sessions, operators under the cross-tenant
 // exemption) are returned as they are.
-func (f authorityFacts) freshActor(ctx context.Context, tenantID tenant.ID, token authority.Actor, now time.Time) (authority.Actor, error) {
+func (f authorityFacts) freshActor(ctx context.Context, tenantID tenancy.ID, token authority.Actor, now time.Time) (authority.Actor, error) {
 	if !token.NeedsFreshFacts(tenantID) {
 		return token, nil
 	}
@@ -505,7 +507,7 @@ func (f authorityFacts) freshActor(ctx context.Context, tenantID tenant.ID, toke
 // the acting member is re-read: fn receives the actor the policy must decide
 // with ([authorityFacts.freshActor]) and MUST NOT use the token's actor. A
 // zero actor is passed through untouched (it denies every decision).
-func (w authorityWriter) locked(ctx context.Context, tenantID tenant.ID, actor authority.Actor, now time.Time, fn func(ctx context.Context, actor authority.Actor) error) error {
+func (w authorityWriter) locked(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, now time.Time, fn func(ctx context.Context, actor authority.Actor) error) error {
 	ctx = tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
 	return w.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := w.lock.LockTenantAuthority(ctx, tenantID); err != nil {
@@ -527,7 +529,7 @@ var errNothingToWrite = errors.New("authority: nothing to write")
 // updateMember loads the target under the lock, projects its facts, and lets
 // decide authorise + mutate it with the fresh actor. A decide that returns
 // [errNothingToWrite] leaves the row unwritten (the lock on it is still held).
-func (w authorityWriter) updateMember(ctx context.Context, tenantID tenant.ID, id membership.ID, actor authority.Actor, now time.Time,
+func (w authorityWriter) updateMember(ctx context.Context, tenantID tenancy.ID, id memberid.ID, actor authority.Actor, now time.Time,
 	decide func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error) error {
 	return w.locked(ctx, tenantID, actor, now, func(ctx context.Context, actor authority.Actor) error {
 		return w.facts.memberships.UpdateByID(ctx, tenantID, id, func(m *membership.Membership) (bool, error) {
@@ -551,7 +553,7 @@ func (w authorityWriter) updateMember(ctx context.Context, tenantID tenant.ID, i
 // of one request serialises. It is the one place a request decision is written
 // and it is only ever called inside [authorityWriter.locked], i.e. under the
 // tenant authority lock; the fitness test pins both.
-func (w authorityWriter) decideRequest(ctx context.Context, requests permissionrequest.Repository, tenantID tenant.ID, id permissionrequest.ID,
+func (w authorityWriter) decideRequest(ctx context.Context, requests permissionrequest.Repository, tenantID tenancy.ID, id permissionrequest.ID,
 	fn func(*permissionrequest.Request) (bool, error)) error {
 	return requests.UpdateByID(ctx, tenantID, id, fn)
 }
@@ -579,7 +581,7 @@ func (w authorityWriter) rotateStamp(ctx context.Context, m *membership.Membersh
 		return errors.New("rotate security stamp: the writer has no logins")
 	}
 	err := w.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.RotateSecurityStamp(reason, now)
+		return true, l.RotateSecurityStamp(reason, w.newStamp(), now)
 	})
 	if err != nil {
 		return fmt.Errorf("rotate security stamp: %w", err)

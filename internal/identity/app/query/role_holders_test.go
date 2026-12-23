@@ -4,17 +4,17 @@ import (
 	"context"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type fixedHolderCounts map[role.ID]int
 
-func (f fixedHolderCounts) CountActiveHolders(context.Context, tenant.ID) (map[role.ID]int, error) {
+func (f fixedHolderCounts) CountActiveHolders(context.Context, tenancy.ID) (map[role.ID]int, error) {
 	return f, nil
 }
-func (f fixedHolderCounts) CountActiveHoldersOf(_ context.Context, _ tenant.ID, id role.ID) (int, error) {
+func (f fixedHolderCounts) CountActiveHoldersOf(_ context.Context, _ tenancy.ID, id role.ID) (int, error) {
 	return f[id], nil
 }
 

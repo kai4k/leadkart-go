@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Sentinels: ErrInvalid maps to 422, ErrExceedsOutstanding to 422 exceeds_outstanding.
@@ -40,14 +40,14 @@ func (id ID) String() string { return string(id) }
 // WriteOff is one posted write-off.
 type WriteOff struct {
 	id                ID
-	tenantID          tenant.ID
+	tenantID          tenancy.ID
 	orderID           string
 	invoiceID         string
 	numberSeq         int64
 	amountPaise       int64
 	reason            string
 	approvalRequestID string // "" when it was within the poster's own limit
-	issuedBy          membership.ID
+	issuedBy          memberid.ID
 	issuedAt          time.Time
 
 	events []Event
@@ -56,14 +56,14 @@ type WriteOff struct {
 // NewInput is the constructor input.
 type NewInput struct {
 	ID                ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           string
 	InvoiceID         string
 	NumberSeq         int64
 	AmountPaise       int64
 	Reason            string
 	ApprovalRequestID string
-	IssuedBy          membership.ID
+	IssuedBy          memberid.ID
 	IssuedAt          time.Time
 }
 
@@ -136,14 +136,14 @@ func CheckWithinOutstanding(outstandingPaise, amountPaise int64) error {
 // Snapshot is the persistence DTO.
 type Snapshot struct {
 	ID                ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           string
 	InvoiceID         string
 	NumberSeq         int64
 	AmountPaise       int64
 	Reason            string
 	ApprovalRequestID string
-	IssuedBy          membership.ID
+	IssuedBy          memberid.ID
 	IssuedAt          time.Time
 }
 
@@ -160,7 +160,7 @@ func UnmarshalFromDB(s Snapshot) *WriteOff {
 func (w *WriteOff) ID() ID { return w.id }
 
 // TenantID is the owning company.
-func (w *WriteOff) TenantID() tenant.ID { return w.tenantID }
+func (w *WriteOff) TenantID() tenancy.ID { return w.tenantID }
 
 // OrderID is the order whose balance it settles.
 func (w *WriteOff) OrderID() string { return w.orderID }
@@ -181,7 +181,7 @@ func (w *WriteOff) Reason() string { return w.reason }
 func (w *WriteOff) ApprovalRequestID() string { return w.approvalRequestID }
 
 // IssuedBy is who posted it (the approver, for an approved request).
-func (w *WriteOff) IssuedBy() membership.ID { return w.issuedBy }
+func (w *WriteOff) IssuedBy() memberid.ID { return w.issuedBy }
 
 // IssuedAt is when it posted.
 func (w *WriteOff) IssuedAt() time.Time { return w.issuedAt }
@@ -199,14 +199,14 @@ type Event interface{ isWriteOffEvent() }
 // PostedEvent fires when a write-off posts.
 type PostedEvent struct {
 	WriteOffID        ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           string
 	InvoiceID         string
 	NumberSeq         int64
 	AmountPaise       int64
 	Reason            string
 	ApprovalRequestID string
-	IssuedBy          membership.ID
+	IssuedBy          memberid.ID
 	IssuedAt          time.Time
 }
 

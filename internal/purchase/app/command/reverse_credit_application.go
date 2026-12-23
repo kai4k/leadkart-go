@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -17,7 +17,7 @@ import (
 // ReverseCreditApplicationCommand is the input of POST /purchase/credit-applications/{id}/reversals: undo one
 // application with a reversing entry.
 type ReverseCreditApplicationCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who undoes it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author        creditapplication.Author
 	ApplicationID creditapplication.ID
@@ -72,7 +72,7 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 	}
 	now := h.now()
 	var source SourceRef
-	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		// read once to learn whose money lock to take (an application's party never changes); what is reversed is the
 		// read under that lock, so an undo that committed while this one waited is seen
 		seen, err := h.apps.GetByID(ctx, cmd.TenantID, cmd.ApplicationID)
@@ -106,7 +106,7 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 }
 
 // restoreSource locks the source and gives it back amount.
-func (h ReverseCreditApplicationHandler) restoreSource(ctx context.Context, tid tenant.ID, src SourceRef, amount int64, now time.Time) error {
+func (h ReverseCreditApplicationHandler) restoreSource(ctx context.Context, tid tenancy.ID, src SourceRef, amount int64, now time.Time) error {
 	switch src.Kind {
 	case creditapplication.SourcePayment:
 		return h.payments.UpdateByID(ctx, tid, payment.ID(src.ID), func(p *payment.Payment) (bool, error) {

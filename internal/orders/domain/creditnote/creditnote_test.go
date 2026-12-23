@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -27,7 +27,7 @@ func credit(amount int64) creditnote.Credit {
 	}
 }
 
-func sampleCDN(t *testing.T, tID tenant.ID, invID invoice.ID, kind invoicenumber.Kind, seq int64) *creditnote.CreditNote {
+func sampleCDN(t *testing.T, tID tenancy.ID, invID invoice.ID, kind invoicenumber.Kind, seq int64) *creditnote.CreditNote {
 	t.Helper()
 	n := invoicenumbertest.Number(kind, "2026-27", seq)
 	in := creditnote.NewInput{
@@ -39,7 +39,7 @@ func sampleCDN(t *testing.T, tID tenant.ID, invID invoice.ID, kind invoicenumber
 		Reason:             "customer return",
 		Credit:             credit(50000),
 		IssuedAt:           fixedNow(),
-		IssuedByMembership: membership.ID(ids.NewV7().String()),
+		IssuedByMembership: memberid.ID(ids.NewV7().String()),
 	}
 	c, err := creditnote.New(in)
 	if err != nil {
@@ -50,7 +50,7 @@ func sampleCDN(t *testing.T, tID tenant.ID, invID invoice.ID, kind invoicenumber
 
 func TestCreditNote_New_HappyPath(t *testing.T) {
 	t.Parallel()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 	invID := invoice.ID(ids.NewV7().String())
 	c := sampleCDN(t, tID, invID, invoicenumber.KindCreditNote, 1)
 	if c.Kind() != invoicenumber.KindCreditNote {
@@ -65,14 +65,14 @@ func TestCreditNote_New_RejectsInvalid(t *testing.T) {
 	t.Parallel()
 	base := creditnote.NewInput{
 		ID:                 creditnote.ID(ids.NewV7().String()),
-		TenantID:           tenant.ID(ids.NewV7().String()),
+		TenantID:           tenancy.ID(ids.NewV7().String()),
 		InvoiceID:          invoice.ID(ids.NewV7().String()),
 		Number:             invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", 1),
 		Kind:               invoicenumber.KindCreditNote,
 		Reason:             "test",
 		Credit:             credit(100),
 		IssuedAt:           fixedNow(),
-		IssuedByMembership: membership.ID(ids.NewV7().String()),
+		IssuedByMembership: memberid.ID(ids.NewV7().String()),
 	}
 	cases := []struct {
 		name string
@@ -121,7 +121,7 @@ func TestCreditNote_New_RejectsInvalid(t *testing.T) {
 func TestFakeRepository_CancellationUniquenessPerInvoice(t *testing.T) {
 	t.Parallel()
 	repo := creditnotetest.NewFakeRepository()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 	invID := invoice.ID(ids.NewV7().String())
 
 	// First CancellationNote → ok.
@@ -165,7 +165,7 @@ func TestCheckCreditNoteCount(t *testing.T) {
 	inv := invoice.ID(ids.NewV7().String())
 	notes := make([]*creditnote.CreditNote, 0, creditnote.MaxCreditNotesPerInvoice)
 	for i := range creditnote.MaxCreditNotesPerInvoice {
-		notes = append(notes, sampleCDN(t, tenant.ID(ids.NewV7().String()), inv, invoicenumber.KindCreditNote, int64(i+1)))
+		notes = append(notes, sampleCDN(t, tenancy.ID(ids.NewV7().String()), inv, invoicenumber.KindCreditNote, int64(i+1)))
 	}
 	if err := creditnote.CheckCreditNoteCount(notes[:creditnote.MaxCreditNotesPerInvoice-1]); err != nil {
 		t.Fatalf("one below the cap: %v", err)
@@ -173,7 +173,7 @@ func TestCheckCreditNoteCount(t *testing.T) {
 	if err := creditnote.CheckCreditNoteCount(notes); !errors.Is(err, creditnote.ErrTooManyCreditNotes) {
 		t.Fatalf("at the cap: %v, want ErrTooManyCreditNotes", err)
 	}
-	cancel := sampleCDN(t, tenant.ID(ids.NewV7().String()), inv, invoicenumber.KindCancellationNote, 99)
+	cancel := sampleCDN(t, tenancy.ID(ids.NewV7().String()), inv, invoicenumber.KindCancellationNote, 99)
 	if err := creditnote.CheckCreditNoteCount(append(notes[:creditnote.MaxCreditNotesPerInvoice-1:creditnote.MaxCreditNotesPerInvoice-1], cancel)); err != nil {
 		t.Fatalf("the cancellation note does not count toward the credit-note cap: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestCheckCreditNoteCount(t *testing.T) {
 func TestCheckWithinInvoice(t *testing.T) {
 	t.Parallel()
 	mk := func(amount int64) *creditnote.CreditNote {
-		c := sampleCDN(t, tenant.ID(ids.NewV7().String()), invoice.ID(ids.NewV7().String()), invoicenumber.KindCreditNote, 1)
+		c := sampleCDN(t, tenancy.ID(ids.NewV7().String()), invoice.ID(ids.NewV7().String()), invoicenumber.KindCreditNote, 1)
 		// rebuild with the wanted amount
 		n, err := creditnote.New(creditnote.NewInput{
 			ID: c.ID(), TenantID: c.TenantID(), InvoiceID: c.InvoiceID(), Number: c.Number(), Kind: c.Kind(),
@@ -229,7 +229,7 @@ func TestCheckWithinInvoice(t *testing.T) {
 // I6: the credit-note reason has a DB limit (1000 characters).
 func TestCreditNote_New_ReasonTooLong(t *testing.T) {
 	t.Parallel()
-	base := sampleCDN(t, tenant.ID(ids.NewV7().String()), invoice.ID(ids.NewV7().String()), invoicenumber.KindCreditNote, 1)
+	base := sampleCDN(t, tenancy.ID(ids.NewV7().String()), invoice.ID(ids.NewV7().String()), invoicenumber.KindCreditNote, 1)
 	build := func(reason string) error {
 		_, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID(ids.NewV7().String()), TenantID: base.TenantID(), InvoiceID: base.InvoiceID(),

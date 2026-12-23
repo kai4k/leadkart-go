@@ -6,42 +6,43 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // SignedInElsewhereMember is a member of a company as the sign-in notice needs them.
 type SignedInElsewhereMember struct {
-	ID        membership.ID
+	ID        memberid.ID
 	PersonID  person.ID
 	Status    membership.Status
-	ReportsTo membership.ID
+	ReportsTo memberid.ID
 }
 
 // SignedInElsewhereReadModel is what the notice reads: one member of a company
 // ([membership.ErrNotFound] when it has none), a person's display name, and the Active holders of
 // permissions.
 type SignedInElsewhereReadModel interface {
-	GetMember(ctx context.Context, tenantID tenant.ID, id membership.ID) (SignedInElsewhereMember, error)
+	GetMember(ctx context.Context, tenantID tenancy.ID, id memberid.ID) (SignedInElsewhereMember, error)
 	PersonName(ctx context.Context, id person.ID) (string, error)
-	ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenant.ID, permissions []string) ([]membership.ID, error)
+	ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]memberid.ID, error)
 }
 
 // SignedInElsewhereRecipientsQuery asks who is told that the login of Member in In signed in on
 // another device.
 type SignedInElsewhereRecipientsQuery struct {
 	PersonID person.ID
-	In       tenant.ID
-	Member   membership.ID
+	In       tenancy.ID
+	Member   memberid.ID
 }
 
 // SignedInElsewhereRecipients is whose sign-in it was and who is told; nobody when the member is no
 // longer current there.
 type SignedInElsewhereRecipients struct {
 	Name string
-	Tell []membership.ID
+	Tell []memberid.ID
 }
 
 // SignedInElsewhereRecipientsHandler serves Notifications who is told when a login's earlier session
@@ -95,13 +96,13 @@ func deactivators() []string {
 
 // tell is who in the company is told: its deactivate holders and m's Active manager, once each,
 // never m.
-func (h SignedInElsewhereRecipientsHandler) tell(ctx context.Context, in tenant.ID, m SignedInElsewhereMember) ([]membership.ID, error) {
+func (h SignedInElsewhereRecipientsHandler) tell(ctx context.Context, in tenancy.ID, m SignedInElsewhereMember) ([]memberid.ID, error) {
 	holders, err := h.facts.ActiveMembershipsHoldingAny(ctx, in, deactivators())
 	if err != nil {
 		return nil, fmt.Errorf("signed_in_elsewhere_recipients: holders: %w", err)
 	}
-	out := make([]membership.ID, 0, len(holders)+1)
-	add := func(id membership.ID) {
+	out := make([]memberid.ID, 0, len(holders)+1)
+	add := func(id memberid.ID) {
 		if id != m.ID && !slices.Contains(out, id) {
 			out = append(out, id)
 		}

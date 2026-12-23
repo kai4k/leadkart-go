@@ -10,19 +10,19 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 )
 
 type fakeChequeReader struct{ got query.ChequeFilter }
 
-func (f *fakeChequeReader) ListCheques(_ context.Context, _ tenant.ID, flt query.ChequeFilter, _ pagination.Cursor, _ int) ([]*cheque.Cheque, error) {
+func (f *fakeChequeReader) ListCheques(_ context.Context, _ tenancy.ID, flt query.ChequeFilter, _ pagination.Cursor, _ int) ([]*cheque.Cheque, error) {
 	f.got = flt
 	return nil, nil
 }
 
-func (f *fakeChequeReader) OrderRefs(context.Context, tenant.ID, []string) (map[string]query.OrderRef, error) {
+func (f *fakeChequeReader) OrderRefs(context.Context, tenancy.ID, []string) (map[string]query.OrderRef, error) {
 	return map[string]query.OrderRef{}, nil
 }
 

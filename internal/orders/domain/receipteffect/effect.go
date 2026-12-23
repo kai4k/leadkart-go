@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -54,20 +54,20 @@ func (r Reason) IsValid() bool { return r == ReasonOrderMovedOn || r == ReasonMo
 // Effect is the recorded outcome of one receipt cancel's order step.
 type Effect struct {
 	receiptID  ID
-	tenantID   tenant.ID
+	tenantID   tenancy.ID
 	orderID    string
 	status     Status
 	reason     Reason
 	orderState order.State
 	occurredAt time.Time
-	by         membership.ID
+	by         memberid.ID
 	// dismissal is the person's word on a failed notice, nil until dismissed.
 	dismissal *Dismissal
 }
 
 // NewInput is the input of [New].
 type NewInput struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID ID
 	OrderID   string
 	Status    Status
@@ -76,7 +76,7 @@ type NewInput struct {
 	// OrderState is the order's state once the step ran (a failed step leaves it as it found it).
 	OrderState order.State
 	// By is the membership the step moved the order with (the cancel's actor).
-	By membership.ID
+	By memberid.ID
 	At time.Time
 }
 
@@ -110,13 +110,13 @@ func New(in NewInput) (*Effect, error) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ReceiptID  ID
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	OrderID    string
 	Status     Status
 	Reason     Reason
 	OrderState order.State
 	OccurredAt time.Time
-	By         membership.ID
+	By         memberid.ID
 	// Dismissal is the notice's dismissal, nil when it has none.
 	Dismissal *Dismissal
 }
@@ -131,7 +131,7 @@ func UnmarshalFromDB(s Snapshot) *Effect {
 func (e *Effect) ReceiptID() ID { return e.receiptID }
 
 // TenantID returns the company.
-func (e *Effect) TenantID() tenant.ID { return e.tenantID }
+func (e *Effect) TenantID() tenancy.ID { return e.tenantID }
 
 // OrderID returns the order the step ran on.
 func (e *Effect) OrderID() string { return e.orderID }
@@ -149,7 +149,7 @@ func (e *Effect) OrderState() order.State { return e.orderState }
 func (e *Effect) OccurredAt() time.Time { return e.occurredAt }
 
 // By returns the membership the step moved the order with.
-func (e *Effect) By() membership.ID { return e.by }
+func (e *Effect) By() memberid.ID { return e.by }
 
 // Dismissal returns the dismissal of the failed notice, nil while it stands.
 func (e *Effect) Dismissal() *Dismissal { return e.dismissal }

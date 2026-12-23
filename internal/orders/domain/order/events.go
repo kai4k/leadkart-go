@@ -3,8 +3,8 @@ package order
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -15,12 +15,12 @@ type Event interface{ isOrderEvent() }
 // source Quotation is approved.
 type CreatedEvent struct {
 	OrderID               ID
-	TenantID              tenant.ID
+	TenantID              tenancy.ID
 	ApprovedQuotationID   quotation.ID
 	CustomerLeadID        quotation.CustomerLeadID
 	GrandTotalPaise       int64
 	CreatedAt             time.Time
-	CreatedByMembershipID membership.ID
+	CreatedByMembershipID memberid.ID
 }
 
 func (CreatedEvent) isOrderEvent() {}
@@ -34,11 +34,11 @@ func (CreatedEvent) isOrderEvent() {}
 // NewState=dispatched.
 type AdvancedEvent struct {
 	OrderID                  ID
-	TenantID                 tenant.ID
+	TenantID                 tenancy.ID
 	PriorState               State
 	NewState                 State
 	TransitionedAt           time.Time
-	TransitionedByMembership membership.ID
+	TransitionedByMembership memberid.ID
 }
 
 func (AdvancedEvent) isOrderEvent() {}
@@ -53,13 +53,13 @@ func (AdvancedEvent) isOrderEvent() {}
 // is LeadKart's operator person when staff cancelled inside the company's operator scope, else "".
 type CancelledEvent struct {
 	OrderID                     ID
-	TenantID                    tenant.ID
+	TenantID                    tenancy.ID
 	PriorState                  State
 	Reason                      string
 	Money                       MoneyChoice
 	Refund                      *RefundInstruction
 	CancelledAt                 time.Time
-	CancelledByMembership       membership.ID
+	CancelledByMembership       memberid.ID
 	CancelledByOperatorPersonID string
 }
 
@@ -70,13 +70,13 @@ func (CancelledEvent) isOrderEvent() {}
 // reserve) if that has not run yet. PriorState says whether a consignment note may exist (packed).
 type ReopenedEvent struct {
 	OrderID              ID
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	PriorState           State
 	ReservationRequestID string
 	ReleaseRequestID     string
 	Reason               string
 	ReopenedAt           time.Time
-	ReopenedByMembership membership.ID
+	ReopenedByMembership memberid.ID
 }
 
 func (ReopenedEvent) isOrderEvent() {}
@@ -85,10 +85,10 @@ func (ReopenedEvent) isOrderEvent() {}
 // ([Order.RetryReservation]).
 type ReservationRetriedEvent struct {
 	OrderID              ID
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	ReservationRequestID string
 	Items                []quotation.LineItem
-	RetriedBy            membership.ID
+	RetriedBy            memberid.ID
 	RetriedAt            time.Time
 }
 
@@ -98,11 +98,11 @@ func (ReservationRetriedEvent) isOrderEvent() {}
 // it: the order stays token_paid and its token ref moves from Prior to Token.
 type TokenMovedEvent struct {
 	OrderID           ID
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	Prior             TokenRef
 	Token             TokenRef
 	MovedAt           time.Time
-	MovedByMembership membership.ID
+	MovedByMembership memberid.ID
 }
 
 func (TokenMovedEvent) isOrderEvent() {}

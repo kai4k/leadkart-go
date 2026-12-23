@@ -7,13 +7,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 type lowStock []query.LowStockItem
 
-func (l lowStock) ProductsBelowReorder(context.Context, tenant.ID, time.Time, int) ([]query.LowStockItem, error) {
+func (l lowStock) ProductsBelowReorder(context.Context, tenancy.ID, time.Time, int) ([]query.LowStockItem, error) {
 	return l, nil
 }
 
@@ -23,15 +23,15 @@ type reorderReader struct {
 	last      map[string]query.LastPurchase
 }
 
-func (r reorderReader) MaterialsBelowReorder(context.Context, tenant.ID, int) ([]query.LowStockItem, error) {
+func (r reorderReader) MaterialsBelowReorder(context.Context, tenancy.ID, int) ([]query.LowStockItem, error) {
 	return r.materials, nil
 }
 
-func (r reorderReader) OpenOrderQty(context.Context, tenant.ID, string, []string) (map[string]int64, error) {
+func (r reorderReader) OpenOrderQty(context.Context, tenancy.ID, string, []string) (map[string]int64, error) {
 	return r.open, nil
 }
 
-func (r reorderReader) LastPurchases(context.Context, tenant.ID, string, []string) (map[string]query.LastPurchase, error) {
+func (r reorderReader) LastPurchases(context.Context, tenancy.ID, string, []string) (map[string]query.LastPurchase, error) {
 	return r.last, nil
 }
 

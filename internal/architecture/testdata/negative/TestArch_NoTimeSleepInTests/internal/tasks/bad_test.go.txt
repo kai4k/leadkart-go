@@ -1,0 +1,10 @@
+package tasks
+
+import (
+	"testing"
+	"time"
+)
+
+func TestA(t *testing.T) {
+	time.Sleep(time.Second)
+}

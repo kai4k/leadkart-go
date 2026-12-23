@@ -15,7 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -37,7 +37,7 @@ var _ command.TargetReader = (*TargetPartyReader)(nil)
 
 // TargetParties satisfies [command.TargetPartyReader]: one statement (ListTargetSuppliers) in the transaction on ctx,
 // or a tenant read of its own. An id that is no uuid names nothing, so it is absent.
-func (r *TargetPartyReader) TargetParties(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
+func (r *TargetPartyReader) TargetParties(ctx context.Context, tid tenancy.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
 	bills, openings := map[string]string{}, map[string]string{}
 	billKeys, billNamed := targetKeys(billIDs)
 	openingKeys, openingNamed := targetKeys(openingIDs)
@@ -73,7 +73,7 @@ func (r *TargetPartyReader) TargetParties(ctx context.Context, tid tenant.ID, bi
 
 // TargetBalances satisfies [command.TargetBalanceReader]: one statement (ListTargetBalances) in the transaction on ctx,
 // or a tenant read of its own. An id that is no uuid names nothing, so it is absent.
-func (r *TargetPartyReader) TargetBalances(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (map[string]bill.Balance, map[string]openingpayable.Balance, error) {
+func (r *TargetPartyReader) TargetBalances(ctx context.Context, tid tenancy.ID, billIDs, openingIDs []string) (map[string]bill.Balance, map[string]openingpayable.Balance, error) {
 	bills, openings := map[string]bill.Balance{}, map[string]openingpayable.Balance{}
 	billKeys, billNamed := targetKeys(billIDs)
 	openingKeys, openingNamed := targetKeys(openingIDs)

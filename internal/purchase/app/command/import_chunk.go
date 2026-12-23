@@ -8,14 +8,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // chunkIDs parses the company and the records a chunk made, as its event names them; what names the
 // records in the error.
-func chunkIDs(tenantID tenant.ID, what string, ids []string) (uuid.UUID, []uuid.UUID, error) {
+func chunkIDs(tenantID tenancy.ID, what string, ids []string) (uuid.UUID, []uuid.UUID, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return uuid.Nil, nil, fmt.Errorf("tenant id: %w", err)
@@ -34,7 +34,7 @@ func chunkIDs(tenantID tenant.ID, what string, ids []string) (uuid.UUID, []uuid.
 // readHeld binds the held-row reader to the kernel's chunk steps.
 func readHeld(held HeldRowReader) func(ctx context.Context, tenantID string, rowID uuid.UUID) (bulkimport.HeldRowView, error) {
 	return func(ctx context.Context, tenantID string, rowID uuid.UUID) (bulkimport.HeldRowView, error) {
-		return held.HeldRow(ctx, tenant.ID(tenantID), rowID)
+		return held.HeldRow(ctx, tenancy.ID(tenantID), rowID)
 	}
 }
 

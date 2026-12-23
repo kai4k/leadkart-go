@@ -102,6 +102,28 @@ sql:
         output_db_file_name: db.go
         output_models_file_name: models.go
 
+  # CRM integration-test seeding and probes (owner-side, never shipped): bulk seeds and one-off updates the
+  # tests run through sqlc instead of raw SQL. Outside adapters/sql, so the dead-query gate does not apply.
+  - engine: postgresql
+    queries: internal/crm/crmtest/sql
+    schema:
+      - migrations
+      - internal/crm/crmtest/sqlschema
+    gen:
+      go:
+        package: seeddb
+        out: internal/crm/crmtest/seeddb
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
+        output_models_file_name: models.go
+
   # Dispatch bounded context — ADR 0063 fulfillment saga.
   # Mirrors the identity / platform / inventory / crm layout.
   - engine: postgresql
@@ -261,3 +283,108 @@ sql:
         emit_all_enum_values: false
         output_db_file_name: db.go
         output_models_file_name: models.go
+
+  # Test-only owner seeds for the plan gates (no module owns them; tests call them as the schema owner).
+  - engine: postgresql
+    queries: internal/common/pgtest/ownerseed/sql
+    schema: migrations
+    gen:
+      go:
+        package: db
+        out: internal/common/pgtest/ownerseed/db
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
+        output_models_file_name: models.go
+
+  # Test-only helpers shared by the *test packages (audittest, messagingtest, rlstest): audit/outbox/dead-letter
+  # reads, GUC and privilege probes. Production code never imports this package.
+  - engine: postgresql
+    queries: internal/common/testsupport/sql
+    schema:
+      - migrations
+      - internal/common/testsupport/schema
+    gen:
+      go:
+        package: db
+        out: internal/common/testsupport/db
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
+        output_models_file_name: models.go
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
+
+  # pgtest's own admin and probe statements (CREATE/ALTER/DROP DATABASE, ANALYZE, pg_stat reads, fixtures).
+  # lk_ph_* names are placeholders swapped for pgx.Identifier-quoted names by pgtest's driver-level rewrite.
+  - engine: postgresql
+    queries: internal/common/pgtest/sql
+    schema:
+      - migrations
+      - internal/common/pgtest/sqlschema
+    gen:
+      go:
+        package: pgtestdb
+        out: internal/common/pgtest/pgtestdb
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
+        output_models_file_name: models.go
+
+  # Test-only helpers for *sql.DB callers (cmd/bootstrap's seed test, the migration round trip): the
+  # string-uuid flavour of the target above (pgx/v5); uuids travel as strings.
+  - engine: postgresql
+    queries: internal/common/testsupport/stdsql
+    schema: migrations
+    gen:
+      go:
+        package: stddb
+        out: internal/common/testsupport/stddb
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
+        output_models_file_name: models.go
+        overrides:
+          - db_type: uuid
+            go_type: string
+          - db_type: jsonb
+            go_type: encoding/json.RawMessage
+          - db_type: jsonb
+            nullable: true
+            go_type: encoding/json.RawMessage
+          - db_type: pg_catalog.json
+            go_type: encoding/json.RawMessage
+          - db_type: pg_catalog.json
+            nullable: true
+            go_type: encoding/json.RawMessage

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -23,8 +25,8 @@ const DefaultTemporaryPasswordTTL = 24 * time.Hour
 // AdminResetPasswordCommand resets the password of member MembershipID of TenantID, decided
 // by Actor from inside that company (ADR 0078).
 type AdminResetPasswordCommand struct {
-	TenantID     tenant.ID
-	MembershipID membership.ID
+	TenantID     tenancy.ID
+	MembershipID memberid.ID
 	Actor        authority.Actor
 }
 
@@ -34,7 +36,7 @@ type AdminResetPasswordCommand struct {
 // membership of the person; an id that is not one is [ErrUserNotFound].
 type PlatformResetPasswordCommand struct {
 	PersonID      person.ID
-	MembershipIDs []membership.ID
+	MembershipIDs []memberid.ID
 	Actor         authority.Actor
 }
 
@@ -59,7 +61,7 @@ func (t temporaryPasswords) expiresAt(now time.Time) time.Time {
 }
 
 // policy is the tenant's effective password policy (the default when the row is gone).
-func (t temporaryPasswords) policy(ctx context.Context, id tenant.ID) (tenant.PasswordPolicy, error) {
+func (t temporaryPasswords) policy(ctx context.Context, id tenancy.ID) (tenant.PasswordPolicy, error) {
 	tn, err := t.tenants.GetByID(ctx, id)
 	switch {
 	case err == nil:
@@ -108,7 +110,7 @@ type AdminResetPasswordHandler struct {
 }
 
 // NewAdminResetPasswordHandler wires the handler.
-func NewAdminResetPasswordHandler(guard PersonChangeGuard, persons person.Repository, logins login.Repository, families refreshtoken.Repository,
+func NewAdminResetPasswordHandler(guard PersonChangeGuard, persons person.Repository, logins login.Repository, newStamp func() person.SecurityStamp, families refreshtoken.Repository,
 	tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) AdminResetPasswordHandler {
 	if persons == nil || logins == nil || families == nil || tenants == nil || attempts == nil {
@@ -117,7 +119,7 @@ func NewAdminResetPasswordHandler(guard PersonChangeGuard, persons person.Reposi
 	if now == nil {
 		panic("command: NewAdminResetPasswordHandler now required")
 	}
-	return AdminResetPasswordHandler{guard: guard, store: newCredentialStore(persons, logins, families, nil),
+	return AdminResetPasswordHandler{guard: guard, store: newCredentialStore(persons, logins, families, nil, newStamp),
 		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}
 }
 
@@ -178,7 +180,7 @@ type PlatformResetPasswordHandler struct {
 // NewPlatformResetPasswordHandler wires the handler. attempts bounds the resets per acting person
 // (config admin_password_reset, shared with the company admin's) and is required (re-review 4
 // R4): an unbudgeted reset would mint temporary passwords without limit.
-func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
+func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository, newStamp func() person.SecurityStamp,
 	families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) PlatformResetPasswordHandler {
 	if memberships == nil || persons == nil || logins == nil || families == nil || tenants == nil || attempts == nil {
@@ -188,7 +190,7 @@ func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships member
 		panic("command: NewPlatformResetPasswordHandler now required")
 	}
 	return PlatformResetPasswordHandler{staff: staffScope{memberships: memberships, guard: guard},
-		store: newCredentialStore(persons, logins, families, nil), temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}
+		store: newCredentialStore(persons, logins, families, nil, newStamp), temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
@@ -256,7 +258,7 @@ func (h PlatformResetPasswordHandler) Handle(ctx context.Context, cmd PlatformRe
 // chosenMemberships is the memberships of current named by ids, in current's order; every one of
 // current when ids is empty. An id not in current is [ErrUserNotFound]; a person with no current
 // membership has no login to reset ([ErrUserNotFound]).
-func chosenMemberships(current []*membership.Membership, ids []membership.ID) ([]*membership.Membership, error) {
+func chosenMemberships(current []*membership.Membership, ids []memberid.ID) ([]*membership.Membership, error) {
 	if len(current) == 0 {
 		return nil, ErrUserNotFound
 	}

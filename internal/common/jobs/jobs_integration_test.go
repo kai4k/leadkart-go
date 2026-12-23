@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — probes pg_catalog privileges of the application role; there is no typed helper for catalog introspection.
-
 package jobs_test
 
 import (
@@ -19,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
@@ -66,8 +65,8 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 	}
 	defer ownerPool.Close()
 
-	var canCreate bool
-	if err := appPool.QueryRow(ctx, `SELECT has_schema_privilege(current_user, 'public', 'CREATE')`).Scan(&canCreate); err != nil {
+	canCreate, err := tsdb.New(appPool).HasSchemaPrivilege(ctx, tsdb.HasSchemaPrivilegeParams{Schema: "public", Privilege: "CREATE"})
+	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if canCreate {
@@ -80,7 +79,7 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 	}
 	// The application role cannot run River's migration (the reason it moved to cmd/migrate).
 	if err := jobs.Migrate(ctx, appPool); err == nil {
-		t.Fatal("River migration succeeded as the application role: it must not be able to create tables")
+		t.Fatal("River migration succeeded as the application role: it must not be able to make tables")
 	}
 
 	if err := jobs.Migrate(ctx, ownerPool); err != nil {
@@ -135,7 +134,11 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 	}
 
 	// And only DML: no DDL, no TRUNCATE.
-	if _, err := appPool.Exec(ctx, `TRUNCATE public.river_job`); err == nil {
-		t.Fatal("application role can TRUNCATE river_job")
+	canTruncate, err := tsdb.New(appPool).HasTablePrivilege(ctx, tsdb.HasTablePrivilegeParams{Relation: "public.river_job", Privilege: "TRUNCATE"})
+	if err != nil {
+		t.Fatalf("probe the truncation privilege: %v", err)
+	}
+	if canTruncate {
+		t.Fatal("application role holds the truncation privilege on river_job")
 	}
 }

@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -107,7 +107,7 @@ type creditSettlement struct {
 // a row is never deleted, so the refusal stands under the lock too. A line is refused with a [*settlement.LineError]
 // on target_id carrying the line's index in the request: bill.ErrNotFound or openingpayable.ErrNotFound, or
 // [creditapplication.ErrNotSameParty]. Every target a later step locks is then of the party.
-func (s creditSettlement) refuseOtherTargets(ctx context.Context, tid tenant.ID, partyID string, lines []creditapplication.Line) error {
+func (s creditSettlement) refuseOtherTargets(ctx context.Context, tid tenancy.ID, partyID string, lines []creditapplication.Line) error {
 	if len(lines) == 0 {
 		return nil
 	}
@@ -151,7 +151,7 @@ func targetIDs(lines []creditapplication.Line) (billIDs, openingIDs []string) {
 // under the lock the caller holds (R3), and [creditSettlement.apply] judges each again under its row lock. The caller
 // has refused a target that is not there or another supplier's ([creditSettlement.refuseOtherTargets]); one missing
 // here is refused as not found all the same.
-func (s creditSettlement) check(ctx context.Context, tid tenant.ID, appliedOn time.Time, lines []creditapplication.Line) error {
+func (s creditSettlement) check(ctx context.Context, tid tenancy.ID, appliedOn time.Time, lines []creditapplication.Line) error {
 	if len(lines) == 0 {
 		return nil
 	}
@@ -185,7 +185,7 @@ func (s creditSettlement) check(ctx context.Context, tid tenant.ID, appliedOn ti
 // counts it as debited when the credit comes from a debit note (fromDebitNote), else as paid; an opening payable
 // counts it as paid. Every target is the party's: the caller refused the others before its money lock
 // ([refuseOtherTargets]). A line its target cannot take is refused as [billRefusal] or [openingRefusal] says.
-func (s creditSettlement) apply(ctx context.Context, tid tenant.ID, fromDebitNote bool, appliedOn time.Time, lines []creditapplication.Line, now time.Time) error {
+func (s creditSettlement) apply(ctx context.Context, tid tenancy.ID, fromDebitNote bool, appliedOn time.Time, lines []creditapplication.Line, now time.Time) error {
 	for i, l := range lines {
 		var err error
 		if l.TargetKind == creditapplication.TargetOpening {
@@ -201,7 +201,7 @@ func (s creditSettlement) apply(ctx context.Context, tid tenant.ID, fromDebitNot
 }
 
 // settleBill sets line i against its bill, the party's, under the bill's lock.
-func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, fromDebitNote bool, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
+func (s creditSettlement) settleBill(ctx context.Context, tid tenancy.ID, fromDebitNote bool, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
 	err := s.bills.UpdateByID(ctx, tid, bill.ID(l.TargetID), func(b *bill.Bill) (bool, error) {
 		if err := billRefusal(i, b.Balance(), appliedOn, l.AmountPaise); err != nil {
 			return false, err
@@ -219,7 +219,7 @@ func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, fromDeb
 }
 
 // settleOpening sets line i against its opening payable, the party's, under the entry's lock.
-func (s creditSettlement) settleOpening(ctx context.Context, tid tenant.ID, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
+func (s creditSettlement) settleOpening(ctx context.Context, tid tenancy.ID, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
 	err := s.openings.UpdateByID(ctx, tid, openingpayable.ID(l.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
 		if err := openingRefusal(i, o.Balance(), appliedOn, l.AmountPaise); err != nil {
 			return false, err
@@ -323,7 +323,7 @@ func missingTarget(i int, err, notFound error) error {
 // it is. Every application's target is of the supplier whose money lock the caller holds (an application's target
 // is always its party's). The sources' own restore and the reversals' insert are the caller's
 // ([ReverseCreditApplicationHandler], [CancelPaymentHandler]).
-func (s creditSettlement) reverse(ctx context.Context, tid tenant.ID, apps []*creditapplication.Application, now time.Time) error {
+func (s creditSettlement) reverse(ctx context.Context, tid tenancy.ID, apps []*creditapplication.Application, now time.Time) error {
 	for _, a := range apps {
 		var err error
 		if a.TargetKind() == creditapplication.TargetOpening {

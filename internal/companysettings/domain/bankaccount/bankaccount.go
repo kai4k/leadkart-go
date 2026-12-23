@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is the sentinel for a refused value. Map to HTTP 422.
@@ -61,16 +61,16 @@ func (f Fields) clean() (Fields, error) {
 // Account is the aggregate root.
 type Account struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	fields    Fields
 	active    bool
 	createdAt time.Time
 	updatedAt time.Time
-	createdBy membership.ID
+	createdBy memberid.ID
 }
 
 // NewAccount creates an active account.
-func NewAccount(id ID, tenantID tenant.ID, f Fields, by membership.ID, now time.Time) (*Account, error) {
+func NewAccount(id ID, tenantID tenancy.ID, f Fields, by memberid.ID, now time.Time) (*Account, error) {
 	if id == "" || tenantID == "" || by == "" || now.IsZero() {
 		return nil, fmt.Errorf("%w: id, tenant, creator and time required", ErrInvalid)
 	}
@@ -84,12 +84,12 @@ func NewAccount(id ID, tenantID tenant.ID, f Fields, by membership.ID, now time.
 // Snapshot is the stored shape of an account, for [UnmarshalFromDB].
 type Snapshot struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Fields    Fields
 	Active    bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	CreatedBy membership.ID
+	CreatedBy memberid.ID
 }
 
 // UnmarshalFromDB rehydrates a stored account; it does not validate.
@@ -121,7 +121,7 @@ func (a *Account) Deactivate(now time.Time) {
 func (a *Account) ID() ID { return a.id }
 
 // TenantID is the company.
-func (a *Account) TenantID() tenant.ID { return a.tenantID }
+func (a *Account) TenantID() tenancy.ID { return a.tenantID }
 
 // Fields are the account's facts.
 func (a *Account) Fields() Fields { return a.fields }
@@ -136,7 +136,7 @@ func (a *Account) CreatedAt() time.Time { return a.createdAt }
 func (a *Account) UpdatedAt() time.Time { return a.updatedAt }
 
 // CreatedBy is the member who added it.
-func (a *Account) CreatedBy() membership.ID { return a.createdBy }
+func (a *Account) CreatedBy() memberid.ID { return a.createdBy }
 
 // Label is what a deposit slip prints for the account: "HDFC current, HDFC Bank, Andheri, ****1234".
 func (a *Account) Label() string {

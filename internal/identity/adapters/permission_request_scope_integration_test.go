@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — sets the tenant GUC on the owner connection, which RLS does not bind, to see
-// the statement's own tenant predicate.
 
 package adapters_test
 
@@ -14,15 +12,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 )
 
@@ -36,9 +37,9 @@ func TestListPermissionRequestUnder_AnswersOnlyTheTransactionsCompany(t *testing
 	tenants := adapters.NewTenantRepository(pool, tx)
 	tn, other := seedTenant(t, tenants), seedTenant(t, tenants)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	member := func(email string) membership.ID {
+	member := func(email string) memberid.ID {
 		p := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -47,7 +48,7 @@ func TestListPermissionRequestUnder_AnswersOnlyTheTransactionsCompany(t *testing
 		}
 		return m.ID()
 	}
-	boss, mine := member("under-boss@example.test"), member("under-mine@example.test")
+	boss, mine := member(faketest.New(t).Email("under-boss")), member(faketest.New(t).Email("under-mine"))
 	if err := memberships.UpdateByID(ctx, tn.ID(), mine, func(m *membership.Membership) (bool, error) {
 		return true, m.AssignManager(boss, testNow)
 	}); err != nil {
@@ -63,10 +64,15 @@ func TestListPermissionRequestUnder_AnswersOnlyTheTransactionsCompany(t *testing
 		company string
 		want    int
 	}{{tn.ID().String(), 1}, {other.ID().String(), 0}} {
-		if _, err := owner.Exec(t.Context(), `SELECT set_config('app.tenant_id', $1, false)`, tc.company); err != nil {
-			t.Fatalf("set company: %v", err)
+		otx, err := owner.Begin(t.Context())
+		if err != nil {
+			t.Fatalf("owner begin: %v", err)
 		}
-		got, err := db.New(owner).ListPermissionRequestUnder(t.Context(), pgconv.PgUUID(uuid.MustParse(boss.String())))
+		rlstest.SetSessionTenant(t, t.Context(), otx, tenancy.ID(tc.company))
+		got, err := db.New(otx).ListPermissionRequestUnder(t.Context(), pgconv.PgUUID(uuid.MustParse(boss.String())))
+		if rbErr := otx.Rollback(t.Context()); rbErr != nil {
+			t.Fatalf("roll back the read: %v", rbErr)
+		}
 		if err != nil || len(got) != tc.want {
 			t.Fatalf("under the manager in company %s = %d rows, %v; want %d", tc.company, len(got), err, tc.want)
 		}
@@ -84,8 +90,8 @@ func TestPermissionRequestRepository_ListByRequester_CursorIsBoundToItsSort(t *t
 	reqs := adapters.NewPermissionRequestRepository(pool, tx)
 	tn := seedTenant(t, tenants)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	p := seedPerson(t, persons, "history-cursor@example.test")
-	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
+	p := seedPerson(t, persons, faketest.New(t).Email("history-cursor"))
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}

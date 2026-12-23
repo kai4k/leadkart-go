@@ -1,0 +1,2 @@
+internal/tasks/domain/good.go:time.Now
+internal/tasks/domain/good.go

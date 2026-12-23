@@ -20,7 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
@@ -49,7 +48,7 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 	if err != nil {
 		return homefacts.StockAlerts{}, fmt.Errorf("inventory home: parse tenant id: %w", err)
 	}
-	pol, err := h.policies.ReadPolicy(ctx, tenant.ID(string(tenantID)))
+	pol, err := h.policies.ReadPolicy(ctx, tenancy.ID(string(tenantID)))
 	if err != nil {
 		return homefacts.StockAlerts{}, fmt.Errorf("inventory home: policy: %w", err)
 	}
@@ -58,7 +57,7 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 	out := homefacts.StockAlerts{Totals: map[string]int64{}}
 	//nolint:gosec // perKind is a small constant chosen by the Home
 	limit := int32(perKind)
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := h.q.WithTx(tx)
 		pgTenant := pgconv.PgUUID(tid)
 		expiring, qerr := q.HomeStockExpiry(ctx, db.HomeStockExpiryParams{
@@ -105,7 +104,7 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 // (on hand less quarantined, expiry not before the company's sellable bound at today): the same query as
 // the Home's low-stock alert, so Purchase's reorder suggestions and the alert can never disagree. The
 // lowest stock comes first, at most limit.
-func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
+func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("inventory low stock: parse tenant id: %w", err)
@@ -117,7 +116,7 @@ func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID
 	// policy-reads: expiry.stop_months_before
 	minSellable := expiry.MinSellableExpiry(today, pol.Policy.Expiry.StopMonthsBefore)
 	out := []query.LowStockProduct{}
-	err = h.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := h.q.WithTx(tx).HomeStockLow(ctx, db.HomeStockLowParams{TenantID: pgconv.PgUUID(tid), MinSellable: pgconv.PgDate(minSellable),
 			PerKind: int32(limit)}) //nolint:gosec // bounded by the caller (purchase query.ReorderLimit)
 		for _, row := range rows {
@@ -143,7 +142,7 @@ func (h *HomeFacts) ProductNames(ctx context.Context, tenantID tenancy.ID, produ
 		pgIDs = append(pgIDs, pgconv.PgUUID(u))
 	}
 	out := make(map[string]string, len(pgIDs))
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := h.q.WithTx(tx).HomeProductNames(ctx, db.HomeProductNamesParams{TenantID: pgconv.PgUUID(tid), Ids: pgIDs})
 		if qerr != nil {
 			return fmt.Errorf("inventory home: product names: %w", qerr)

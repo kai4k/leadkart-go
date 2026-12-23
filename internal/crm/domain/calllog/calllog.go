@@ -17,9 +17,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // validateUUIDString returns ErrInvalid wrapping a clear message when
@@ -123,7 +123,7 @@ func (w CallbackWindow) IsZero() bool { return w.Start.IsZero() && w.End.IsZero(
 //   - CallbackWindow all-or-nothing; End >= Start when present.
 type CallLog struct {
 	id                   ID
-	tenantID             tenant.ID
+	tenantID             tenancy.ID
 	leadID               crmlead.ID
 	outcome              Outcome
 	notes                string
@@ -147,7 +147,7 @@ type CallLog struct {
 //
 // loggedAt MUST be non-zero — caller passes the wall-clock time the
 // call happened (typically time.Now()).
-func New(id ID, tenantID tenant.ID, leadID crmlead.ID, outcome Outcome, notes, loggedBy string, loggedAt time.Time) (*CallLog, error) {
+func New(id ID, tenantID tenancy.ID, leadID crmlead.ID, outcome Outcome, notes, loggedBy string, loggedAt time.Time) (*CallLog, error) {
 	return NewWithCallback(id, tenantID, leadID, outcome, notes, loggedBy, loggedAt, CallbackWindow{})
 }
 
@@ -158,7 +158,7 @@ func New(id ID, tenantID tenant.ID, leadID crmlead.ID, outcome Outcome, notes, l
 // Reminder slice's CallLogged subscriber can mint a callback reminder.
 func NewWithCallback(
 	id ID,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	leadID crmlead.ID,
 	outcome Outcome,
 	notes string,
@@ -254,7 +254,7 @@ func normaliseWindow(w CallbackWindow) CallbackWindow {
 // BRD §4.5; the zero value means the call did not request a callback.
 type Snapshot struct {
 	ID                   ID
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	LeadID               crmlead.ID
 	Outcome              Outcome
 	Notes                string
@@ -292,7 +292,7 @@ func UnmarshalFromDB(s Snapshot) *CallLog {
 func (c *CallLog) ID() ID { return c.id }
 
 // TenantID returns the owning tenant.
-func (c *CallLog) TenantID() tenant.ID { return c.tenantID }
+func (c *CallLog) TenantID() tenancy.ID { return c.tenantID }
 
 // LeadID returns the parent lead.
 func (c *CallLog) LeadID() crmlead.ID { return c.leadID }
@@ -337,7 +337,7 @@ func (c *CallLog) recordEvent(e Event) {
 // raises no callback reminder and no first-call mark; the chunk's own event raises the lead's last contact).
 // loggedBy is the member the call is filed under: the one the row named, else the importer; byName is the name
 // the file gave, kept when no member matched it.
-func NewImported(id ID, tenantID tenant.ID, leadID crmlead.ID, outcome Outcome, notes, loggedBy, byName, importID, sourceKey string, loggedAt, now time.Time) (*CallLog, error) {
+func NewImported(id ID, tenantID tenancy.ID, leadID crmlead.ID, outcome Outcome, notes, loggedBy, byName, importID, sourceKey string, loggedAt, now time.Time) (*CallLog, error) {
 	if err := validateUUIDString("import id", importID); err != nil {
 		return nil, err
 	}

@@ -11,11 +11,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -78,7 +78,7 @@ func TestOrderPackedIngestor_HappyPath(t *testing.T) {
 		t.Fatalf("Handle: %v", err)
 	}
 
-	cn, err := repo.GetByOrderID(t.Context(), tenant.ID(tenantID), consignmentnote.OrderID(orderID))
+	cn, err := repo.GetByOrderID(t.Context(), tenancy.ID(tenantID), consignmentnote.OrderID(orderID))
 	if err != nil {
 		t.Fatalf("GetByOrderID: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestOrderPackedIngestor_DefaultsCarrierWhenAbsent(t *testing.T) {
 	if err := h.Handle(t.Context(), &evt); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	cn, err := repo.GetByOrderID(t.Context(), tenant.ID(tenantID), consignmentnote.OrderID(orderID))
+	cn, err := repo.GetByOrderID(t.Context(), tenancy.ID(tenantID), consignmentnote.OrderID(orderID))
 	if err != nil {
 		t.Fatalf("GetByOrderID: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestOrderPackedIngestor_LateConsumptionStillCreatesTheNote(t *testing.T) {
 	if err := h.Handle(t.Context(), &evt); err != nil {
 		t.Fatalf("a pack that was valid at PackedAtUTC must not be refused later: %v", err)
 	}
-	if _, err := repo.GetByOrderID(t.Context(), tenant.ID(tid), consignmentnote.OrderID(oid)); err != nil {
+	if _, err := repo.GetByOrderID(t.Context(), tenancy.ID(tid), consignmentnote.OrderID(oid)); err != nil {
 		t.Fatalf("no consignment note was created: %v", err)
 	}
 }

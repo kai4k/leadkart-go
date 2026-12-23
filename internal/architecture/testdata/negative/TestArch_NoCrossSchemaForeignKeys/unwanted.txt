@@ -1,3 +1,4 @@
 migrations/20260101000003_allowed.sql:app.c->app.d
 migrations/20260101000003_allowed.sql:app.c->other.commented
 migrations/20260101000003_allowed.sql:app.c->common.dead_letter
+migrations/20260101000004_dropped.sql:app.e->other.t

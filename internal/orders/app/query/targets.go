@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
 
@@ -72,7 +71,7 @@ type TargetsView struct {
 // GetTargetsQuery asks the board for a range of months, inside the caller's scope. An empty
 // From and To is the company's current business month.
 type GetTargetsQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	CallerID   string
 	Scope      leadscope.Scope
 	Reach      leadscope.Reach
@@ -194,7 +193,7 @@ func activeIDs(people []targetplan.Member) []string {
 	return out
 }
 
-func (h GetTargetsHandler) productNames(ctx context.Context, tenantID tenant.ID, lines []PlanLineRow) (map[string]string, error) {
+func (h GetTargetsHandler) productNames(ctx context.Context, tenantID tenancy.ID, lines []PlanLineRow) (map[string]string, error) {
 	pids := ids.Distinct(func(yield func(string) bool) {
 		for _, l := range lines {
 			if !yield(l.ProductID) {
@@ -371,7 +370,7 @@ func layoutTargetTree(byID map[string]*TargetNodeView, order []string, caller st
 
 // CountTargetsToSetQuery asks how many members still need a target for a month from the caller.
 type CountTargetsToSetQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Reach    leadscope.Reach
 	Period   string
 }
@@ -462,7 +461,7 @@ type TargetHistoryRowView struct {
 
 // GetTargetHistoryQuery asks the trail of one member-month.
 type GetTargetHistoryQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Scope    leadscope.Scope
 	Member   string
 	Period   string

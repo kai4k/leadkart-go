@@ -4,13 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 type fixedHolders []query.RankedHolder
 
-func (f fixedHolders) ActiveHoldersWithRank(context.Context, tenant.ID, []string) ([]query.RankedHolder, error) {
+func (f fixedHolders) ActiveHoldersWithRank(context.Context, tenancy.ID, []string) ([]query.RankedHolder, error) {
 	return f, nil
 }
 

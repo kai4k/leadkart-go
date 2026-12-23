@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short statements.
 // arch-test:sql-contract — the Home reads of inventory (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
-//   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test
 
@@ -19,12 +17,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -37,12 +35,12 @@ type stockSeed struct {
 	quarantined int64
 }
 
-func seedProductWithBatches(t *testing.T, tid tenant.ID, sku string, reorder, threshold int, seeds ...stockSeed) (product.ID, []string) {
+func seedProductWithBatches(t *testing.T, tid tenancy.ID, sku string, reorder, threshold int, seeds ...stockSeed) (product.ID, []string) {
 	t.Helper()
 	p := repoFixture(t)
 	ctx := tenantCtx(t, tid)
 	tx := pg.NewTransactor(p)
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	prod, err := product.New(product.ID(ids.NewV7().String()), tid, actor, product.Spec{
 		SKU: sku, Name: "Product " + sku, DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateBps: 500,
 		ReorderLevel: reorder, ExpiryAlertThresholdDays: threshold,
@@ -139,30 +137,14 @@ func seedRealisticStock(t *testing.T) (string, []string) {
 	t.Helper()
 	ctx := t.Context()
 	owner := seedOwner(t, "io", 5021, "inventory.batches", "inventory.products")
-	companies := `(SELECT md5('io' || k)::uuid AS id, CASE WHEN k = 0 THEN 300 ELSE 100 END AS n FROM generate_series(0, 20) k)`
-	for _, stmt := range []string{
-		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at, created_by_membership_id)
-		 SELECT md5('ip' || c.id || g)::uuid, c.id, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500,
-		        CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2024-01-01', timestamptz '2024-01-01', gen_random_uuid()
-		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.n) g`,
-		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
-		                                manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_quarantined, created_at, updated_at, created_by_membership_id)
-		 SELECT gen_random_uuid(), md5('ip' || c.id || g)::uuid, c.id, 'B' || g || '-' || k, date '2024-01-01' + k * 50,
-		        (date_trunc('month', date '2025-06-01' + k * 50 + (g % 40)) + interval '1 month - 1 day')::date, 'Acme', 'ML-1', 1000, 500,
-		        CASE WHEN k > 17 THEN 50 WHEN k >= 10 AND g % 5 = 0 THEN 5 ELSE 0 END, CASE WHEN k = 20 AND g % 25 = 0 THEN 10 ELSE 0 END,
-		        timestamptz '2024-01-01', timestamptz '2024-01-01', gen_random_uuid()
-		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.n) g CROSS JOIN generate_series(1, 20) k`,
-	} {
-		_, err := owner.Exec(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
+	seed := ownerseed.New(owner)
+	require.NoError(t, seed.SeedRealisticProducts(ctx))
+	require.NoError(t, seed.SeedRealisticBatches(ctx))
 	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "io", From: 21, To: 5020, Each: 1, Like: pgtest.Company("io", 0)}, "inventory.products", "inventory.batches")
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
-	var tid string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('io0')::uuid::text`).Scan(&tid))
-	rows, err := owner.Query(ctx, `SELECT md5('ip' || $1::uuid || g)::uuid::text FROM generate_series(1, 5) g`, tid)
+	tid, err := seed.Md5Uuid(ctx, "io0")
 	require.NoError(t, err)
-	products, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	products, err := seed.RealisticStockProductIDs(ctx, tid)
 	require.NoError(t, err)
 	return tid, products
 }
@@ -225,7 +207,7 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 			} {
 				tx, berr := pool.Begin(t.Context())
 				require.NoError(t, berr)
-				rlstest.SetSessionTenant(t, t.Context(), tx, tid)
+				rlstest.SetSessionTenant(t, t.Context(), tx, tenancy.ID(tid))
 				got, perr := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, perr)

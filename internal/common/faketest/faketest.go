@@ -94,3 +94,6 @@ func (f *Faker) Mobile() string {
 	}
 	return fmt.Sprintf("9%09d", (n+f.mobiles)%1_000_000_000)
 }
+
+// MobileE164 is [Faker.Mobile] in the +91 form a lead or a member row stores.
+func (f *Faker) MobileE164() string { return "+91" + f.Mobile() }

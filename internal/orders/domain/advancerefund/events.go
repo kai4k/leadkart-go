@@ -3,7 +3,7 @@ package advancerefund
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -18,7 +18,7 @@ type Event interface{ isAdvanceRefundEvent() }
 // Number is its RFD number, PaidOn the day the money was paid back (the column paid_on; the wire's refunded_on).
 type Refunded struct {
 	RefundID       ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	Number         string
 	CustomerLeadID string
 	ReceiptID      receipt.ID
@@ -36,7 +36,7 @@ func (Refunded) isAdvanceRefundEvent() {}
 type Reversed struct {
 	RefundID       ID
 	ReversalID     ID
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	ReceiptID      receipt.ID
 	OrderID        string

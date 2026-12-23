@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -31,7 +32,7 @@ var ErrPlatformTenantUndeletable = errors.New("tenant: cannot delete a tenant th
 // ensureNotPlatformTenant runs the platform-tenant guard check before
 // the suspend transition. Returns ErrPlatformTenantUndeletable
 // if the supplied tenant has any active SuperAdmin role-holder.
-func ensureNotPlatformTenant(ctx context.Context, members membership.Repository, tid tenant.ID) error {
+func ensureNotPlatformTenant(ctx context.Context, members membership.Repository, tid tenancy.ID) error {
 	has, err := members.ExistsActiveSuperAdmin(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("platform-tenant guard: %w", err)
@@ -48,7 +49,7 @@ func ensureNotPlatformTenant(ctx context.Context, members membership.Repository,
 // `data-retention.md` audit canon — surfaces in the audit log + the
 // emitted [tenant.SuspendedEvent].
 type SuspendTenantCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Reason   string
 }
 
@@ -107,7 +108,7 @@ func (h SuspendTenantHandler) Handle(ctx context.Context, cmd SuspendTenantComma
 // tenant is a harmless no-op (204, no event, nothing changes): registration creates
 // companies active, so a client approving a "new" company meets this answer.
 type ActivateTenantCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 }
 
 // ActivateTenantHandler runs the activate flow.

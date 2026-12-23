@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // fixedSeed is the deterministic clock used by every seedLead caller
@@ -107,7 +107,7 @@ func TestChangeStage_InputValidation(t *testing.T) {
 	}{
 		{
 			"zero tenant id",
-			command.ChangeLeadStageCommand{TenantID: tenant.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), NewStage: crmlead.StageContacted, ChangedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"},
+			command.ChangeLeadStageCommand{TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), NewStage: crmlead.StageContacted, ChangedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"},
 		},
 		{
 			"zero lead id",
@@ -181,7 +181,7 @@ func TestChangeTemperature_InputValidation(t *testing.T) {
 	}{
 		{
 			"zero tenant id",
-			command.ChangeLeadTemperatureCommand{TenantID: tenant.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), NewTemperature: crmlead.TemperatureHot, ChangedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"},
+			command.ChangeLeadTemperatureCommand{TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), NewTemperature: crmlead.TemperatureHot, ChangedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"},
 		},
 		{
 			"zero lead id",
@@ -248,7 +248,7 @@ func TestConvertLead_InputValidation(t *testing.T) {
 	}{
 		{
 			"zero tenant id",
-			command.ConvertLeadCommand{TenantID: tenant.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), ConvertedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"},
+			command.ConvertLeadCommand{TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), ConvertedByMembershipID: "01923400-0000-7000-8000-cccccccc000a"},
 		},
 		{
 			"zero lead id",
@@ -306,7 +306,7 @@ func TestLoseLead_InputValidation(t *testing.T) {
 	}{
 		{
 			"zero tenant id",
-			command.LoseLeadCommand{TenantID: tenant.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"},
+			command.LoseLeadCommand{TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"},
 		},
 		{
 			"zero lead id",

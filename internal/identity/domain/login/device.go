@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // DeviceDigest is the keyed digest of a known browser's device id (ADR 0079 amendment, the known
@@ -15,7 +15,7 @@ type DeviceDigest [32]byte
 // TrustGrant is one login a browser is trusted on: the password epoch ([Login.PasswordSetAt]) it was
 // trusted at.
 type TrustGrant struct {
-	Login         membership.ID
+	Login         memberid.ID
 	PasswordSetAt time.Time
 }
 
@@ -39,7 +39,7 @@ type DeviceCountProvider interface {
 	// Trusted answers, for each of ids the browser d is trusted on, the password epoch it was
 	// trusted at; a login it is not trusted on is absent, and so is one whose trust was last renewed more than
 	// [DeviceTrustTTL] before now (the answer never depends on the purge job having run). A plain read.
-	Trusted(ctx context.Context, d DeviceDigest, ids []membership.ID, now time.Time) (map[membership.ID]time.Time, error)
+	Trusted(ctx context.Context, d DeviceDigest, ids []memberid.ID, now time.Time) (map[memberid.ID]time.Time, error)
 
 	// Trust records the browser d as trusted on each login of grants at now, in the caller's
 	// transaction (the session step's), renewing a trust it already has. A login with no row is

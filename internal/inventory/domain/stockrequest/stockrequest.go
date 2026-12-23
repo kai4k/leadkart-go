@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrInvalid is a request the ledger cannot record.
@@ -95,31 +95,31 @@ func ReasonsOf(k Kind) []Reason { return slices.Clone(reasonsOf[k]) }
 // answer repeated later is the same bytes.
 type Request struct {
 	id        ID
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	kind      Kind
 	sourceID  string
 	outcome   Outcome
 	reason    Reason
 	answer    []byte
-	actor     membership.ID
+	actor     memberid.ID
 	decidedAt time.Time
 }
 
 // NewDone records a request whose stock moved. sourceID names what the request is about (the order id,
 // the receipt id, the note id).
-func NewDone(id ID, tenantID tenant.ID, kind Kind, sourceID string, answer []byte, actor membership.ID, now time.Time) (*Request, error) {
+func NewDone(id ID, tenantID tenancy.ID, kind Kind, sourceID string, answer []byte, actor memberid.ID, now time.Time) (*Request, error) {
 	return build(id, tenantID, kind, sourceID, OutcomeDone, "", answer, actor, now)
 }
 
 // NewRefused records a request that moved nothing. The reason must be on the kind's closed list.
-func NewRefused(id ID, tenantID tenant.ID, kind Kind, sourceID string, reason Reason, answer []byte, actor membership.ID, now time.Time) (*Request, error) {
+func NewRefused(id ID, tenantID tenancy.ID, kind Kind, sourceID string, reason Reason, answer []byte, actor memberid.ID, now time.Time) (*Request, error) {
 	if !slices.Contains(reasonsOf[kind], reason) {
 		return nil, fmt.Errorf("%w: reason %q is not a refusal of %q", ErrInvalid, reason, kind)
 	}
 	return build(id, tenantID, kind, sourceID, OutcomeRefused, reason, answer, actor, now)
 }
 
-func build(id ID, tenantID tenant.ID, kind Kind, sourceID string, outcome Outcome, reason Reason, answer []byte, actor membership.ID, now time.Time) (*Request, error) {
+func build(id ID, tenantID tenancy.ID, kind Kind, sourceID string, outcome Outcome, reason Reason, answer []byte, actor memberid.ID, now time.Time) (*Request, error) {
 	switch {
 	case id == "":
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
@@ -141,13 +141,13 @@ func build(id ID, tenantID tenant.ID, kind Kind, sourceID string, outcome Outcom
 // Snapshot is the stored shape of a request.
 type Snapshot struct {
 	ID        ID
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Kind      Kind
 	SourceID  string
 	Outcome   Outcome
 	Reason    Reason
 	Answer    []byte
-	Actor     membership.ID
+	Actor     memberid.ID
 	DecidedAt time.Time
 }
 
@@ -161,7 +161,7 @@ func UnmarshalFromDB(s Snapshot) *Request {
 func (r *Request) ID() ID { return r.id }
 
 // TenantID returns the company.
-func (r *Request) TenantID() tenant.ID { return r.tenantID }
+func (r *Request) TenantID() tenancy.ID { return r.tenantID }
 
 // Kind returns what the request asked.
 func (r *Request) Kind() Kind { return r.kind }
@@ -179,7 +179,7 @@ func (r *Request) Reason() Reason { return r.reason }
 func (r *Request) Answer() []byte { return slices.Clone(r.answer) }
 
 // Actor returns the member the request ran for.
-func (r *Request) Actor() membership.ID { return r.actor }
+func (r *Request) Actor() memberid.ID { return r.actor }
 
 // DecidedAt returns when it was decided.
 func (r *Request) DecidedAt() time.Time { return r.decidedAt }

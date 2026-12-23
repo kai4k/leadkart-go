@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MaxMemberNames is how many ids one GET /api/v1/users/names call resolves.
@@ -30,13 +30,13 @@ type MemberName struct {
 // MemberNameReader is the consumer-side port of the lookup: the members of ONE tenant among ids,
 // any status, in no particular order; an id with no member in the tenant is absent.
 type MemberNameReader interface {
-	NamesOf(ctx context.Context, tenantID tenant.ID, ids []membership.ID) ([]MemberName, error)
+	NamesOf(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID) ([]MemberName, error)
 }
 
 // ResolveMemberNamesQuery asks for the display names of up to [MaxMemberNames] members.
 type ResolveMemberNamesQuery struct {
-	TenantID tenant.ID
-	IDs      []membership.ID
+	TenantID tenancy.ID
+	IDs      []memberid.ID
 }
 
 // ResolveMemberNamesHandler resolves names for attribution: an actor stamp on a lead, a quotation,
@@ -64,8 +64,8 @@ func (h ResolveMemberNamesHandler) Handle(ctx context.Context, q ResolveMemberNa
 	case len(q.IDs) > MaxMemberNames:
 		return nil, ErrTooManyMemberIDs
 	}
-	asked := make([]membership.ID, 0, len(q.IDs))
-	seen := make(map[membership.ID]struct{}, len(q.IDs))
+	asked := make([]memberid.ID, 0, len(q.IDs))
+	seen := make(map[memberid.ID]struct{}, len(q.IDs))
 	for _, id := range q.IDs {
 		if _, dup := seen[id]; !dup {
 			seen[id] = struct{}{}

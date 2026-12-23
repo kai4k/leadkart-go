@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 )
 
@@ -128,7 +129,7 @@ func TestSearch_NoCategoriesEnabled_ReturnsEmptyView(t *testing.T) {
 func TestSearch_PersonsOnly(t *testing.T) {
 	t.Parallel()
 	idx := &fakeSearchIndex{
-		personsRows: []query.SearchPersonHit{{ID: "p1", Email: "a@b.test", FirstName: "A", LastName: "B"}},
+		personsRows: []query.SearchPersonHit{{ID: "p1", Email: faketest.New(t).Email("a"), FirstName: "A", LastName: "B"}},
 	}
 	h := query.NewSearchHandler(idx)
 	view, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true})

@@ -10,7 +10,7 @@ package command
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -22,7 +22,7 @@ import (
 type StockExpiryChecker interface {
 	// HoldsExpiredStock is true when any batch the order holds is past its printed
 	// expiry. An order with no hold at all answers false.
-	HoldsExpiredStock(ctx context.Context, tenantID tenant.ID, orderID order.ID) (bool, error)
+	HoldsExpiredStock(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (bool, error)
 }
 
 // HeldBatch names a batch an order holds units on: its id, its name (the printed batch number, or for
@@ -39,14 +39,14 @@ type HeldBatch struct {
 // invoice prints: its batch number, or its printed MRP (the invoice checks the sale rate against it, DPCO,
 // Ruling 9). ok is false when every held batch has both (or nothing is held). Joins the transaction in ctx.
 type HeldStockInvoiceGapReader interface {
-	HeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderID order.ID) (b HeldBatch, ok bool, err error)
+	HeldBatchMissingForInvoice(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (b HeldBatch, ok bool, err error)
 }
 
 // InvoiceTermsReader answers the two company rules an invoice's due date is made from: the
 // default credit terms (days) and the business day's UTC offset (minutes). Orders reads them
 // from its replica of the commerce policy; the pg adapter joins the transaction on ctx.
 type InvoiceTermsReader interface {
-	InvoiceTerms(ctx context.Context, tenantID tenant.ID) (termsDays, offsetMinutes int, err error)
+	InvoiceTerms(ctx context.Context, tenantID tenancy.ID) (termsDays, offsetMinutes int, err error)
 }
 
 // OutboxEnqueuer emits integration events the aggregate's own domain event

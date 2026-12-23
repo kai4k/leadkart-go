@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
@@ -29,8 +29,8 @@ import (
 // reservationRig bundles the wired handlers + repos for a reservation test.
 type reservationRig struct {
 	ctx       context.Context
-	tid       tenant.ID
-	actor     membership.ID
+	tid       tenancy.ID
+	actor     memberid.ID
 	batches   *adapters.BatchRepository
 	reserve   command.ReserveOrderStockHandler
 	release   command.ReleaseOrderStockHandler
@@ -60,7 +60,7 @@ func newReservationRig(t *testing.T) reservationRig {
 	return reservationRig{
 		ctx:     ctx,
 		tid:     tid,
-		actor:   membership.ID(ids.NewV7().String()),
+		actor:   memberid.ID(ids.NewV7().String()),
 		batches: batches,
 		// movements satisfies both stockmovement.Repository (writer) and
 		// command.ReservationLedger (the outstanding-by-batch reads).

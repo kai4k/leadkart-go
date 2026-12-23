@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LockTenantAuthoritySQL is the statement behind the tenant authority lock ($1 = the tenant's
@@ -29,7 +29,7 @@ type AuthorityLockPG struct{}
 func NewAuthorityLockPG() *AuthorityLockPG { return &AuthorityLockPG{} }
 
 // LockTenantAuthority blocks until the tenant's authority lock is held by the ambient tx.
-func (*AuthorityLockPG) LockTenantAuthority(ctx context.Context, tenantID tenant.ID) error {
+func (*AuthorityLockPG) LockTenantAuthority(ctx context.Context, tenantID tenancy.ID) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return errors.New("authority lock: requires an ambient UnitOfWork transaction")

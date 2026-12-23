@@ -13,7 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -122,12 +122,12 @@ type ProductListFilter struct {
 type ProductReader interface {
 	ProductSortReader
 	// GetProduct returns the product (active or inactive) or [product.ErrNotFound].
-	GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (ProductView, error)
+	GetProduct(ctx context.Context, tenantID tenancy.ID, id product.ID, w batch.SaleWindow) (ProductView, error)
 	// ListProducts returns at most limit products after cursor, ordered
 	// (created_at DESC, id DESC) per ADR 0038.
-	ListProducts(ctx context.Context, tenantID tenant.ID, filter ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]ProductView, error)
+	ListProducts(ctx context.Context, tenantID tenancy.ID, filter ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]ProductView, error)
 	// CountByStatus is how many products the company has per status, whatever the filter is.
-	CountByStatus(ctx context.Context, tenantID tenant.ID) (lifecycle.Counts, error)
+	CountByStatus(ctx context.Context, tenantID tenancy.ID) (lifecycle.Counts, error)
 }
 
 // GetProductQuery — single-product read.
@@ -136,7 +136,7 @@ type ProductReader interface {
 // the HTTP layer). Per ADR 0062 (TDL canon): tenantID flows through
 // explicit query fields, not via context smuggling.
 type GetProductQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ProductID product.ID
 }
 
@@ -169,7 +169,7 @@ func (h GetProductHandler) Handle(ctx context.Context, q GetProductQuery) (Produ
 
 // ListProductsPageQuery — cursor-paginated product list under tenant scope.
 type ListProductsPageQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Sort     listquery.Sort // zero is newest first
 	Cursor   pagination.Cursor
 	PageSize int
@@ -177,7 +177,7 @@ type ListProductsPageQuery struct {
 }
 
 // CountProductsByStatusQuery asks for the status chips of the product list.
-type CountProductsByStatusQuery struct{ TenantID tenant.ID }
+type CountProductsByStatusQuery struct{ TenantID tenancy.ID }
 
 // CountProductsByStatusHandler returns the per-status counts.
 type CountProductsByStatusHandler struct{ products ProductReader }

@@ -6,26 +6,27 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ----- GetUser --------------------------------------------------------------
@@ -41,7 +42,7 @@ func handleGetUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		dto, err := readUserDto(r.Context(), a, tenant.ID(tid), id)
+		dto, err := readUserDto(r.Context(), a, tenancy.ID(tid), id)
 		if err != nil {
 			writeUserReadError(w, log, r, err)
 			return
@@ -53,7 +54,7 @@ func handleGetUser(log *slog.Logger, a app.Application) http.Handler {
 // readUserDto is the single-user read shared by GET /users/{id} and every user
 // write's answer (ADR 0074), so both carry the same body under the same
 // scoping and field gates.
-func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membership.ID) (UserDto, error) {
+func readUserDto(ctx context.Context, a app.Application, tid tenancy.ID, id memberid.ID) (UserDto, error) {
 	view, err := a.Queries.GetUser.Handle(ctx, query.GetUserQuery{TenantID: tid, MembershipID: id})
 	if err != nil {
 		return UserDto{}, err
@@ -74,7 +75,7 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 	// gets the user without the field: no error, nothing to learn from.
 	if authn.Satisfies(ctx, permission.IdentityPermissions.Users.UpdatePermissions) {
 		ov, oerr := a.Queries.GetUserOverrides.Handle(ctx, query.GetUserOverridesQuery{
-			TenantID: tid, MembershipID: id, Actor: authn.AuthorityFrom(ctx)})
+			TenantID: tid, MembershipID: id, Actor: identityquery.AuthorityFrom(ctx)})
 		if oerr != nil {
 			return UserDto{}, oerr
 		}
@@ -100,7 +101,7 @@ func writeUserReadError(w http.ResponseWriter, log *slog.Logger, r *http.Request
 // answerUser is the shared answer for a user write (ADR 0074): the user as GET
 // /users/{id} returns it to this caller, under that route's own self-or-view
 // gate. mk wraps the read for a create's extra fields; status is 200 or 201.
-func answerUser[T any](w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id membership.ID, status int, err error, mk func(UserDto) T) { // arch-test:bare-any-generic — response wrapper; T is only marshalled.
+func answerUser[T any](w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id memberid.ID, status int, err error, mk func(UserDto) T) { // arch-test:bare-any-generic — response wrapper; T is only marshalled.
 	httpanswer.Answer(w, r, httpanswer.Mutation[T]{
 		Log: log, What: "read user after write", Status: status, CreatedID: string(id), Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { writeUserMutationError(w, log, r, err) },
@@ -120,7 +121,7 @@ func answerUser[T any](w http.ResponseWriter, log *slog.Logger, r *http.Request,
 }
 
 // writeUserResult answers an update of an existing user: 200 with the GET's body.
-func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id membership.ID, err error) {
+func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id memberid.ID, err error) {
 	answerUser(w, log, r, a, tid, id, http.StatusOK, err, func(d UserDto) UserDto { return d })
 }
 
@@ -169,7 +170,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		}
 
 		page, err := a.Queries.ListUsersPaged.Handle(r.Context(), query.ListUsersPagedQuery{
-			TenantID:  tenant.ID(tid),
+			TenantID:  tenancy.ID(tid),
 			Cursor:    cursor,
 			PageSize:  pageSize,
 			Status:    status,
@@ -195,7 +196,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			dto.Mobile = mobileFor(r.Context(), v)
 			out.Users = append(out.Users, dto)
 		}
-		if err := attachHandovers(r.Context(), a, tenant.ID(tid), out.Users); err != nil {
+		if err := attachHandovers(r.Context(), a, tenancy.ID(tid), out.Users); err != nil {
 			log.ErrorContext(r.Context(), "list users: handovers failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
@@ -203,7 +204,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		// The status chips' counts ride the FIRST page only (no cursor): they are one
 		// grouped read of the tenant's rows, not something to repeat per page.
 		if cursor.ID == "" && cursor.SortValue.IsZero() {
-			counts, cerr := a.Queries.CountUsersByStatus.Handle(r.Context(), query.CountUsersByStatusQuery{TenantID: tenant.ID(tid)})
+			counts, cerr := a.Queries.CountUsersByStatus.Handle(r.Context(), query.CountUsersByStatusQuery{TenantID: tenancy.ID(tid)})
 			if cerr != nil {
 				log.ErrorContext(r.Context(), "count users by status failed", "err", cerr)
 				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
@@ -217,7 +218,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 
 // userListFilters are the narrowings of GET /users beyond the status.
 type userListFilters struct {
-	ReportsTo membership.ID
+	ReportsTo memberid.ID
 	Manager   membership.ManagerFilter
 	RoleID    role.ID
 	Query     string
@@ -237,7 +238,7 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "reports_to must be a UUID")
 			return f, false
 		}
-		f.ReportsTo = membership.ID(id)
+		f.ReportsTo = memberid.ID(id)
 	}
 	if v := q.Get("role"); v != "" {
 		id, err := role.ParseID(v)
@@ -293,15 +294,15 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.UpdateUserProfile.Handle(r.Context(), command.UpdateUserProfileCommand{
-			TenantID:      tenant.ID(tid),
+			TenantID:      tenancy.ID(tid),
 			MembershipID:  id,
 			Designation:   req.Designation,
 			Department:    req.Department,
 			StatusMessage: req.StatusMessage,
 			Mobile:        req.Mobile,
-			Actor:         authn.AuthorityFrom(r.Context()),
+			Actor:         identityquery.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -326,12 +327,12 @@ func handleSwitchOffUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.SwitchOffUser.Handle(r.Context(), command.SwitchOffUserCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -360,15 +361,15 @@ func handleMarkUserLeft(log *slog.Logger, a app.Application) http.Handler {
 		}
 		leads, tasks := handoverReaches(r.Context())
 		err := a.Commands.MarkMemberLeft.Handle(r.Context(), command.MarkMemberLeftCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 			Handover:     ho,
 			LeadReach:    leads,
 			TaskReach:    tasks,
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -389,9 +390,9 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		// once like a reset (201, no-store), whoever the person is (ADR 0079 amendment: a
 		// login is (company, email)).
 		res, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: id,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeCredentialError(w, log, r, err)
@@ -420,21 +421,21 @@ func handleActivateUsers(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		ids := make([]membership.ID, 0, len(req.MembershipIDs))
+		ids := make([]memberid.ID, 0, len(req.MembershipIDs))
 		for _, raw := range req.MembershipIDs {
 			id, ok := authn.CanonicalID(raw)
 			if !ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "membership_ids must be UUIDs")
 				return
 			}
-			ids = append(ids, membership.ID(id))
+			ids = append(ids, memberid.ID(id))
 		}
 		res, err := a.Commands.ActivateUsers.Handle(r.Context(), command.ActivateUsersCommand{
-			TenantID:      tenant.ID(tid),
+			TenantID:      tenancy.ID(tid),
 			MembershipIDs: ids,
 			AllInactive:   req.AllInactive,
 			Reason:        req.Reason,
-			Actor:         authn.AuthorityFrom(r.Context()),
+			Actor:         identityquery.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeActivationError(w, log, r, err)
@@ -493,12 +494,12 @@ func handleAssignUserRole(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err = a.Commands.AssignUserRole.Handle(r.Context(), command.AssignUserRoleCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
 			RoleID:       roleID,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
 }
 
@@ -520,12 +521,12 @@ func handleRevokeUserRole(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.RevokeUserRole.Handle(r.Context(), command.RevokeUserRoleCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
 			RoleID:       rid,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
 }
 
@@ -560,12 +561,12 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 		}
 		err := a.Commands.ReplaceUserPermissionOverrides.Handle(r.Context(),
 			command.ReplaceUserPermissionOverridesCommand{
-				TenantID:         tenant.ID(tid),
+				TenantID:         tenancy.ID(tid),
 				MembershipID:     mid,
 				GrantedNames:     req.Granted,
 				RevokedNames:     req.Revoked,
 				OverridesVersion: req.OverridesVersion,
-				Actor:            authn.AuthorityFrom(r.Context()),
+				Actor:            identityquery.AuthorityFrom(r.Context()),
 			})
 		// The live overrides are not the ones this save was made from: nothing was
 		// written, the client reads the user again.
@@ -583,7 +584,7 @@ func handleReplaceUserPermissionOverrides(log *slog.Logger, a app.Application) h
 				map[string][]string{"revoked": {FieldCodeAlsoGranted}})
 			return
 		}
-		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
 }
 
@@ -611,13 +612,13 @@ func handleAssignUserManager(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err = a.Commands.AssignUserManager.Handle(r.Context(), command.AssignUserManagerCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
 			ManagerID:    managerID,
 			Reason:       req.Reason,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
 }
 
@@ -635,11 +636,11 @@ func handleRemoveUserManager(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.RemoveUserManager.Handle(r.Context(), command.RemoveUserManagerCommand{
-			TenantID:     tenant.ID(tid),
+			TenantID:     tenancy.ID(tid),
 			MembershipID: mid,
-			Actor:        authn.AuthorityFrom(r.Context()),
+			Actor:        identityquery.AuthorityFrom(r.Context()),
 		})
-		writeUserResult(w, log, r, a, tenant.ID(tid), mid, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), mid, err)
 	})
 }
 
@@ -664,7 +665,7 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		var managerID membership.ID
+		var managerID memberid.ID
 		if strings.TrimSpace(req.ManagerID) != "" {
 			id, err := membership.ParseID(req.ManagerID)
 			if err != nil {
@@ -678,8 +679,8 @@ func handleTransferReports(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		res, err := a.Commands.TransferReports.Handle(r.Context(), command.TransferReportsCommand{
-			TenantID: tenant.ID(tid), FromMembershipID: from, NewManagerID: managerID,
-			Reason: req.Reason, Actor: authn.AuthorityFrom(r.Context()),
+			TenantID: tenancy.ID(tid), FromMembershipID: from, NewManagerID: managerID,
+			Reason: req.Reason, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		if err != nil {
 			writeUserMutationError(w, log, r, err)
@@ -725,8 +726,8 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		// upstream of this route; defensive fallback to zero ID
 		// keeps the command deterministic if a future code path
 		// invokes the handler without auth.
-		callerMembership := membership.ID(authn.ActorMembershipID(r.Context()))
-		var managerID membership.ID
+		callerMembership := memberid.ID(authn.ActorMembershipID(r.Context()))
+		var managerID memberid.ID
 		if strings.TrimSpace(req.ManagerID) != "" {
 			id, perr := membership.ParseID(req.ManagerID)
 			if perr != nil {
@@ -738,14 +739,14 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.CreateUser.Handle(r.Context(), command.CreateUserCommand{
 			ManagerID:             managerID,
 			ManagerReason:         req.ManagerReason,
-			TenantID:              tenant.ID(tid),
+			TenantID:              tenancy.ID(tid),
 			Email:                 addr,
 			Password:              req.Password,
 			FirstName:             req.FirstName,
 			LastName:              req.LastName,
 			Mobile:                req.Mobile,
 			CreatedByMembershipID: callerMembership,
-			Actor:                 authn.AuthorityFrom(r.Context()),
+			Actor:                 identityquery.AuthorityFrom(r.Context()),
 		})
 		switch {
 		case writeAuthorityError(w, err):
@@ -776,7 +777,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		answerUser(w, log, r, a, tenant.ID(tid), out.MembershipID, http.StatusCreated, nil,
+		answerUser(w, log, r, a, tenancy.ID(tid), out.MembershipID, http.StatusCreated, nil,
 			func(d UserDto) CreateUserResponse {
 				return CreateUserResponse{UserDto: d}
 			})
@@ -792,14 +793,14 @@ func writeTextRefusal(w http.ResponseWriter, err error) {
 	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
 }
 
-func parseUserIDPath(w http.ResponseWriter, r *http.Request) (membership.ID, bool) {
+func parseUserIDPath(w http.ResponseWriter, r *http.Request) (memberid.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("userId"))
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidUserID,
 			"userId path parameter must be a UUID")
 		return "", false
 	}
-	return membership.ID(id), true
+	return memberid.ID(id), true
 }
 
 // writeUserMutationResult collapses the small set of expected outcomes
@@ -894,7 +895,7 @@ func handleGetReportingHistory(log *slog.Logger, a app.Application) http.Handler
 			return
 		}
 		page, err := a.Queries.GetReportingHistory.Handle(r.Context(), query.GetReportingHistoryQuery{
-			TenantID: tenant.ID(tid), MembershipID: id, Cursor: cursor, PageSize: pageSize})
+			TenantID: tenancy.ID(tid), MembershipID: id, Cursor: cursor, PageSize: pageSize})
 		if err != nil {
 			writeUserReadError(w, log, r, err)
 			return
@@ -921,7 +922,7 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
-		var asked []membership.ID
+		var asked []memberid.ID
 		for _, raw := range r.URL.Query()["ids"] {
 			for part := range strings.SplitSeq(raw, ",") {
 				part = strings.TrimSpace(part)
@@ -933,10 +934,10 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 					httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidIDs, "every entry of ids must be a UUID")
 					return
 				}
-				asked = append(asked, membership.ID(id))
+				asked = append(asked, memberid.ID(id))
 			}
 		}
-		names, err := a.Queries.ResolveMemberNames.Handle(r.Context(), query.ResolveMemberNamesQuery{TenantID: tenant.ID(tid), IDs: asked})
+		names, err := a.Queries.ResolveMemberNames.Handle(r.Context(), query.ResolveMemberNamesQuery{TenantID: tenancy.ID(tid), IDs: asked})
 		switch {
 		case errors.Is(err, query.ErrNoMemberIDs):
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeIDsRequired, "ids is required")
@@ -999,9 +1000,12 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit > 0 {
+			limit = pagination.ClampPageSize(limit) // the query narrows it to its own cap
+		}
 		reach, _ := authn.LeadScopeInput(r.Context(), purpose.perms)
 		hits, err := a.Queries.SearchMembers.Handle(r.Context(), query.SearchMembersQuery{
-			TenantID: tenant.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach})
+			TenantID: tenancy.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach})
 		switch {
 		case errors.Is(err, query.ErrMemberSearchQueryTooShort):
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")

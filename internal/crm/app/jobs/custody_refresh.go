@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // RefreshDirectory is the point reads one member's custody refresh needs.
@@ -38,7 +37,7 @@ func NewCustodyRefresher(store CustodyStore, dir RefreshDirectory) CustodyRefres
 
 // Refresh writes the stand-in of memberID's pending reminders: "" while the member has not left, else
 // their effective manager. It reports how many reminders changed.
-func (r CustodyRefresher) Refresh(ctx context.Context, tenantID tenant.ID, memberID string) (int, error) {
+func (r CustodyRefresher) Refresh(ctx context.Context, tenantID tenancy.ID, memberID string) (int, error) {
 	current, err := r.dir.IsCurrentMember(ctx, tenancy.ID(tenantID), memberID)
 	if err != nil {
 		return 0, fmt.Errorf("crm custody refresh: is %s current: %w", memberID, err)

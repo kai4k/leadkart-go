@@ -31,17 +31,17 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // importRig is the repositories of one pool, a tenant and a role in it.
@@ -52,7 +52,7 @@ type importRig struct {
 	members *adapters.MembershipRepository
 	history *adapters.ReportingHistoryPG
 	tenants *adapters.TenantRepository
-	tn      tenant.ID
+	tn      tenancy.ID
 	role    role.ID
 }
 
@@ -69,12 +69,12 @@ func newImportRig(t *testing.T, pool *pgxpool.Pool) importRig {
 	return r
 }
 
-func ctxOf(t *testing.T, tn tenant.ID) context.Context {
+func ctxOf(t *testing.T, tn tenancy.ID) context.Context {
 	t.Helper()
 	return tenancy.WithID(t.Context(), tenancy.ID(tn.String()))
 }
 
-func (r importRig) seedRole(t *testing.T, tn tenant.ID, name string) role.ID {
+func (r importRig) seedRole(t *testing.T, tn tenancy.ID, name string) role.ID {
 	t.Helper()
 	ro, err := role.NewWithPermissions(role.ID(ids.NewV7().String()), tn, name, false, 40, false,
 		[]*permission.Permission{permission.FromConstant(permission.IdentityPermissions.Users.View)}, testNow)
@@ -99,11 +99,11 @@ func awaiting(t *testing.T, n int) []*person.Person {
 
 // imported builds one imported membership per person in tn; manager(i) names the row index
 // person i reports to (-1: none).
-func imported(t *testing.T, tn tenant.ID, importID string, ps []*person.Person, roles []role.ID, manager func(i int) int) []*membership.Membership {
+func imported(t *testing.T, tn tenancy.ID, importID string, ps []*person.Person, roles []role.ID, manager func(i int) int) []*membership.Membership {
 	t.Helper()
-	mids := make([]membership.ID, len(ps))
+	mids := make([]memberid.ID, len(ps))
 	for i := range ps {
-		mids[i] = membership.ID(ids.NewV7().String())
+		mids[i] = memberid.ID(ids.NewV7().String())
 	}
 	out := make([]*membership.Membership, 0, len(ps))
 	for i, p := range ps {
@@ -119,7 +119,7 @@ func imported(t *testing.T, tn tenant.ID, importID string, ps []*person.Person, 
 }
 
 // historyOf is the first reporting-line row of each membership that has a manager.
-func historyOf(tn tenant.ID, ms []*membership.Membership, batch string) []membership.ReportingChange {
+func historyOf(tn tenancy.ID, ms []*membership.Membership, batch string) []membership.ReportingChange {
 	var out []membership.ReportingChange
 	for _, m := range ms {
 		if m.ReportsTo().IsZero() {
@@ -188,7 +188,7 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA")
 	require.NoError(t, err)
 	require.NoError(t, logins.UpdateByID(t.Context(), login.OwnerOf(ms[0]), func(l *login.Login) (bool, error) {
-		return true, l.IssueInitialPassword(hash, "", testNow.Add(72*time.Hour), testNow)
+		return true, l.IssueInitialPassword(hash, person.NewSecurityStamp(ids.NewV7()), "", testNow.Add(72*time.Hour), testNow)
 	}))
 	l, err := logins.GetByID(t.Context(), ms[0].ID())
 	require.NoError(t, err)
@@ -262,7 +262,7 @@ func TestImportWrites_ListByEmailsInTenantOnly(t *testing.T) {
 	ms := imported(t, r.tn, ids.NewV7().String(), []*person.Person{shared}, nil, func(int) int { return -1 })
 	require.NoError(t, r.members.AddMany(ctxOf(t, r.tn), r.tn, ms))
 	for _, p := range []*person.Person{shared, onlyB} {
-		mb, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), other, membership.ID(""), testNow)
+		mb, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), other, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		require.NoError(t, r.members.Add(ctxOf(t, other), mb))
 	}
@@ -302,14 +302,14 @@ func TestImportWrites_ListCurrentRefsForPersons(t *testing.T) {
 	x, nowhere := ps[0], ps[1]
 	var want []membership.Ref
 	for _, c := range []struct {
-		tn    tenant.ID
+		tn    tenancy.ID
 		state func(*membership.Membership) error
 	}{
 		{tnB, func(*membership.Membership) error { return nil }},
 		{tnC, func(m *membership.Membership) error { return m.SwitchOff("switched off", testNow) }},
 		{tnD, func(m *membership.Membership) error { return m.MarkLeft("left", membership.HandoverPlan{}, testNow) }},
 	} {
-		m, err := membership.New(membership.ID(ids.NewV7().String()), x.ID(), c.tn, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), x.ID(), c.tn, memberid.ID(""), testNow)
 		require.NoError(t, err)
 		require.NoError(t, c.state(m))
 		require.NoError(t, r.members.Add(ctxOf(t, c.tn), m))
@@ -348,7 +348,7 @@ func TestImportWrites_AlreadyMemberViolation(t *testing.T) {
 	ps := awaiting(t, 2)
 	require.NoError(t, r.persons.AddMany(t.Context(), ps))
 	member, newcomer := ps[0], ps[1]
-	existing, err := membership.New(membership.ID(ids.NewV7().String()), member.ID(), r.tn, membership.ID(""), testNow)
+	existing, err := membership.New(memberid.ID(ids.NewV7().String()), member.ID(), r.tn, memberid.ID(""), testNow)
 	require.NoError(t, err)
 	require.NoError(t, existing.SwitchOff("switched off", testNow)) // any status is a member
 	require.NoError(t, r.members.Add(ctxOf(t, r.tn), existing))
@@ -414,16 +414,16 @@ func TestListUsers_ImportIDFilter(t *testing.T) {
 	mine := imported(t, r.tn, imp, ps[:3], nil, func(int) int { return -1 })
 	theirs := imported(t, r.tn, otherImp, ps[3:4], nil, func(int) int { return -1 })
 	require.NoError(t, r.members.AddMany(ctxOf(t, r.tn), r.tn, append(slices.Clone(mine), theirs...)))
-	byHand, err := membership.New(membership.ID(ids.NewV7().String()), ps[4].ID(), r.tn, membership.ID(""), testNow)
+	byHand, err := membership.New(memberid.ID(ids.NewV7().String()), ps[4].ID(), r.tn, memberid.ID(""), testNow)
 	require.NoError(t, err)
 	require.NoError(t, r.members.Add(ctxOf(t, r.tn), byHand))
 
 	page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
 		pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
 	require.NoError(t, err)
-	got := make([]membership.ID, 0, len(page))
+	got := make([]memberid.ID, 0, len(page))
 	for _, m := range page {
 		got = append(got, m.ID())
 	}
-	require.ElementsMatch(t, []membership.ID{mine[0].ID(), mine[1].ID(), mine[2].ID()}, got)
+	require.ElementsMatch(t, []memberid.ID{mine[0].ID(), mine[1].ID(), mine[2].ID()}, got)
 }

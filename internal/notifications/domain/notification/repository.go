@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — no row for the (tenantID, id) pair. Map to HTTP 404.
@@ -45,19 +45,19 @@ type Repository interface {
 	Add(ctx context.Context, n *Notification) error
 
 	// GetByID returns the aggregate or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Notification, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Notification, error)
 
 	// UpdateByID runs mutator inside a UoW tx; (true, nil) persists +
 	// drains events; (false, nil) is a no-op; non-nil err rolls back.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID,
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID,
 		mutator func(*Notification) (bool, error)) error
 
 	// ListPageForRecipient returns the recipient's inbox, ordered
 	// newest first via keyset pagination (per ADR 0038).
 	ListPageForRecipient(
 		ctx context.Context,
-		tenantID tenant.ID,
-		recipient membership.ID,
+		tenantID tenancy.ID,
+		recipient memberid.ID,
 		filter ListFilter,
 		cursor pagination.Cursor,
 		pageSize int,
@@ -66,7 +66,7 @@ type Repository interface {
 	// CountUnreadForRecipient returns the number of unread notifications
 	// for the recipient — drives the badge in the UI. Persistence-verb
 	// shape (Count) per TDL canon §3.
-	CountUnreadForRecipient(ctx context.Context, tenantID tenant.ID, recipient membership.ID) (int64, error)
+	CountUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (int64, error)
 
 	// UpdateAllUnreadForRecipient bulk-flips every unread notification
 	// for the recipient to read with the supplied timestamp. Returns
@@ -75,7 +75,7 @@ type Repository interface {
 	// aggregate; this is the SQL-side bulk equivalent used by the
 	// inbox `read-all` HTTP handler.
 	UpdateAllUnreadForRecipient(
-		ctx context.Context, tenantID tenant.ID, recipient membership.ID, readAt int64,
+		ctx context.Context, tenantID tenancy.ID, recipient memberid.ID, readAt int64,
 	) (int64, error)
 }
 

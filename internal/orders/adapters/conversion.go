@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -186,7 +186,7 @@ func unmarshalRevisions(raw []byte) ([]quotation.Revision, error) {
 		}
 		out[i] = quotation.Revision{
 			Number: jr.Number, Items: items, Note: jr.Note,
-			RevisedAt: jr.RevisedAt.UTC(), RevisedByMembership: membership.ID(jr.RevisedByMembership),
+			RevisedAt: jr.RevisedAt.UTC(), RevisedByMembership: memberid.ID(jr.RevisedByMembership),
 			TaxBasis: quotation.TaxBasis{CompanyState: jr.TaxBasis.CompanyState, PlaceOfSupply: jr.TaxBasis.PlaceOfSupply, RoundOff: jr.TaxBasis.RoundOff},
 		}
 	}
@@ -231,7 +231,7 @@ func unmarshalTaxLines(raw []byte) ([]invoice.TaxLine, error) {
 // pgUUIDFromMembershipPtr maps an optional membership pointer to a nullable
 // pgtype.UUID. nil → NULL; a malformed id → NULL (impossible for validated
 // aggregates).
-func pgUUIDFromMembershipPtr(p *membership.ID) pgtype.UUID {
+func pgUUIDFromMembershipPtr(p *memberid.ID) pgtype.UUID {
 	if p == nil {
 		return pgconv.PgUUIDOrNull(uuid.Nil)
 	}
@@ -244,11 +244,11 @@ func pgUUIDFromMembershipPtr(p *membership.ID) pgtype.UUID {
 
 // membershipPtrFromPg maps a nullable pgtype.UUID back to an optional
 // membership pointer. NULL → nil.
-func membershipPtrFromPg(p pgtype.UUID) *membership.ID {
+func membershipPtrFromPg(p pgtype.UUID) *memberid.ID {
 	if !p.Valid {
 		return nil
 	}
-	m := membership.ID(uuid.UUID(p.Bytes).String())
+	m := memberid.ID(uuid.UUID(p.Bytes).String())
 	return &m
 }
 

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,12 +39,18 @@ func migrationsDir(t *testing.T) string {
 	return filepath.Join(filepath.Dir(here), "..", "..", "..", "migrations")
 }
 
+var roleTurn sync.Mutex
+
 // startPostgres gives the test an empty database of its own on the binary's one Postgres 17 server
 // and returns its owner DSN. Roles are cluster-wide, so the ones the test creates are dropped with the
 // database: leadkart_app (createAppRole) always, any other the test names in roles. Name only your own,
-// or a parallel test loses a role it is still using.
+// or a parallel test loses a role it is still using. Roles are one namespace per server, and every test
+// here creates leadkart_app, so the tests take turns: roleTurn is held from here until the database and its
+// roles are dropped (cleanups run last-in first-out, so the unlock registered first runs last).
 func startPostgres(t *testing.T, roles ...string) string {
 	t.Helper()
+	roleTurn.Lock()
+	t.Cleanup(roleTurn.Unlock)
 	return testDB.EmptyDatabase(t, append(roles, "leadkart_app")...).OwnerDSN
 }
 

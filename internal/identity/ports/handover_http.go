@@ -3,18 +3,19 @@ package ports
 import (
 	"context"
 	"errors"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // parseHandoverRequest turns the dialog's choice into the command's; an absent body means the team
@@ -34,7 +35,7 @@ func parseHandoverRequest(w http.ResponseWriter, in *HandoverRequestDto) (*comma
 	}
 	for _, f := range []struct {
 		raw string
-		dst *membership.ID
+		dst *memberid.ID
 		key string
 	}{
 		{in.Work.MembershipID, &out.WorkMemberID, "handover.work.membership_id"},
@@ -48,7 +49,7 @@ func parseHandoverRequest(w http.ResponseWriter, in *HandoverRequestDto) (*comma
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, f.key+" must be a UUID")
 			return nil, false
 		}
-		*f.dst = membership.ID(id)
+		*f.dst = memberid.ID(id)
 	}
 	if out.WorkTo == membership.HandoverToMember && out.WorkMemberID.IsZero() {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "handover.work.membership_id is required when handover.work.to is member")
@@ -71,11 +72,11 @@ func handoverReaches(ctx context.Context) (leads, tasks membership.HandoverReach
 // attachHandovers puts each departed member's latest handover on their row of a list page, so the
 // list can flag work still waiting for an owner: one batched read for the whole page (never one per
 // row), and none when the page holds nobody who left (the default, active listing).
-func attachHandovers(ctx context.Context, a app.Application, tid tenant.ID, users []UserDto) error {
-	var left []membership.ID
+func attachHandovers(ctx context.Context, a app.Application, tid tenancy.ID, users []UserDto) error {
+	var left []memberid.ID
 	for _, u := range users {
 		if u.Status == membership.StatusLeft.String() {
-			left = append(left, membership.ID(u.MembershipID))
+			left = append(left, memberid.ID(u.MembershipID))
 		}
 	}
 	if len(left) == 0 {
@@ -86,7 +87,7 @@ func attachHandovers(ctx context.Context, a app.Application, tid tenant.ID, user
 		return err
 	}
 	for i := range users {
-		users[i].Handover = projectHandoverToDto(handovers[membership.ID(users[i].MembershipID)])
+		users[i].Handover = projectHandoverToDto(handovers[memberid.ID(users[i].MembershipID)])
 	}
 	return nil
 }
@@ -122,13 +123,13 @@ func handleRetryHandover(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.RetryHandover.Handle(r.Context(), command.RetryHandoverCommand{
-			TenantID: tenant.ID(tid), MembershipID: id, Actor: authn.AuthorityFrom(r.Context()),
+			TenantID: tenancy.ID(tid), MembershipID: id, Actor: identityquery.AuthorityFrom(r.Context()),
 		})
 		if errors.Is(err, command.ErrNoHandover) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeHandoverNotFound, "this member has no hand-over")
 			return
 		}
-		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
 }
 
@@ -147,7 +148,7 @@ func handleGetHandoverPreview(log *slog.Logger, a app.Application) http.Handler 
 		}
 		leads, tasks := handoverReaches(r.Context())
 		v, err := a.Queries.HandoverPreview.Handle(r.Context(), query.HandoverPreviewQuery{
-			TenantID: tenant.ID(tid), MembershipID: id, Actor: authn.AuthorityFrom(r.Context()), LeadReach: leads, TaskReach: tasks,
+			TenantID: tenancy.ID(tid), MembershipID: id, Actor: identityquery.AuthorityFrom(r.Context()), LeadReach: leads, TaskReach: tasks,
 		})
 		if err != nil {
 			// refused exactly as the deactivation would refuse it: 404 for a member not here, 403 by rank

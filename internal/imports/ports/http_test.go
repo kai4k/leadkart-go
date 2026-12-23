@@ -2,33 +2,33 @@ package ports
 
 import (
 	"encoding/json"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
-
 	"github.com/google/uuid"
-
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/imports/app"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
+	"github.com/stretchr/testify/require"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
 )
 
 var (
 	httpNow     = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	httpTenant  = "0190a000-0000-7000-8000-00000000000a"
-	httpActor   = membership.ID("0190a000-0000-7000-8000-0000000000aa")
+	httpActor   = memberid.ID("0190a000-0000-7000-8000-0000000000aa")
 	silentLogFn = func() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 )
 
@@ -39,7 +39,7 @@ func seeded(t *testing.T) (*importlogtest.FakeRepository, importlog.ID, importlo
 	repo := importlogtest.NewFakeRepository()
 	mk := func(tid string, kind string, started time.Time) importlog.ID {
 		id := importlog.ID(uuid.NewString())
-		repo.Seed(importlog.UnmarshalFromDB(tenant.ID(tid), id, kind, kind+".xlsx", importlog.Actor{MembershipID: httpActor},
+		repo.Seed(importlog.UnmarshalFromDB(tenancy.ID(tid), id, kind, kind+".xlsx", importlog.Actor{MembershipID: httpActor},
 			started, started, 10, 0, importlog.StatusDone))
 		return id
 	}
@@ -161,7 +161,7 @@ func TestImportsHTTP_StaffAreBySupportToTheCompany(t *testing.T) {
 	repo := importlogtest.NewFakeRepository()
 	staffPerson := importlog.PersonID(uuid.NewString())
 	id := importlog.ID(uuid.NewString())
-	repo.Seed(importlog.UnmarshalFromDB(tenant.ID(httpTenant), id, "users", "team.csv", importlog.Actor{OperatorPersonID: staffPerson},
+	repo.Seed(importlog.UnmarshalFromDB(tenancy.ID(httpTenant), id, "users", "team.csv", importlog.Actor{OperatorPersonID: staffPerson},
 		httpNow, httpNow, 3, 0, importlog.StatusDone))
 	h := handleGetImport(silentLogFn(), appOver(repo))
 
@@ -197,7 +197,7 @@ func TestImportsHTTP_ListPagesNewestFirst(t *testing.T) {
 	for i := range 3 {
 		id := importlog.ID(uuid.NewString())
 		at := httpNow.Add(-time.Hour - time.Duration(i)*time.Minute)
-		repo.Seed(importlog.UnmarshalFromDB(tenant.ID(httpTenant), id, "users", "f.csv", importlog.Actor{MembershipID: httpActor}, at, at, 1, 0, importlog.StatusRunning))
+		repo.Seed(importlog.UnmarshalFromDB(tenancy.ID(httpTenant), id, "users", "f.csv", importlog.Actor{MembershipID: httpActor}, at, at, 1, 0, importlog.StatusRunning))
 		ids = append(ids, id)
 	}
 	h := handleListImports(silentLogFn(), appOver(repo))
@@ -256,4 +256,59 @@ func TestImportsHTTP_WorkbookKindsReadByTheirImportPermission(t *testing.T) {
 	wantProblem(t, serve(t, h, holder(p.Inventory.Catalog.Import), "/api/v1/imports?kind=suppliers", ""), http.StatusForbidden, ErrCodeForbidden)
 	// the import permissions are admin tier only: a stale grant below the tier reads nothing
 	wantProblem(t, serve(t, h, holderAt(clerk, p.Purchase.Suppliers.Import), "/api/v1/imports?kind=suppliers", ""), http.StatusForbidden, ErrCodeForbidden)
+}
+
+// LF-SB-2: every list binds its cursors to its key and the caller's tenant, so one of another tenant or another list is 400 invalid_cursor.
+func TestImportsHTTP_ListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
+	t.Parallel()
+	repo := importlogtest.NewFakeRepository()
+	for i := range 2 { // two imports: a page of one has a next page
+		at := httpNow.Add(-time.Duration(i+1) * time.Hour)
+		repo.Seed(importlog.UnmarshalFromDB(tenancy.ID(httpTenant), importlog.ID(uuid.NewString()), "users", "users.xlsx", importlog.Actor{MembershipID: httpActor}, at, at, 1, 0, importlog.StatusDone))
+	}
+	h := handleListImports(silentLogFn(), appOver(repo))
+	get := func(cursor string) *httptest.ResponseRecorder {
+		return serve(t, h, memberClaims(true), "/api/v1/imports?kind=users&page_size=1&cursor="+url.QueryEscape(cursor), "")
+	}
+	bindtest.ForTenant(t, pagination.ListImportsImports, httpTenant,
+		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
+		func(t *testing.T, b pagination.Binding) string {
+			token, err := pagination.Encode(pagination.Cursor{SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
+			require.NoError(t, err)
+			return token
+		},
+		get)
+}
+
+// Path ids are canonicalised before they reach a command: any spelling
+// uuid.Parse accepts comes out lowercase-hyphenated.
+func TestPathIDParsers_Canonical(t *testing.T) {
+	t.Parallel()
+	const canon = "0190a000-0000-7000-8000-0000000000ab"
+	tests := []struct {
+		name  string
+		parse func(w http.ResponseWriter, r *http.Request) (string, bool)
+		param string
+	}{
+		{"importId", func(w http.ResponseWriter, r *http.Request) (string, bool) {
+			id, ok := parseImportID(w, r)
+			return string(id), ok
+		}, "importId"},
+	}
+	for _, tc := range tests {
+		for _, in := range []string{canon, strings.ToUpper(canon), "urn:uuid:" + canon, "{" + canon + "}", strings.ReplaceAll(canon, "-", "")} {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+			r.SetPathValue(tc.param, in)
+			got, ok := tc.parse(httptest.NewRecorder(), r)
+			if !ok || got != canon {
+				t.Errorf("%s(%q) = %q, %v; want %q, true", tc.name, in, got, ok, canon)
+			}
+		}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+		r.SetPathValue(tc.param, "nope")
+		rec := httptest.NewRecorder()
+		if _, ok := tc.parse(rec, r); ok || rec.Code != http.StatusBadRequest {
+			t.Errorf("%s(nope): ok=%v status=%d, want false 400", tc.name, ok, rec.Code)
+		}
+	}
 }

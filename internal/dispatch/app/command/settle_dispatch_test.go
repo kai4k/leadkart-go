@@ -6,14 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // dispatchingNote seeds a note with an attempt running and returns its attempt id.
-func dispatchingNote(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenant.ID, consignmentnote.ID, string) {
+func dispatchingNote(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenancy.ID, consignmentnote.ID, string) {
 	t.Helper()
 	tID, cnID, actor := seedPending(t, repo)
 	require.NoError(t, newRequestHandler(repo, &fakeAddress{facts: addressed}, fixedNow).Handle(t.Context(), requestCmd(tID, cnID, actor)))

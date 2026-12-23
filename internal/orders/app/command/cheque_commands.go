@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -42,14 +42,14 @@ type businessClock struct {
 	now   func() time.Time
 }
 
-func (c businessClock) today(ctx context.Context, tid tenant.ID) (time.Time, error) {
+func (c businessClock) today(ctx context.Context, tid tenancy.ID) (time.Time, error) {
 	day, _, err := c.businessDay(ctx, tid)
 	return day, err
 }
 
 // businessDay is the company's business day and its UTC offset in minutes, from one read of the terms: a writer that
 // also dates documents by the offset (an invoice's business day of issue) reads the policy once.
-func (c businessClock) businessDay(ctx context.Context, tid tenant.ID) (day time.Time, offsetMinutes int, err error) {
+func (c businessClock) businessDay(ctx context.Context, tid tenancy.ID) (day time.Time, offsetMinutes int, err error) {
 	_, offset, err := c.terms.InvoiceTerms(ctx, tid)
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("read the business day: %w", err)
@@ -60,7 +60,7 @@ func (c businessClock) businessDay(ctx context.Context, tid tenant.ID) (day time
 // dayOr is d, or the business date when d is unset. A d after the business date is
 // [ErrFutureDate]: a deposit, a return memo or a notice cannot happen tomorrow, and the cheque's
 // date rules (not due, stale) and the Section 138 clocks are judged on these dates.
-func (c businessClock) dayOr(ctx context.Context, tid tenant.ID, d time.Time) (time.Time, error) {
+func (c businessClock) dayOr(ctx context.Context, tid tenancy.ID, d time.Time) (time.Time, error) {
 	today, err := c.today(ctx, tid)
 	if err != nil {
 		return time.Time{}, err
@@ -81,7 +81,7 @@ func notAfter(today, d time.Time) (time.Time, error) {
 }
 
 // notFuture refuses an optional date after the business date (nil passes).
-func (c businessClock) notFuture(ctx context.Context, tid tenant.ID, d *time.Time) error {
+func (c businessClock) notFuture(ctx context.Context, tid tenancy.ID, d *time.Time) error {
 	if d == nil {
 		return nil
 	}
@@ -116,7 +116,7 @@ func newChequeMoney(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Reposit
 }
 
 // write runs fn in a unit of work that holds the money lock of cheque id's customer.
-func (m chequeMoney) write(ctx context.Context, tid tenant.ID, id cheque.ID, fn func(ctx context.Context) error) error {
+func (m chequeMoney) write(ctx context.Context, tid tenancy.ID, id cheque.ID, fn func(ctx context.Context) error) error {
 	return m.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		c, err := m.cheques.GetByID(ctx, tid, id)
 		if err != nil {
@@ -131,7 +131,7 @@ func (m chequeMoney) write(ctx context.Context, tid tenant.ID, id cheque.ID, fn 
 
 // update is [chequeMoney.write] of one cheques.UpdateByID; fn gets the transaction's ctx, so every read and write it makes
 // joins the transaction (a second connection would wait for the cheque row this one holds).
-func (m chequeMoney) update(ctx context.Context, tid tenant.ID, id cheque.ID, fn func(ctx context.Context, c *cheque.Cheque) (bool, error)) error {
+func (m chequeMoney) update(ctx context.Context, tid tenancy.ID, id cheque.ID, fn func(ctx context.Context, c *cheque.Cheque) (bool, error)) error {
 	return m.write(ctx, tid, id, func(ctx context.Context) error {
 		return m.cheques.UpdateByID(ctx, tid, id, func(c *cheque.Cheque) (bool, error) { return fn(ctx, c) })
 	})
@@ -154,7 +154,7 @@ func toAllocations(in []AllocationInput) []cheque.Allocation {
 // checkAllocationOrders verifies every allocated order exists in the tenant, belongs to the cheque's
 // customer and is not cancelled (a cancelled order is owed nothing: clearing a cheque would write a
 // payment to it).
-func checkAllocationOrders(ctx context.Context, orders order.Repository, tid tenant.ID, customerLeadID string, allocs []AllocationInput) error {
+func checkAllocationOrders(ctx context.Context, orders order.Repository, tid tenancy.ID, customerLeadID string, allocs []AllocationInput) error {
 	if len(allocs) == 0 {
 		return nil
 	}
@@ -182,7 +182,7 @@ func checkAllocationOrders(ctx context.Context, orders order.Repository, tid ten
 // RecordChequeCommand logs a cheque the day it arrives (orders.payments.record: a rep can log
 // one in the field; only accounts deposit and clear it).
 type RecordChequeCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	Number         string
 	DraweeBank     string
@@ -194,7 +194,7 @@ type RecordChequeCommand struct {
 	ReceivedOn     time.Time // zero = the business date
 	Notes          string
 	Allocations    []AllocationInput
-	By             membership.ID
+	By             memberid.ID
 }
 
 // RecordChequeHandler records a cheque, under its customer's money lock.
@@ -265,7 +265,7 @@ type SeriesCheque struct {
 // RCV-I14): the drawer, bank and received day are shared; each cheque has its own number, date, amount
 // and allocations.
 type RecordChequeSeriesCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	CustomerLeadID string
 	DraweeBank     string
 	DraweeIFSC     string
@@ -274,7 +274,7 @@ type RecordChequeSeriesCommand struct {
 	ReceivedOn     time.Time // zero = the business date
 	Notes          string
 	Cheques        []SeriesCheque
-	By             membership.ID
+	By             memberid.ID
 }
 
 // RecordChequeSeriesHandler records a series in ONE transaction: a duplicate number, a bad allocation
@@ -357,10 +357,10 @@ func (h RecordChequeSeriesHandler) Handle(ctx context.Context, cmd RecordChequeS
 // SetChequeAllocationsCommand replaces the orders a cheque pays (orders.payments.record). By is the
 // member making the change (stamped on the lines it adds or changes).
 type SetChequeAllocationsCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	ChequeID    cheque.ID
 	Allocations []AllocationInput
-	By          membership.ID
+	By          memberid.ID
 }
 
 // SetChequeAllocationsHandler replaces a cheque's allocations. On a CLEARED cheque only the unallocated
@@ -421,18 +421,18 @@ func (h SetChequeAllocationsHandler) payAddedLines(ctx context.Context, cmd SetC
 
 // ChequeDayCommand is a lifecycle step that happens on a day (zero = the business date).
 type ChequeDayCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ChequeID cheque.ID
 	On       time.Time
 	// By is the member who records the step (a settlement or re-presentation closes the bounce's
 	// follow-up tasks in their name).
-	By membership.ID
+	By memberid.ID
 }
 
 // OpenSlipReader answers whether a cheque is on a draft deposit slip (it is on at most one).
 type OpenSlipReader interface {
 	// OpenSlipOf returns the draft slip's number (DS-0007) and true, or false when the cheque is on none.
-	OpenSlipOf(ctx context.Context, tenantID tenant.ID, chequeID cheque.ID) (string, bool, error)
+	OpenSlipOf(ctx context.Context, tenantID tenancy.ID, chequeID cheque.ID) (string, bool, error)
 }
 
 // ChequeOnOpenSlipError refuses a single-cheque deposit or hand-back of a cheque on a draft slip: it
@@ -451,7 +451,7 @@ func (e *ChequeOnOpenSlipError) Is(target error) bool {
 
 // notOnOpenSlip refuses a step on a cheque that a draft slip holds. The caller holds the cheque's row
 // lock, and a slip takes it before it adds the cheque, so the answer stands for the transaction.
-func notOnOpenSlip(ctx context.Context, slips OpenSlipReader, tid tenant.ID, id cheque.ID) error {
+func notOnOpenSlip(ctx context.Context, slips OpenSlipReader, tid tenancy.ID, id cheque.ID) error {
 	number, on, err := slips.OpenSlipOf(ctx, tid, id)
 	if err != nil {
 		return fmt.Errorf("read the cheque's open slip: %w", err)
@@ -530,7 +530,7 @@ func newClearanceWriter(payments payment.Repository, events OutboxEnqueuer, newP
 // write writes the payments of lines of cheque c (all its lines when it just cleared; the lines added to
 // its unallocated rest after clearance), orders in id order so two cheques over the same orders queue
 // instead of deadlocking, and records one paid event per line in the same transaction.
-func (h clearanceWriter) write(ctx context.Context, tid tenant.ID, c *cheque.Cheque, lines []cheque.Allocation, by membership.ID, received, now time.Time) error {
+func (h clearanceWriter) write(ctx context.Context, tid tenancy.ID, c *cheque.Cheque, lines []cheque.Allocation, by memberid.ID, received, now time.Time) error {
 	tenantUUID, err := uuid.Parse(tid.String())
 	if err != nil {
 		return fmt.Errorf("parse the tenant id: %w", err)
@@ -561,10 +561,10 @@ func (h clearanceWriter) write(ctx context.Context, tid tenant.ID, c *cheque.Che
 
 // ClearChequeCommand clears a cheque. By is the membership that reconciles it.
 type ClearChequeCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ChequeID cheque.ID
 	On       time.Time
-	By       membership.ID
+	By       memberid.ID
 }
 
 // Handle clears the cheque and records its receipts atomically.
@@ -585,7 +585,7 @@ func (h ClearChequeHandler) Handle(ctx context.Context, cmd ClearChequeCommand) 
 // clearOne clears one cheque and writes its payments inside the transaction on ctx, which holds the cheque customer's
 // money lock; a deposit slip's clearance runs it for every cheque on the slip in ONE transaction. onlyDeposited skips (writes
 // nothing for) a cheque that is no longer deposited, such as one the accountant already bounced.
-func (h ClearChequeHandler) clearOne(ctx context.Context, tid tenant.ID, id cheque.ID, on time.Time, by membership.ID, onlyDeposited bool) error {
+func (h ClearChequeHandler) clearOne(ctx context.Context, tid tenancy.ID, id cheque.ID, on time.Time, by memberid.ID, onlyDeposited bool) error {
 	return h.money.cheques.UpdateByID(ctx, tid, id, func(c *cheque.Cheque) (bool, error) {
 		if onlyDeposited && c.State() != cheque.StateDeposited {
 			return false, nil
@@ -607,7 +607,7 @@ func (h ClearChequeHandler) clearOne(ctx context.Context, tid tenant.ID, id cheq
 
 // BounceChequeCommand records the bank's return memo (orders.cheques.reconcile).
 type BounceChequeCommand struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	ChequeID        cheque.ID
 	On              time.Time // zero = the business date
 	Reason          cheque.ReturnReason
@@ -621,7 +621,7 @@ type BounceChequeCommand struct {
 	// needs one named (any order of its customer) when there is a charge.
 	ChargedOrderID string
 	// By recorded the return memo; Tasks gives the follow-up to them.
-	By membership.ID
+	By memberid.ID
 }
 
 // ChequePolicyReader is the company rules the cheque handlers read: the business day (through
@@ -629,7 +629,7 @@ type BounceChequeCommand struct {
 type ChequePolicyReader interface {
 	InvoiceTermsReader
 	// ChequeBounceCharge is payment.cheque_bounce_charge_paise (0 = none).
-	ChequeBounceCharge(ctx context.Context, tenantID tenant.ID) (int64, error)
+	ChequeBounceCharge(ctx context.Context, tenantID tenancy.ID) (int64, error)
 }
 
 // BounceChequeHandler records a bounce. A cheque that had already CLEARED (a late return memo) has its
@@ -788,7 +788,7 @@ func (h BounceChequeHandler) reverseClearance(ctx context.Context, cmd BounceChe
 
 // clearedPayment is the payment the cleared presentation of cheque id wrote to the order (one per order: a cheque
 // allocates an order once). None is a broken ledger, never a refusal.
-func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenant.ID, oid order.ID, id cheque.ID, presentation int) (payment.ID, error) {
+func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenancy.ID, oid order.ID, id cheque.ID, presentation int) (payment.ID, error) {
 	paid, err := h.payments.ListByOrder(ctx, tid, oid)
 	if err != nil {
 		return "", fmt.Errorf("read the payments a cheque made: %w", err)
@@ -839,7 +839,7 @@ func (h RepresentChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand
 
 // noCancelledOrder refuses ([ErrChequeOrderCancelled]) while an order of allocs is cancelled, read in the caller's
 // transaction without a lock on the order (R3).
-func (h RepresentChequeHandler) noCancelledOrder(ctx context.Context, tid tenant.ID, allocs []cheque.Allocation) error {
+func (h RepresentChequeHandler) noCancelledOrder(ctx context.Context, tid tenancy.ID, allocs []cheque.Allocation) error {
 	if len(allocs) == 0 {
 		return nil
 	}
@@ -861,7 +861,7 @@ func (h RepresentChequeHandler) noCancelledOrder(ctx context.Context, tid tenant
 
 // ReturnChequeCommand hands an in-hand cheque back to the drawer.
 type ReturnChequeCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ChequeID cheque.ID
 	On       time.Time
 	Reason   string
@@ -902,11 +902,11 @@ func (h ReturnChequeHandler) Handle(ctx context.Context, cmd ReturnChequeCommand
 
 // ChequeNoticeCommand records the Section 138 demand notice (orders.cheques.reconcile).
 type ChequeNoticeCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ChequeID cheque.ID
 	SentOn   time.Time  // zero = the business date
 	ServedOn *time.Time // when known; the 15 days run from it
-	By       membership.ID
+	By       memberid.ID
 }
 
 // ChequeNoticeHandler records a notice.

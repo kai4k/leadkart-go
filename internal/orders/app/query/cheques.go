@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 )
 
@@ -83,13 +82,13 @@ type OrderRef struct {
 // ChequeReader is the read side of the register, declared with its consumer.
 type ChequeReader interface {
 	// ListCheques returns cheques in filter.Sort order after cursor, at most limit.
-	ListCheques(ctx context.Context, tenantID tenant.ID, filter ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error)
+	ListCheques(ctx context.Context, tenantID tenancy.ID, filter ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error)
 	// OrderRefs names the given orders in one read (an unknown id is absent).
-	OrderRefs(ctx context.Context, tenantID tenant.ID, orderIDs []string) (map[string]OrderRef, error)
+	OrderRefs(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRef, error)
 }
 
 // fillOrderRefs names the orders every view's allocations pay, in one read for the whole page.
-func fillOrderRefs(ctx context.Context, refs ChequeReader, tid tenant.ID, views []ChequeView) error {
+func fillOrderRefs(ctx context.Context, refs ChequeReader, tid tenancy.ID, views []ChequeView) error {
 	var ids []string
 	for _, v := range views {
 		for _, a := range v.Cheque.Allocations() {
@@ -125,7 +124,7 @@ func viewOfCheque(c *cheque.Cheque, today time.Time) ChequeView {
 
 // ListChequesPageQuery is the cursor-paginated register.
 type ListChequesPageQuery struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	Cursor         pagination.Cursor
 	PageSize       int
 	View           string // one of the ChequeView* names, "" = every cheque
@@ -287,7 +286,7 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 	return page, nil
 }
 
-func fillChequeCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ChequeView) error {
+func fillChequeCustomers(ctx context.Context, c customerNames, tid tenancy.ID, rows []ChequeView) error {
 	return fill(ctx, c, tid, rows,
 		func(v *ChequeView) string { return v.Cheque.CustomerLeadID() },
 		func(v *ChequeView, k leadcontact.Contact) { v.CustomerName = k.Name })
@@ -295,7 +294,7 @@ func fillChequeCustomers(ctx context.Context, c customerNames, tid tenant.ID, ro
 
 // GetChequeQuery selects one cheque under the caller's lead scope.
 type GetChequeQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	ChequeID cheque.ID
 	Scope    leadscope.Scope
 }

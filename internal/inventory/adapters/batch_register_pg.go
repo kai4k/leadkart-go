@@ -19,7 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
@@ -41,13 +41,13 @@ var _ query.BatchRegisterReader = (*BatchRegisterReader)(nil)
 
 // ListRegister satisfies [query.BatchRegisterReader]: a walk of the sort's index under the list scan budget
 // ([pagination.ScanBudget]), then the page's rows by id.
-func (r *BatchRegisterReader) ListRegister(ctx context.Context, tenantID tenant.ID, f query.RegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.BatchRegisterScan, error) {
+func (r *BatchRegisterReader) ListRegister(ctx context.Context, tenantID tenancy.ID, f query.RegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.BatchRegisterScan, error) {
 	a, err := registerArgsOf(tenantID, f, sort, cursor)
 	if err != nil {
 		return query.BatchRegisterScan{}, err
 	}
 	var scan query.BatchRegisterScan
-	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		keys, resume, qerr := walkRegister(ctx, q, sort, cursor, a, limit)
 		if qerr != nil {
@@ -79,7 +79,7 @@ type registerArgs struct {
 
 // registerArgsOf binds a register read. The first page starts at the sort's bound (never a NULL arm): below
 // every row for the ascending expiry walk, above every row for the descending ones.
-func registerArgsOf(tenantID tenant.ID, f query.RegisterFilter, sort listquery.Sort, c pagination.Cursor) (registerArgs, error) {
+func registerArgsOf(tenantID tenancy.ID, f query.RegisterFilter, sort listquery.Sort, c pagination.Cursor) (registerArgs, error) {
 	a := registerArgs{
 		status: f.Status, maker: f.Maker, prefix: f.NumberPrefix, hasStock: f.HasStock,
 		from: pgconv.PgDate(orZero(f.ExpiryFrom)), to: pgconv.PgDate(orZero(f.ExpiryTo)),

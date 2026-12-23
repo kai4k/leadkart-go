@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -98,7 +98,7 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-func readReceivableDetail(ctx context.Context, a app.Application, tid tenant.ID, invoiceID string) (ReceivableDetailDto, error) {
+func readReceivableDetail(ctx context.Context, a app.Application, tid tenancy.ID, invoiceID string) (ReceivableDetailDto, error) {
 	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return ReceivableDetailDto{}, err
@@ -140,7 +140,7 @@ func handleGetReceivable(log *slog.Logger, a app.Application) http.Handler {
 // requireReceivableInScope is the first step of a write on a receivable: the invoice's customer
 // must be in the caller's lead scope, else 404 receivable_not_found and the command never runs.
 // It is a light probe (the row and the scope), not the whole GET (RCV-M5).
-func requireReceivableInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id, op string) bool {
+func requireReceivableInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id, op string) bool {
 	err := func() error {
 		scope, err := orderScope(r.Context(), a)
 		if err != nil {

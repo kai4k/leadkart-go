@@ -5,8 +5,8 @@ package main
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"

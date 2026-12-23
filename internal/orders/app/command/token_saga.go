@@ -9,9 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -56,7 +56,7 @@ func (t TokenMoney) check(who string) {
 // applyToInvoice applies the order's held receipts to its invoice inv, dated the invoice's business day and authored by
 // whoever issued it (the issuer pair stored on the invoice, F9): the same author on the invoice's money step and on a
 // late acceptance. It runs under the customer's money lock.
-func (t TokenMoney) applyToInvoice(ctx context.Context, tid tenant.ID, inv *invoice.Invoice) error {
+func (t TokenMoney) applyToInvoice(ctx context.Context, tid tenancy.ID, inv *invoice.Invoice) error {
 	_, offset, err := t.Terms.InvoiceTerms(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("read the business day's offset: %w", err)
@@ -82,7 +82,7 @@ type earmarkDeps struct {
 // it then), nor while its order is cancelled and not settled (final money review I1, re-review N2: the settlement
 // releases every held receipt and refunds or keeps it as the person chose; the order cannot be cancelled meanwhile, its
 // cancel waits for this lock).
-func applyHeldEarmarks(ctx context.Context, d earmarkDeps, tid tenant.ID, orderID, invoiceID string, appliedOn time.Time,
+func applyHeldEarmarks(ctx context.Context, d earmarkDeps, tid tenancy.ID, orderID, invoiceID string, appliedOn time.Time,
 	author creditapplication.Author) error {
 	ref := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: invoiceID}
 	owed := func(ctx context.Context) (int64, bool, error) {
@@ -140,10 +140,10 @@ func applyHeldEarmarks(ctx context.Context, d earmarkDeps, tid tenant.ID, orderI
 // AcceptTokenReceiptCommand is a receipt recorded for an order (orders.receipt_recorded.v2 with an order_id); By
 // recorded it.
 type AcceptTokenReceiptCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	ReceiptID receipt.ID
-	By        membership.ID
+	By        memberid.ID
 }
 
 // AcceptTokenReceiptHandler is the order's answer to a receipt earmarked to it, under the order's row lock only (O): it
@@ -276,7 +276,7 @@ func tokenRefusal(err error) (tokenanswer.Reason, bool) {
 
 // HoldEarmarkCommand is the order's acceptance of a token receipt (orders.order_token_accepted.v1).
 type HoldEarmarkCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	ReceiptID receipt.ID
 }
@@ -333,7 +333,7 @@ func (h HoldEarmarkHandler) Handle(ctx context.Context, cmd HoldEarmarkCommand) 
 
 // ReleaseEarmarkCommand is the order's refusal of a token receipt (orders.order_token_refused.v1), with the reason.
 type ReleaseEarmarkCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OrderID   order.ID
 	ReceiptID receipt.ID
 	Reason    receipt.ReleaseReason
@@ -408,7 +408,7 @@ func (h ReleaseEarmarkHandler) Handle(ctx context.Context, cmd ReleaseEarmarkCom
 // earmarkedCustomer reads the receipt without a lock, before the money lock, for its customer (a receipt's customer
 // and order never change): the customer whose lock the step takes. A receipt that is not there is receipt.ErrNotFound;
 // one earmarked to another order is [receipt.ErrInvalid] (a malformed event).
-func earmarkedCustomer(ctx context.Context, receipts receipt.Repository, tid tenant.ID, orderID order.ID, id receipt.ID) (string, error) {
+func earmarkedCustomer(ctx context.Context, receipts receipt.Repository, tid tenancy.ID, orderID order.ID, id receipt.ID) (string, error) {
 	r, err := receipts.GetByID(ctx, tid, id)
 	if err != nil {
 		return "", fmt.Errorf("read the receipt: %w", err)

@@ -52,11 +52,11 @@ func repoFixture(t *testing.T) *pgxpool.Pool {
 
 // seedTenant inserts a tenant row via identity.TenantRepository, satisfying the
 // FK on notifications.notifications.tenant_id.
-func seedTenant(t *testing.T, pool *pgxpool.Pool) tenant.ID {
+func seedTenant(t *testing.T, pool *pgxpool.Pool) tenancy.ID {
 	t.Helper()
 	tx := pg.NewTransactor(pool)
 	repo := identityadapters.NewTenantRepository(pool, tx)
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	full := ids.NewV7().String()
 	s, err := slug.New("ntf-" + full[len(full)-8:])
 	if err != nil {
@@ -73,7 +73,7 @@ func seedTenant(t *testing.T, pool *pgxpool.Pool) tenant.ID {
 	return id
 }
 
-func tenantCtx(t *testing.T, id tenant.ID) context.Context {
+func tenantCtx(t *testing.T, id tenancy.ID) context.Context {
 	t.Helper()
 	return tenancy.WithID(t.Context(), tenancy.ID(id.String()))
 }

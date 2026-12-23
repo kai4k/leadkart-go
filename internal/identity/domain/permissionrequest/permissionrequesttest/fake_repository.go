@@ -38,11 +38,11 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -66,10 +66,10 @@ type FakeRepository struct {
 
 	// managerOf answers "who does this requester report to" for the
 	// reportsTo filter of ListPendingInTenant; nil means nobody does.
-	managerOf func(membership.ID) membership.ID
+	managerOf func(memberid.ID) memberid.ID
 	// rankOf answers "what is this requester's rank" for the rank half of a PendingFilter; nil
 	// means every requester holds no live role.
-	rankOf func(membership.ID) int
+	rankOf func(memberid.ID) int
 	// lastOldestLimit is the rows of the last ListOldestPending call.
 	lastOldestLimit int
 	// listPendingCalls counts ListPendingInTenant calls (the queue short-circuit test).
@@ -123,7 +123,7 @@ func (f *FakeRepository) Add(_ context.Context, r *permissionrequest.Request) er
 // (requester, permission) slot is freed so a future Add can succeed
 // for the same tuple. Drains events on commit, matching the SQL
 // adapter's drainPermissionRequestEvents → outbox flow.
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id permissionrequest.ID, updateFn func(*permissionrequest.Request) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id permissionrequest.ID, updateFn func(*permissionrequest.Request) (bool, error)) error {
 
 	x, ok := f.requests[id]
 	if !ok {
@@ -153,7 +153,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id pe
 // GetByID returns the Request scoped to tenantID, or
 // [permissionrequest.ErrNotFound]. Requests in other tenants are
 // hidden — mirrors the SQL adapter's RLS-bound behavior.
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id permissionrequest.ID) (*permissionrequest.Request, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id permissionrequest.ID) (*permissionrequest.Request, error) {
 
 	x, ok := f.requests[id]
 	if !ok {
@@ -169,7 +169,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id permi
 // Membership has open in the supplied tenant. Used by the application
 // service to pre-validate the at-most-one-pending invariant before
 // mint AND by the requester's UI ("show my pending elevations").
-func (f *FakeRepository) GetPendingForMembership(_ context.Context, tenantID tenant.ID, m membership.ID) ([]*permissionrequest.Request, error) {
+func (f *FakeRepository) GetPendingForMembership(_ context.Context, tenantID tenancy.ID, m memberid.ID) ([]*permissionrequest.Request, error) {
 
 	var out []*permissionrequest.Request
 	for _, x := range f.requests {
@@ -191,7 +191,7 @@ func (f *FakeRepository) GetPendingForMembership(_ context.Context, tenantID ten
 // filter.ReportsTo, when non-zero, keeps the requests whose requester reports to that
 // membership, as the SQL does; the fake has no membership store, so the test
 // that uses it installs [FakeRepository.ManagerLookup].
-func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.ID, filter permissionrequest.QueueFilter, pageSize int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
+func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenancy.ID, filter permissionrequest.QueueFilter, pageSize int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
 	f.listPendingCalls++
 	var items []*permissionrequest.Request
 	for _, x := range f.requests {
@@ -226,7 +226,7 @@ func (f *FakeRepository) queueKeeps(filter permissionrequest.QueueFilter, x *per
 // ListOldestPending keeps the tenant's Pending requests that filter keeps (the reportsTo half as
 // [FakeRepository.ListPendingInTenant], the rank half through [FakeRepository.RankLookup]), counts
 // them up to window and returns the rows oldest of them: one set, as the SQL reads it.
-func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenant.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error) {
+func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenancy.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error) {
 	f.listPendingCalls++
 	f.lastOldestLimit = rows
 	var items []*permissionrequest.Request
@@ -250,7 +250,7 @@ func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenant.ID
 	return permissionrequest.OldestPending{Waiting: len(items), Requests: items[:min(max(rows, 0), len(items))]}, nil
 }
 
-func (f *FakeRepository) rank(id membership.ID) int {
+func (f *FakeRepository) rank(id memberid.ID) int {
 	if f.rankOf == nil {
 		return role.HierarchyLevelNoRole
 	}
@@ -263,7 +263,7 @@ func (f *FakeRepository) LastOldestLimit() int { return f.lastOldestLimit }
 // ListByRequester returns the keyset-paginated history of every state
 // for the supplied Requester Membership (scoped to tenantID). Used by
 // the requester's "my requests" UI.
-func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
+func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenancy.ID, requester memberid.ID, pageSize int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
 
 	var items []*permissionrequest.Request
 	for _, x := range f.requests {
@@ -282,18 +282,18 @@ func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenant.ID, 
 // pendingKey is the (membership, permission name) composite used for
 // ErrPendingRequestExists enforcement. Mirrors the partial unique
 // index keyspace.
-func pendingKey(m membership.ID, perm string) string {
+func pendingKey(m memberid.ID, perm string) string {
 	return m.String() + "|" + perm
 }
 
 // ManagerLookup installs the requester -> manager lookup the reportsTo filter of
 // ListPendingInTenant uses (the fake keeps no memberships).
-func (f *FakeRepository) ManagerLookup(fn func(membership.ID) membership.ID) { f.managerOf = fn }
+func (f *FakeRepository) ManagerLookup(fn func(memberid.ID) memberid.ID) { f.managerOf = fn }
 
 // RankLookup installs the requester -> rank lookup the rank half of a [permissionrequest.PendingFilter]
 // uses (the fake keeps no roles). Without one every requester has the rank of a member with no
 // live role, as the SQL reads a member with no role assignment.
-func (f *FakeRepository) RankLookup(fn func(membership.ID) int) { f.rankOf = fn }
+func (f *FakeRepository) RankLookup(fn func(memberid.ID) int) { f.rankOf = fn }
 
 // ListPendingCalls is how many times ListPendingInTenant was called.
 func (f *FakeRepository) ListPendingCalls() int { return f.listPendingCalls }

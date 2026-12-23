@@ -13,14 +13,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var _ reminder.ClosedLister = (*ReminderRepository)(nil)
 
 // ListClosedByLead satisfies [reminder.ClosedLister]: a lead's sent and cancelled reminders, newest
 // closed first, keyset on (closed instant, id), served by idx_crm_reminders_tenant_lead_closed.
-func (r *ReminderRepository) ListClosedByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+func (r *ReminderRepository) ListClosedByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, fmt.Errorf("crm reminder repo: %w", err)

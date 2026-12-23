@@ -339,180 +339,7 @@ func isMigrationTest(slash string, src []byte) bool {
 // entry is a site that has not yet moved onto sqlc or a typed helper;
 // the count is exact, so the list can only ever shrink.
 // arch-relaxation: TestArch_NoRawSQLInTests | Test files that still seed through raw SQL, each with its literal count (ADR 0004; the 2026-05-25 SQL-leak finding). Asserted exactly: a file whose count grows fails, and a file whose count falls to zero must be removed.
-var rawSQLInTestsAllowList = map[string]int{
-	// cmd/api
-	"cmd/api/batch_fill_e2e_test.go":                 3,
-	"cmd/api/dispatch_saga_e2e_test.go":              4,
-	"cmd/api/distribution_e2e_test.go":               1,
-	"cmd/api/home_perf_approvals_helpers_test.go":    3,
-	"cmd/api/home_perf_e2e_test.go":                  14,
-	"cmd/api/known_device_lock_order_safety_test.go": 5,
-	"cmd/api/leaver_handover_wired_e2e_test.go":      2,
-	"cmd/api/login_parity_e2e_test.go":               1,
-	"cmd/api/opening_receivables_bulk_e2e_test.go":   3,
-	"cmd/api/order_pack_expiry_e2e_test.go":          1,
-	"cmd/api/orders_credit_e2e_test.go":              1,
-	"cmd/api/orders_import_credits_e2e_test.go":      12,
-	"cmd/api/purchase_import_credits_e2e_test.go":    3,
-	"cmd/api/purchase_saga_e2e_test.go":              1,
-	"cmd/api/workbook_import_e2e_test.go":            1,
-	"cmd/api/workbook_import_on_account_e2e_test.go": 1,
-	"cmd/api/write_audit_e2e_test.go":                1,
-	// cmd/bootstrap
-	"cmd/bootstrap/seed_integration_test.go": 2,
-	// cmd/bootstrap/seedtest
-	"cmd/bootstrap/seedtest/seedtest.go": 19,
-	// cmd/mfa-reset
-	"cmd/mfa-reset/reset_integration_test.go": 1,
-	// cmd/worker
-	"cmd/worker/remedies_test.go": 2,
-	// internal/common/audit/audittest
-	"internal/common/audit/audittest/audittest.go": 3,
-	// internal/common/jobs
-	"internal/common/jobs/jobs_integration_test.go": 3,
-	// internal/common/messaging
-	"internal/common/messaging/dead_letter_replay_integration_test.go": 1,
-	// internal/common/messaging/messagingtest
-	"internal/common/messaging/messagingtest/inbox.go":   1,
-	"internal/common/messaging/messagingtest/outbox.go":  7,
-	"internal/common/messaging/messagingtest/written.go": 2,
-	// internal/common/messaging
-	"internal/common/messaging/router_test.go": 12,
-	// internal/common/pg
-	"internal/common/pg/join_scope_integration_test.go":           1,
-	"internal/common/pg/migrations_roundtrip_integration_test.go": 1,
-	// internal/common/pg/rlstest
-	"internal/common/pg/rlstest/rlstest.go": 3,
-	// internal/common/pgtest
-	"internal/common/pgtest/container.go":                 1,
-	"internal/common/pgtest/explain_test.go":              9,
-	"internal/common/pgtest/export_test.go":               1,
-	"internal/common/pgtest/keyprobe.go":                  1,
-	"internal/common/pgtest/lockwait.go":                  1,
-	"internal/common/pgtest/pool_integration_test.go":     2,
-	"internal/common/pgtest/reads.go":                     3,
-	"internal/common/pgtest/server.go":                    4,
-	"internal/common/pgtest/server_integration_test.go":   9,
-	"internal/common/pgtest/shared_integration_test.go":   9,
-	"internal/common/pgtest/sortgate.go":                  1,
-	"internal/common/pgtest/sortgate_integration_test.go": 21,
-	"internal/common/pgtest/stats.go":                     5,
-	"internal/common/pgtest/tail.go":                      4,
-	"internal/common/pgtest/tail_integration_test.go":     7,
-	"internal/common/pgtest/template.go":                  5,
-	// internal/crm/adapters
-	"internal/crm/adapters/crm_lead_owner_integration_test.go":               2,
-	"internal/crm/adapters/follow_up_scope_integration_test.go":              3,
-	"internal/crm/adapters/home_reminders_integration_test.go":               4,
-	"internal/crm/adapters/imported_customer_integration_test.go":            6,
-	"internal/crm/adapters/imported_lead_integration_test.go":                3,
-	"internal/crm/adapters/lead_batch_integration_test.go":                   3,
-	"internal/crm/adapters/lead_directory_integration_test.go":               6,
-	"internal/crm/adapters/lead_handover_reads_integration_test.go":          5,
-	"internal/crm/adapters/lead_list_filters_integration_test.go":            1,
-	"internal/crm/adapters/lead_name_search_integration_test.go":             1,
-	"internal/crm/adapters/lead_notes_integration_test.go":                   2,
-	"internal/crm/adapters/lead_pool_source_integration_test.go":             4,
-	"internal/crm/adapters/lead_projection_integration_test.go":              4,
-	"internal/crm/adapters/lead_sorts_integration_test.go":                   1,
-	"internal/crm/adapters/lead_walk_resume_integration_test.go":             4,
-	"internal/crm/adapters/list_snapshot_integration_test.go":                2,
-	"internal/crm/adapters/manual_lead_integration_test.go":                  2,
-	"internal/crm/adapters/reminder_custody_skip_locked_integration_test.go": 1,
-	"internal/crm/adapters/reminder_due_scan_integration_test.go":            3,
-	"internal/crm/adapters/reminder_follow_ups_seeks_integration_test.go":    1,
-	"internal/crm/adapters/reminder_history_fk_integration_test.go":          3,
-	"internal/crm/adapters/reminder_mine_paging_integration_test.go":         3,
-	"internal/crm/adapters/reminder_plans_integration_test.go":               19,
-	"internal/crm/adapters/staff_stamp_integration_test.go":                  1,
-	// internal/dispatch/adapters
-	"internal/dispatch/adapters/consignment_note_reader_integration_test.go": 5,
-	"internal/dispatch/adapters/home_facts_integration_test.go":              3,
-	// internal/documents/adapters
-	"internal/documents/adapters/share_link_repository_pg_integration_test.go": 3,
-	// internal/identity/adapters
-	"internal/identity/adapters/audit_module_records_integration_test.go":        1,
-	"internal/identity/adapters/audit_tenant_filter_integration_test.go":         5,
-	"internal/identity/adapters/device_counts_integration_test.go":               4,
-	"internal/identity/adapters/device_trust_integration_test.go":                3,
-	"internal/identity/adapters/email_change_request_repository_pg_test.go":      2,
-	"internal/identity/adapters/home_facts_integration_test.go":                  3,
-	"internal/identity/adapters/identity_readers_integration_test.go":            1,
-	"internal/identity/adapters/import_reads_integration_test.go":                1,
-	"internal/identity/adapters/lockout_atomic_integration_test.go":              2,
-	"internal/identity/adapters/member_handover_latest_integration_test.go":      5,
-	"internal/identity/adapters/member_mobile_integration_test.go":               2,
-	"internal/identity/adapters/membership_repository_pg_test.go":                1,
-	"internal/identity/adapters/membership_status_check_integration_test.go":     1,
-	"internal/identity/adapters/mfa_repository_pg_integration_test.go":           1,
-	"internal/identity/adapters/permission_request_oldest_integration_test.go":   8,
-	"internal/identity/adapters/permission_request_scope_integration_test.go":    1,
-	"internal/identity/adapters/person_guard_one_connection_integration_test.go": 2,
-	"internal/identity/adapters/preference_pg_integration_test.go":               1,
-	"internal/identity/adapters/refresh_token_repository_pg_test.go":             1,
-	"internal/identity/adapters/reporting_tree_pg_integration_test.go":           19,
-	"internal/identity/adapters/role_hierarchy_edges_pg_test.go":                 2,
-	"internal/identity/adapters/role_holders_integration_test.go":                9,
-	"internal/identity/adapters/role_repository_pg_test.go":                      1,
-	"internal/identity/adapters/round12_integration_test.go":                     2,
-	"internal/identity/adapters/saved_views_integration_test.go":                 2,
-	// internal/identity/app/command
-	"internal/identity/app/command/flow_integration_test.go":       2,
-	"internal/identity/app/command/login_race_integration_test.go": 1,
-	// internal/identity/identitytest
-	"internal/identity/identitytest/identitytest.go": 10,
-	// internal/identity/ports/authn
-	"internal/identity/ports/authn/write_audit_test.go": 1,
-	// internal/inventory/adapters
-	"internal/inventory/adapters/home_facts_integration_test.go":                  5,
-	"internal/inventory/adapters/product_prices_integration_test.go":              8,
-	"internal/inventory/adapters/stock_facts_integration_test.go":                 1,
-	"internal/inventory/adapters/stock_movement_author_check_integration_test.go": 1,
-	"internal/inventory/adapters/surviving_protections_integration_test.go":       3,
-	// internal/orders/adapters
-	"internal/orders/adapters/batch_allocations_integration_test.go":      3,
-	"internal/orders/adapters/cancel_settlement_integration_test.go":      1,
-	"internal/orders/adapters/credit_applications_integration_test.go":    16,
-	"internal/orders/adapters/customer_accounts_integration_test.go":      19,
-	"internal/orders/adapters/deposit_slips_integration_test.go":          3,
-	"internal/orders/adapters/dispatch_requests_rls_integration_test.go":  4,
-	"internal/orders/adapters/home_cheques_integration_test.go":           8,
-	"internal/orders/adapters/home_facts_integration_test.go":             11,
-	"internal/orders/adapters/import_credits_integration_test.go":         7,
-	"internal/orders/adapters/money_lock_integration_test.go":             13,
-	"internal/orders/adapters/order_numbers_integration_test.go":          3,
-	"internal/orders/adapters/order_sorts_integration_test.go":            1,
-	"internal/orders/adapters/payments_fk_integration_test.go":            1,
-	"internal/orders/adapters/receipt_author_check_integration_test.go":   1,
-	"internal/orders/adapters/receipt_cancel_integration_test.go":         9,
-	"internal/orders/adapters/receipt_scope_strategy_integration_test.go": 10,
-	"internal/orders/adapters/receipt_search_scope_integration_test.go":   3,
-	"internal/orders/adapters/receipt_snapshot_integration_test.go":       2,
-	"internal/orders/adapters/receipt_wide_scope_integration_test.go":     3,
-	"internal/orders/adapters/receipts_integration_test.go":               4,
-	"internal/orders/adapters/receivable_scan_integration_test.go":        3,
-	"internal/orders/adapters/receivables_integration_test.go":            1,
-	"internal/orders/adapters/receivables_store_integration_test.go":      5,
-	"internal/orders/adapters/token_saga_integration_test.go":             1,
-	// internal/platform/adapters
-	"internal/platform/adapters/contact_upload_integration_test.go":                 1,
-	"internal/platform/adapters/explain_seed_integration_test.go":                   2,
-	"internal/platform/adapters/lead_account_repository_pg_integration_test.go":     1,
-	"internal/platform/adapters/platform_lead_listing_integration_test.go":          3,
-	"internal/platform/adapters/unverified_contact_paging_integration_test.go":      19,
-	"internal/platform/adapters/unverified_contact_scan_budget_integration_test.go": 4,
-	"internal/platform/adapters/unverified_contact_walk_gate_integration_test.go":   11,
-	// internal/purchase/adapters
-	"internal/purchase/adapters/credit_applications_integration_test.go":    3,
-	"internal/purchase/adapters/due_scan_jobwork_integration_test.go":       4,
-	"internal/purchase/adapters/import_credits_integration_test.go":         3,
-	"internal/purchase/adapters/payment_author_check_integration_test.go":   1,
-	"internal/purchase/adapters/payment_search_scope_integration_test.go":   2,
-	"internal/purchase/adapters/statement_business_day_integration_test.go": 1,
-	"internal/purchase/adapters/supplier_state_integration_test.go":         1,
-	// internal/tasks/adapters
-	"internal/tasks/adapters/work_item_walk_integration_test.go": 4,
-}
+var rawSQLInTestsAllowList = map[string]int{}
 
 // sqlIdentInRE is one SQL identifier, bare or quoted, or a dotted path
 // of them: orders, identity.memberships, "identity"."orders".
@@ -667,6 +494,11 @@ func sqlLiteralsIn(t *testing.T, path string, src []byte) []sqlStringLiteral {
 // are test framework output, not wrapped errors).
 func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestsWrapErrorsWithPercentW", checkTestsWrapErrorsWithPercentW)
+}
+
+func checkTestsWrapErrorsWithPercentW(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	type violation struct {
 		file string
@@ -674,12 +506,11 @@ func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -715,12 +546,11 @@ func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test-file fmt.Errorf call(s) wrap error with %%v/%%s — use %%w to preserve errors.Is/As chain (Russ Cox 'Working with Errors in Go 1.13'). Sister rule to TestArch_ErrorWrappingUsesPercentW (production):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -736,6 +566,11 @@ func TestArch_TestsWrapErrorsWithPercentW(t *testing.T) {
 // like token_id, jwt_kid; same exclusion as the production rule).
 func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoSensitiveKeysInTestLogs", checkNoSensitiveKeysInTestLogs)
+}
+
+func checkNoSensitiveKeysInTestLogs(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	sensitiveRE := regexp.MustCompile(`(?i)(password|secret|api_key|private_key)`)
 
@@ -746,12 +581,11 @@ func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		if !isTestFile(slash) || archTestFile(slash) {
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, slash, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -777,12 +611,11 @@ func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test-file slog call(s) pass sensitive key (password/secret/api_key/private_key) — same canon as TestArch_NoSensitiveFieldsInLogArgs (production):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.key)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d — %s", v.line, v.key)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -808,6 +641,11 @@ func TestArch_NoSensitiveKeysInTestLogs(t *testing.T) {
 // belongs in a per-schema typed helper, not a Sprintf'd format string.
 func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoStringInterpInTestSQLConstruction", checkNoStringInterpInTestSQLConstruction)
+}
+
+func checkNoStringInterpInTestSQLConstruction(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	sqlKw := regexp.MustCompile(`(?i)\b(SELECT|INSERT|UPDATE|DELETE|WHERE|FROM|JOIN|UNION)\b`)
 	// Match fmt.Sprintf with EITHER a double-quoted or a backtick
@@ -823,8 +661,7 @@ func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	tdWalk(t, root, ext, func(slash string, src []byte) {
 		// Scope: test files + the test-helper package source files
 		// (audittest.go etc. are not *_test.go but ARE test infra). The
 		// pgtest container provisioner is excluded — its only Sprintf is
@@ -852,12 +689,11 @@ func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d test/helper fmt.Sprintf(\"SELECT/INSERT/... %%s\") call(s) building SQL — use a static `const q` parameterised query in a typed helper (see identitytest/audittest). NO allow-list since the 2026-05-29 outbox-helper finding. Sister rule to TestArch_NoStringInterpInSQLConstruction (production):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/"), msg: fmt.Sprintf("line %d", v.line)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -883,8 +719,15 @@ func TestArch_NoStringInterpInTestSQLConstruction(t *testing.T) {
 // scope intent — silent test-blindness is forbidden going forward.
 func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestMeta_ProductionOnlyRulesAreJustified", checkProductionOnlyRulesAreJustified)
+}
 
-	archDir := filepath.Join(internalDir(t), "architecture")
+func checkProductionOnlyRulesAreJustified(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	archDir := filepath.Join(root, "internal", "architecture")
+	// includeTests argument position per walker; -1 = always production-only.
+	includeTestsArg := map[string]int{"walkGoFiles": 2, "fxaWalk": 3, "walkSources": 4, "walkModuleSub": -1}
 
 	type violation struct {
 		file string
@@ -893,7 +736,7 @@ func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, archDir, true, func(path string, src []byte) {
+	fxaWalk(t, ext, archDir, true, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		body := string(src)
 		for _, decl := range f.Decls {
@@ -916,15 +759,20 @@ func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 					return true
 				}
 				ident, ok := call.Fun.(*ast.Ident)
-				if !ok || ident.Name != "walkGoFiles" {
+				if !ok {
 					return true
 				}
-				if len(call.Args) < 3 {
+				idx, ok := includeTestsArg[ident.Name]
+				if !ok {
 					return true
 				}
-				lit, ok := call.Args[2].(*ast.Ident)
-				if !ok || lit.Name != "false" {
-					return true
+				if idx >= 0 {
+					if len(call.Args) <= idx {
+						return true
+					}
+					if lit, ok := call.Args[idx].(*ast.Ident); !ok || lit.Name != "false" {
+						return true
+					}
 				}
 				callsProdOnly = true
 				return false
@@ -946,18 +794,14 @@ func TestMeta_ProductionOnlyRulesAreJustified(t *testing.T) {
 				continue
 			}
 			violations = append(violations, violation{
-				file: pathToSlash(path), fn: name, line: fset.Position(fd.Pos()).Line,
+				file: fxaKey(root, path), fn: name, line: fset.Position(fd.Pos()).Line,
 			})
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d arch-test(s) call walkGoFiles(..., includeTests=false, ...) without a scope marker — every production-only rule MUST justify why tests are excluded. Add one of: `// Scope: production — <reason>` OR `arch-test:production-only — <reason>` OR `tests-covered-by: TestArch_<TD>` to the function godoc. Prevents the recurrence of the 2026-05-25 SQL-leak gap (test-side blindness):", len(violations))
-		for _, v := range violations[:min0(len(violations), 25)] {
-			t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-		}
-		if len(violations) > 25 {
-			t.Logf("  ... %d more", len(violations)-25)
-		}
+	var out []finding
+	for _, v := range violations {
+		out = append(out, finding{key: strings.TrimPrefix(v.file, "/") + ":" + v.fn, msg: fmt.Sprintf("line %d — %s", v.line, v.fn)})
 	}
+	return out
 }

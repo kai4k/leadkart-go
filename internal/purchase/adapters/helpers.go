@@ -18,7 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -29,14 +29,14 @@ var ErrNoTx = errors.New("purchase adapters: no transaction in ctx (call from th
 // runInTx runs fn on the transaction in ctx (joining the caller's unit of work), or opens a tenant
 // transaction when there is none. A repository write never takes a second connection inside a
 // caller's transaction (the trap ADR 0072 named, kept by ADR 0086, Decision 9).
-func runInTx(ctx context.Context, tx *pg.Transactor, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	return tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
+func runInTx(ctx context.Context, tx *pg.Transactor, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // runInTxUpdate is the UpdateByID skeleton every repository shares (TDL UpdateFn): lock and load the
 // aggregate, run the mutator, and persist only when it asks to. It joins the caller's transaction.
 func runInTxUpdate[A comparable](
-	ctx context.Context, txr *pg.Transactor, tenantID tenant.ID,
+	ctx context.Context, txr *pg.Transactor, tenantID tenancy.ID,
 	lock func(ctx context.Context, tx pgx.Tx) (A, error),
 	mutator func(A) (bool, error),
 	save func(ctx context.Context, tx pgx.Tx, a A) error,
@@ -65,7 +65,7 @@ func parseID(what, s string) (uuid.UUID, error) {
 
 // drainEvents maps the aggregate's domain events to integration events and writes them to the outbox
 // in the same transaction as the mutation (ADR 0064/0067).
-func drainEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, domainEvents []any) error {
+func drainEvents(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, domainEvents []any) error {
 	if len(domainEvents) == 0 {
 		return nil
 	}

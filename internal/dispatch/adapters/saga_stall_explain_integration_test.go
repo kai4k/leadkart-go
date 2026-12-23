@@ -6,8 +6,6 @@
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-reason — seeds 25,000 notes as the schema owner (FK triggers off: the plan, not the note
-//   graph, is under test) and plans the SHIPPED statement.
 
 package adapters_test
 

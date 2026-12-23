@@ -3,7 +3,7 @@ package command
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MoneyLocker is a customer's money lock (P, owner 2026-12-15): a customer's money is one aggregate under one lock. Every
@@ -16,8 +16,8 @@ import (
 // Both methods need the unit of work on ctx and hold the lock to its end.
 type MoneyLocker interface {
 	// LockMoney takes the customer's money lock.
-	LockMoney(ctx context.Context, tid tenant.ID, customerLeadID string) error
+	LockMoney(ctx context.Context, tid tenancy.ID, customerLeadID string) error
 	// LockMoneyOfMany takes the money lock of every customer named, distinct and in ascending lead id, so two writers
 	// over the same customers queue instead of deadlocking.
-	LockMoneyOfMany(ctx context.Context, tid tenant.ID, customerLeadIDs []string) error
+	LockMoneyOfMany(ctx context.Context, tid tenancy.ID, customerLeadIDs []string) error
 }

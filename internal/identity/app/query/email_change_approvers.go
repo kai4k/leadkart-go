@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -15,17 +16,17 @@ import (
 // there is none: a fresh environment before cmd/bootstrap, when no request is a staff member's),
 // the Active holders of permissions with their rank, and a tenant's Active super users.
 type EmailChangeApproverReadModel interface {
-	PlatformTenantID(ctx context.Context) (tenant.ID, error)
-	ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error)
-	ActiveSuperUsers(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error)
+	PlatformTenantID(ctx context.Context) (tenancy.ID, error)
+	ActiveHoldersWithRank(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]RankedHolder, error)
+	ActiveSuperUsers(ctx context.Context, tenantID tenancy.ID) ([]memberid.ID, error)
 }
 
 // EmailChangeApproversQuery asks who is told of a request to change Requester's sign-in email in
 // TenantID. Staff asks for the request LeadKart staff decide (the company's own approvers are the
 // default).
 type EmailChangeApproversQuery struct {
-	TenantID      tenant.ID
-	Requester     membership.ID
+	TenantID      tenancy.ID
+	Requester     memberid.ID
 	RequesterRank int
 	Staff         bool
 }
@@ -33,8 +34,8 @@ type EmailChangeApproversQuery struct {
 // EmailChangeApprovers is who is told, and the tenant they decide in (the platform tenant for a
 // staff request, the company for a company one).
 type EmailChangeApprovers struct {
-	TenantID  tenant.ID
-	Approvers []membership.ID
+	TenantID  tenancy.ID
+	Approvers []memberid.ID
 }
 
 // EmailChangeApproversHandler serves Notifications who decides an email-change request (ADR 0078,
@@ -75,7 +76,7 @@ func (h EmailChangeApproversHandler) Handle(ctx context.Context, q EmailChangeAp
 	return EmailChangeApprovers{TenantID: q.TenantID, Approvers: emailchange.CompanyApprovers(holdersOf(holders), q.Requester, q.RequesterRank, inPlatform, supers)}, nil
 }
 
-func (h EmailChangeApproversHandler) staff(ctx context.Context, q EmailChangeApproversQuery, platform tenant.ID) (EmailChangeApprovers, error) {
+func (h EmailChangeApproversHandler) staff(ctx context.Context, q EmailChangeApproversQuery, platform tenancy.ID) (EmailChangeApprovers, error) {
 	if platform.IsZero() {
 		return EmailChangeApprovers{}, fmt.Errorf("email_change_approvers: platform tenant: %w", tenant.ErrNotFound)
 	}
@@ -92,7 +93,7 @@ func (h EmailChangeApproversHandler) staff(ctx context.Context, q EmailChangeApp
 }
 
 // supers reads the tenant's super users only when the rule needs them.
-func (h EmailChangeApproversHandler) supers(ctx context.Context, tenantID tenant.ID, needed bool) ([]membership.ID, error) {
+func (h EmailChangeApproversHandler) supers(ctx context.Context, tenantID tenancy.ID, needed bool) ([]memberid.ID, error) {
 	if !needed {
 		return nil, nil
 	}

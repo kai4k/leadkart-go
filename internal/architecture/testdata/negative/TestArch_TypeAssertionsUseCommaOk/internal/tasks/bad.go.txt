@@ -1,0 +1,8 @@
+package tasks
+
+func F(v any) any {
+	x := v.(*T)
+	return x
+}
+
+type T struct{}

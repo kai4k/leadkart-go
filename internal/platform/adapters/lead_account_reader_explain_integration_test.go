@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-reason — seeds 30,000 accounts in one statement as the schema owner for realistic statistics; the
-//   repository writes one account at a time.
 
 package adapters_test
 

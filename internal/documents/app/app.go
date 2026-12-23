@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Application is the documents facade.
@@ -66,7 +65,7 @@ type NameReader interface {
 
 // LetterheadReader reads the company's letterhead as of a day.
 type LetterheadReader interface {
-	Letterhead(ctx context.Context, tenantID tenant.ID, day time.Time) (printdoc.Letterhead, error)
+	Letterhead(ctx context.Context, tenantID tenancy.ID, day time.Time) (printdoc.Letterhead, error)
 }
 
 // Deps is what the module is composed over.

@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -46,7 +45,7 @@ func TestBusinessDay_APaymentAndAnOrderAtTheSameInstantShareTheirDay(t *testing.
 	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	at := time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC)
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, uuid.NewString(), at)
 	addPayment(t, adapters.NewPaymentRepository(pool, tx), tid, o.ID().String(), payment.KindFull, 100, at)

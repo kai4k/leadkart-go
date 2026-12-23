@@ -32,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -43,7 +44,7 @@ import (
 
 func newTenant(t *testing.T) *tenant.Tenant {
 	t.Helper()
-	id := tenant.ID(ids.NewV7().String())
+	id := tenancy.ID(ids.NewV7().String())
 	// UUIDv7's leading chars are timestamp-derived → tests called in rapid
 	// succession would collide on a prefix slug. Use the trailing random
 	// portion (last 8 chars).
@@ -104,7 +105,7 @@ func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 	}
 
 	// Build a second tenant with a colliding slug.
-	id2 := tenant.ID(ids.NewV7().String())
+	id2 := tenancy.ID(ids.NewV7().String())
 	addr, _ := email.New("other@acme.test")
 	dup, err := tenant.New(id2, first.Slug(), "Other Pharma Ltd", "Other", addr, testNow)
 	if err != nil {

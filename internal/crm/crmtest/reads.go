@@ -2,7 +2,7 @@ package crmtest
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,7 +13,7 @@ import (
 )
 
 // LeadAssignee reads a lead's current assignee through the shipped GetCrmLeadAssignee.
-func LeadAssignee(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID string) string {
+func LeadAssignee(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) string {
 	t.Helper()
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	require.NoError(t, err)
@@ -30,7 +30,7 @@ func LeadAssignee(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantI
 
 // LeadAssignmentHistory lists a lead's assignment history (one big page) through
 // the shipped ListAssignmentHistoryPageByLead.
-func LeadAssignmentHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID string) []db.CrmAssignmentHistory {
+func LeadAssignmentHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) []db.CrmAssignmentHistory {
 	t.Helper()
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	require.NoError(t, err)
@@ -47,7 +47,7 @@ func LeadAssignmentHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool
 
 // LeadReminderHistory lists a lead's reminder moves (one big page) through the
 // shipped ListReminderAssignmentsByLead.
-func LeadReminderHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID string) []db.ListReminderAssignmentsByLeadRow {
+func LeadReminderHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) []db.ListReminderAssignmentsByLeadRow {
 	t.Helper()
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func LeadReminderHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 
 // LeadCallLogs lists a lead's call logs (one big page) through the shipped
 // ListCallLogsPageByLead.
-func LeadCallLogs(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID string) []db.CrmCallLog {
+func LeadCallLogs(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) []db.CrmCallLog {
 	t.Helper()
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	require.NoError(t, err)

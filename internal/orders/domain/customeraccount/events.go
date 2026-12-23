@@ -2,7 +2,7 @@ package customeraccount
 
 import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Source is how an account came to be: the closed list of the Registered events.
@@ -19,7 +19,7 @@ const (
 // Registered is recorded by both factories when an account is made: the repository's drain turns every
 // one of a transaction into one batched integration event ([Account.PullEvents]).
 type Registered struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	LeadID   string
 	Source   Source
 	// Origin is the import that landed it and its row's source key; zero for a manual account.

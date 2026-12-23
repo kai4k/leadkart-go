@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds leads with their projection columns (last_contacted_at,
-// next_follow_up_at) set directly; the events that fill them in production are tested in
-// lead_projection_integration_test.go.
 
 package adapters_test
 
@@ -19,9 +16,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Every filter returns exactly the leads it names, under the default sort, in one company beside another's
@@ -59,15 +59,18 @@ func TestListLeads_FiltersReturnExactlyTheirRows(t *testing.T) {
 			if tc == other {
 				name = "Other " + s.name
 			}
-			conv := any(nil)
+			var conv *time.Time
 			if s.stage == "converted" {
-				conv = day(3)
+				c := day(3)
+				conv = &c
 			}
-			_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, city, district, state_code,
-					pincode, gstin, has_gst, created_at, last_contacted_at, next_follow_up_at, assignee_membership_id, converted_at)
-				VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), $11, $12, $13, $14, $15, $16)`,
-				tc, s.stage, s.temp, name, s.phone, s.city, s.district, s.state, s.pin, s.gstin, s.gst, s.created, s.contacted, s.followUp, s.assignee, conv)
-			require.NoError(t, err, name)
+			phone := s.phone
+			require.NoError(t, seeddb.New(owner).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{
+				ID: uuid.NewString(), TenantID: tc.String(), Stage: s.stage, Temperature: s.temp, ContactName: name, PhoneE164: &phone,
+				City: s.city, District: s.district, StateCode: s.state, Pincode: s.pin, Gstin: s.gstin, HasGst: s.gst,
+				CreatedAt: pgconv.PgRequiredTimestamp(s.created), LastContactedAt: pgconv.PgTimestampPtr(s.contacted),
+				NextFollowUpAt: pgconv.PgTimestampPtr(s.followUp), Assignee: crmtest.UUIDPtrString(s.assignee), ConvertedAt: pgconv.PgTimestampPtr(conv),
+			}), name)
 		}
 	}
 	tctx := withTenantCtxFromString(ctx, tid.String())
@@ -108,7 +111,7 @@ func TestListLeads_FiltersReturnExactlyTheirRows(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), tc.filter, sort, pagination.Cursor{}, 50)
+			page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), tc.filter, sort, pagination.Cursor{}, 50)
 			require.NoError(t, err)
 			got := make([]string, 0, len(page.Items))
 			for _, l := range page.Items {

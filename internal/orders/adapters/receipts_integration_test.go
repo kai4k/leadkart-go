@@ -4,9 +4,6 @@
 // is bounded in TestMain.
 // arch-test:sql-contract — receipts, advance refunds and the receivable refresh's transfer out on real Postgres under
 // RLS: every column round trips, writes are refused without the customer's money lock, the earmark reads.
-// arch-test:raw-sql-reason — reads a receivable's columns as the schema owner (no repository reads applied_in or
-// received), and the plan gate seeds 30,000 receipts in one statement as the schema owner (foreign keys off: the plan,
-// not the order graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -20,10 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -119,10 +117,10 @@ func (b moneyBooks) receivableOf(documentID string) receivableColumns {
 	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(b.t))
 	require.NoError(b.t, err)
 	defer func() { _ = owner.Close(context.WithoutCancel(b.ctx)) }()
-	var c receivableColumns
-	require.NoError(b.t, owner.QueryRow(b.ctx, `SELECT received_paise, applied_in_paise, applied_out_paise, outstanding_paise
-		FROM orders.receivables WHERE tenant_id = $1 AND document_id = $2`, b.tid.String(), documentID).
-		Scan(&c.received, &c.appliedIn, &c.appliedOut, &c.outstanding))
+	row, err := ownerseed.New(owner).OrdersIZReadReceivableColumns(b.ctx,
+		ownerseed.OrdersIZReadReceivableColumnsParams{TenantID: b.tid.String(), DocumentID: documentID})
+	require.NoError(b.t, err)
+	c := receivableColumns{row.ReceivedPaise, row.AppliedInPaise, row.AppliedOutPaise, row.OutstandingPaise}
 	return c
 }
 
@@ -158,7 +156,7 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 		return nil
 	})
 	b.requireStoredReceipt(held)
-	canceller := creditapplication.Author{MembershipID: membership.ID(uuid.NewString())}
+	canceller := creditapplication.Author{MembershipID: memberid.ID(uuid.NewString())}
 	cancelled := b.updateReceipt(token, func(r *receipt.Receipt) error {
 		return r.Cancel("entered twice", canceller, b.actor, receipt.ForOrder{}, nowUTC().Add(time.Hour))
 	})
@@ -268,32 +266,16 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 
 	const seed = "rer"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	owner, q := replicaOwner(t)
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	// receipt g of company g % 5: a third with no order; the rest each the one token of its own order (md5(seed || 'o' ||
-	// g)), pending, held or released by the order's cancel by turns (an order holds at most one live token; an applied
-	// token needs its invoice's application row and is proved in the repository part above)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
-			on_account_paise, order_id, earmark, earmark_reason, created_at, created_by_membership_id)
-		SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
-		       current_date - (g % 300), 100,
-		       CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'o' || g)::uuid END,
-		       CASE WHEN g % 3 = 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
-		       CASE WHEN g % 3 <> 0 AND (g / 3) % 3 = 2 THEN 'order_cancelled' ELSE '' END,
-		       now() - (g || ' minutes')::interval, gen_random_uuid()
-		FROM generate_series(0, 29999) g`, seed)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
-	require.NoError(t, err)
+	// receipt g of company g % 5: a third with no order; the rest each the one token of its own order, pending, held or
+	// released by the order's cancel by turns (an applied token needs its invoice's application row, proved above)
+	require.NoError(t, q.OrdersIZSeedEarmarkedReceipts(ctx, seed))
+	pgtest.Analyze(t, owner, "orders.receipts")
 	pgtest.SeedTail(t, owner, tail, "orders.receipts") // and analysed
 
 	tid := pgtest.Company(seed, 0)
-	var orderID string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'o' || 5)::uuid::text`, seed).Scan(&orderID))
+	orderID := md5UUID(seed, "o", 5)
 	for _, name := range []string{"ListEarmarkedReceiptIDsByOrder", "GetHeldPaiseOfOrder"} {
 		st := pgtest.ShippedStatement(t, "sql/receipts.sql", name)
 		for mode, plan := range st.PlanBoth(t, ordersPool(t), tid, st.Args(t, nil, map[string]any{"tenant_id": tid, "order_id": orderID})...) {
@@ -409,7 +391,7 @@ func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T)
 	holder, err := owner.Begin(b.ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = holder.Rollback(context.WithoutCancel(b.ctx)) })
-	_, err = holder.Exec(b.ctx, `SELECT 1 FROM orders.receipts WHERE id = $1 FOR UPDATE`, rc.ID().String())
+	_, err = holder.Exec(b.ctx, pgtest.ShippedStatement(t, "sql/receipts.sql", "GetReceiptForUpdate").SQL, b.tid.String(), rc.ID().String())
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(b.ctx, 20*time.Second)

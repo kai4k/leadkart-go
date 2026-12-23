@@ -35,13 +35,16 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_PackageNamesLowercaseSingleWord(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PackageNamesLowercaseSingleWord", checkPackageNamesLowercaseSingleWord)
+}
 
-	root := internalDir(t)
+func checkPackageNamesLowercaseSingleWord(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	pkgRE := regexp.MustCompile(`^package\s+(\w+)\s*$`)
 	seen := map[string]struct{}{}
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		for _, ln := range strings.Split(string(src), "\n") {
 			m := pkgRE.FindStringSubmatch(strings.TrimSpace(ln))
 			if m == nil {
@@ -53,22 +56,18 @@ func TestArch_PackageNamesLowercaseSingleWord(t *testing.T) {
 			}
 			seen[name] = struct{}{}
 			if strings.Contains(name, "_") {
-				bad = append(bad, pathToSlash(path)+": "+name+" (underscore)")
+				out = append(out, finding{key: rel, msg: name + " (underscore)"})
 			}
 			for _, r := range name {
 				if r >= 'A' && r <= 'Z' {
-					bad = append(bad, pathToSlash(path)+": "+name+" (uppercase)")
+					out = append(out, finding{key: rel, msg: name + " (uppercase)"})
 					break
 				}
 			}
 			return
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("non-canonical package name (Effective Go: lowercase no underscore):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -88,8 +87,12 @@ func TestArch_PackageNamesLowercaseSingleWord(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SingleMethodInterfacesUseErSuffix(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SingleMethodInterfacesUseErSuffix", checkSingleMethodInterfacesUseErSuffix)
+}
 
-	root := internalDir(t)
+func checkSingleMethodInterfacesUseErSuffix(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
 	allowedSuffixes := []string{
 		"er", // Reader, Writer, Closer, Verifier, etc.
 		"or", // Validator (idiomatically -or in Go)
@@ -113,14 +116,16 @@ func TestArch_SingleMethodInterfacesUseErSuffix(t *testing.T) {
 		"Fake":          true, // *Fake interfaces in moduletest/
 	}
 
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if strings.Contains(slash, "/adapters/db/") {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.Contains(rel, "/adapters/db/") {
 			return
 		}
-		_, file := parseFile(t, path, src)
+		file := parseSource(t, rel, src)
+		if file == nil {
+			return
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			ts, ok := n.(*ast.TypeSpec)
 			if !ok {
@@ -158,15 +163,12 @@ func TestArch_SingleMethodInterfacesUseErSuffix(t *testing.T) {
 					return true
 				}
 			}
-			bad = append(bad, slash+": "+name)
+			out = append(out, finding{key: rel + ":" + name, msg: "single-method interface " + name + " lacks -er/-or suffix"})
 			return true
 		})
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("exported single-method interface doesn't end in -er/-or or known noun (Effective Go):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -185,13 +187,17 @@ func TestArch_SingleMethodInterfacesUseErSuffix(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ConstructorsNamedNewX(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ConstructorsNamedNewX", checkConstructorsNamedNewX)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkConstructorsNamedNewX(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
 	allowedPrefixes := []string{"New", "Must", "Open", "Init", "Make", "Build", "Get", "From", "Parse", "Create", "Decode", "Encode", "Load", "Provide", "Connect", "Try", "Wrap", "With", "Default", "Apply", "Setup", "Configure", "Register"}
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		slash := pathToSlash(path)
 		if strings.Contains(slash, "/adapters/db/") {
 			return
@@ -214,15 +220,11 @@ func TestArch_ConstructorsNamedNewX(t *testing.T) {
 					return true
 				}
 			}
-			bad = append(bad, slash+": "+name)
+			out = append(out, finding{key: fxaKey(root, path), msg: slash + ": " + name})
 			return true
 		})
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("exported (*T, error)-returning fn doesn't use New*/Must*/Open*/etc. prefix:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -238,17 +240,23 @@ func TestArch_ConstructorsNamedNewX(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ReceiverNamesShortAndConsistent(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ReceiverNamesShortAndConsistent", checkReceiverNamesShortAndConsistent)
+}
 
-	root := internalDir(t)
+func checkReceiverNamesShortAndConsistent(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
 	banned := map[string]bool{"self": true, "this": true, "me": true, "obj": true}
-	var bad []string
+	var out []finding
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if strings.Contains(slash, "/adapters/db/") {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.Contains(rel, "/adapters/db/") {
 			return
 		}
-		_, file := parseFile(t, path, src)
+		file := parseSource(t, rel, src)
+		if file == nil {
+			return
+		}
 		// (typeName -> set of receiver names seen)
 		recvByType := map[string]map[string]struct{}{}
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -264,10 +272,10 @@ func TestArch_ReceiverNamesShortAndConsistent(t *testing.T) {
 			rtype := exprString(recvField.Type)
 			rtype = strings.TrimPrefix(rtype, "*")
 			if banned[strings.ToLower(rname)] {
-				bad = append(bad, slash+": "+fd.Name.Name+" receiver "+rname+" banned (self/this/me)")
+				out = append(out, finding{key: rel + ":" + rtype, msg: fd.Name.Name + " receiver " + rname + " banned (self/this/me)"})
 			}
 			if len(rname) > 3 && rname != "_" {
-				bad = append(bad, slash+": "+fd.Name.Name+" receiver "+rname+" exceeds 3 chars")
+				out = append(out, finding{key: rel + ":" + rtype, msg: fd.Name.Name + " receiver " + rname + " exceeds 3 chars"})
 			}
 			if recvByType[rtype] == nil {
 				recvByType[rtype] = map[string]struct{}{}
@@ -283,15 +291,12 @@ func TestArch_ReceiverNamesShortAndConsistent(t *testing.T) {
 				for n := range names {
 					set = append(set, n)
 				}
-				bad = append(bad, slash+": "+typ+" inconsistent receivers "+strings.Join(set, "/"))
+				out = append(out, finding{key: rel + ":" + typ, msg: "inconsistent receivers " + strings.Join(set, "/")})
 			}
 		}
 	})
 
-	if len(bad) > 0 {
-		t.Fatalf("receiver naming violates Effective Go (short + consistent):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // Ensure filepath is used (it's pulled in via helpers).

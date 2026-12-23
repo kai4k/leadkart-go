@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -16,7 +16,7 @@ import (
 // ReverseAdvanceRefundCommand is the input of POST /advance-refunds/{id}/reversals: undo a refund paid by mistake with a
 // reversing row (ruling Q6). Its day is the company's business day.
 type ReverseAdvanceRefundCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Author is who undoes it: a member, or LeadKart's operator person inside the company's operator scope.
 	Author          creditapplication.Author
 	AdvanceRefundID advancerefund.ID

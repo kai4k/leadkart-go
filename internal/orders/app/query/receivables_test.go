@@ -10,7 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
@@ -22,12 +22,12 @@ type fakeReceivables struct {
 	listCalled bool
 }
 
-func (f *fakeReceivables) ListOpen(_ context.Context, _ tenant.ID, flt query.ReceivableFilter, _ pagination.Cursor, limit int) ([]query.ReceivableView, error) {
+func (f *fakeReceivables) ListOpen(_ context.Context, _ tenancy.ID, flt query.ReceivableFilter, _ pagination.Cursor, limit int) ([]query.ReceivableView, error) {
 	f.listCalled, f.gotFilter, f.gotLimit = true, flt, limit
 	return append([]query.ReceivableView(nil), f.rows...), nil
 }
 
-func (f *fakeReceivables) Get(_ context.Context, _ tenant.ID, id string) (query.ReceivableView, error) {
+func (f *fakeReceivables) Get(_ context.Context, _ tenancy.ID, id string) (query.ReceivableView, error) {
 	for _, r := range f.rows {
 		if r.InvoiceID == id {
 			return r, nil
@@ -36,13 +36,13 @@ func (f *fakeReceivables) Get(_ context.Context, _ tenant.ID, id string) (query.
 	return query.ReceivableView{}, query.ErrReceivableNotFound
 }
 
-func (f *fakeReceivables) Reminders(context.Context, tenant.ID, string) ([]query.ReminderView, error) {
+func (f *fakeReceivables) Reminders(context.Context, tenancy.ID, string) ([]query.ReminderView, error) {
 	return nil, nil
 }
 
 type fixedPolicy struct{ soon, offset int }
 
-func (p fixedPolicy) ReadPolicy(context.Context, tenant.ID) (commercepolicy.Versioned, error) {
+func (p fixedPolicy) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
 	v := commercepolicy.Initial()
 	v.Policy.Credit.DueSoonDays = p.soon
 	v.Policy.Expiry.BusinessDayUTCOffsetMinutes = p.offset
@@ -57,7 +57,7 @@ func d(s string) time.Time {
 	return t
 }
 
-const recTenant = tenant.ID("0190a000-0000-7000-8000-0000000000ff")
+const recTenant = tenancy.ID("0190a000-0000-7000-8000-0000000000ff")
 
 // 2026-12-10 12:00 IST is 06:30 UTC the same day; 2026-12-10 00:10 IST is 2026-12-09 18:40 UTC.
 func TestListReceivables_StatusIsDerivedOnTheBusinessDate(t *testing.T) {

@@ -16,7 +16,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -141,7 +141,7 @@ func TestCreditApplicationLists_ReadEachEntryWithItsNumbersAndReversal(t *testin
 	require.Equal(t, appIDs(all[:1]), appIDs(first.Items))
 	require.Equal(t, appIDs(all[1:3]), appIDs(next.Items))
 
-	other, err := adapters.CreditReader{Reader: b.reader}.ListPage(ctx, tenant.ID(ids.NewV7().String()),
+	other, err := adapters.CreditReader{Reader: b.reader}.ListPage(ctx, tenancy.ID(ids.NewV7().String()),
 		query.CreditApplicationFilter{PartyID: b.supplier.String()}, query.Page{PageSize: 50})
 	require.NoError(t, err)
 	require.NotNil(t, other.Items)

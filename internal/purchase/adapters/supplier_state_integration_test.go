@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — the GSTIN-implies-state CHECK is proved by writing the row past the domain,
-// which never writes it (a raw UPDATE as the application role, rolled back).
 
 package adapters_test
 
@@ -21,10 +19,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -37,13 +36,13 @@ import (
 
 type companyIn29 struct{}
 
-func (companyIn29) CompanyGST(_ context.Context, tid tenant.ID) (company.GST, error) {
+func (companyIn29) CompanyGST(_ context.Context, tid tenancy.ID) (company.GST, error) {
 	return company.GST{ID: tid.String(), Name: "Medisun Pharma", StateCode: "29"}, nil
 }
 
 type quarantineAll struct{}
 
-func (quarantineAll) Quarantined(context.Context, tenant.ID, string) (int64, error) {
+func (quarantineAll) Quarantined(context.Context, tenancy.ID, string) (int64, error) {
 	return 1_000, nil
 }
 
@@ -59,8 +58,8 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
 	ctx := t.Context()
-	tid := tenant.ID(ids.NewV7().String())
-	member := membership.ID(uuid.NewString())
+	tid := tenancy.ID(ids.NewV7().String())
+	member := memberid.ID(uuid.NewString())
 	h := command.NewImportSuppliersHandler(tx, repo, heldRows{}, &eventSpy{}, func() time.Time { return supplierImportedAt },
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
 	run := func(dryRun bool) bulkimport.LandingResult {
@@ -83,7 +82,9 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got.Details().StateCode)
 	// A GSTIN carries its state: the database refuses a GSTIN beside an empty state (review M-5).
-	require.ErrorContains(t, execAsTenant(t, pool, tid, `UPDATE purchase.suppliers SET gstin = '27AAPFU0939F1ZV' WHERE id = $1`, string(sid)),
+	require.ErrorContains(t, execAsTenant(t, pool, tid, func(q *ownerseed.Queries) error {
+		return q.SetGstinOfSupplier(ctx, ownerseed.SetGstinOfSupplierParams{Gstin: "27AAPFU0939F1ZV", ID: string(sid)})
+	}),
 		"chk_suppliers_state_with_gstin")
 	page, err := adapters.SupplierReader{Reader: adapters.NewReader(pool, tx)}.ListPage(ctx, tid, query.SupplierFilter{Missing: supplier.FieldState}, query.Page{PageSize: 50})
 	require.NoError(t, err)
@@ -129,14 +130,13 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	require.NoError(t, set.RequireStateToPurchase())
 }
 
-// execAsTenant runs one statement as the application role inside tid's tenant scope, rolled back.
-func execAsTenant(t *testing.T, pool *pgxpool.Pool, tid tenant.ID, sql string, args ...any) error {
+// execAsTenant runs one query as the application role inside tid's tenant scope, rolled back.
+func execAsTenant(t *testing.T, pool *pgxpool.Pool, tid tenancy.ID, run func(*ownerseed.Queries) error) error {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	rlstest.SetSessionTenant(t, ctx, tx, tid.String())
-	_, err = tx.Exec(ctx, sql, args...)
-	return err
+	rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid.String()))
+	return run(ownerseed.New(tx))
 }

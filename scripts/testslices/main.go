@@ -1,8 +1,8 @@
 // Command testslices runs a slow test package's slices at once, locally.
 //
-//	go run ./scripts/testslices -tags=integration -of=6 -p=6 -timeout=15m ./cmd/api/...
+//	go run ./scripts/testslices -tags=integration -of=6 -p=6 -timeout=15m ./internal/orders/...
 //
-// Why this exists: the whole cmd/api package takes ~28 minutes on one core,
+// Why this exists: a very large package can take tens of minutes on one core,
 // which is past the 20-minute ceiling for a local run, and the repo's rule is
 // to add slices rather than raise the timeout. CI already deals the package
 // across `scripts/testshard` slices, one per runner; this deals the same way

@@ -6,7 +6,7 @@ package paymenttest
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
@@ -39,7 +39,7 @@ func (r *FakeRepository) Add(_ context.Context, p *payment.Payment) error {
 }
 
 // GetByID returns the payment of the tenant or payment.ErrNotFound.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id payment.ID) (*payment.Payment, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id payment.ID) (*payment.Payment, error) {
 	p, ok := r.Payments[id]
 	if !ok || p.TenantID() != tenantID {
 		return nil, payment.ErrNotFound
@@ -48,7 +48,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id payme
 }
 
 // UpdateByID runs the mutator on the stored payment and drains its events.
-func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
 	p, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

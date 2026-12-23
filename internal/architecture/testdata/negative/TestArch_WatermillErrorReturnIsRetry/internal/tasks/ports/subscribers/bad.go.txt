@@ -1,0 +1,8 @@
+package subscribers
+
+func handle(msg *message.Message) error {
+	if err != nil {
+		return err
+	}
+	return nil
+}

@@ -3,7 +3,7 @@ package command
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -16,7 +16,7 @@ import (
 type ReservationLedger interface {
 	// ListOutstandingReservationsForOrder returns the net still-held reserved
 	// quantity per batch for the order. Empty → nothing to release/consume.
-	ListOutstandingReservationsForOrder(ctx context.Context, tenantID tenant.ID, orderRef string) ([]stockmovement.OutstandingReservation, error)
+	ListOutstandingReservationsForOrder(ctx context.Context, tenantID tenancy.ID, orderRef string) ([]stockmovement.OutstandingReservation, error)
 }
 
 // OutboxEnqueuer emits integration events no aggregate carries — here the

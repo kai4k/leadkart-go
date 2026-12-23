@@ -38,10 +38,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -72,12 +72,12 @@ func (i ID) String() string { return string(i) }
 type Spec struct {
 	BatchID             batch.ID
 	ProductID           product.ID
-	TenantID            tenant.ID
+	TenantID            tenancy.ID
 	Type                batch.MovementType
 	Quantity            int64
 	QuantityOnHandAfter int64
 	Reason              string
-	ActorMembershipID   membership.ID
+	ActorMembershipID   memberid.ID
 	SourceReference     *string
 }
 
@@ -86,12 +86,12 @@ type Movement struct {
 	id                  ID
 	batchID             batch.ID
 	productID           product.ID
-	tenantID            tenant.ID
+	tenantID            tenancy.ID
 	movementType        batch.MovementType
 	quantity            int64
 	quantityOnHandAfter int64
 	reason              string
-	actorMembershipID   membership.ID
+	actorMembershipID   memberid.ID
 	// operatorPersonID is the LeadKart staff person who posted an imported opening stock inside
 	// operator scope ([NewImported]); zero otherwise. Exactly one of it and actorMembershipID is set.
 	operatorPersonID uuid.UUID
@@ -245,7 +245,7 @@ func (m *Movement) BatchID() batch.ID { return m.batchID }
 func (m *Movement) ProductID() product.ID { return m.productID }
 
 // TenantID returns the FK to the tenant.
-func (m *Movement) TenantID() tenant.ID { return m.tenantID }
+func (m *Movement) TenantID() tenancy.ID { return m.tenantID }
 
 // Type returns the movement classifier.
 func (m *Movement) Type() batch.MovementType { return m.movementType }
@@ -261,7 +261,7 @@ func (m *Movement) QuantityOnHandAfter() int64 { return m.quantityOnHandAfter }
 func (m *Movement) Reason() string { return m.reason }
 
 // ActorMembershipID returns the membership that initiated the movement.
-func (m *Movement) ActorMembershipID() membership.ID { return m.actorMembershipID }
+func (m *Movement) ActorMembershipID() memberid.ID { return m.actorMembershipID }
 
 // OperatorPersonID returns the LeadKart staff person who posted the movement inside operator scope
 // (an imported opening stock, [NewImported]); zero when a member did.
@@ -282,12 +282,12 @@ type Snapshot struct {
 	ID                  ID
 	BatchID             batch.ID
 	ProductID           product.ID
-	TenantID            tenant.ID
+	TenantID            tenancy.ID
 	Type                batch.MovementType
 	Quantity            int64
 	QuantityOnHandAfter int64
 	Reason              string
-	ActorMembershipID   membership.ID
+	ActorMembershipID   memberid.ID
 	// OperatorPersonID is zero unless LeadKart staff posted the movement ([NewImported]).
 	OperatorPersonID uuid.UUID
 	SourceReference  *string

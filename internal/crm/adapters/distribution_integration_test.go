@@ -25,10 +25,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-func manualLeadFor(t *testing.T, tid tenant.ID, p crmlead.Profile) *crmlead.CrmLead {
+func manualLeadFor(t *testing.T, tid tenancy.ID, p crmlead.Profile) *crmlead.CrmLead {
 	t.Helper()
 	l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, p, uuid.NewString(), importedAt)
 	require.NoError(t, err)
@@ -40,7 +39,7 @@ func TestDistributionRepository_RulesRoundTripAndTheRotationAdvances(t *testing.
 	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewDistributionRepository(pool, pg.NewTransactor(pool))
-	tid, a, b, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	tid, a, b, by := tenancy.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
 
 	_, err := repo.GetByTenant(t.Context(), tid)
 	require.ErrorIs(t, err, distribution.ErrNotFound)
@@ -82,7 +81,7 @@ func TestDistributionRepository_PicksOpenLeadsAndFacts(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDistributionRepository(pool, tx)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
-	tid, member := tenant.ID(ids.NewV7().String()), uuid.NewString()
+	tid, member := tenancy.ID(ids.NewV7().String()), uuid.NewString()
 
 	pool1 := manualLeadFor(t, tid, crmlead.Profile{ContactName: "Pool One", PhoneE164: "+919876500101", Pincode: "411001", District: "Pune", StateCode: "27"})
 	open := manualLeadFor(t, tid, crmlead.Profile{ContactName: "Open", PhoneE164: "+919876500102"})
@@ -113,7 +112,7 @@ func TestDistributionRepository_PicksOpenLeadsAndFacts(t *testing.T) {
 	require.True(t, facts.Lost)
 	_, err = repo.RoutingFacts(t.Context(), tid, crmlead.ID(ids.NewV7().String()))
 	require.ErrorIs(t, err, command.ErrLeadNotFound)
-	_, err = repo.RoutingFacts(t.Context(), tenant.ID(ids.NewV7().String()), pool1.ID())
+	_, err = repo.RoutingFacts(t.Context(), tenancy.ID(ids.NewV7().String()), pool1.ID())
 	require.ErrorIs(t, err, command.ErrLeadNotFound, "another company's lead is not read")
 
 	pick := &distribution.Pick{Member: member, RuleIndex: 0}
@@ -145,7 +144,7 @@ func TestRouteLead_TheCapHoldsAcrossABurst(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDistributionRepository(pool, tx)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
-	tid, a, b, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	tid, a, b, by := tenancy.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	one := 1
 	rules, err := distribution.NewRules(tid, distribution.Input{CapOpenLeads: &one, Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a, b}}}}, by, importedAt)
 	require.NoError(t, err)
@@ -178,7 +177,7 @@ func TestDistributionRepository_ACustomerAwaitingItsOwnerIsNotRoutedOrAssigned(t
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDistributionRepository(pool, tx)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
-	tid, importer, rep, joined := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	tid, importer, rep, joined := tenancy.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	keys := crmlead.OwnerKeys{Mobile: "+919829000777"}
 	waiting := waitingCustomer(t, tid, "Waiting", "+919876500777", importer, keys)
 	require.NoError(t, leads.AddMany(t.Context(), tid, []*crmlead.CrmLead{waiting}))
@@ -214,7 +213,7 @@ func TestDistributionRepository_ASecondFirstWriteIsErrExists(t *testing.T) {
 	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewDistributionRepository(pool, pg.NewTransactor(pool))
-	tid, a, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString()
+	tid, a, by := tenancy.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString()
 	in := distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a}}}}
 	first, err := distribution.NewRules(tid, in, by, importedAt)
 	require.NoError(t, err)

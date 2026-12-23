@@ -7,12 +7,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -127,14 +127,14 @@ func (s server) listCreditApplications(w http.ResponseWriter, r *http.Request) {
 
 // answerSource answers a write on a source's credit (ADR 0074): the source as its own GET answers it, to a caller
 // who holds that GET's permission, else 204.
-func (s server) answerSource(w http.ResponseWriter, r *http.Request, tid tenant.ID, op string, err error, src command.SourceRef) {
+func (s server) answerSource(w http.ResponseWriter, r *http.Request, tid tenancy.ID, op string, err error, src command.SourceRef) {
 	readPerm, read := s.sourceRead(tid, src)
 	answerWrite(w, r, s, readPerm, op, err, read)
 }
 
 // sourceRead is the read permission and the GET of a source: the same conversion its GET route answers, so the
 // bytes are equal.
-func (s server) sourceRead(tid tenant.ID, src command.SourceRef) (string, func(ctx context.Context) (any, error)) {
+func (s server) sourceRead(tid tenancy.ID, src command.SourceRef) (string, func(ctx context.Context) (any, error)) {
 	pu := permission.IdentityPermissions.Purchase
 	switch src.Kind {
 	case creditapplication.SourcePayment:
@@ -162,5 +162,5 @@ func creditAuthor(w http.ResponseWriter, r *http.Request) (creditapplication.Aut
 	if a.MembershipID == uuid.Nil {
 		return creditapplication.Author{OperatorPersonID: a.OperatorPersonID.String()}, true
 	}
-	return creditapplication.Author{MembershipID: membership.ID(a.MembershipID.String())}, true
+	return creditapplication.Author{MembershipID: memberid.ID(a.MembershipID.String())}, true
 }

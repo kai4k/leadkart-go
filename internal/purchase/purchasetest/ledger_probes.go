@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 )
 
@@ -29,7 +29,7 @@ type OpeningRow struct {
 
 // InsertOpeningPayables writes the rows in one statement, the way an import chunk does, authored by
 // the member and tied to the import.
-func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, importID, memberID string, rows []OpeningRow) error {
+func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, importID, memberID string, rows []OpeningRow) error {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return err
@@ -76,7 +76,7 @@ func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, i
 func NewOpeningID() string { return uuid.NewString() }
 
 // OutstandingOf sums the outstanding paise of the opening payables.
-func OutstandingOf(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, openingIDs []string) (int64, error) {
+func OutstandingOf(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, openingIDs []string) (int64, error) {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return 0, err
@@ -102,7 +102,7 @@ type ApplicationAuthors struct{ CreatedBy, OperatorPerson string }
 
 // CreditApplicationAuthors lists the authors of every credit application of one supplier ("" for the
 // author that is not set).
-func CreditApplicationAuthors(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, supplierID string) ([]ApplicationAuthors, error) {
+func CreditApplicationAuthors(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, supplierID string) ([]ApplicationAuthors, error) {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func maxUUID() pgtype.UUID {
 }
 
 // CreditRowsOfSource counts a source's applications and reversals.
-func CreditRowsOfSource(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, sourceID string) (applications, reversals int, err error) {
+func CreditRowsOfSource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) (applications, reversals int, err error) {
 	rows, err := listBySource(ctx, tx, tenantID, sourceID)
 	if err != nil {
 		return 0, 0, err
@@ -153,7 +153,7 @@ func CreditRowsOfSource(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, sour
 }
 
 // LiveApplicationOf is the id of the one application of source to target that no reversal undoes.
-func LiveApplicationOf(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, sourceID, targetID string) (string, error) {
+func LiveApplicationOf(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID, targetID string) (string, error) {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return "", err
@@ -182,7 +182,7 @@ func LiveApplicationOf(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, sourc
 	return found[0], nil
 }
 
-func listBySource(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, sourceID string) ([]db.ListCreditApplicationsBySourceRow, error) {
+func listBySource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) ([]db.ListCreditApplicationsBySourceRow, error) {
 	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
 	if err != nil {
 		return nil, err

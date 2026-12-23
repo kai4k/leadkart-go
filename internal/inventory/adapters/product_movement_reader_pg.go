@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -34,7 +34,7 @@ func NewProductMovementReader(pool *pgxpool.Pool, tx *pg.Transactor) *ProductMov
 
 var _ query.ProductMovementReader = (*ProductMovementReader)(nil)
 
-func parseTenantAndProduct(tenantID tenant.ID, id product.ID) (tid, pid pgtype.UUID, err error) {
+func parseTenantAndProduct(tenantID tenancy.ID, id product.ID) (tid, pid pgtype.UUID, err error) {
 	t, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return tid, pid, fmt.Errorf("product ledger: parse tenant id %q: %w", tenantID, err)
@@ -47,13 +47,13 @@ func parseTenantAndProduct(tenantID tenant.ID, id product.ID) (tid, pid pgtype.U
 }
 
 // ProductExists satisfies [query.ProductMovementReader].
-func (r *ProductMovementReader) ProductExists(ctx context.Context, tenantID tenant.ID, id product.ID) (bool, error) {
+func (r *ProductMovementReader) ProductExists(ctx context.Context, tenantID tenancy.ID, id product.ID) (bool, error) {
 	tid, pid, err := parseTenantAndProduct(tenantID, id)
 	if err != nil {
 		return false, err
 	}
 	var exists bool
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		exists, qerr = r.q.WithTx(tx).ProductExistsForTenant(ctx, db.ProductExistsForTenantParams{TenantID: tid, ID: pid})
 		return qerr
@@ -65,7 +65,7 @@ func (r *ProductMovementReader) ProductExists(ctx context.Context, tenantID tena
 }
 
 // ListProductMovements satisfies [query.ProductMovementReader].
-func (r *ProductMovementReader) ListProductMovements(ctx context.Context, tenantID tenant.ID, id product.ID, t batch.MovementType, cursor pagination.Cursor, limit int) ([]query.ProductMovementView, error) {
+func (r *ProductMovementReader) ListProductMovements(ctx context.Context, tenantID tenancy.ID, id product.ID, t batch.MovementType, cursor pagination.Cursor, limit int) ([]query.ProductMovementView, error) {
 	tid, pid, err := parseTenantAndProduct(tenantID, id)
 	if err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func (r *ProductMovementReader) ListProductMovements(ctx context.Context, tenant
 		curAt = cursor.SortValue
 	}
 	out := []query.ProductMovementView{}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListMovementsByProductPage(ctx, db.ListMovementsByProductPageParams{
 			TenantID: tid, ProductID: pid, Type: string(t),
 			CursorOccurredAt: pgconv.PgRequiredTimestamp(curAt), CursorID: pgconv.PgUUID(curID),

@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ImportFollowUpRow is one row of the lead follow-ups kind (leads workbook v1, the Follow-ups sheet): a call
@@ -67,7 +66,7 @@ var callOutcomes = map[string]calllog.Outcome{
 
 // ImportFollowUpsCommand is one chunk of a lead follow-ups import; its members are [ImportCustomersCommand]'s.
 type ImportFollowUpsCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportFollowUpRow]
 	CommandID uuid.UUID
@@ -120,7 +119,7 @@ func (h ImportFollowUpsHandler) Handle(ctx context.Context, cmd ImportFollowUpsC
 	return bulkimport.RunChunk(ctx, bulkimport.ChunkSteps[ImportFollowUpRow]{Kind: bulkimport.KindLeadFollowUps,
 		InTenantTx: h.uow.WithinTenantTx,
 		Read: func(ctx context.Context, tid string, rowID uuid.UUID) (bulkimport.HeldRowView, error) {
-			return h.held.HeldRow(ctx, tenant.ID(tid), rowID)
+			return h.held.HeldRow(ctx, tenancy.ID(tid), rowID)
 		},
 		Conflict: func(err error) bool { return errors.Is(err, calllog.ErrSourceKeyTaken) },
 		Dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportFollowUpRow]) ([]bulkimport.Landed, error) {
@@ -130,7 +129,7 @@ func (h ImportFollowUpsHandler) Handle(ctx context.Context, cmd ImportFollowUpsC
 		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportFollowUpRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		bulkimport.ChunkIn[ImportFollowUpRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportFollowUpRow]{TenantID: tenancy.ID(cmd.TenantID), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released})
 }
 
@@ -183,7 +182,7 @@ type parsedCall struct {
 }
 
 // decide judges every row and builds the calls of the rows that land, in row order; it reads only.
-func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportFollowUpRow], mode decideMode, now time.Time,
+func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportFollowUpRow], mode decideMode, now time.Time,
 ) ([]bulkimport.Landed, []*calllog.CallLog, []integrationevents.FollowUpTouch, []bulkimport.Held, error) {
 	retry := mode == decideRetry
 	rows := req.Rows
@@ -282,7 +281,7 @@ func filedUnder(f crmlead.Filer, importer string) string {
 // filersOf reads, in one statement, who the leads of the rows no member was matched for are filed under. A lead a dry
 // run only assumes (its sheet lands in this import, so it has no id yet) has nobody to read: the dry run files its row
 // under the importer; the commit, which runs after the lead landed, reads the lead's owner or creator.
-func (h ImportFollowUpsHandler) filersOf(ctx context.Context, tenantID tenant.ID, parsed map[int]parsedCall, leadOf map[int]string, matches OwnerMatches) (map[crmlead.ID]crmlead.Filer, error) {
+func (h ImportFollowUpsHandler) filersOf(ctx context.Context, tenantID tenancy.ID, parsed map[int]parsedCall, leadOf map[int]string, matches OwnerMatches) (map[crmlead.ID]crmlead.Filer, error) {
 	var ids []crmlead.ID
 	for i, p := range parsed {
 		if leadOf[i] != "" && matches.memberOf(p.by.keys) == "" {
@@ -297,7 +296,7 @@ func (h ImportFollowUpsHandler) filersOf(ctx context.Context, tenantID tenant.ID
 }
 
 // matchMembers finds the members the parsed rows name as the caller, by mobile or email.
-func (h ImportFollowUpsHandler) matchMembers(ctx context.Context, tenantID tenant.ID, parsed map[int]parsedCall) (OwnerMatches, error) {
+func (h ImportFollowUpsHandler) matchMembers(ctx context.Context, tenantID tenancy.ID, parsed map[int]parsedCall) (OwnerMatches, error) {
 	var keySet crmlead.OwnerKeySet
 	for _, p := range parsed {
 		if p.by.keys.Mobile != "" {
@@ -321,7 +320,7 @@ func (h ImportFollowUpsHandler) matchMembers(ctx context.Context, tenantID tenan
 }
 
 // fileCall builds the call a landed row makes and the touch its lead gets (none when the lead id is not a UUID).
-func (h ImportFollowUpsHandler) fileCall(tenantID tenant.ID, importID uuid.UUID, key string, now time.Time, p parsedCall, leadID, by, byName string,
+func (h ImportFollowUpsHandler) fileCall(tenantID tenancy.ID, importID uuid.UUID, key string, now time.Time, p parsedCall, leadID, by, byName string,
 ) (*calllog.CallLog, []integrationevents.FollowUpTouch, error) {
 	origin, err := bulkimport.NewOrigin(importID, key)
 	if err != nil {
@@ -339,7 +338,7 @@ func (h ImportFollowUpsHandler) fileCall(tenantID tenant.ID, importID uuid.UUID,
 }
 
 // parents resolves the lead keys the rows name: the leads that carry them, and on a dry run the keys the run assumes.
-func (h ImportFollowUpsHandler) parents(ctx context.Context, tid tenant.ID, req bulkimport.LandingRequest[ImportFollowUpRow], leadKeys []string) (bulkimport.Parents, error) {
+func (h ImportFollowUpsHandler) parents(ctx context.Context, tid tenancy.ID, req bulkimport.LandingRequest[ImportFollowUpRow], leadKeys []string) (bulkimport.Parents, error) {
 	resolved := map[string]string{}
 	if keys := bulkimport.StorableKeys(leadKeys); len(keys) > 0 {
 		there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindLeads, keys)

@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var _ reminder.AssignmentLister = (*FakeRepository)(nil)
@@ -17,7 +17,7 @@ var _ reminder.AssignmentLister = (*FakeRepository)(nil)
 // ListByLead makes the fake repository the reminder-move history reader too: the SQL adapter writes
 // a history row for every [reminder.ReassignedEvent] in the move's transaction, so the fake derives
 // the same rows from the events it recorded. Newest first.
-func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
+func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
 	var rows []reminder.Assignment
 	for _, evs := range r.EmittedEventsByReminder {
 		for i, e := range evs {

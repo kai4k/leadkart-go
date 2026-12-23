@@ -9,8 +9,8 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
@@ -43,7 +43,7 @@ func NewPurchaseAlertSubscriber(create command.CreateNotificationHandler, recipi
 	return &PurchaseAlertSubscriber{create: create, recipients: recipients, log: log}
 }
 
-func (h *PurchaseAlertSubscriber) notify(ctx context.Context, tid tenant.ID, people []membership.ID, tpl command.CreateNotificationCommand) error {
+func (h *PurchaseAlertSubscriber) notify(ctx context.Context, tid tenancy.ID, people []memberid.ID, tpl command.CreateNotificationCommand) error {
 	if len(people) == 0 {
 		h.log.WarnContext(ctx, "notifications: a purchase alert has no recipient", "tenant_id", tid.String(), "entity", tpl.SourceEntityID)
 		return nil
@@ -60,7 +60,7 @@ func (h *PurchaseAlertSubscriber) notify(ctx context.Context, tid tenant.ID, peo
 
 // HandleOrderOverdue is the typed cqrs handler for purchase.order_overdue.v1.
 func (h *PurchaseAlertSubscriber) HandleOrderOverdue(ctx context.Context, evt *purchaseevents.OrderOverdueV1) error {
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	people, err := h.recipients.OrderAlertRecipients(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
@@ -77,7 +77,7 @@ func (h *PurchaseAlertSubscriber) HandleOrderOverdue(ctx context.Context, evt *p
 
 // HandleBillDue is the typed cqrs handler for purchase.bill_due.v1.
 func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purchaseevents.BillDueV1) error {
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	people, err := h.recipients.PaymentAlertRecipients(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
@@ -116,7 +116,7 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 
 // HandleJobWorkReturnDue is the typed cqrs handler for purchase.job_work_return_due.v1.
 func (h *PurchaseAlertSubscriber) HandleJobWorkReturnDue(ctx context.Context, evt *purchaseevents.JobWorkReturnDueV1) error {
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	people, err := h.recipients.JobWorkAlertRecipients(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("notifications purchase alert: recipients: %w", err)

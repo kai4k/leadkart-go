@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
@@ -32,7 +31,7 @@ const (
 // import applied oldest first for every customer the fingerprint's preview covered. LeadIDs and RestrictLeads are the
 // caller's lead scope: a customer outside it is never read or written.
 type ApplyImportCreditsCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	ImportID    string
 	Fingerprint string
 	// Author is the confirmer: a member, or LeadKart's operator person inside the company's operator scope.

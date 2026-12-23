@@ -19,6 +19,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"strings"
@@ -40,15 +41,20 @@ import (
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AggregatesHaveFactoryAndUnmarshal(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AggregatesHaveFactoryAndUnmarshal", checkAggregatesHaveFactoryAndUnmarshal)
+}
 
+func checkAggregatesHaveFactoryAndUnmarshal(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		pkgDir  string
 		missing []string
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
 		entries, err := readDirSafe(domainDir)
 		if err != nil {
 			continue
@@ -62,7 +68,7 @@ func TestArch_AggregatesHaveFactoryAndUnmarshal(t *testing.T) {
 			hasFactory := false
 			hasUnmarshal := false
 
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
+			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
 				_, f := parseFile(t, path, src)
 				ast.Inspect(f, func(n ast.Node) bool {
 					ts, isType := n.(*ast.TypeSpec)
@@ -102,15 +108,10 @@ func TestArch_AggregatesHaveFactoryAndUnmarshal(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("AGGREGATE FACTORY/UNMARSHAL VIOLATIONS — %d aggregate packages incomplete", len(violations))
-		t.Logf("Per ADR 0004 + Wild Workouts canon: every aggregate has TWO entry")
-		t.Logf("points — `New` validates invariants on creation; `UnmarshalFromDB`")
-		t.Logf("re-hydrates without re-validating.")
-		for _, v := range violations {
-			t.Errorf("%s — missing: %v", v.pkgDir, v.missing)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.pkgDir), msg: fmt.Sprintf("%s — missing: %v", v.pkgDir, v.missing)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -126,7 +127,12 @@ func TestArch_AggregatesHaveFactoryAndUnmarshal(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_DomainEventsSealed(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DomainEventsSealed", checkDomainEventsSealed)
+}
 
+func checkDomainEventsSealed(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file   string
 		typ    string
@@ -134,9 +140,9 @@ func TestArch_DomainEventsSealed(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			_, f := parseFile(t, path, src)
 			ast.Inspect(f, func(n ast.Node) bool {
 				ts, ok := n.(*ast.TypeSpec)
@@ -178,14 +184,10 @@ func TestArch_DomainEventsSealed(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("UNSEALED DOMAIN EVENT VIOLATIONS — %d", len(violations))
-		t.Logf("Per Vernon IDDD ch. 8: every domain `Event` interface MUST be")
-		t.Logf("sealed via an unexported marker method (e.g. `isTenantEvent()`).")
-		for _, v := range violations {
-			t.Errorf("%s — type %s: %s", v.file, v.typ, v.reason)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ, msg: fmt.Sprintf("%s — type %s: %s", v.file, v.typ, v.reason)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -202,7 +204,12 @@ func TestArch_DomainEventsSealed(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AggregatesNoPublicFields(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AggregatesNoPublicFields", checkAggregatesNoPublicFields)
+}
 
+func checkAggregatesNoPublicFields(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file  string
 		line  int
@@ -211,8 +218,8 @@ func TestArch_AggregatesNoPublicFields(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
 		entries, err := readDirSafe(domainDir)
 		if err != nil {
 			continue
@@ -224,7 +231,7 @@ func TestArch_AggregatesNoPublicFields(t *testing.T) {
 			pkgDir := filepath.Join(domainDir, e.Name())
 			isAgg := false
 			// First pass: detect aggregate via Repository interface.
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
+			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
 				_, f := parseFile(t, path, src)
 				ast.Inspect(f, func(n ast.Node) bool {
 					ts, ok := n.(*ast.TypeSpec)
@@ -246,7 +253,7 @@ func TestArch_AggregatesNoPublicFields(t *testing.T) {
 			//
 			// Heuristic for "root struct": exported, non-event, non-snapshot.
 			// We exclude *Event* + *Snapshot* + obvious VO suffixes.
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
+			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
 				fset, f := parseFile(t, path, src)
 				ast.Inspect(f, func(n ast.Node) bool {
 					ts, ok := n.(*ast.TypeSpec)
@@ -302,14 +309,10 @@ func TestArch_AggregatesNoPublicFields(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("AGGREGATE PUBLIC FIELD VIOLATIONS — %d", len(violations))
-		t.Logf("Per Vernon IDDD ch. 5: aggregate roots enforce invariants.")
-		t.Logf("Exported fields bypass the methods that would have validated.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s has exported field %s (must be unexported)", v.file, v.line, v.typ, v.field)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ + "." + v.field, msg: fmt.Sprintf("%s:%d — %s has exported field %s (must be unexported)", v.file, v.line, v.typ, v.field)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -327,11 +330,16 @@ func TestArch_AggregatesNoPublicFields(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ConstructionOnlyViaFactory", checkConstructionOnlyViaFactory)
+}
 
+func checkConstructionOnlyViaFactory(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	// Discover aggregate (pkg, type) pairs.
 	aggregates := map[string]string{} // pkg -> exported type
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
 		entries, err := readDirSafe(domainDir)
 		if err != nil {
 			continue
@@ -342,7 +350,7 @@ func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 			}
 			pkgDir := filepath.Join(domainDir, e.Name())
 			isAgg := false
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
+			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
 				_, f := parseFile(t, path, src)
 				ast.Inspect(f, func(n ast.Node) bool {
 					ts, ok := n.(*ast.TypeSpec)
@@ -371,7 +379,7 @@ func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 	}
 	var violations []violation
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
+	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		// Determine which aggregate package this file belongs to (if any).
 		slashPath := pathToSlash(path)
 		for pkg, typ := range aggregates {
@@ -408,14 +416,10 @@ func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Logf("AGGREGATE-LITERAL-OUTSIDE-PKG VIOLATIONS — %d", len(violations))
-		t.Logf("Per Wild Workouts: aggregates are constructed via New<X> or")
-		t.Logf("Unmarshal<X>FromDB. A composite literal bypasses the invariants.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s outside the aggregate's own package", v.file, v.line, v.expr)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.expr, msg: fmt.Sprintf("%s:%d — %s outside the aggregate's own package", v.file, v.line, v.expr)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -431,37 +435,12 @@ func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MutatorsEmitEventsOnStateChange", checkMutatorsEmitEventsOnStateChange)
+}
 
-	// Method-name allow-list: state-bearing methods that don't emit
-	// events by design (e.g. boolean is-getters that perform a small
-	// check).
-	// arch-relaxation: TestArch_MutatorsEmitEventsOnStateChange | Methods that carry state but emit no event by design (the drain, validators, is-getters).
-	allowMethods := map[string]bool{
-		"PullEvents": true, // canonical event-drain method
-		"Validate":   true,
-		"IsActive":   true,
-		"IsDeleted":  true,
-		"Equal":      true,
-	}
-
-	// Specific aggregate.Method pairs that mutate in-place without
-	// recordEvent because the paired ledger aggregate carries the
-	// event (Batch + StockMovement co-mutation in inventory) or
-	// because the change is structural and tracked via the row's
-	// version column.
-	type recv struct{ typ, method string }
-	// arch-relaxation: TestArch_MutatorsEmitEventsOnStateChange | Aggregate methods whose event is recorded by a paired ledger aggregate or by the state-machine advance (ADR 0058, ADR 0063 §4).
-	allowMethodsPerType := map[recv]bool{
-		{"Batch", "ApplyMovement"}:           true, // paired StockMovement emits the inventory.* event
-		{"Batch", "applyOutbound"}:           true, // paired StockMovement ledger row is the event
-		{"Batch", "applyQuarantineMovement"}: true, // the paired StockMovement row (quarantine, release_quarantine, write_off) is the event
-		{"Role", "ChangeHierarchyLevel"}:     true, // hierarchy edges aggregate owns the event surface (ADR 0058)
-		{"Order", "AttachInvoice"}:           true, // event emitted via advance(StateInvoiced, ...) per ADR 0063 §4 state-machine canon
-		{"Order", "AttachConsignment"}:       true, // links the note id only (state untouched); the order's row version tracks it, and the dispatched event is Order.ConfirmDispatch's
-		{"Product", "applyCatalogueUpdates"}: true, // sub-applier of Update; the single UpdatedEvent is emitted by Update after merging changed-field sets
-		{"Product", "applyExtendedUpdates"}:  true, // sub-applier of Update; the single UpdatedEvent is emitted by Update after merging changed-field sets
-	}
-
+func checkMutatorsEmitEventsOnStateChange(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -470,18 +449,15 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
+		fxaWalk(t, ext, domainDir, false, func(path string, src []byte) {
 			fset, f := parseFile(t, path, src)
 			pkgName := f.Name.Name
 			expected := strings.ToUpper(pkgName[:1]) + pkgName[1:]
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
 				if !ok || fd.Recv == nil || fd.Body == nil {
-					continue
-				}
-				if allowMethods[fd.Name.Name] {
 					continue
 				}
 				// Receiver must be the aggregate root type.
@@ -491,9 +467,6 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 				}
 				id, ok := rt.(*ast.Ident)
 				if !ok || id.Name != expected {
-					continue
-				}
-				if allowMethodsPerType[recv{typ: id.Name, method: fd.Name.Name}] {
 					continue
 				}
 				// Return list must include error.
@@ -542,16 +515,10 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 		})
 	}
 
-	if len(violations) > 0 {
-		t.Logf("MUTATOR-WITHOUT-EVENT VIOLATIONS — %d", len(violations))
-		t.Logf("Per Vernon IDDD ch. 8 + Wild Workouts canon: aggregate state")
-		t.Logf("changes emit domain events via recordEvent. A long-body method")
-		t.Logf("returning error that NEVER calls recordEvent is likely a silent")
-		t.Logf("mutation (or a hot-spot for missing event coverage).")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s.%s returns error + >10 LOC but never calls recordEvent", v.file, v.line, v.typ, v.fn)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ + "." + v.fn, msg: fmt.Sprintf("%s:%d — %s.%s returns error + >10 LOC but never calls recordEvent", v.file, v.line, v.typ, v.fn)})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -565,53 +532,38 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_UnmarshalFromDBDoesNotEmitEvents(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_UnmarshalFromDBDoesNotEmitEvents", checkUnmarshalFromDBDoesNotEmitEvents)
+}
 
-	type violation struct {
-		file string
-		line int
-		fn   string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			fset, f := parseFile(t, path, src)
-			for _, decl := range f.Decls {
-				fd, ok := decl.(*ast.FuncDecl)
-				if !ok || fd.Body == nil {
-					continue
-				}
-				name := fd.Name.Name
-				if !strings.HasPrefix(name, "Unmarshal") || !strings.HasSuffix(name, "FromDB") {
-					continue
-				}
-				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					if callName(call.Fun) == "recordEvent" {
-						violations = append(violations, violation{
-							file: path,
-							line: fset.Position(call.Pos()).Line,
-							fn:   name,
-						})
-					}
-					return true
-				})
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("UnmarshalFromDB EMITS EVENTS VIOLATIONS — %d", len(violations))
-		t.Logf("Rehydration must be silent. Events are emitted ONLY by")
-		t.Logf("factory + mutator methods, never during repository reads.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s calls recordEvent during rehydration", v.file, v.line, v.fn)
+func checkUnmarshalFromDBDoesNotEmitEvents(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if mod, rest, ok := internalModuleOf(goModule + rel); !ok || mod == "common" || mod == "architecture" || !under(rest, "domain") {
+			return
 		}
-	}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			name := fd.Name.Name
+			if !strings.HasPrefix(name, "Unmarshal") || !strings.HasSuffix(name, "FromDB") {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok && callName(call.Fun) == "recordEvent" {
+					out = append(out, finding{key: rel + ":" + name, msg: name + " calls recordEvent during rehydration; events come only from factories and mutators"})
+				}
+				return true
+			})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -626,57 +578,42 @@ func TestArch_UnmarshalFromDBDoesNotEmitEvents(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_UnmarshalFromDBDoesNotValidate(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_UnmarshalFromDBDoesNotValidate", checkUnmarshalFromDBDoesNotValidate)
+}
 
-	type violation struct {
-		file string
-		line int
-		fn   string
-		call string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			fset, f := parseFile(t, path, src)
-			for _, decl := range f.Decls {
-				fd, ok := decl.(*ast.FuncDecl)
-				if !ok || fd.Body == nil {
-					continue
-				}
-				name := fd.Name.Name
-				if !strings.HasPrefix(name, "Unmarshal") || !strings.HasSuffix(name, "FromDB") {
-					continue
-				}
-				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					cn := callName(call.Fun)
-					if strings.HasPrefix(cn, "validate") || strings.HasPrefix(cn, "Validate") {
-						violations = append(violations, violation{
-							file: path,
-							line: fset.Position(call.Pos()).Line,
-							fn:   name,
-							call: cn,
-						})
-					}
-					return true
-				})
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Logf("UnmarshalFromDB RE-VALIDATES VIOLATIONS — %d", len(violations))
-		t.Logf("Rehydration trusts the DB. Validation happens at write-time")
-		t.Logf("(in the factory or mutator); re-validating on read costs CPU")
-		t.Logf("and risks rejecting historical rows.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s calls %s() during rehydration", v.file, v.line, v.fn, v.call)
+func checkUnmarshalFromDBDoesNotValidate(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if mod, rest, ok := internalModuleOf(goModule + rel); !ok || mod == "common" || mod == "architecture" || !under(rest, "domain") {
+			return
 		}
-	}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			name := fd.Name.Name
+			if !strings.HasPrefix(name, "Unmarshal") || !strings.HasSuffix(name, "FromDB") {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if cn := callName(call.Fun); strings.HasPrefix(cn, "validate") || strings.HasPrefix(cn, "Validate") {
+					out = append(out, finding{key: rel + ":" + name, msg: name + " calls " + cn + "() during rehydration; the DB is trusted, validation happens at write time"})
+				}
+				return true
+			})
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -691,7 +628,12 @@ func TestArch_UnmarshalFromDBDoesNotValidate(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AggregateIDsUseTypedIDs(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AggregateIDsUseTypedIDs", checkAggregateIDsUseTypedIDs)
+}
 
+func checkAggregateIDsUseTypedIDs(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	type violation struct {
 		file string
 		line int
@@ -699,8 +641,8 @@ func TestArch_AggregateIDsUseTypedIDs(t *testing.T) {
 	}
 	var violations []violation
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
 		entries, err := readDirSafe(domainDir)
 		if err != nil {
 			continue
@@ -713,7 +655,7 @@ func TestArch_AggregateIDsUseTypedIDs(t *testing.T) {
 			pkgName := e.Name()
 			expected := strings.ToUpper(pkgName[:1]) + pkgName[1:]
 
-			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
+			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
 				fset, f := parseFile(t, path, src)
 				ast.Inspect(f, func(n ast.Node) bool {
 					ts, ok := n.(*ast.TypeSpec)
@@ -757,13 +699,8 @@ func TestArch_AggregateIDsUseTypedIDs(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("AGGREGATE-ID TYPED-ID VIOLATIONS — %d", len(violations))
-		t.Logf("Per Wild Workouts: aggregate `id` is a named type (e.g.")
-		t.Logf("`tenant.ID`), not raw string / uuid.UUID. Typed IDs prevent")
-		t.Logf("cross-aggregate ID swaps + isolate repr changes.")
-		for _, v := range violations {
-			t.Errorf("%s:%d — %s.id is not a typed ID (use named type ending in `ID`)", v.file, v.line, v.typ)
-		}
+	for _, v := range violations {
+		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ, msg: fmt.Sprintf("%s:%d — %s.id is not a typed ID (use named type ending in `ID`)", v.file, v.line, v.typ)})
 	}
+	return out
 }

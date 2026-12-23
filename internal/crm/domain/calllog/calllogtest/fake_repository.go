@@ -38,9 +38,9 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is the in-memory implementation of
@@ -80,7 +80,7 @@ func (r *FakeRepository) Add(_ context.Context, c *calllog.CallLog) error {
 // GetByID returns the call log from the supplied tenant or
 // [calllog.ErrNotFound]. Cross-tenant rows return ErrNotFound to
 // mirror the SQL adapter's RLS-bound behavior.
-func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id calllog.ID) (*calllog.CallLog, error) {
+func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id calllog.ID) (*calllog.CallLog, error) {
 
 	c, ok := r.ByID[id]
 	if !ok {
@@ -93,7 +93,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id calll
 }
 
 // ListPageByLead mirrors the adapter's keyset page: newest first on (logged_at, id).
-func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
+func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error) {
 	rows := r.ForLead(tenantID, leadID)
 	slices.SortFunc(rows, func(a, b *calllog.CallLog) int {
 		if c := b.LoggedAt().Compare(a.LoggedAt()); c != 0 {
@@ -115,7 +115,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 // ForLead is a test helper, not part of [calllog.Repository]: every call log of the (tenant, leadID)
 // in unspecified order. Cross-tenant rows are filtered out to mirror the SQL adapter's RLS-bound
 // behavior. The newest-first keyset order is [FakeRepository.ListPageByLead] and the adapter's.
-func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*calllog.CallLog {
+func (r *FakeRepository) ForLead(tenantID tenancy.ID, leadID crmlead.ID) []*calllog.CallLog {
 	out := []*calllog.CallLog{}
 	for _, c := range r.ByID {
 		if c.TenantID() != tenantID {
@@ -129,7 +129,7 @@ func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*calll
 }
 
 // AddMany stores the calls of one import chunk; a source key already held is [calllog.ErrSourceKeyTaken].
-func (r *FakeRepository) AddMany(_ context.Context, _ tenant.ID, calls []*calllog.CallLog) error {
+func (r *FakeRepository) AddMany(_ context.Context, _ tenancy.ID, calls []*calllog.CallLog) error {
 	for _, c := range calls {
 		for _, have := range r.ByID {
 			if c.SourceKey() != "" && have.TenantID() == c.TenantID() && have.SourceKey() == c.SourceKey() {
@@ -145,7 +145,7 @@ func (r *FakeRepository) AddMany(_ context.Context, _ tenant.ID, calls []*calllo
 }
 
 // ListIDsBySourceKeys is the calls of tenantID carrying one of keys.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]calllog.Keyed, error) {
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy.ID, keys []string) (map[string]calllog.Keyed, error) {
 	out := map[string]calllog.Keyed{}
 	for _, c := range r.ByID {
 		if c.TenantID() == tenantID && c.SourceKey() != "" && slices.Contains(keys, c.SourceKey()) {

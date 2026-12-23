@@ -15,9 +15,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CrmLeadRepository is the pgx/sqlc-backed implementation of
@@ -57,7 +57,7 @@ func (r *CrmLeadRepository) Add(ctx context.Context, l *crmlead.CrmLead) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, l)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, l.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(l.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, l)
 	})
 }
@@ -116,7 +116,7 @@ var _ crmlead.PhoneFinder = (*CrmLeadRepository)(nil)
 
 // FindByPhone satisfies [crmlead.PhoneFinder]: the oldest lead of the company holding phone, other
 // than except (the lead being edited; "" when creating), or [crmlead.ErrNotFound].
-func (r *CrmLeadRepository) FindByPhone(ctx context.Context, tenantID tenant.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
+func (r *CrmLeadRepository) FindByPhone(ctx context.Context, tenantID tenancy.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return crmlead.PhoneHolder{}, fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
@@ -138,14 +138,14 @@ func (r *CrmLeadRepository) FindByPhone(ctx context.Context, tenantID tenant.ID,
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return holder, run(ctx, tx)
 	}
-	return holder, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+	return holder, r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
 
 // GetByID satisfies [crmlead.Repository]. Tenant-scoped read — GUC
 // bound from the explicit tenantID parameter (TDL canon per ADR 0062).
-func (r *CrmLeadRepository) GetByID(ctx context.Context, tenantID tenant.ID, id crmlead.ID) (*crmlead.CrmLead, error) {
+func (r *CrmLeadRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id crmlead.ID) (*crmlead.CrmLead, error) {
 	var out *crmlead.CrmLead
-	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		got, err := loadLead(ctx, q, id, false)
 		if err != nil {
@@ -163,13 +163,13 @@ func (r *CrmLeadRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 // GetBySourcePurchaseID satisfies [crmlead.Repository] — subscriber
 // idempotency lookup. Tenant-scoped — GUC bound from the explicit
 // tenantID parameter.
-func (r *CrmLeadRepository) GetBySourcePurchaseID(ctx context.Context, tenantID tenant.ID, purchaseID string) (*crmlead.CrmLead, error) {
+func (r *CrmLeadRepository) GetBySourcePurchaseID(ctx context.Context, tenantID tenancy.ID, purchaseID string) (*crmlead.CrmLead, error) {
 	pid, err := uuid.Parse(purchaseID)
 	if err != nil {
 		return nil, fmt.Errorf("crm lead repo: parse purchase_id %q: %w", purchaseID, err)
 	}
 	var out *crmlead.CrmLead
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.GetCrmLeadByPurchaseID(ctx, pgconv.PgUUID(pid))
 		if err != nil {
@@ -210,14 +210,14 @@ func (r *CrmLeadRepository) GetBySourcePurchaseID(ctx context.Context, tenantID 
 // carries one. GUC bound from the explicit tenantID parameter.
 func (r *CrmLeadRepository) UpdateByID(
 	ctx context.Context,
-	tenantID tenant.ID,
+	tenantID tenancy.ID,
 	id crmlead.ID,
 	updateFn func(*crmlead.CrmLead) (bool, error),
 ) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, id, updateFn)
 	})
 }
@@ -422,7 +422,7 @@ func drainLeadEvents(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
 
 // drainLeadsEvents writes the events the leads recorded to the outbox as one write: the Registered events of
 // one source and import are one integration event, whatever the number of leads.
-func drainLeadsEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+func drainLeadsEvents(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, ls []*crmlead.CrmLead) error {
 	var asAny []any
 	for _, l := range ls {
 		for _, e := range l.PullEvents() {
@@ -469,7 +469,7 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 	}
 	return crmlead.UnmarshalFromDB(crmlead.Snapshot{
 		ID:                   crmlead.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		TenantID:             tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		SourcePurchaseID:     uuidStringOrEmpty(row.SourcePurchaseID),
 		SourcePlatformLeadID: uuidStringOrEmpty(row.SourcePlatformLeadID),
 		Stage:                stage,

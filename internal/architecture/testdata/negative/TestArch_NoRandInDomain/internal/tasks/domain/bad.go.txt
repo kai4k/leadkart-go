@@ -1,0 +1,5 @@
+package domain
+
+import "math/rand"
+
+var _ = rand.Int

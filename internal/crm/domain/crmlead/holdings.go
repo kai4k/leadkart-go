@@ -3,7 +3,7 @@ package crmlead
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Holdings is what one member holds on leads: their leads by stage (a stage with none is absent)
@@ -16,5 +16,5 @@ type Holdings struct {
 
 // HoldingsReader reads [Holdings]. Read-only; the SQL adapter counts, it never loads aggregates.
 type HoldingsReader interface {
-	HoldingsOf(ctx context.Context, tenantID tenant.ID, member string) (Holdings, error)
+	HoldingsOf(ctx context.Context, tenantID tenancy.ID, member string) (Holdings, error)
 }

@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -38,7 +38,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	products := adapters.NewProductRepository(pool, tx)
 
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	p, err := product.New(
 		product.ID(ids.NewV7().String()),
 		tid, actor,
@@ -104,7 +104,7 @@ func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	products := adapters.NewProductRepository(pool, tx)
 
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	p, _ := product.New(product.ID(ids.NewV7().String()), tid, actor,
 		product.Spec{SKU: "IDEM-1", Name: "Idem", DosageForm: "Tablet",
 			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)

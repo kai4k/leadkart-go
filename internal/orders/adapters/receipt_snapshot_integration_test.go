@@ -1,16 +1,13 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
-// arch-test:raw-sql-reason — seeds five receipts as the schema owner (foreign keys off: the snapshot, not the order graph, is under test) and cancels them between two statements of one read.
 
 package adapters_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -18,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -30,21 +27,11 @@ func TestReceiptList_TheWalkAndThePageReadOneSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-	        earmark, earmark_reason, created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, 7000 + g, gen_random_uuid(), 500, 'upi', current_date - g, 500,
-	          'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
-	   FROM generate_series(0, 4) g`, tid)
-	require.NoError(t, err)
+	_, seed := replicaOwner(t)
+	require.NoError(t, seed.OrdersIZSeedSnapshotReceipts(ctx, tid.String()))
 
 	cancelAll := func() {
-		_, cerr := owner.Exec(ctx, `UPDATE orders.receipts SET cancelled_at = now(), cancel_reason = 'entered twice', cancelled_by_membership_id = gen_random_uuid() WHERE tenant_id = $1`, tid)
-		require.NoError(t, cerr)
+		require.NoError(t, seed.OrdersIZCancelReceiptsOfTenant(ctx, tid.String()))
 	}
 	hook := pgtest.NewBeforeStatement("ListReceiptsByIDs", cancelAll)
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
@@ -55,14 +42,14 @@ func TestReceiptList_TheWalkAndThePageReadOneSnapshot(t *testing.T) {
 	t.Cleanup(pool.Close)
 
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
-	scan, err := reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), query.ReceiptFilter{Statuses: []string{"unapplied"}},
+	scan, err := reader.ListReceiptsPage(ctx, tenancy.ID(tid.String()), query.ReceiptFilter{Statuses: []string{"unapplied"}},
 		listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 20)
 	require.NoError(t, err)
 	require.Len(t, scan.Rows, 5, "the walk saw the five unapplied receipts")
 	for _, r := range scan.Rows {
 		require.Nil(t, r.CancelledAt, "the page holds the walk's view: %s was cancelled after the walk", r.Number)
 	}
-	after, err := reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), query.ReceiptFilter{Statuses: []string{"unapplied"}},
+	after, err := reader.ListReceiptsPage(ctx, tenancy.ID(tid.String()), query.ReceiptFilter{Statuses: []string{"unapplied"}},
 		listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 20)
 	require.NoError(t, err)
 	require.Empty(t, after.Rows, "the next read sees the cancels")

@@ -18,17 +18,17 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
-func newLockFixture(t *testing.T) (*adapters.WorkItemRepository, tenant.ID, workitem.ID, string, time.Time) {
+func newLockFixture(t *testing.T) (*adapters.WorkItemRepository, tenancy.ID, workitem.ID, string, time.Time) {
 	t.Helper()
 	pool := sharedPG.Pool(t)
 	repo := adapters.NewWorkItemRepository(pool, pg.NewTransactor(pool))
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	owner := uuid.NewString()
 	id := workitem.ID(uuid.NewString())
 	w, err := workitem.NewManual(workitem.NewParams{
@@ -74,7 +74,7 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	holder := make(chan uint32, 1)
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- pg.NewTransactor(sharedPG.Pool(t)).WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		firstDone <- pg.NewTransactor(sharedPG.Pool(t)).WithinTenantTx(t.Context(), tenancy.ID(tid), func(ctx context.Context) error {
 			tx, _ := pg.TxFromContext(ctx)
 			holder <- tx.Conn().PgConn().PID()
 			return repo.UpdateByID(ctx, tid, id, func(w *workitem.WorkItem) (bool, error) {
@@ -139,7 +139,7 @@ func TestWorkItemRepository_DashboardCountsFollowTheListRule(t *testing.T) {
 func TestWorkItemRepository_OtherTenantsTaskIsNotFound(t *testing.T) {
 	t.Parallel()
 	repo, _, id, _, now := newLockFixture(t)
-	err := repo.UpdateByID(t.Context(), tenant.ID(uuid.NewString()), id, func(w *workitem.WorkItem) (bool, error) {
+	err := repo.UpdateByID(t.Context(), tenancy.ID(uuid.NewString()), id, func(w *workitem.WorkItem) (bool, error) {
 		return true, w.Reassign(uuid.NewString(), uuid.NewString(), "", now)
 	})
 	require.ErrorIs(t, err, workitem.ErrNotFound)

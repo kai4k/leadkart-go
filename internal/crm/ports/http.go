@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -22,9 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // pincodeRE mirrors the CHECK constraint on crm.crm_leads.pincode
@@ -169,7 +168,7 @@ func scopeAssignees(scope leadscope.Scope) []string {
 // leftInScope lists the members who have left and whose leads the caller may see: every
 // leaver of the company for an all-scope caller, the leavers inside the team otherwise. The list is
 // non-nil even when empty, so "nobody" is never mistaken for "no filter".
-func leftInScope(ctx context.Context, a app.Application, tid tenant.ID, scope leadscope.Scope) ([]string, error) {
+func leftInScope(ctx context.Context, a app.Application, tid tenancy.ID, scope leadscope.Scope) ([]string, error) {
 	if a.Directory == nil {
 		return nil, errors.New("crm: no member directory wired")
 	}
@@ -213,7 +212,7 @@ func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return
@@ -235,7 +234,7 @@ func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 // readLeadDto is the single-lead read shared by GET and every lead write's answer
 // (ADR 0074), under the same assignee scoping: a lead assigned to someone else is
 // query.ErrLeadNotFound, exactly as a lead that does not exist.
-func readLeadDto(ctx context.Context, a app.Application, tid tenant.ID, id crmlead.ID) (LeadDto, error) {
+func readLeadDto(ctx context.Context, a app.Application, tid tenancy.ID, id crmlead.ID) (LeadDto, error) {
 	scope, err := assigneeScope(ctx, a)
 	if err != nil {
 		return LeadDto{}, err
@@ -253,7 +252,7 @@ func readLeadDto(ctx context.Context, a app.Application, tid tenant.ID, id crmle
 // writeLeadResult answers a lead write (ADR 0074): the lead as GET
 // /crm/leads/{leadId} returns it, to a caller who holds crm.leads.read and sees
 // the lead under the assignee scoping; otherwise 204 once the write committed.
-func writeLeadResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id crmlead.ID, op string, err error) {
+func writeLeadResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, id crmlead.ID, op string, err error) {
 	httpanswer.Answer(w, r, httpanswer.Mutation[LeadDto]{
 		Log: log, What: "crm: read lead after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapMutationErr(w, log, r, err, op) },
@@ -275,7 +274,7 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return
@@ -335,7 +334,7 @@ func handleChangeStage(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return
@@ -374,7 +373,7 @@ func handleChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return
@@ -413,7 +412,7 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return
@@ -475,7 +474,7 @@ func handleConvertLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return
@@ -504,7 +503,7 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		tid := tenant.ID(effTenant)
+		tid := tenancy.ID(effTenant)
 		id, ok := parseLeadID(w, r)
 		if !ok {
 			return

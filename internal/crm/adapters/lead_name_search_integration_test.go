@@ -2,8 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds leads as the schema owner (600 of them in one statement, with the owner and the
-// created time set directly); the repository inserts one aggregate at a time.
 
 package adapters_test
 
@@ -18,9 +16,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A name search under any sort is the same list as the company's walk of that sort cut to the names that start with the
@@ -40,7 +39,7 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 		var cursor pagination.Cursor
 		for pages := 0; ; pages++ {
 			require.Less(t, pages, 80, "the cursor never ends")
-			page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), f, sort, cursor, 3)
+			page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), f, sort, cursor, 3)
 			require.NoError(t, err)
 			for _, it := range page.Items {
 				ids = append(ids, it.Lead.ID().String())
@@ -94,17 +93,11 @@ func TestLeadList_NameSearchUnderAnotherSortIsAWalkNotARefusal(t *testing.T) {
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	// 2,500 leads, newest first by g: the three called "Rare" are the oldest (g 2,498 to 2,500), more than two budgets of the created order away; 1,500
 	// start "Bulk" and three of those are mine
-	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at, assignee_membership_id)
-		SELECT gen_random_uuid(), $1, 'new', 'warm',
-		       CASE WHEN g > 2497 THEN 'Rare ' || g WHEN g <= 3 THEN 'Bulk mine ' || g WHEN g <= 1500 THEN 'Bulk ' || g ELSE 'Other ' || g END,
-		       '+9198' || lpad(g::text, 8, '0'), now() - (g || ' minutes')::interval,
-		       CASE WHEN g <= 3 THEN $2::uuid END
-		FROM generate_series(1, 2500) g`, tid, mine)
-	require.NoError(t, err)
+	require.NoError(t, seeddb.New(owner).SeedNameSearchLeads(ctx, seeddb.SeedNameSearchLeadsParams{TenantID: tid.String(), Mine: mine.String()}))
 	tctx := withTenantCtxFromString(ctx, tid.String())
 	list := func(f crmlead.ListFilter, sort string, c pagination.Cursor) pagination.Page[crmlead.Listed] {
 		key, dir, _ := strings.Cut(sort, ":")
-		page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), f, listquery.Sort{Key: key, Dir: listquery.Dir(dir)}, c, 50)
+		page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), f, listquery.Sort{Key: key, Dir: listquery.Dir(dir)}, c, 50)
 		require.NoError(t, err, sort)
 		return page
 	}

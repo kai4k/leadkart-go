@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
@@ -18,7 +18,7 @@ import (
 
 type fakeBanks map[string]command.BankAccountInfo
 
-func (f fakeBanks) BankAccount(_ context.Context, _ tenant.ID, id string) (command.BankAccountInfo, error) {
+func (f fakeBanks) BankAccount(_ context.Context, _ tenancy.ID, id string) (command.BankAccountInfo, error) {
 	b, ok := f[id]
 	if !ok {
 		return command.BankAccountInfo{}, command.ErrBankAccountNotFound

@@ -5,12 +5,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy/rolehierarchytest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ----- GetRoleHandler ------------------------------------------------------
@@ -161,7 +161,7 @@ type edgesErrRepo struct {
 	err error
 }
 
-func (r edgesErrRepo) GetActiveByChild(_ context.Context, _ tenant.ID, _ role.ID) (*rolehierarchy.Edge, error) {
+func (r edgesErrRepo) GetActiveByChild(_ context.Context, _ tenancy.ID, _ role.ID) (*rolehierarchy.Edge, error) {
 	return nil, r.err
 }
 
@@ -225,7 +225,7 @@ type rolesListErrRepo struct {
 	err error
 }
 
-func (r rolesListErrRepo) ListByTenant(_ context.Context, _ tenant.ID) ([]*role.Role, error) {
+func (r rolesListErrRepo) ListByTenant(_ context.Context, _ tenancy.ID) ([]*role.Role, error) {
 	return nil, r.err
 }
 

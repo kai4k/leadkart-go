@@ -6,10 +6,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings/commercesettingstest"
 	"github.com/leadkart/leadkart-go/internal/companysettings/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -26,7 +26,7 @@ func TestTenantRegisteredSubscriber_SeedsVersionOneOnceAndReplayIsHarmless(t *te
 			t.Fatalf("Handle: %v", err)
 		}
 	}
-	stored := repo.Store[tenant.ID(tid.String())]
+	stored := repo.Store[tenancy.ID(tid.String())]
 	if stored.Version != 1 {
 		t.Fatalf("a registered tenant gets version 1 through the normal path, got %d", stored.Version)
 	}

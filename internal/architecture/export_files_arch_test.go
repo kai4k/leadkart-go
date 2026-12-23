@@ -18,7 +18,7 @@ func TestArch_OnlyTheExporterWritesFiles(t *testing.T) {
 func checkOnlyTheExporterWritesFiles(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	for _, top := range []string{"internal", "cmd"} {
+	for _, top := range []string{"internal", "internal/host", "cmd"} {
 		walkSources(t, root, top, ext, false, func(rel string, src []byte) {
 			if strings.HasPrefix(rel, "internal/common/tablehttp/") || strings.HasPrefix(rel, "internal/documents/ports/") {
 				return

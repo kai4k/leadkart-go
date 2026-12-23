@@ -11,9 +11,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
@@ -39,7 +39,7 @@ func newID() string { return ids.NewV7().String() }
 // passThroughUoW runs fn directly: no real transaction (the integration tests prove atomicity).
 type passThroughUoW struct{ runs atomic.Int32 }
 
-func (u *passThroughUoW) WithinTenantTx(ctx context.Context, _ string, fn func(ctx context.Context) error) error {
+func (u *passThroughUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(ctx context.Context) error) error {
 	u.runs.Add(1)
 	return fn(ctx)
 }
@@ -49,12 +49,12 @@ var _ pg.TenantUnitOfWork = (*passThroughUoW)(nil)
 // fakeMaterialLock takes no lock: there is no transaction here (the integration tests prove the locking).
 type fakeMaterialLock struct{}
 
-func (fakeMaterialLock) LockMaterials(context.Context, tenant.ID) error { return nil }
+func (fakeMaterialLock) LockMaterials(context.Context, tenancy.ID) error { return nil }
 
 // counter is the gap-free allocator, in memory.
 type counter struct{ next map[docnumber.Kind]int64 }
 
-func (c *counter) Allocate(_ context.Context, _ tenant.ID, _ membership.ID, kind docnumber.Kind) (int64, error) {
+func (c *counter) Allocate(_ context.Context, _ tenancy.ID, _ memberid.ID, kind docnumber.Kind) (int64, error) {
 	if c.next == nil {
 		c.next = map[docnumber.Kind]int64{}
 	}
@@ -71,7 +71,7 @@ type fakeJudge struct {
 	err      error
 }
 
-func (f *fakeJudge) JudgeReceipt(_ context.Context, _ tenant.ID, lines []command.JudgedLine) ([]command.LineVerdict, error) {
+func (f *fakeJudge) JudgeReceipt(_ context.Context, _ tenancy.ID, lines []command.JudgedLine) ([]command.LineVerdict, error) {
 	f.asked = append(f.asked, lines)
 	if f.err != nil {
 		return nil, f.err
@@ -91,7 +91,7 @@ func (f *fakeJudge) JudgeReceipt(_ context.Context, _ tenant.ID, lines []command
 // fakeQuarantine stands in for Inventory's batch read: the units each known batch holds in quarantine.
 type fakeQuarantine struct{ held map[string]int64 }
 
-func (f *fakeQuarantine) Quarantined(_ context.Context, _ tenant.ID, batchID string) (int64, error) {
+func (f *fakeQuarantine) Quarantined(_ context.Context, _ tenancy.ID, batchID string) (int64, error) {
 	n, ok := f.held[batchID]
 	if !ok {
 		return 0, command.ErrBatchNotFound
@@ -102,7 +102,7 @@ func (f *fakeQuarantine) Quarantined(_ context.Context, _ tenant.ID, batchID str
 // fakeCatalogue answers the product facts of the products it knows.
 type fakeCatalogue struct{ products map[string]command.ItemFacts }
 
-func (c fakeCatalogue) Product(_ context.Context, _ tenant.ID, id string) (command.ItemFacts, error) {
+func (c fakeCatalogue) Product(_ context.Context, _ tenancy.ID, id string) (command.ItemFacts, error) {
 	f, ok := c.products[id]
 	if !ok {
 		return command.ItemFacts{}, command.ErrProductNotFound
@@ -115,21 +115,21 @@ type fakeCompany struct {
 	err   error
 }
 
-func (c fakeCompany) CompanyGST(_ context.Context, tid tenant.ID) (company.GST, error) {
+func (c fakeCompany) CompanyGST(_ context.Context, tid tenancy.ID) (company.GST, error) {
 	return company.GST{ID: tid.String(), Name: "Medisun Pharma", StateCode: c.state}, c.err
 }
 
 type fakeCash struct{ paid int64 }
 
-func (c fakeCash) CashPaidOn(context.Context, tenant.ID, string, time.Time) (int64, error) {
+func (c fakeCash) CashPaidOn(context.Context, tenancy.ID, string, time.Time) (int64, error) {
 	return c.paid, nil
 }
 
 // world is the module wired on fakes.
 type world struct {
 	t          *testing.T
-	tenantID   tenant.ID
-	actor      membership.ID
+	tenantID   tenancy.ID
+	actor      memberid.ID
 	uow        *passThroughUoW
 	money      recordingMoneyLock // the suppliers' money lock, in memory: every lock taken is in money.log
 	parties    commandtest.FakeTargetParties
@@ -155,7 +155,7 @@ type world struct {
 // fakeTolerances answers the company's purchase tolerances.
 type fakeTolerances struct{ t command.Tolerances }
 
-func (f fakeTolerances) PurchaseTolerances(context.Context, tenant.ID) (command.Tolerances, error) {
+func (f fakeTolerances) PurchaseTolerances(context.Context, tenancy.ID) (command.Tolerances, error) {
 	return f.t, nil
 }
 
@@ -164,7 +164,7 @@ var defaultTolerances = fakeTolerances{t: command.Tolerances{OverReceiptBps: 0, 
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, money: recordingMoneyLock{log: &lockLog{}}, nums: &counter{},
+	w := &world{t: t, tenantID: tenancy.ID(newID()), actor: memberid.ID(newID()), uow: &passThroughUoW{}, money: recordingMoneyLock{log: &lockLog{}}, nums: &counter{},
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
 		apps:     creditapplicationtest.NewFakeRepository(),

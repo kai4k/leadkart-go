@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -36,12 +36,12 @@ func NewCancelCompensationSubscriber(settle command.SettleOrderCancellationHandl
 // that is not there (order.ErrNotFound) is never retried; a failed settlement is recorded by the command and acks.
 func (h *CancelCompensationSubscriber) Handle(ctx context.Context, evt *integrationevents.OrderCancelledV1) error {
 	cmd := command.SettleOrderCancellationCommand{
-		TenantID:         tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:         tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:          order.ID(evt.OrderID),
 		PriorState:       order.State(evt.PriorState),
 		Reason:           evt.Reason,
 		Money:            order.MoneyChoice(evt.Money),
-		By:               membership.ID(evt.CancelledByMembership),
+		By:               memberid.ID(evt.CancelledByMembership),
 		OperatorPersonID: evt.CancelledByOperatorPersonID,
 	}
 	if r := evt.Refund; r != nil {

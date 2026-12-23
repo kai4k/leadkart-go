@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -15,7 +15,7 @@ import (
 
 // StockReleasedCommand is Inventory's answer to the release ReleaseRequestID of the order.
 type StockReleasedCommand struct {
-	TenantID         tenant.ID
+	TenantID         tenancy.ID
 	OrderID          order.ID
 	ReleaseRequestID string
 }

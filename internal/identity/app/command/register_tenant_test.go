@@ -8,8 +8,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
@@ -64,11 +66,11 @@ func b2NewRegisterDeps() b2RegisterDeps {
 
 func b2NewRegisterHandler(d b2RegisterDeps) command.RegisterTenantHandler {
 	return command.NewRegisterTenantHandler(
-		d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families, d.logins,
+		d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families, d.logins, testNewStamp,
 		func() time.Time { return testNow },
-		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
+		func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
-		func() membership.ID { return membership.ID(ids.NewV7().String()) },
+		func() memberid.ID { return memberid.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{})
 }
 
@@ -167,7 +169,7 @@ func (r *b2RegMembershipRepo) Add(ctx context.Context, m *membership.Membership)
 	return r.FakeRepository.Add(ctx, m)
 }
 
-func (r *b2RegMembershipRepo) UpdateByID(ctx context.Context, tid tenant.ID, id membership.ID, fn func(*membership.Membership) (bool, error)) error {
+func (r *b2RegMembershipRepo) UpdateByID(ctx context.Context, tid tenancy.ID, id memberid.ID, fn func(*membership.Membership) (bool, error)) error {
 	if r.errOnUpdateByID != nil {
 		err := r.errOnUpdateByID
 		r.errOnUpdateByID = nil
@@ -187,7 +189,7 @@ func newB2RegRoleRepo() *b2RegRoleRepo {
 	return &b2RegRoleRepo{FakeRepository: roletest.NewFakeRepository()}
 }
 
-func (r *b2RegRoleRepo) GetByTenantAndName(ctx context.Context, tid tenant.ID, name string) (*role.Role, error) {
+func (r *b2RegRoleRepo) GetByTenantAndName(ctx context.Context, tid tenancy.ID, name string) (*role.Role, error) {
 	if r.errOnGetByTenantAndName != nil {
 		err := r.errOnGetByTenantAndName
 		r.errOnGetByTenantAndName = nil
@@ -325,7 +327,7 @@ func TestRegisterTenant_OwnerActiveElsewhereGetsTheirOwnLoginHere(t *testing.T) 
 	if err := deps.persons.Add(t.Context(), existing); err != nil {
 		t.Fatalf("seed existing person: %v", err)
 	}
-	m, err := membership.New(membership.ID(ids.NewV7().String()), existing.ID(), tenant.ID(ids.NewV7().String()), membership.ID(""), testNow)
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), existing.ID(), tenancy.ID(ids.NewV7().String()), memberid.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
@@ -482,9 +484,9 @@ func TestNewRegisterTenantHandler_PanicsOnNilFactories(t *testing.T) {
 					t.Error("expected panic on nil ID factory")
 				}
 			}()
-			fT := func() tenant.ID { return tenant.ID(ids.NewV7().String()) }
+			fT := func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) }
 			fP := func() person.ID { return person.ID(ids.NewV7().String()) }
-			fM := func() membership.ID { return membership.ID(ids.NewV7().String()) }
+			fM := func() memberid.ID { return memberid.ID(ids.NewV7().String()) }
 			if tc.nilT {
 				fT = nil
 			}
@@ -495,7 +497,7 @@ func TestNewRegisterTenantHandler_PanicsOnNilFactories(t *testing.T) {
 				fM = nil
 			}
 			_ = command.NewRegisterTenantHandler( // arch-test:ignore-err - panic-on-construct test
-				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles, deps.families, logintest.NewFakeRepository(),
+				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles, deps.families, logintest.NewFakeRepository(), testNewStamp,
 				func() time.Time { return testNow }, fT, fP, fM,
 			)
 		})

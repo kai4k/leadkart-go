@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -41,7 +41,7 @@ type productWorld struct {
 	products  *producttest.FakeRepository
 	suppliers *fakeSuppliers
 	events    *fakeEvents
-	tid       tenant.ID
+	tid       tenancy.ID
 	actor     bulkimport.Actor
 	fiveRate  string
 	scheduleH string

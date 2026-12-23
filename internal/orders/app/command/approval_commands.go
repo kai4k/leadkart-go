@@ -8,10 +8,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -33,7 +32,7 @@ var ErrWriteOffOutlived = errors.New("orders: the balance the write-off was aske
 // outstanding), read through the transaction on ctx after the caller took the customer's money lock. An order
 // with no invoice answers [ErrInvoiceNotFound].
 type BalanceReader interface {
-	Outstanding(ctx context.Context, tenantID tenant.ID, orderID order.ID) (invoiceID string, outstandingPaise int64, err error)
+	Outstanding(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (invoiceID string, outstandingPaise int64, err error)
 }
 
 // Caller is who is acting (the approval domain's decide rule shape, shared with the approval reads).
@@ -51,7 +50,7 @@ func stampedRank(rank *int) int {
 
 // RequestDiscountApprovalCommand asks for the quotation's current discount to be allowed.
 type RequestDiscountApprovalCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	QuotationID quotation.ID
 	Requester   Caller
 	Reason      string
@@ -150,7 +149,7 @@ func (h RequestDiscountApprovalHandler) Handle(ctx context.Context, cmd RequestD
 
 // PostWriteOffCommand writes off part or all of an order's unpaid balance.
 type PostWriteOffCommand struct {
-	TenantID    tenant.ID
+	TenantID    tenancy.ID
 	OrderID     order.ID
 	AmountPaise int64
 	Reason      string
@@ -255,7 +254,7 @@ func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand
 // amount against what its invoice still owes. An order with an invoice whose receivable has not opened yet answers
 // [receivable.ErrOpening], not [ErrInvoiceNotFound]. It answers the write-off's subject: the order, its invoice, number and
 // customer.
-func lockedOutstanding(ctx context.Context, money MoneyLocker, orders order.Repository, balances BalanceReader, tid tenant.ID, oid order.ID, amount int64) (approval.Subject, error) {
+func lockedOutstanding(ctx context.Context, money MoneyLocker, orders order.Repository, balances BalanceReader, tid tenancy.ID, oid order.ID, amount int64) (approval.Subject, error) {
 	o, err := orders.GetByID(ctx, tid, oid)
 	if err != nil {
 		return approval.Subject{}, fmt.Errorf("read order: %w", err)
@@ -320,7 +319,7 @@ const (
 
 // DecideApprovalCommand approves, rejects or withdraws a request.
 type DecideApprovalCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RequestID approval.ID
 	Action    DecideAction
 	Reason    string // required to reject; an optional note on approve
@@ -404,7 +403,7 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 	return nil
 }
 
-func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *approval.Request, d approval.Decider, note string, now time.Time) error {
+func (h DecideApprovalHandler) approve(ctx context.Context, tid tenancy.ID, r *approval.Request, d approval.Decider, note string, now time.Time) error {
 	if r.Kind() == approval.KindDiscount {
 		return r.ApproveNoted(d, "", note, now)
 	}
@@ -429,12 +428,12 @@ func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *ap
 
 // facts reads the decide facts of the caller for r: the company's policy, and the reporting tree
 // below the caller only when r is someone else's and the caller is not above everyone.
-func (h DecideApprovalHandler) facts(ctx context.Context, tid tenant.ID, c Caller, r *approval.Request) (approval.DecisionFacts, error) {
+func (h DecideApprovalHandler) facts(ctx context.Context, tid tenancy.ID, c Caller, r *approval.Request) (approval.DecisionFacts, error) {
 	v, err := h.policy.ReadPolicy(ctx, tid)
 	if err != nil {
 		return approval.DecisionFacts{}, fmt.Errorf("read policy: %w", err)
 	}
-	var below []membership.ID
+	var below []memberid.ID
 	if approval.SubtreeNeeded(c, r) {
 		nodes, err := h.team.Subtree(ctx, tenancy.ID(tid), c.MembershipID.String())
 		if err != nil {

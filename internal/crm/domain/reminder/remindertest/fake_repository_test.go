@@ -10,13 +10,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const (
-	tid      = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	tid      = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0002")
 	lead     = "01923400-0000-7000-8000-aaaaaaaa0003"
 	assignee = "01923400-0000-7000-8000-aaaaaaaa0004"
 )

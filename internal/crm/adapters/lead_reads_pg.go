@@ -14,10 +14,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadReads is the pgx/sqlc-backed read model of the questions other modules ask of CRM's leads: who owns
@@ -41,7 +41,7 @@ func NewLeadReads(pool *pgxpool.Pool, tx *pg.Transactor) *LeadReads {
 }
 
 // leadKey parses the company and the lead; [query.ErrLeadNotFound] for an id that is no lead id (no lead has it).
-func leadKey(tenantID tenant.ID, leadID crmlead.ID) (tid, lid pgtype.UUID, err error) {
+func leadKey(tenantID tenancy.ID, leadID crmlead.ID) (tid, lid pgtype.UUID, err error) {
 	tid, err = pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return tid, lid, fmt.Errorf("crm lead reads: %w", err)
@@ -54,13 +54,13 @@ func leadKey(tenantID tenant.ID, leadID crmlead.ID) (tid, lid pgtype.UUID, err e
 }
 
 // AssigneeOf satisfies [query.LeadAssigneeReader].
-func (r *LeadReads) AssigneeOf(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (string, error) {
+func (r *LeadReads) AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (string, error) {
 	tid, lid, err := leadKey(tenantID, leadID)
 	if err != nil {
 		return "", err
 	}
 	var assignee string
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		a, qerr := r.q.WithTx(tx).GetCrmLeadAssignee(ctx, db.GetCrmLeadAssigneeParams{TenantID: tid, LeadID: lid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return query.ErrLeadNotFound
@@ -77,13 +77,13 @@ func (r *LeadReads) AssigneeOf(ctx context.Context, tenantID tenant.ID, leadID c
 }
 
 // LeadParty satisfies [query.LeadPartyReader].
-func (r *LeadReads) LeadParty(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (query.LeadParty, error) {
+func (r *LeadReads) LeadParty(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (query.LeadParty, error) {
 	tid, lid, err := leadKey(tenantID, leadID)
 	if err != nil {
 		return query.LeadParty{}, err
 	}
 	var party query.LeadParty
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, qerr := r.q.WithTx(tx).GetCrmLeadParty(ctx, db.GetCrmLeadPartyParams{TenantID: tid, LeadID: lid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return query.ErrLeadNotFound
@@ -109,7 +109,7 @@ func (r *LeadReads) LeadParty(ctx context.Context, tenantID tenant.ID, leadID cr
 }
 
 // IDsAssignedTo satisfies [query.LeadAssignmentsReader].
-func (r *LeadReads) IDsAssignedTo(ctx context.Context, tenantID tenant.ID, members []string) ([]string, error) {
+func (r *LeadReads) IDsAssignedTo(ctx context.Context, tenantID tenancy.ID, members []string) ([]string, error) {
 	out := []string{}
 	if len(members) == 0 {
 		return out, nil
@@ -122,7 +122,7 @@ func (r *LeadReads) IDsAssignedTo(ctx context.Context, tenantID tenant.ID, membe
 	if err != nil {
 		return nil, fmt.Errorf("crm lead reads: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListCrmLeadIDsAssignedTo(ctx, db.ListCrmLeadIDsAssignedToParams{TenantID: tid, MemberIds: ms})
 		if qerr != nil {
 			return fmt.Errorf("crm lead reads: assigned to: %w", qerr)
@@ -139,7 +139,7 @@ func (r *LeadReads) IDsAssignedTo(ctx context.Context, tenantID tenant.ID, membe
 }
 
 // LeadIDsBySourceKeys satisfies [query.CustomerKeyReader].
-func (r *LeadReads) LeadIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]string, error) {
+func (r *LeadReads) LeadIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]string, error) {
 	out := map[string]string{}
 	if len(keys) == 0 {
 		return out, nil
@@ -148,7 +148,7 @@ func (r *LeadReads) LeadIDsBySourceKeys(ctx context.Context, tenantID tenant.ID,
 	if err != nil {
 		return nil, fmt.Errorf("crm lead reads: %w", err)
 	}
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, ImportKind: string(bulkimport.KindCustomers), Keys: keys})
 		if qerr != nil {
 			return fmt.Errorf("crm lead reads: ids by source keys: %w", qerr)

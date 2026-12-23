@@ -39,11 +39,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit/audittest"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -77,7 +79,7 @@ type fixture struct {
 // or are cheap to construct.
 //
 // Per-test isolation: each call creates aggregates under a fresh
-// tenant.ID (via seedTenant) so RLS prevents cross-test reads.
+// tenancy.ID (via seedTenant) so RLS prevents cross-test reads.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	pool := sharedPG.Pool(t)
@@ -135,7 +137,7 @@ func (fx *fixture) seedTenant(t *testing.T) *tenant.Tenant {
 	full := ids.NewV7().String()
 	s, _ := slug.New("sub-" + full[len(full)-8:])
 	addr, _ := email.New("admin@example.test")
-	tn, err := tenant.New(tenant.ID(ids.NewV7().String()), s, "Acme Pharma Pvt Ltd", "Acme", addr, testNow)
+	tn, err := tenant.New(tenancy.ID(ids.NewV7().String()), s, "Acme Pharma Pvt Ltd", "Acme", addr, testNow)
 	if err != nil {
 		t.Fatalf("tenant.New: %v", err)
 	}
@@ -153,7 +155,7 @@ func (fx *fixture) seedFamily(t *testing.T, p *person.Person, tn *tenant.Tenant)
 		t.Fatalf("hash: %v", err)
 	}
 	f, err := refreshtoken.NewFamily(
-		refreshtoken.FamilyID(ids.NewV7().String()),
+		refreshtoken.FamilyID(ids.NewV7().String()), refreshtoken.TokenID(ids.NewV7().String()),
 		p.ID(), tn.ID(), "iPhone 15 / Safari", hash, 14*24*time.Hour,
 		time.Now().UTC(),
 	)
@@ -365,7 +367,7 @@ func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 	cases := []personLevelCase{
 		{
 			name:      "PasswordChanged",
-			seedEmail: "alice@flow.test",
+			seedEmail: faketest.New(t).Email("alice"),
 			event: func(pid uuid.UUID) integrationevents.Event {
 				return integrationevents.PersonPasswordChangedV1{
 					PersonID:      pid,
@@ -376,7 +378,7 @@ func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 		},
 		{
 			name:      "GloballySuspended",
-			seedEmail: "suspended@flow.test",
+			seedEmail: faketest.New(t).Email("suspended"),
 			event: func(pid uuid.UUID) integrationevents.Event {
 				return integrationevents.PersonGloballySuspendedV1{
 					PersonID:      pid,
@@ -393,7 +395,7 @@ func TestRevokeFamilies_PersonLevelCascade(t *testing.T) {
 				return integrationevents.PersonEmailChangedV1{
 					PersonID:      pid,
 					OldEmail:      "old-email@flow.test",
-					NewEmail:      "new-email@flow.test",
+					NewEmail:      faketest.New(t).Email("new-email"),
 					OccurredAtUTC: time.Now().UTC(),
 				}
 			},
@@ -437,7 +439,7 @@ func TestRevokeFamilies_PasswordChanged_RevokesAllPersonFamilies(t *testing.T) {
 	pubsub, _, stop := wireRouter(t, fx, silentLog())
 	defer stop()
 
-	p := fx.seedPerson(t, "multi-device@flow.test")
+	p := fx.seedPerson(t, faketest.New(t).Email("multi-device"))
 	tn := fx.seedTenant(t)
 	f1 := fx.seedFamily(t, p, tn)
 	f2 := fx.seedFamily(t, p, tn)
@@ -477,7 +479,7 @@ func TestRevokeFamilies_OnMembershipLeft_NarrowsToTenantScope(t *testing.T) {
 	pubsub, _, stop := wireRouter(t, fx, silentLog())
 	defer stop()
 
-	p := fx.seedPerson(t, "multi-tenant@flow.test")
+	p := fx.seedPerson(t, faketest.New(t).Email("multi-tenant"))
 	tnA := fx.seedTenant(t)
 	tnB := fx.seedTenant(t)
 	famA := fx.seedFamily(t, p, tnA)
@@ -538,11 +540,11 @@ func TestRevokeFamilies_NoActiveFamilies_NoOp(t *testing.T) {
 
 	// Sentinel family for an UNRELATED Person — must stay Active after
 	// the empty-list noop runs for the target Person.
-	other := fx.seedPerson(t, "untouched@flow.test")
+	other := fx.seedPerson(t, faketest.New(t).Email("untouched"))
 	otherTn := fx.seedTenant(t)
 	sentinel := fx.seedFamily(t, other, otherTn)
 
-	p := fx.seedPerson(t, "noop@flow.test")
+	p := fx.seedPerson(t, faketest.New(t).Email("noop"))
 	pidUUID, _ := uuid.Parse(p.ID().String())
 
 	publishEvent(t, fx, pubsub, integrationevents.PersonPasswordChangedV1{

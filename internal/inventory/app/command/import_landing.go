@@ -11,10 +11,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -44,7 +43,7 @@ type SupplierFactSet struct {
 // Purchase module, through the composition-root bridge, a read only: a supplier is not Inventory's to
 // write or to lock).
 type SupplierFactsReader interface {
-	Facts(ctx context.Context, tenantID tenant.ID, ask SupplierFactsAsk) (SupplierFactSet, error)
+	Facts(ctx context.Context, tenantID tenancy.ID, ask SupplierFactsAsk) (SupplierFactSet, error)
 }
 
 // importDeps is what both catalogue import handlers run a chunk with. held answers the held rows a retry
@@ -66,7 +65,7 @@ func (d importDeps) check(name string) {
 
 // chunkMeta is one chunk's request facts, whatever its kind.
 type chunkMeta struct {
-	tenantID  tenant.ID
+	tenantID  tenancy.ID
 	actor     bulkimport.Actor
 	importID  uuid.UUID
 	fileName  string
@@ -86,16 +85,16 @@ type chunkMeta struct {
 
 // author is the membership and operator person the chunk's records carry ([importDeps.begin]
 // checked exactly one is set).
-func (c chunkMeta) author() (membership.ID, uuid.UUID) {
+func (c chunkMeta) author() (memberid.ID, uuid.UUID) {
 	if c.actor.MembershipID == uuid.Nil {
 		return "", c.actor.OperatorPersonID
 	}
-	return membership.ID(c.actor.MembershipID.String()), c.actor.OperatorPersonID
+	return memberid.ID(c.actor.MembershipID.String()), c.actor.OperatorPersonID
 }
 
 // metaOf is the facts of one chunk of req. A retry is never a dry run; a retry's rows must be the
 // request's rows (checked by the handler).
-func metaOf[R any](tid tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID, retry *bulkimport.RetryOf, chunkID uuid.UUID) chunkMeta {
+func metaOf[R any](tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID, retry *bulkimport.RetryOf, chunkID uuid.UUID) chunkMeta {
 	c := chunkMeta{tenantID: tid, actor: actor, importID: req.ImportID, fileName: req.FileName,
 		dryRun: req.DryRun && retry == nil, lastChunk: req.LastChunk, retry: retry != nil, commandID: commandID, chunkID: chunkID,
 		taken: bulkimport.NewTaken(req.DryRun && retry == nil, req.AssumeTaken)}
@@ -177,7 +176,7 @@ type makerRef struct{ key, name string }
 
 // makers resolves the manufacturers rows name: by supplier source key (a landed supplier) first,
 // then, on a dry run, by a key in assumed, else by exact name. Only rows still to decide are asked.
-func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []makerRef, assumed []string) (func(makerRef) (SupplierFact, batch.MakerLink), error) {
+func (d importDeps) makers(ctx context.Context, tenantID tenancy.ID, refs []makerRef, assumed []string) (func(makerRef) (SupplierFact, batch.MakerLink), error) {
 	var keys, names []string
 	for _, r := range refs {
 		if r.key != "" {

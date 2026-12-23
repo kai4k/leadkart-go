@@ -18,7 +18,12 @@ import (
 // top-level dirs: domain, app, ports, adapters, integrationevents, <module>test/.
 func TestArch_EveryModuleHasFourLayers(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryModuleHasFourLayers", checkEveryModuleHasFourLayers)
+}
 
+func checkEveryModuleHasFourLayers(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
 	canonical := map[string]struct{}{
 		"domain":            {},
 		"app":               {},
@@ -27,11 +32,10 @@ func TestArch_EveryModuleHasFourLayers(t *testing.T) {
 		"integrationevents": {},
 	}
 
-	root := internalDir(t)
-	var bad []string
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
-		modDir := filepath.Join(root, mod)
+	for _, mod := range fxaModules(root) {
+		modDir := filepath.Join(internalRoot, mod)
 		entries, err := readDirSafe(modDir)
 		if err != nil {
 			continue
@@ -48,26 +52,26 @@ func TestArch_EveryModuleHasFourLayers(t *testing.T) {
 			if name == mod+"test" {
 				continue
 			}
-			bad = append(bad, mod+"/"+name)
+			out = append(out, finding{key: mod + "/" + name, msg: "non-canonical dir"})
 		}
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("non-canonical top-level dir under internal/<module>/ (TDL Wild Workouts):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_EveryAggregateDirHasCanonicalFiles asserts every domain/<agg>/ dir
 // contains at least one non-test .go file.
 func TestArch_EveryAggregateDirHasCanonicalFiles(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryAggregateDirHasCanonicalFiles", checkEveryAggregateDirHasCanonicalFiles)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkEveryAggregateDirHasCanonicalFiles(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(root, mod, "domain")
+	for _, mod := range fxaModules(root) {
+		domainDir := filepath.Join(internalRoot, mod, "domain")
 		entries, err := readDirSafe(domainDir)
 		if err != nil {
 			continue
@@ -88,113 +92,84 @@ func TestArch_EveryAggregateDirHasCanonicalFiles(t *testing.T) {
 				if sub.IsDir() {
 					continue
 				}
-				if strings.HasSuffix(sub.Name(), ".go") &&
-					!strings.HasSuffix(sub.Name(), "_test.go") {
+				if strings.HasSuffix(sub.Name(), ext) &&
+					!strings.HasSuffix(sub.Name(), "_test"+ext) {
 					hasGo = true
 					break
 				}
 			}
 			if !hasGo {
-				bad = append(bad, mod+"/domain/"+aggName)
+				out = append(out, finding{key: mod + "/domain/" + aggName, msg: "empty aggregate dir"})
 			}
 		}
 	}
-
-	if len(bad) > 0 {
-		t.Fatalf("aggregate dir contains no non-test .go file (empty package):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // TestArch_PgAdapterFilenamePattern asserts *_repository*.go files in adapters/
 // follow the *_repository_pg.go convention.
 func TestArch_PgAdapterFilenamePattern(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PgAdapterFilenamePattern", checkPgAdapterFilenamePattern)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		adapterDir := filepath.Join(root, mod, "adapters")
-		entries, err := readDirSafe(adapterDir)
-		if err != nil {
-			continue
+func checkPgAdapterFilenamePattern(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, true, func(rel string, _ []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		name, direct := strings.CutPrefix(rest, "adapters/")
+		if !ok || mod == "common" || mod == "architecture" || !direct || strings.Contains(name, "/") || !strings.Contains(name, "_repository") {
+			return
 		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			name := e.Name()
-			if !strings.Contains(name, "_repository") {
-				continue
-			}
-			if !strings.HasSuffix(name, "_repository_pg.go") &&
-				!strings.HasSuffix(name, "_repository_pg_test.go") &&
-				!strings.HasSuffix(name, "_repository_pg_integration_test.go") &&
-				// EXPLAIN-under-RLS test gates (ADR 0038) — the file
-				// EXPLAINs a query routed through the repository; it is
-				// not itself the adapter. Same dir for proximity.
-				!strings.HasSuffix(name, "_repository_explain_integration_test.go") {
-				bad = append(bad, mod+"/adapters/"+name)
-			}
+		if !strings.HasSuffix(name, "_repository_pg.go") &&
+			!strings.HasSuffix(name, "_repository_pg_test.go") &&
+			!strings.HasSuffix(name, "_repository_pg_integration_test.go") &&
+			// EXPLAIN-under-RLS test gates (ADR 0038): the file EXPLAINs a query routed
+			// through the repository; it is not itself the adapter.
+			!strings.HasSuffix(name, "_repository_explain_integration_test.go") {
+			out = append(out, finding{key: rel, msg: "repository adapter doesn't follow the *_repository_pg.go convention"})
 		}
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("repository adapter doesn't follow *_repository_pg.go convention:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	})
+	return out
 }
 
 // TestArch_SqlcGeneratedFilesUnderAdaptersDb asserts *.sql.go files only
 // exist under <module>/adapters/db/.
 func TestArch_SqlcGeneratedFilesUnderAdaptersDb(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_SqlcGeneratedFilesUnderAdaptersDb", checkSqlcGeneratedFilesUnderAdaptersDb)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		modDir := filepath.Join(root, mod)
-		walkGoFiles(t, modDir, true, func(path string, _ []byte) {
-			if !strings.HasSuffix(path, ".sql.go") {
-				return
-			}
-			if !strings.Contains(pathToSlash(path), "/adapters/db/") {
-				bad = append(bad, pathToSlash(path))
-			}
-		})
-	}
-
-	if len(bad) > 0 {
-		t.Fatalf("*.sql.go file outside <module>/adapters/db/ — relocate or rename:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+func checkSqlcGeneratedFilesUnderAdaptersDb(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, true, func(rel string, _ []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if ok && mod != "common" && mod != "architecture" && strings.HasSuffix(rel, ".sql.go") && !under(rest, "adapters/db") {
+			out = append(out, finding{key: rel, msg: "*.sql.go outside <module>/adapters/db/; relocate or rename"})
+		}
+	})
+	return out
 }
 
 // TestArch_IntegrationTestSuffix asserts *_integration_test.go files carry
 // //go:build integration. Bidirectional: suffix ↔ build tag.
-//
-// arch-test:no-negative-fixture (rule is stdlib idiom).
 func TestArch_IntegrationTestSuffix(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_IntegrationTestSuffix", checkIntegrationTestSuffix)
+}
 
-	var mismatched []string
-	walkGoFiles(t, internalDir(t), true, func(path string, src []byte) {
-		body := string(src)
-		hasTag := strings.Contains(body, "//go:build integration")
-		hasSuffix := strings.HasSuffix(pathToSlash(path), "_integration_test.go")
-		if hasSuffix && !hasTag {
-			mismatched = append(mismatched, pathToSlash(path)+" — filename promises integration, lacks //go:build integration")
+func checkIntegrationTestSuffix(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	fxaWalk(t, ext, filepath.Join(root, "internal"), true, func(path string, src []byte) {
+		hasTag := strings.Contains(string(src), "//go:build integration")
+		if strings.HasSuffix(pathToSlash(path), "_integration_test.go") && !hasTag {
+			out = append(out, finding{key: fxaKey(root, path), msg: "filename promises integration, lacks //go:build integration"})
 		}
 	})
-
-	if len(mismatched) > 0 {
-		t.Errorf("filename / build-tag mismatch — every `*_integration_test.go` file MUST carry `//go:build integration` (Go 1.17+ `//go:build` syntax; cmd/go docs §Build constraints):")
-		for _, m := range mismatched {
-			t.Logf("  %s", m)
-		}
-	}
+	return out
 }
 
 // TestArch_EveryHandlerHasTestFile asserts every *Handler struct in app/command/ and
@@ -340,39 +315,25 @@ func checkAppFilesUnder400Lines(t *testing.T, root, ext string) []finding {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_TestFakesInTestPackage(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TestFakesInTestPackage", checkTestFakesInTestPackage)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if strings.HasSuffix(slash, "_test.go") {
+func checkTestFakesInTestPackage(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.Contains(rel, "test/") {
 			return
 		}
-		if strings.Contains(slash, "test/") {
-			return
-		}
-		body := stripGoComments(string(src))
-		for _, ln := range strings.Split(body, "\n") {
-			ln = strings.TrimSpace(ln)
-			if !strings.HasPrefix(ln, "type ") {
+		for _, ln := range strings.Split(stripGoComments(string(src)), "\n") {
+			fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(ln), "type "))
+			if !strings.HasPrefix(strings.TrimSpace(ln), "type ") || len(fields) < 1 {
 				continue
 			}
-			rest := strings.TrimPrefix(ln, "type ")
-			fields := strings.Fields(rest)
-			if len(fields) < 1 {
-				continue
-			}
-			name := fields[0]
-			if strings.HasPrefix(name, "Fake") || strings.HasPrefix(name, "Stub") ||
-				strings.HasPrefix(name, "Mock") {
-				bad = append(bad, slash+": "+name)
+			if name := fields[0]; strings.HasPrefix(name, "Fake") || strings.HasPrefix(name, "Stub") || strings.HasPrefix(name, "Mock") {
+				out = append(out, finding{key: rel + ":" + name, msg: "Fake*/Stub*/Mock* type in a production file; move to <module>test/ or _test.go"})
 			}
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("Fake*/Stub*/Mock* type in production file (move to <module>test/ or _test.go):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }

@@ -133,11 +133,11 @@ func testResolves(ref string, tests map[string]bool) bool {
 }
 
 // discoverTestNames returns every `func Test…` declared in a source named *_test + ext under root's
-// internal/, cmd/ and scripts/ (build tags ignored: an integration or e2e test counts).
+// internal/, cmd/, scripts/ and test/ (build tags ignored: an integration or e2e test counts).
 func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 	t.Helper()
 	out := map[string]bool{}
-	for _, sub := range []string{"internal", "cmd", "scripts"} {
+	for _, sub := range []string{"internal", "cmd", "scripts", "test"} {
 		dir := filepath.Join(root, sub)
 		if _, err := os.Stat(dir); err != nil {
 			continue
@@ -386,18 +386,21 @@ func checkEveryPackageHasDocComment(t *testing.T, root, ext string) []finding {
 // `**Date:**`. Michael Nygard's ADR template canon.
 func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ADRsHaveFrontmatter", checkADRsHaveFrontmatter)
+}
 
-	dir := adrDir(t)
+func checkADRsHaveFrontmatter(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	dir := filepath.Join(root, "docs", "adr")
 	entries, err := readDirSafe(dir)
 	if err != nil {
-		t.Fatalf("docs/adr/ not present: %v — the ADR tree is committed; an absent tree is the violation, not a reason to pass", err)
+		return []finding{{key: "docs/adr", msg: "docs/adr/ not present: " + err.Error() + " â€” the ADR tree is committed; an absent tree is the violation, not a reason to pass"}}
 	}
-	var bad []string
+	var out []finding
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
-		// Skip README + index files — those are not ADRs.
 		lower := strings.ToLower(e.Name())
 		if lower == "readme.md" || lower == "index.md" || lower == "_template.md" {
 			continue
@@ -408,16 +411,13 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 		}
 		body := string(src)
 		if !strings.Contains(body, "**Status:**") {
-			bad = append(bad, e.Name()+": no **Status:**")
+			out = append(out, finding{key: "docs/adr/" + e.Name() + ":Status", msg: e.Name() + ": no **Status:**"})
 		}
 		if !strings.Contains(body, "**Date:**") {
-			bad = append(bad, e.Name()+": no **Date:**")
+			out = append(out, finding{key: "docs/adr/" + e.Name() + ":Date", msg: e.Name() + ": no **Date:**"})
 		}
 	}
-	if len(bad) > 0 {
-		t.Fatalf("ADRs missing canonical frontmatter:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ============================================================================
@@ -442,28 +442,34 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 // docker/Dockerfile; the inline mismatch path is the negative case.
 func TestArch_DockerfileGoVersionMatchesGoMod(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_DockerfileGoVersionMatchesGoMod", checkDockerfileGoVersionMatchesGoMod)
+}
 
-	src, err := readFileBytes(filepath.Join(repoRoot(t), "docker", "Dockerfile"))
+func checkDockerfileGoVersionMatchesGoMod(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	const key = "docker/Dockerfile"
+	src, err := readFileBytes(filepath.Join(root, "docker", "Dockerfile"))
 	if err != nil {
-		t.Fatalf("read docker/Dockerfile: %v — the image build lives here; an absent file means the toolchain pin cannot be checked", err)
+		return []finding{{key: key, msg: "read docker/Dockerfile: " + err.Error() + " â€” the image build lives here; an absent file means the toolchain pin cannot be checked"}}
 	}
 	dockerM := regexp.MustCompile(`(?m)^ARG\s+GO_VERSION=(\d+\.\d+)`).FindStringSubmatch(string(src))
 	if dockerM == nil {
-		t.Fatalf("docker/Dockerfile declares no `ARG GO_VERSION=<major>.<minor>` — the image toolchain must be pinned (ADR 0024)")
+		return []finding{{key: key, msg: "docker/Dockerfile declares no `ARG GO_VERSION=<major>.<minor>` â€” the image toolchain must be pinned (ADR 0024)"}}
 	}
 
-	gomodSrc, err := readFileBytes(filepath.Join(repoRoot(t), "go.mod"))
+	gomodSrc, err := readFileBytes(filepath.Join(root, "go.mod"))
 	if err != nil {
-		t.Fatalf("read go.mod: %v", err)
+		return []finding{{key: "go.mod", msg: "read go.mod: " + err.Error()}}
 	}
 	gomodM := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`).FindStringSubmatch(string(gomodSrc))
 	if gomodM == nil {
-		t.Fatalf("go.mod declares no `go <major>.<minor>` directive")
+		return []finding{{key: "go.mod", msg: "go.mod declares no `go <major>.<minor>` directive"}}
 	}
 
 	if dockerM[1] != gomodM[1] {
-		t.Errorf("docker/Dockerfile GO_VERSION %s != go.mod go version %s — every artifact in the build chain pins to one toolchain (ADR 0024)", dockerM[1], gomodM[1])
+		return []finding{{key: key, msg: "docker/Dockerfile GO_VERSION " + dockerM[1] + " != go.mod go version " + gomodM[1] + " â€” every artifact in the build chain pins to one toolchain (ADR 0024)"}}
 	}
+	return nil
 }
 
 // ----------------------------------------------------------------------------
@@ -477,20 +483,25 @@ func TestArch_DockerfileGoVersionMatchesGoMod(t *testing.T) {
 // the flags cannot satisfy them.
 func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_LdFlagsTrimpathInTaskfile", checkLdFlagsTrimpathInTaskfile)
+}
 
-	path := filepath.Join(repoRoot(t), "Taskfile.yml")
-	src, err := readFileBytes(path)
+func checkLdFlagsTrimpathInTaskfile(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	src, err := readFileBytes(filepath.Join(root, "Taskfile.yml"))
 	if err != nil {
-		t.Fatalf("read Taskfile.yml: %v", err)
+		return []finding{{key: "Taskfile.yml", msg: "read Taskfile.yml: " + err.Error()}}
 	}
 	body := string(src)
 	buildLine := `(?m)^\s*-?\s*go\s+(?:build|install)\b.*`
+	var out []finding
 	if !regexp.MustCompile(buildLine + `-trimpath\b`).MatchString(body) {
-		t.Errorf("Taskfile.yml MUST declare `-trimpath` on its `go build` line (ADR 0024: reproducible binaries). An absent flag is the violation, not a reason to pass.")
+		out = append(out, finding{key: "Taskfile.yml:trimpath", msg: "Taskfile.yml MUST declare `-trimpath` on its `go build` line (ADR 0024: reproducible binaries). An absent flag is the violation, not a reason to pass."})
 	}
 	if !regexp.MustCompile(buildLine + `-ldflags`).MatchString(body) {
-		t.Errorf("Taskfile.yml MUST declare `-ldflags` (`-s -w`) on its `go build` line (ADR 0024: distroless ships the smallest footprint).")
+		out = append(out, finding{key: "Taskfile.yml:ldflags", msg: "Taskfile.yml MUST declare `-ldflags` (`-s -w`) on its `go build` line (ADR 0024: distroless ships the smallest footprint)."})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -503,25 +514,25 @@ func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoCgoBuildTags(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoCgoBuildTags", checkNoCgoBuildTags)
+}
 
-	root := internalDir(t)
-	var bad []string
+func checkNoCgoBuildTags(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	internalRoot := filepath.Join(root, "internal")
 
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
 		head := string(src)
 		if len(head) > 256 {
 			head = head[:256]
 		}
 		if strings.Contains(head, "//go:build cgo") ||
 			strings.Contains(head, "// +build cgo") {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path)})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("//go:build cgo in production code — breaks distroless static (ADR 0024):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ============================================================================
@@ -542,24 +553,22 @@ func TestArch_NoCgoBuildTags(t *testing.T) {
 // from BOF).
 func TestArch_PRMigrationHasUpAndDown(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_PRMigrationHasUpAndDown", checkPRMigrationHasUpAndDown)
+}
 
-	var bad []string
-	for _, m := range loadMigrations(t) {
-		hasUp := strings.Contains(m.text, "-- +goose Up") ||
-			strings.Contains(m.text, "--+goose Up")
-		hasDown := strings.Contains(m.text, "-- +goose Down") ||
-			strings.Contains(m.text, "--+goose Down")
-		if !hasUp {
-			bad = append(bad, filepath.Base(m.path)+": missing -- +goose Up")
+func checkPRMigrationHasUpAndDown(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var out []finding
+	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
+		key := migrationKey(m.path)
+		if !strings.Contains(m.text, "-- +goose Up") && !strings.Contains(m.text, "--+goose Up") {
+			out = append(out, finding{key: key + ":up", msg: "missing -- +goose Up"})
 		}
-		if !hasDown {
-			bad = append(bad, filepath.Base(m.path)+": missing -- +goose Down")
+		if !strings.Contains(m.text, "-- +goose Down") && !strings.Contains(m.text, "--+goose Down") {
+			out = append(out, finding{key: key + ":down", msg: "missing -- +goose Down"})
 		}
 	}
-	if len(bad) > 0 {
-		t.Fatalf("migration missing Up or Down marker:\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // min returns the lesser of two ints. Go 1.21+ has builtin min/max;

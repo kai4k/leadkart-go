@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -17,9 +17,9 @@ import (
 //
 // TenantID is the caller's tenant scope, explicit per ADR 0062.
 type ChangeProductStatusCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	ProductID         product.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 }
 
 // DeactivateProductHandler makes a product inactive. Idempotent: an inactive product is a no-op

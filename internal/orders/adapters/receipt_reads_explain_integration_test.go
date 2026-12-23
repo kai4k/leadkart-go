@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-reason — seeds 30,000 receipts, their 30,000 orders, the effects of the cancelled ones and a tail
-// of 5,000 small companies in bulk statements as the schema owner (foreign keys off: the plan, not the order graph, is
-// under test) for realistic statistics.
 
 package adapters_test
 
@@ -22,7 +19,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -137,7 +134,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	pgtest.Seeded(t, owner, "orders.orders", "orders.receipt_order_effects") // the seed above analysed them
 	pgtest.SeedTail(t, owner, tail, "orders.receipts")                       // and analysed
 
-	tid := tenant.ID(pgtest.Company(seed, 0))
+	tid := tenancy.ID(pgtest.Company(seed, 0))
 	// the gate's company holds enough for ADR 0089 section 7, the cancelled ones inside it
 	var inCompany, cancelledInCompany, rare int
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE cancelled_at IS NOT NULL), count(*) FILTER (WHERE status IN ('cancelled', 'pending', 'held'))

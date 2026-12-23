@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -15,20 +15,20 @@ import (
 
 // WorkItemLoader loads one work item.
 type WorkItemLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id workitem.ID) (*workitem.WorkItem, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id workitem.ID) (*workitem.WorkItem, error)
 }
 
 // WorkItemLister lists a page of work items.
 type WorkItemLister interface {
-	ListPage(ctx context.Context, tenantID tenant.ID, filter workitem.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*workitem.WorkItem], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, filter workitem.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*workitem.WorkItem], error)
 }
 
 // DashboardCounter tallies the dashboard counts of a scope as of a moment.
 type DashboardCounter interface {
-	CountDashboard(ctx context.Context, tenantID tenant.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error)
+	CountDashboard(ctx context.Context, tenantID tenancy.ID, visibleMembershipIDs []string, alsoAssignedBy string, asOf time.Time) (workitem.DashboardCounts, error)
 }
 
 // OpenCounter counts one member's open work items by state.
 type OpenCounter interface {
-	CountOpenByState(ctx context.Context, tenantID tenant.ID, assignee string) (workitem.OpenCounts, error)
+	CountOpenByState(ctx context.Context, tenantID tenancy.ID, assignee string) (workitem.OpenCounts, error)
 }

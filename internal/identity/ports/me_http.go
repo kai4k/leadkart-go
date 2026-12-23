@@ -2,18 +2,19 @@ package ports
 
 import (
 	"context"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // handleGetCapabilities serves GET /v1/auth/me/capabilities.
@@ -75,7 +76,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 		perms := make([]string, len(c.Permissions))
 		copy(perms, c.Permissions)
 
-		actor := authn.AuthorityFrom(r.Context())
+		actor := identityquery.AuthorityFrom(r.Context())
 		dto := CapabilitiesDto{
 			PersonID:             c.Subject,
 			MembershipID:         c.MembershipID,
@@ -89,12 +90,12 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 			Roles:                []CapabilityRoleDto{}, // non-nil; populated below
 			Rank:                 actor.Rank().Int(),
 			Tier:                 string(actor.Rank().Tier()),
-			PasswordPolicy:       passwordRules(r.Context(), log, a, tenant.ID(c.TenantID)),
+			PasswordPolicy:       passwordRules(r.Context(), log, a, tenancy.ID(c.TenantID)),
 			Companies:            []CompanyOptionDto{},
 		}
 
 		if c.Act != nil {
-			dto.Impersonation = impersonationContext(r.Context(), log, a, c.Act.SessionID, tenant.ID(c.TenantID))
+			dto.Impersonation = impersonationContext(r.Context(), log, a, c.Act.SessionID, tenancy.ID(c.TenantID))
 		} else {
 			dto.Companies = myCompanies(r.Context(), log, a, person.ID(c.Subject), refreshtoken.FamilyID(c.FamilyID))
 			dto.Mfa = myMfa(r.Context(), log, a, c)
@@ -106,8 +107,8 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 		// Roles.GetByIDs hydration.
 		view, err := a.Queries.GetCapabilities.Handle(r.Context(), query.GetCapabilitiesQuery{
 			PersonID:      person.ID(c.Subject),
-			MembershipID:  membership.ID(c.MembershipID),
-			TenantID:      tenant.ID(c.TenantID),
+			MembershipID:  memberid.ID(c.MembershipID),
+			TenantID:      tenancy.ID(c.TenantID),
 			SecurityStamp: c.SecurityStamp,
 		})
 		if err != nil {
@@ -139,7 +140,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 // acts in (the token's own tenant): the one session this token can ever see. The
 // name is read fresh; when the tenant cannot be read the session id still answers
 // and the name is empty (the banner then falls back to its generic wording).
-func impersonationContext(ctx context.Context, log *slog.Logger, a app.Application, sessionID string, tenantID tenant.ID) *ImpersonationContextDto {
+func impersonationContext(ctx context.Context, log *slog.Logger, a app.Application, sessionID string, tenantID tenancy.ID) *ImpersonationContextDto {
 	dto := &ImpersonationContextDto{SessionID: sessionID}
 	view, err := a.Queries.GetTenant.Handle(ctx, query.GetTenantQuery{TenantID: tenantID})
 	if err != nil {
@@ -158,7 +159,7 @@ func impersonationContext(ctx context.Context, log *slog.Logger, a app.Applicati
 // failure the default rules are returned and the failure logged: the form is a
 // courtesy, the server enforces whatever the policy really is and answers 422 with
 // the failed rule codes.
-func passwordRules(ctx context.Context, log *slog.Logger, a app.Application, tenantID tenant.ID) PasswordRulesDto {
+func passwordRules(ctx context.Context, log *slog.Logger, a app.Application, tenantID tenancy.ID) PasswordRulesDto {
 	view, err := a.Queries.GetOwnPasswordPolicy.Handle(ctx, tenantID)
 	if err != nil {
 		log.WarnContext(ctx, "capabilities: password policy unavailable, returning the default rules", "err", err)

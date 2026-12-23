@@ -6,7 +6,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -42,7 +42,7 @@ func snapshotFromColumns(
 
 	snap := workitem.Snapshot{
 		ID:                     workitem.ID(pgconv.UUIDFromPg(idCol).String()),
-		TenantID:               tenant.ID(pgconv.UUIDFromPg(tenantIDCol).String()),
+		TenantID:               tenancy.ID(pgconv.UUIDFromPg(tenantIDCol).String()),
 		Type:                   itype,
 		Priority:               priority,
 		State:                  state,

@@ -12,12 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // A note dispatching for 6 minutes is stalled; 4 minutes is not yet; a dispatched one never is, however old.
@@ -29,7 +29,7 @@ func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewConsignmentNoteRepository(pool, tx)
-	tenantID, actor := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	tenantID, actor := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	note := func(requestedAt time.Time, answered bool) {
 		t.Helper()
 		cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))

@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 )
@@ -55,7 +54,7 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 		retry.Rows[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
 	retry.CascadeKinds = bulkimport.ParseKinds(evt.CascadeKinds)
-	tid, chunk := tenant.ID(evt.TenantIDClaim.String()), bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
+	tid, chunk := tenancy.ID(evt.TenantIDClaim.String()), bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
 	var (
 		out bulkimport.LandingResult
 		err error

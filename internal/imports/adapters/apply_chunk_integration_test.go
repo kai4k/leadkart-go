@@ -31,7 +31,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
@@ -42,7 +42,7 @@ import (
 // projectionRig is the inbox projection over the shared pool, for one fresh company: the shipped
 // handlers and repositories, the apply and the log's record in one tenant transaction per chunk.
 type projectionRig struct {
-	tid     tenant.ID
+	tid     tenancy.ID
 	tx      *pg.Transactor
 	rows    *adapters.InboxRepository
 	claimed *adapters.ClaimedKeys
@@ -59,7 +59,7 @@ func newProjectionRig(t *testing.T) *projectionRig {
 	rows := adapters.NewInboxRepository(p, tx)
 	claimed := adapters.NewClaimedKeys(p, tx)
 	return &projectionRig{
-		tid: tenant.ID(uuid.NewString()), tx: tx, rows: rows, claimed: claimed, actor: uuid.New(),
+		tid: tenancy.ID(uuid.NewString()), tx: tx, rows: rows, claimed: claimed, actor: uuid.New(),
 		apply: newApplyHandler(p, tx, log), record: command.NewRecordChunkHandler(log.Chunks(), log),
 	}
 }
@@ -80,7 +80,7 @@ func newIngest(t *testing.T, tx *pg.Transactor, log *adapters.ImportLogRepositor
 // recordIn runs the record handler as the subscriber does: in a tenant transaction of its own opening.
 func recordIn(t *testing.T, tx *pg.Transactor, h command.RecordChunkHandler, o command.ChunkOutcome) error {
 	t.Helper()
-	return tx.WithinTenantTx(t.Context(), o.TenantID.String(), func(ctx context.Context) error { return h.Handle(ctx, o) })
+	return tx.WithinTenantTx(t.Context(), tenancy.ID(o.TenantID), func(ctx context.Context) error { return h.Handle(ctx, o) })
 }
 
 // deliver applies one chunk event the way the subscriber does: apply and record in one transaction.
@@ -91,7 +91,7 @@ func (r *projectionRig) deliver(t *testing.T, kind bulkimport.Kind, importID uui
 		f.ChunkID = uuid.New()
 	}
 	f.Failed = len(f.Holds)
-	return r.tx.WithinTenantTx(t.Context(), r.tid.String(), func(ctx context.Context) error {
+	return r.tx.WithinTenantTx(t.Context(), tenancy.ID(r.tid), func(ctx context.Context) error {
 		if _, err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: kind, Facts: f}); err != nil {
 			return err
 		}
@@ -179,7 +179,7 @@ func TestClaimedKeys_UnderRLS(t *testing.T) {
 
 	// Inside B's session the shipped read naming A's tenant finds nothing, and the shipped insert of A's
 	// tenant id is refused (42501): row-level security, not only the tenant predicate, confines it.
-	err = b.tx.WithinTxPgxTenant(t.Context(), b.tid.String(), func(ctx context.Context, q pgx.Tx) error {
+	err = b.tx.WithinTxPgxTenant(t.Context(), tenancy.ID(b.tid), func(ctx context.Context, q pgx.Tx) error {
 		rows, qerr := db.New(importsPool(t)).WithTx(q).ListClaimedKeys(ctx, db.ListClaimedKeysParams{
 			TenantID: pgUUID(t, a.tid.String()), Kind: string(bulkimport.KindProducts), SourceKeys: []string{"K1"}})
 		require.NoError(t, qerr)
@@ -187,7 +187,7 @@ func TestClaimedKeys_UnderRLS(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	err = b.tx.WithinTxPgxTenant(t.Context(), b.tid.String(), func(ctx context.Context, q pgx.Tx) error {
+	err = b.tx.WithinTxPgxTenant(t.Context(), tenancy.ID(b.tid), func(ctx context.Context, q pgx.Tx) error {
 		_, qerr := db.New(importsPool(t)).WithTx(q).InsertClaimedKeys(ctx, db.InsertClaimedKeysParams{
 			TenantID: pgUUID(t, a.tid.String()), Kinds: []string{string(bulkimport.KindProducts)}, SourceKeys: []string{"K9"},
 			RecordIds: []pgtype.UUID{pgUUID(t, uuid.NewString())}})
@@ -209,7 +209,7 @@ func TestImportInbox_ApplyAndRecordAreOneTransaction(t *testing.T) {
 	imp, chunk := uuid.New(), uuid.New()
 	facts := bulkimport.ChunkFacts{ChunkID: chunk, Holds: []bulkimport.Held{held("A", `{"source_key":"A"}`)}}
 
-	err := r.tx.WithinTenantTx(t.Context(), r.tid.String(), func(ctx context.Context) error {
+	err := r.tx.WithinTenantTx(t.Context(), tenancy.ID(r.tid), func(ctx context.Context) error {
 		f := facts
 		f.Kind, f.ImportID, f.FileName, f.ActorMembershipID, f.At, f.Failed = bulkimport.KindProducts, imp, "f.xlsx", r.actor, t0, 1
 		if _, err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: bulkimport.KindProducts, Facts: f}); err != nil {

@@ -2,7 +2,6 @@ package crmtest
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 )
 
@@ -23,7 +23,7 @@ import (
 // pending owner keys carry across. It is the fixture for a test that needs the
 // customers of an existing order to belong to a rep without driving the
 // handover route.
-func AssignLeadsToMember(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, membershipID string, leadIDs ...string) {
+func AssignLeadsToMember(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, membershipID string, leadIDs ...string) {
 	t.Helper()
 	ids := make([]pgtype.UUID, len(leadIDs))
 	for i, id := range leadIDs {
@@ -35,7 +35,7 @@ func AssignLeadsToMember(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 	require.NoError(t, err)
 	member, err := pgconv.ParseUUID("membership id", membershipID)
 	require.NoError(t, err)
-	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := db.New(tx)
 		rows, err := q.ListCrmLeadsForUpdate(ctx, db.ListCrmLeadsForUpdateParams{Ids: ids, TenantID: tenantUUID})
 		if err != nil {
@@ -56,12 +56,12 @@ func AssignLeadsToMember(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 
 // AssignUnassigned gives the first n of the company's unassigned leads (by
 // name key, then id) to one member, and returns how many it moved.
-func AssignUnassigned(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, membershipID string, n int) int {
+func AssignUnassigned(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, membershipID string, n int) int {
 	t.Helper()
 	tenantUUID, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	require.NoError(t, err)
 	var ids []pgtype.UUID
-	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		ids, err = db.New(tx).SearchLeadIDsByNameUnassigned(ctx, db.SearchLeadIDsByNameUnassignedParams{TenantID: tenantUUID, NamePrefix: "", RowLimit: int32(n)}) //nolint:gosec // a test's small count
 		return err

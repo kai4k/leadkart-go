@@ -1,0 +1,7 @@
+package argon2
+
+const (
+	Memory     uint32 = 1024
+	Iterations uint32 = 1
+	Parallel   uint8  = 0
+)

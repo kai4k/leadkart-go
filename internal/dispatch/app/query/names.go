@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Option configures a note read handler.
@@ -48,7 +47,7 @@ func newNoteNames(opts []Option) noteNames {
 	return n
 }
 
-func (n noteNames) fill(ctx context.Context, tid tenant.ID, rows []ConsignmentNoteView) error {
+func (n noteNames) fill(ctx context.Context, tid tenancy.ID, rows []ConsignmentNoteView) error {
 	if len(rows) == 0 {
 		return nil
 	}

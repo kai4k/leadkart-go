@@ -1,3 +1,3 @@
 internal/common/pg/transactor.go
-cmd/internal/bridges/reads_wiring.go
-cmd/api/wire_host.go
+internal/host/bridges/reads_wiring.go
+internal/host/wire_host.go

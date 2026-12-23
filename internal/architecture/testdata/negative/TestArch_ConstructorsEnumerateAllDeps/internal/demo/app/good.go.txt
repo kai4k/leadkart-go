@@ -1,0 +1,8 @@
+package app
+
+type T struct{}
+
+func NewGood(now func() int) (*T, error) {
+	_ = now()
+	return &T{}, nil
+}

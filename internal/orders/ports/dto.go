@@ -512,6 +512,7 @@ type PaymentDto struct {
 // ListPaymentsResponse wraps the payments list.
 type ListPaymentsResponse struct {
 	Payments []PaymentDto `json:"payments"`
+	HasMore  bool         `json:"has_more"`
 }
 
 // InvoiceDto is the wire shape returned by GET /orders/{id}/invoice.
@@ -862,6 +863,7 @@ type CreditNoteLineDto struct {
 // ListCreditNotesResponse wraps the credit notes of an order, oldest first.
 type ListCreditNotesResponse struct {
 	CreditNotes []CreditNoteDto `json:"credit_notes"`
+	HasMore     bool            `json:"has_more"`
 }
 
 // MintCreditNoteRequest is the body for POST

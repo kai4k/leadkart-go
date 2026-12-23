@@ -6,46 +6,47 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // MemberWithRoles is a member of a company with the roles assigned to them (live or not: the rank
 // rule skips an inactive one).
 type MemberWithRoles struct {
-	ID        membership.ID
+	ID        memberid.ID
 	PersonID  person.ID
 	FirstName string
 	LastName  string
 	Status    string
-	ReportsTo membership.ID
+	ReportsTo memberid.ID
 	Roles     []*role.Role
 }
 
 // MemberRolesReader is the read model of members with their roles; all asks for every member of
 // the company, else only ids. Ordered by id.
 type MemberRolesReader interface {
-	ListMembersWithRoles(ctx context.Context, tenantID tenant.ID, ids []membership.ID, all bool) ([]MemberWithRoles, error)
+	ListMembersWithRoles(ctx context.Context, tenantID tenancy.ID, ids []memberid.ID, all bool) ([]MemberWithRoles, error)
 }
 
 // TargetPeopleQuery asks for the members the sales targets are set for: every member of the
 // company (All) or only IDs.
 type TargetPeopleQuery struct {
-	TenantID tenant.ID
-	IDs      []membership.ID
+	TenantID tenancy.ID
+	IDs      []memberid.ID
 	All      bool
 }
 
 // TargetPerson is a member as the targets grid needs them.
 type TargetPerson struct {
-	MembershipID membership.ID
+	MembershipID memberid.ID
 	PersonID     person.ID
 	Name         string
 	Active       bool
-	ReportsTo    membership.ID
+	ReportsTo    memberid.ID
 	// Rank is the member's authority rank: [authority.RankOf] over their roles (99 with none).
 	Rank int
 }

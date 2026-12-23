@@ -13,11 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
@@ -37,8 +37,8 @@ func NewApprovalRepository(pool *pgxpool.Pool, tx *pg.Transactor) *ApprovalRepos
 
 var _ approval.Repository = (*ApprovalRepository)(nil)
 
-func (r *ApprovalRepository) run(ctx context.Context, tid tenant.ID, fn func(ctx context.Context, q *db.Queries, tx pgx.Tx) error) error {
-	return r.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+func (r *ApprovalRepository) run(ctx context.Context, tid tenancy.ID, fn func(ctx context.Context, q *db.Queries, tx pgx.Tx) error) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, r.q.WithTx(tx), tx)
 	})
 }
@@ -49,7 +49,7 @@ func (r *ApprovalRepository) Add(ctx context.Context, a *approval.Request) error
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, a)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, a.TenantID().String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(a.TenantID()), func(ctx context.Context, tx pgx.Tx) error {
 		return r.addOnTx(ctx, tx, a)
 	})
 }
@@ -71,7 +71,7 @@ func (r *ApprovalRepository) addOnTx(ctx context.Context, tx pgx.Tx, a *approval
 }
 
 // GetByID returns the request or [approval.ErrNotFound].
-func (r *ApprovalRepository) GetByID(ctx context.Context, tid tenant.ID, id approval.ID) (*approval.Request, error) {
+func (r *ApprovalRepository) GetByID(ctx context.Context, tid tenancy.ID, id approval.ID) (*approval.Request, error) {
 	tp, ip, err := tenantAndID(tid, id.String())
 	if err != nil {
 		return nil, err
@@ -93,16 +93,16 @@ func (r *ApprovalRepository) GetByID(ctx context.Context, tid tenant.ID, id appr
 
 // UpdateByID locks the row, runs mutator and persists the decision columns and the events. It
 // joins the transaction on ctx when there is one.
-func (r *ApprovalRepository) UpdateByID(ctx context.Context, tid tenant.ID, id approval.ID, mutator func(*approval.Request) (bool, error)) error {
+func (r *ApprovalRepository) UpdateByID(ctx context.Context, tid tenancy.ID, id approval.ID, mutator func(*approval.Request) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, tid, id, mutator)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOnTx(ctx, tx, tid, id, mutator)
 	})
 }
 
-func (r *ApprovalRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tid tenant.ID, id approval.ID, mutator func(*approval.Request) (bool, error)) error {
+func (r *ApprovalRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tid tenancy.ID, id approval.ID, mutator func(*approval.Request) (bool, error)) error {
 	tp, ip, err := tenantAndID(tid, id.String())
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ func (r *ApprovalRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tid tena
 }
 
 // ListOpenByQuotation satisfies [approval.Repository].
-func (r *ApprovalRepository) ListOpenByQuotation(ctx context.Context, tid tenant.ID, quotationID string) ([]approval.ID, error) {
+func (r *ApprovalRepository) ListOpenByQuotation(ctx context.Context, tid tenancy.ID, quotationID string) ([]approval.ID, error) {
 	tp, qp, err := tenantAndID(tid, quotationID)
 	if err != nil {
 		return nil, err
@@ -158,7 +158,7 @@ func (r *ApprovalRepository) ListOpenByQuotation(ctx context.Context, tid tenant
 }
 
 // ExistsApprovedForRevision satisfies [approval.Repository].
-func (r *ApprovalRepository) ExistsApprovedForRevision(ctx context.Context, tid tenant.ID, quotationID string, revision int64) (bool, error) {
+func (r *ApprovalRepository) ExistsApprovedForRevision(ctx context.Context, tid tenancy.ID, quotationID string, revision int64) (bool, error) {
 	tp, qp, err := tenantAndID(tid, quotationID)
 	if err != nil {
 		return false, err
@@ -176,7 +176,7 @@ func (r *ApprovalRepository) ExistsApprovedForRevision(ctx context.Context, tid 
 }
 
 // GetLatestForRevision satisfies [approval.Repository].
-func (r *ApprovalRepository) GetLatestForRevision(ctx context.Context, tid tenant.ID, quotationID string, revision int64) (*approval.Request, error) {
+func (r *ApprovalRepository) GetLatestForRevision(ctx context.Context, tid tenancy.ID, quotationID string, revision int64) (*approval.Request, error) {
 	tp, qp, err := tenantAndID(tid, quotationID)
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (r *ApprovalRepository) GetLatestForRevision(ctx context.Context, tid tenan
 }
 
 // ListByFilter satisfies [approval.Repository]: one keyset page, in the filter's order.
-func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenant.ID, f approval.ListFilter) ([]*approval.Request, error) {
+func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenancy.ID, f approval.ListFilter) ([]*approval.Request, error) {
 	tp, err := pgconv.ParseUUID("tenant id", tid.String())
 	if err != nil {
 		return nil, err
@@ -278,7 +278,7 @@ func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenant.ID, f 
 	return out, nil
 }
 
-func tenantAndID(tid tenant.ID, id string) (pgtype.UUID, pgtype.UUID, error) {
+func tenantAndID(tid tenancy.ID, id string) (pgtype.UUID, pgtype.UUID, error) {
 	tp, err := pgconv.ParseUUID("tenant id", tid.String())
 	if err != nil {
 		return pgtype.UUID{}, pgtype.UUID{}, err
@@ -325,7 +325,7 @@ func approvalFromRow(row db.OrdersApprovalRequest) *approval.Request {
 		rev = *row.RevisionNumber
 	}
 	return approval.UnmarshalFromDB(approval.Snapshot{
-		ID: approval.ID(stringFromPgUUID(row.ID)), TenantID: tenant.ID(stringFromPgUUID(row.TenantID)),
+		ID: approval.ID(stringFromPgUUID(row.ID)), TenantID: tenancy.ID(stringFromPgUUID(row.TenantID)),
 		Kind: approval.Kind(row.Kind),
 		Subject: approval.Subject{
 			QuotationID: stringFromPgUUID(row.QuotationID), RevisionNumber: rev,
@@ -333,7 +333,7 @@ func approvalFromRow(row db.OrdersApprovalRequest) *approval.Request {
 			Ref: row.SubjectRef, CustomerLeadID: stringFromPgUUID(row.CustomerLeadID),
 		},
 		RequestedValue: row.RequestedValue, LimitAtRequest: row.LimitAtRequest,
-		Requester: membership.ID(stringFromPgUUID(row.CreatedByMembershipID)), RequesterRank: int(row.RequesterRank),
+		Requester: memberid.ID(stringFromPgUUID(row.CreatedByMembershipID)), RequesterRank: int(row.RequesterRank),
 		Reason: row.Reason, State: approval.State(row.State),
 		DecidedBy: membershipPtrFromPg(row.DecidedByMembershipID), DecidedAt: pgconv.TimePtrFromPg(row.DecidedAt),
 		DecisionReason: row.DecisionReason, WriteOffID: stringFromPgUUID(row.WriteOffID),

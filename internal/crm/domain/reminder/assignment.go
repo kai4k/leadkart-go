@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Assignment is one row of a lead's reminder-move history (ADR 0076 W7): a pending reminder
@@ -30,10 +30,10 @@ type Assignment struct {
 // (closed instant, id) per ADR 0038: the history the lead page shows beside the pending ones. A reader
 // of its own, not part of [Repository]: only this read needs it.
 type ClosedLister interface {
-	ListClosedByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Reminder], error)
+	ListClosedByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*Reminder], error)
 }
 
 // AssignmentLister reads the reminder moves of one lead, newest first, keyset-paged per ADR 0038.
 type AssignmentLister interface {
-	ListByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[Assignment], error)
+	ListByLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[Assignment], error)
 }

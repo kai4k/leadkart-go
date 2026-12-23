@@ -14,22 +14,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsevents "github.com/leadkart/leadkart-go/internal/companysettings/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/ports/subscribers"
 )
 
 type tenantUoW struct{}
 
-func (tenantUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+func (tenantUoW) WithinTenantTx(ctx context.Context, _ tenancy.ID, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
 type recordingStore struct {
-	stored map[tenant.ID]commercepolicy.Versioned
+	stored map[tenancy.ID]commercepolicy.Versioned
 }
 
-func (s *recordingStore) StoreIfNewer(_ context.Context, id tenant.ID, p commercepolicy.Versioned) (bool, error) {
+func (s *recordingStore) StoreIfNewer(_ context.Context, id tenancy.ID, p commercepolicy.Versioned) (bool, error) {
 	if cur, ok := s.stored[id]; ok && cur.Version >= p.Version {
 		return false, nil
 	}
@@ -45,7 +44,7 @@ var at = time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
 // replay or an older version changes nothing, and a malformed policy is an error, never stored.
 func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *testing.T) {
 	t.Parallel()
-	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &recordingStore{stored: map[tenancy.ID]commercepolicy.Versioned{}}
 	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store), silentLog())
 	tid := uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -55,27 +54,27 @@ func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *tes
 	for range 3 {
 		require.NoError(t, sub.Handle(ctx, evt))
 	}
-	got := store.stored[tenant.ID(tid.String())]
+	got := store.stored[tenancy.ID(tid.String())]
 	require.Equal(t, int64(5), got.Version)
 	require.Equal(t, 500, got.Policy.Purchase.RateToleranceBps)
 
 	older := &companysettingsevents.PolicyChangedV1{TenantIDClaim: tid, Version: 4, Policy: commercepolicy.Default(), OccurredAtUTC: at}
 	require.NoError(t, sub.Handle(ctx, older))
-	require.Equal(t, int64(5), store.stored[tenant.ID(tid.String())].Version)
+	require.Equal(t, int64(5), store.stored[tenancy.ID(tid.String())].Version)
 
 	malformed := &companysettingsevents.PolicyChangedV1{TenantIDClaim: tid, Version: 9, OccurredAtUTC: at}
 	require.Error(t, sub.Handle(ctx, malformed))
 
 	republished := &companysettingsevents.PolicyRepublishedV1{TenantIDClaim: tid, Version: 6, Policy: pol, OccurredAtUTC: at}
 	require.NoError(t, sub.HandleRepublished(ctx, republished))
-	require.Equal(t, int64(6), store.stored[tenant.ID(tid.String())].Version)
+	require.Equal(t, int64(6), store.stored[tenancy.ID(tid.String())].Version)
 }
 
 // The envelope's tenant decides; a payload naming another tenant is a permanent refusal and nothing is
 // stored under either.
 func TestPolicyChangedSubscriber_RefusesAPayloadThatNamesAnotherTenant(t *testing.T) {
 	t.Parallel()
-	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
+	store := &recordingStore{stored: map[tenancy.ID]commercepolicy.Versioned{}}
 	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store), silentLog())
 	envelope, payload := uuid.New(), uuid.New()
 	evt := &companysettingsevents.PolicyChangedV1{TenantIDClaim: payload, Version: 1, Policy: commercepolicy.Default(), OccurredAtUTC: at}

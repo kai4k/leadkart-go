@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -19,7 +19,7 @@ import (
 func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 	t.Parallel()
 	now := func() time.Time { return fixedNow }
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	from, to, by, other := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	lead, otherLead := uuid.NewString(), uuid.NewString()
 	repo := workitemtest.NewFakeRepository()
@@ -73,7 +73,7 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 func TestMoveLeadWorkItems_TheOldRepLosesTheTaskWithTheLead(t *testing.T) {
 	t.Parallel()
 	now := func() time.Time { return fixedNow }
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	oldRep, newRep, mover := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	lead := uuid.NewString()
 	repo := workitemtest.NewFakeRepository()
@@ -109,7 +109,7 @@ func TestMoveLeadWorkItems_TheOldRepLosesTheTaskWithTheLead(t *testing.T) {
 func TestMoveLeadWorkItems_AStaleEventNeverMovesATaskBackwards(t *testing.T) {
 	t.Parallel()
 	now := func() time.Time { return fixedNow.Add(time.Hour) }
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	a, b, c, by, lead := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	repo := workitemtest.NewFakeRepository()
 	id := workitem.ID(uuid.NewString())
@@ -141,7 +141,7 @@ func TestMoveLeadWorkItems_FirstAssignmentMovesNothing(t *testing.T) {
 	t.Parallel()
 	repo := workitemtest.NewFakeRepository()
 	out, err := command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), func() time.Time { return fixedNow }).Handle(t.Context(), command.MoveLeadWorkItemsCommand{
-		TenantID: tenant.ID(uuid.NewString()), LeadID: uuid.NewString(), To: uuid.NewString(), By: uuid.NewString(),
+		TenantID: tenancy.ID(uuid.NewString()), LeadID: uuid.NewString(), To: uuid.NewString(), By: uuid.NewString(),
 	})
 	require.NoError(t, err)
 	require.Zero(t, out.Moved)

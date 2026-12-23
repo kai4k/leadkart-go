@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadAssignmentsReader is what the lead scope of other modules reads of CRM's assignments: the leads
@@ -14,12 +14,12 @@ import (
 type LeadAssignmentsReader interface {
 	LeadAssigneeReader
 	// IDsAssignedTo are the ids of the leads assigned to any of members.
-	IDsAssignedTo(ctx context.Context, tenantID tenant.ID, members []string) ([]string, error)
+	IDsAssignedTo(ctx context.Context, tenantID tenancy.ID, members []string) ([]string, error)
 }
 
 // LeadAssignmentsQuery names the members whose leads are asked.
 type LeadAssignmentsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Members  []string
 }
 
@@ -55,7 +55,7 @@ func (h LeadAssignmentsHandler) Handle(ctx context.Context, q LeadAssignmentsQue
 
 // AssigneeOf answers the assignee of the lead ("" when unassigned); found is false for a lead the company
 // does not have, which nobody's scope covers.
-func (h LeadAssignmentsHandler) AssigneeOf(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (assignee string, found bool, err error) {
+func (h LeadAssignmentsHandler) AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID) (assignee string, found bool, err error) {
 	if tenantID.IsZero() {
 		return "", false, errors.New("crm lead_assignments: tenant id required")
 	}

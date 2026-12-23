@@ -1,19 +1,19 @@
 package subscribers_test
 
 import (
-	"testing"
-	"time"
-
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	"github.com/stretchr/testify/require"
+	"slices"
+	"testing"
+	"time"
 )
 
 // reopenRig is one order's note path: the pack's ingestor and the reopen's subscriber over the same fakes.
@@ -24,7 +24,7 @@ type reopenRig struct {
 	outcome  *subscribers.DispatchOutcomeSubscriber
 	cancel   *subscribers.OrderCancelledSubscriber
 	lock     *consignmentnotetest.FakeOrderNotesLocker
-	tid      tenant.ID
+	tid      tenancy.ID
 	orderID  consignmentnote.OrderID
 }
 
@@ -33,7 +33,7 @@ func newReopenRig(t *testing.T) *reopenRig {
 	notes, reopens, lock := consignmentnotetest.NewFakeRepository(), consignmentnotetest.NewFakeReopenRepository(), &consignmentnotetest.FakeOrderNotesLocker{}
 	cancellations := consignmentnotetest.NewFakeCancellationRepository()
 	return &reopenRig{
-		notes: notes, tid: tenant.ID(ids.NewV7().String()), orderID: consignmentnote.OrderID(ids.NewV7().String()),
+		notes: notes, tid: tenancy.ID(ids.NewV7().String()), orderID: consignmentnote.OrderID(ids.NewV7().String()),
 		packed: subscribers.NewOrderPackedIngestor(command.NewCreateConsignmentNoteHandler(fakeUoW{}, notes, lock, reopens, cancellations, fixedNow,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) })),
 		reopened: subscribers.NewOrderReopenedSubscriber(command.NewWithdrawForReopenHandler(fakeUoW{}, notes, lock, reopens)),
@@ -368,4 +368,30 @@ func TestCreateConsignmentNote_ACancelWhileAPackWaitsKeepsTheNoteFailed(t *testi
 	require.Equal(t, t0, got.PackedAt())
 	require.NotNil(t, got.PendingRepack(), "the stored pack stays as a record")
 	require.Equal(t, t2, got.PendingRepack().PackedAt)
+}
+
+// Review G2c B2: a consignment note created late for an order that was cancelled is a
+// pending note on a cancelled order, so the ingest and cancel handlers are never replayed
+// automatically. The two saga answers (dispatched, refused) are, and only they: each is
+// guarded by the note's state and attempt id, so a replay settles nothing twice.
+func TestHandlers_OnlyTheTwoDispatchOutcomesAreReplaySafe(t *testing.T) {
+	t.Parallel()
+	plain := subscribers.Handlers(&subscribers.OrderPackedIngestor{}, &subscribers.OrderCancelledSubscriber{})
+	require.Empty(t, messaging.ReplaySafeHandlerNames(plain))
+	require.Len(t, plain, 2)
+
+	outcomes := subscribers.DispatchOutcomeHandlers(newOutcome(consignmentnotetest.NewFakeRepository()))
+	all := append(slices.Clone(plain), outcomes...)
+	require.ElementsMatch(t,
+		[]string{subscribers.HandlerOrderDispatched, subscribers.HandlerOrderDispatchRefused},
+		messaging.ReplaySafeHandlerNames(all))
+}
+
+// F12: the withdraw is replay-safe once it decides by the note's pack time (a late reopen keeps a newer pack's note).
+func TestOrderReopenedHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.OrderReopenedHandlers(&subscribers.OrderReopenedSubscriber{})
+	require.Equal(t, []string{subscribers.HandlerWithdrawOnOrderReopened}, messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "dispatch.subscribers.WithdrawOnOrderReopened", subscribers.HandlerWithdrawOnOrderReopened)
+	require.Empty(t, subscribers.OrderReopenedHandlers(nil))
 }

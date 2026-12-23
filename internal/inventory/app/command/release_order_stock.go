@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
@@ -23,9 +23,9 @@ import (
 // releases the hold while a cancel AFTER consumption (ledger already zero)
 // no-ops cleanly.
 type ReleaseOrderStockCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	OrderID           string
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Reason            string
 }
 
@@ -100,7 +100,7 @@ type releaseStep struct {
 }
 
 // release drains the order's outstanding hold and reports across how many batches (0: nothing was held).
-func (s releaseStep) release(ctx context.Context, tenantID tenant.ID, orderID string, actor membership.ID, why string) (int, error) {
+func (s releaseStep) release(ctx context.Context, tenantID tenancy.ID, orderID string, actor memberid.ID, why string) (int, error) {
 	now := s.now()
 	ref := orderID
 	reason := truncateReason(fmt.Sprintf("order release: %s: %s", orderID, why))
@@ -148,11 +148,11 @@ func (s releaseStep) release(ctx context.Context, tenantID tenant.ID, orderID st
 // holds under ReleaseRequestID, and void ReservationRequestID (the confirm's reserve; uuid.Nil for none) if it has not
 // run yet. Actor reopened the order.
 type ReleaseReopenedOrderStockCommand struct {
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	OrderID              uuid.UUID
 	ReleaseRequestID     uuid.UUID
 	ReservationRequestID uuid.UUID
-	Actor                membership.ID
+	Actor                memberid.ID
 }
 
 // ReleaseReopenedOrderStockHandler releases an order sent back to quotation once per release request and answers

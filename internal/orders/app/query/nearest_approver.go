@@ -5,16 +5,15 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
 
 // RankedHolder is an active member who may hold a permission, with their rank.
 type RankedHolder struct {
-	ID   membership.ID
+	ID   memberid.ID
 	Rank int
 }
 
@@ -24,7 +23,7 @@ type RankedHolder struct {
 // within the kind's limits) and the decision is re-checked by MayDecide when it is taken; the answer only
 // picks who is notified. The composition root binds it to Identity's query.
 type HolderReader interface {
-	ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error)
+	ActiveHoldersWithRank(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]RankedHolder, error)
 }
 
 // AncestorReader walks the reporting tree up from a member. The composition root binds it to Identity's
@@ -36,10 +35,10 @@ type AncestorReader interface {
 
 // NearestApproverQuery asks who a new request is told to.
 type NearestApproverQuery struct {
-	TenantID      tenant.ID
+	TenantID      tenancy.ID
 	Kind          approval.Kind
 	Value         int64
-	Requester     membership.ID
+	Requester     memberid.ID
 	RequesterRank int
 }
 
@@ -78,7 +77,7 @@ func (h NearestApproverHandler) Handle(ctx context.Context, q NearestApproverQue
 	if err != nil {
 		return "", fmt.Errorf("orders nearest_approver: holders: %w", err)
 	}
-	ranked := make(map[membership.ID]int, len(holders))
+	ranked := make(map[memberid.ID]int, len(holders))
 	admins := make([]approval.Candidate, 0, len(holders))
 	for _, hd := range holders {
 		ranked[hd.ID] = hd.Rank
@@ -90,8 +89,8 @@ func (h NearestApproverHandler) Handle(ctx context.Context, q NearestApproverQue
 	}
 	chain := make([]approval.Candidate, 0, len(up))
 	for _, n := range up {
-		if rank, ok := ranked[membership.ID(n.ID)]; ok {
-			chain = append(chain, approval.Candidate{MembershipID: membership.ID(n.ID), Rank: rank})
+		if rank, ok := ranked[memberid.ID(n.ID)]; ok {
+			chain = append(chain, approval.Candidate{MembershipID: memberid.ID(n.ID), Rank: rank})
 		}
 	}
 	pol, err := h.policy.ReadPolicy(ctx, q.TenantID)

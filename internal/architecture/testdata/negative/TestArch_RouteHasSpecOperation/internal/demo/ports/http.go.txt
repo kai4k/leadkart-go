@@ -1,0 +1,8 @@
+package ports
+
+import "net/http"
+
+func AddRoutes(m *http.ServeMux, h http.Handler) {
+	m.Handle("GET /api/v1/widgets", h)
+	m.Handle("GET /api/v1/gadgets", h)
+}

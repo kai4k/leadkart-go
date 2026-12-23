@@ -14,13 +14,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ImportLeadsCommand is one chunk of a leads import into TenantID by Actor; its members are
 // [ImportCustomersCommand]'s.
 type ImportLeadsCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportLeadRow]
 	CommandID uuid.UUID
@@ -71,7 +70,7 @@ func (h ImportLeadsHandler) Handle(ctx context.Context, cmd ImportLeadsCommand) 
 	return bulkimport.RunChunk(ctx, bulkimport.ChunkSteps[ImportLeadRow]{Kind: bulkimport.KindLeads,
 		InTenantTx: h.uow.WithinTenantTx,
 		Read: func(ctx context.Context, tid string, rowID uuid.UUID) (bulkimport.HeldRowView, error) {
-			return h.held.HeldRow(ctx, tenant.ID(tid), rowID)
+			return h.held.HeldRow(ctx, tenancy.ID(tid), rowID)
 		},
 		Conflict: keyTaken,
 		Dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportLeadRow]) ([]bulkimport.Landed, error) {
@@ -81,7 +80,7 @@ func (h ImportLeadsHandler) Handle(ctx context.Context, cmd ImportLeadsCommand) 
 		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportLeadRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		bulkimport.ChunkIn[ImportLeadRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportLeadRow]{TenantID: tenancy.ID(cmd.TenantID), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released})
 }
 
@@ -130,7 +129,7 @@ func (h ImportLeadsHandler) land(ctx context.Context, cmd ImportLeadsCommand, re
 // decide judges every row of the chunk and builds the leads of the rows that land, in row order, and the
 // to-fix rows as the inbox would hold them (none on a retry). It reads only. author is the importing member or
 // operator.
-func (h ImportLeadsHandler) decide(ctx context.Context, tenantID tenant.ID, author bulkimport.Actor, req bulkimport.LandingRequest[ImportLeadRow], mode decideMode, now time.Time) ([]bulkimport.Landed, []*crmlead.CrmLead, []bulkimport.Held, error) {
+func (h ImportLeadsHandler) decide(ctx context.Context, tenantID tenancy.ID, author bulkimport.Actor, req bulkimport.LandingRequest[ImportLeadRow], mode decideMode, now time.Time) ([]bulkimport.Landed, []*crmlead.CrmLead, []bulkimport.Held, error) {
 	retry := mode == decideRetry
 	rows := req.Rows
 	keys := make([]string, 0, len(rows))
@@ -204,7 +203,7 @@ func (h ImportLeadsHandler) decide(ctx context.Context, tenantID tenant.ID, auth
 }
 
 // known is the leads that carry keys, and the import that landed each.
-func (h ImportLeadsHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+func (h ImportLeadsHandler) known(ctx context.Context, tid tenancy.ID, keys []string) (map[string]bulkimport.Known, error) {
 	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindLeads, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import leads: known keys: %w", err)
@@ -220,7 +219,7 @@ func (h ImportLeadsHandler) known(ctx context.Context, tid tenant.ID, keys []str
 // (clashes_with, naming the lead), or an earlier row of the workbook carries (an earlier chunk's row from taken,
 // else an earlier row of the chunk: clashes_with, naming that row), is to fix; the first row to claim it lands.
 // A dry run and a commit name the same.
-func (h ImportLeadsHandler) clashPhones(ctx context.Context, tid tenant.ID, rows []ImportLeadRow, out []bulkimport.Landed,
+func (h ImportLeadsHandler) clashPhones(ctx context.Context, tid tenancy.ID, rows []ImportLeadRow, out []bulkimport.Landed,
 	parsed map[int]leadRow, taken bulkimport.Taken,
 ) error {
 	var phones []string

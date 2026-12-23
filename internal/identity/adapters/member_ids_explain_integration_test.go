@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The reads of a list of members (lane ST): over a 5,000-member company, each member holding a role, a
@@ -94,7 +95,7 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 		} {
 			var got string
-			err := pg.NewTransactor(w.pool).WithinTxPgxTenant(ctx, tid, func(_ context.Context, tx pgx.Tx) error {
+			err := pg.NewTransactor(w.pool).WithinTxPgxTenant(ctx, tenancy.ID(tid), func(_ context.Context, tx pgx.Tx) error {
 				var perr error
 				got, perr = plan(tx)
 				return perr

@@ -21,7 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -48,7 +48,7 @@ var (
 	_ command.ReceivableRefresher = (*ReceivableStore)(nil)
 )
 
-func parseTenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {
+func parseTenantUUID(tenantID tenancy.ID) (pgtype.UUID, error) {
 	id, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("orders receivables: parse tenant id: %w", err)
@@ -74,7 +74,7 @@ func datePtr(t *time.Time) pgtype.Date {
 // receivablesPageParams binds a receivables list read: every filter field, the keyset cursor and the
 // page size, as the params of the statement of f.Sort. An empty cursor binds the sentinel every row follows in that
 // order (for the due date: -infinity, the nil uuid), so the keyset is a plain row comparison the walk starts from.
-func receivablesPageParams(tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) (any, error) {
+func receivablesPageParams(tenantID tenancy.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) (any, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -184,13 +184,13 @@ func pageRows[T any](rows []T, to func(T) db.ListReceivablesPageRow) []db.ListRe
 
 // ListOpen satisfies [query.ReceivableReader]. The statement carries its filters as catch-all arms, so
 // it plans custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]).
-func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) ([]query.ReceivableView, error) {
+func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenancy.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) ([]query.ReceivableView, error) {
 	params, err := receivablesPageParams(tenantID, f, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.ReceivableView{}
-	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := listReceivables(ctx, s.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: list: %w", qerr)
@@ -216,7 +216,7 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 }
 
 // Get satisfies [query.ReceivableReader].
-func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID string) (query.ReceivableView, error) {
+func (s *ReceivableStore) Get(ctx context.Context, tenantID tenancy.ID, invoiceID string) (query.ReceivableView, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return query.ReceivableView{}, err
@@ -226,7 +226,7 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 		return query.ReceivableView{}, receivable.ErrNotFound // a malformed id names nothing
 	}
 	var out query.ReceivableView
-	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		r, qerr := s.q.WithTx(tx).GetReceivable(ctx, db.GetReceivableParams{TenantID: tid, InvoiceID: iid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return receivable.ErrNotFound
@@ -250,7 +250,7 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 }
 
 // Reminders satisfies [query.ReceivableReader].
-func (s *ReceivableStore) Reminders(ctx context.Context, tenantID tenant.ID, invoiceID string) ([]query.ReminderView, error) {
+func (s *ReceivableStore) Reminders(ctx context.Context, tenantID tenancy.ID, invoiceID string) ([]query.ReminderView, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -260,7 +260,7 @@ func (s *ReceivableStore) Reminders(ctx context.Context, tenantID tenant.ID, inv
 		return nil, err
 	}
 	out := []query.ReminderView{}
-	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := s.q.WithTx(tx).ListPaymentReminders(ctx, db.ListPaymentRemindersParams{TenantID: tid, InvoiceID: iid})
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: reminders: %w", qerr)
@@ -277,7 +277,7 @@ func (s *ReceivableStore) Reminders(ctx context.Context, tenantID tenant.ID, inv
 }
 
 // DueDateOf satisfies [command.ReceivableLedger]: it locks the receivable row.
-func (s *ReceivableStore) DueDateOf(ctx context.Context, tenantID tenant.ID, invoiceID string) (issuedAt, dueOn time.Time, err error) {
+func (s *ReceivableStore) DueDateOf(ctx context.Context, tenantID tenancy.ID, invoiceID string) (issuedAt, dueOn time.Time, err error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return time.Time{}, time.Time{}, err
@@ -286,7 +286,7 @@ func (s *ReceivableStore) DueDateOf(ctx context.Context, tenantID tenant.ID, inv
 	if err != nil {
 		return time.Time{}, time.Time{}, receivable.ErrNotFound
 	}
-	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		r, qerr := s.q.WithTx(tx).LockReceivable(ctx, db.LockReceivableParams{TenantID: tid, InvoiceID: iid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return receivable.ErrNotFound
@@ -306,7 +306,7 @@ func (s *ReceivableStore) ExtendDueDate(ctx context.Context, c command.DueDateCh
 	if err != nil {
 		return err
 	}
-	return s.tx.JoinTxPgxTenant(ctx, c.TenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return s.tx.JoinTxPgxTenant(ctx, tenancy.ID(c.TenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := q.SetReceivableDueOn(ctx, db.SetReceivableDueOnParams{DueOn: pgconv.PgDate(c.To), TenantID: ids.tenant, InvoiceID: ids.invoice}); err != nil {
 			return fmt.Errorf("orders receivables: set due date: %w", err)
@@ -347,12 +347,12 @@ func (s *ReceivableStore) AddReminder(ctx context.Context, r command.ReminderEnt
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
-	return s.tx.WithinTxPgxTenant(ctx, r.TenantID.String(), run)
+	return s.tx.WithinTxPgxTenant(ctx, tenancy.ID(r.TenantID), run)
 }
 
 type receivableIDs struct{ tenant, invoice, row, by pgtype.UUID }
 
-func (s *ReceivableStore) ids(tenantID tenant.ID, invoiceID, rowID, by string) (receivableIDs, error) {
+func (s *ReceivableStore) ids(tenantID tenancy.ID, invoiceID, rowID, by string) (receivableIDs, error) {
 	var out receivableIDs
 	var err error
 	if out.tenant, err = parseTenantUUID(tenantID); err != nil {
@@ -371,7 +371,7 @@ func (s *ReceivableStore) ids(tenantID tenant.ID, invoiceID, rowID, by string) (
 // OpeningFigures satisfies [query.OpeningFiguresReader]: the opening's receivable row (a primary-key
 // probe): its stored outstanding and the credit applied to it. No row (or a malformed id) is
 // [openingreceivable.ErrNotFound].
-func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) (query.OpeningFigures, error) {
+func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID) (query.OpeningFigures, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return query.OpeningFigures{}, err
@@ -381,7 +381,7 @@ func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID
 		return query.OpeningFigures{}, openingreceivable.ErrNotFound
 	}
 	var out query.OpeningFigures
-	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = s.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		r, qerr := s.q.WithTx(tx).OpeningReceivableBalance(ctx, db.OpeningReceivableBalanceParams{TenantID: tid, OpeningReceivableID: pgconv.PgUUID(oid)})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return openingreceivable.ErrNotFound

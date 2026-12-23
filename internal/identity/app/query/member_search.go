@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Member search bounds (GET /api/v1/users/search). Measured in characters
@@ -62,12 +61,12 @@ func (w Within) IDs() []string { return w.ids }
 // substring; the adapter owns pattern escaping), best first, at most limit,
 // among the members `within` allows.
 type MemberSearcher interface {
-	SearchCurrentMembers(ctx context.Context, tenantID tenant.ID, q string, limit int, within Within) ([]MemberHit, error)
+	SearchCurrentMembers(ctx context.Context, tenantID tenancy.ID, q string, limit int, within Within) ([]MemberHit, error)
 }
 
 // SearchMembersQuery carries the validated-at-the-handler request inputs.
 type SearchMembersQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Q        string
 	Limit    int
 	// Reach is what the caller's permissions give (the CRM lead scope, the one rule of who may be

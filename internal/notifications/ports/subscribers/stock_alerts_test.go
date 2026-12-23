@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -23,11 +23,11 @@ import (
 )
 
 type fixedRecipients struct {
-	people []membership.ID
+	people []memberid.ID
 	err    error
 }
 
-func (f fixedRecipients) StockAlertRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+func (f fixedRecipients) StockAlertRecipients(context.Context, tenancy.ID) ([]memberid.ID, error) {
 	return f.people, f.err
 }
 
@@ -42,8 +42,8 @@ func TestStockAlerts_AnExpiryAlertReachesEveryRecipient(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	a, b := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
-	sub := newSub(repo, fixedRecipients{people: []membership.ID{a, b}})
+	a, b := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
+	sub := newSub(repo, fixedRecipients{people: []memberid.ID{a, b}})
 
 	evt := &inventoryevents.BatchExpiringSoonV1{
 		BatchID: uuid.New(), ProductID: uuid.New(), TenantIDClaim: tid, BatchNumber: "LOT-9", ProductSKU: "AMOX-500", ProductName: "Amoxicillin",
@@ -53,8 +53,8 @@ func TestStockAlerts_AnExpiryAlertReachesEveryRecipient(t *testing.T) {
 	if err := sub.HandleExpiring(t.Context(), evt); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []membership.ID{a, b} {
-		page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+	for _, m := range []memberid.ID{a, b} {
+		page, err := repo.ListPageForRecipient(t.Context(), tenancy.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
 		if err != nil || len(page.Items) != 1 {
 			t.Fatalf("recipient %s: %d notifications, err %v", m, len(page.Items), err)
 		}
@@ -72,8 +72,8 @@ func TestStockAlerts_ExpiredStockAndReorderAreDelivered(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	m := membership.ID(ids.NewV7().String())
-	sub := newSub(repo, fixedRecipients{people: []membership.ID{m}})
+	m := memberid.ID(ids.NewV7().String())
+	sub := newSub(repo, fixedRecipients{people: []memberid.ID{m}})
 
 	if err := sub.HandleExpiredOnHand(t.Context(), &inventoryevents.BatchExpiredOnHandV1{
 		BatchID: uuid.New(), ProductID: uuid.New(), TenantIDClaim: tid, BatchNumber: "OLD", ProductSKU: "S1", ProductName: "Drug",
@@ -86,7 +86,7 @@ func TestStockAlerts_ExpiredStockAndReorderAreDelivered(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+	page, err := repo.ListPageForRecipient(t.Context(), tenancy.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
 	if err != nil || len(page.Items) != 2 {
 		t.Fatalf("%d notifications, err %v", len(page.Items), err)
 	}
@@ -132,15 +132,15 @@ func TestStockAlerts_ATierReEmittedWithANewLastSellableDayIsASecondNotice(t *tes
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
-	m := membership.ID(ids.NewV7().String())
-	sub := newSub(repo, fixedRecipients{people: []membership.ID{m}})
+	m := memberid.ID(ids.NewV7().String())
+	sub := newSub(repo, fixedRecipients{people: []memberid.ID{m}})
 	evt := inventoryevents.BatchExpiringSoonV1{
 		BatchID: uuid.New(), ProductID: uuid.New(), TenantIDClaim: tid, BatchNumber: "LOT-9", ProductSKU: "AMOX-500", ProductName: "Amoxicillin",
 		ExpiryDate: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), LastSellableDay: time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC),
 		DaysUntilExpiry: 68, TierDays: 90, FreeQuantity: 80, OccurredAtUTC: alertNow,
 	}
 	count := func() int {
-		page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+		page, err := repo.ListPageForRecipient(t.Context(), tenancy.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
 		if err != nil {
 			t.Fatal(err)
 		}

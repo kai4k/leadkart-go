@@ -13,12 +13,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 const (
@@ -34,7 +34,7 @@ type TargetReachFor func(ctx context.Context, team query.TeamReader) (leadscope.
 // AddRoutes registers the Home summary. team reads the reporting tree for the team
 // scope; approvals is the approver queue (the zero value: nobody decides); targetReach is the sales-target
 // reach (nil reaches nobody); the handler is built by the composition root.
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals query.ApprovalQueueHandler, targetReach TargetReachFor, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals query.ApprovalQueueHandler, targetReach TargetReachFor, authority CallerAuthority, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -45,10 +45,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, tea
 	// X-Tenant-Id scope is refused (403 tenant_scope_not_supported), as on the other
 	// routes whose authority is decided inline.
 	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
-	mux.Handle("GET /api/v1/home/summary", authn.RejectTenantScope(signedIn(handleSummary(log, h, team, approvals, targetReach))))
+	mux.Handle("GET /api/v1/home/summary", authn.RejectTenantScope(signedIn(handleSummary(log, h, team, approvals, targetReach, authority))))
 }
 
-func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals query.ApprovalQueueHandler, targetReach TargetReachFor) http.Handler {
+func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals query.ApprovalQueueHandler, targetReach TargetReachFor, authority CallerAuthority) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantID, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
@@ -71,7 +71,7 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamRead
 		q := query.Query{
 			TenantID: tenancy.ID(tenantID), MembershipID: claims.MembershipID, Kind: kind, Has: has, Scope: scope, Tier: tier(scope, has(p.ReadTeam)),
 		}
-		q.Approvals = approvals.For(callerOf(r.Context()))
+		q.Approvals = approvals.For(callerOf(r.Context(), authority))
 		if targetReach != nil {
 			q.TargetReach = func(ctx context.Context) (leadscope.Reach, error) { return targetReach(ctx, team) }
 		}

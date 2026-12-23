@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // TestArch_MfaRoutesHaveNoReplayCapture pins pre-flight F-S5 (production lane Task 15): the answers

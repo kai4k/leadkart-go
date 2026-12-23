@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // The two kinds of item a reorder suggestion names (the kinds of a purchase-order line).
@@ -33,15 +33,15 @@ type LastPurchase struct {
 // LowStockReader answers the products under their reorder level, counting sellable stock only (the
 // Inventory rule of its own low-stock alert). Bound at the composition root to Inventory's reader.
 type LowStockReader interface {
-	ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]LowStockItem, error)
+	ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]LowStockItem, error)
 }
 
 // ReorderReader is Purchase's side of the suggestions: packing material at or under its reorder level, what
 // is on order and not yet received, and the last purchase of each item.
 type ReorderReader interface {
-	MaterialsBelowReorder(ctx context.Context, tenantID tenant.ID, limit int) ([]LowStockItem, error)
-	OpenOrderQty(ctx context.Context, tenantID tenant.ID, kind string, itemIDs []string) (map[string]int64, error)
-	LastPurchases(ctx context.Context, tenantID tenant.ID, kind string, itemIDs []string) (map[string]LastPurchase, error)
+	MaterialsBelowReorder(ctx context.Context, tenantID tenancy.ID, limit int) ([]LowStockItem, error)
+	OpenOrderQty(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]int64, error)
+	LastPurchases(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]LastPurchase, error)
 }
 
 // ReorderSuggestion is one item to order: it is under its reorder level once what is already on order is
@@ -59,7 +59,7 @@ type ReorderSuggestion struct {
 
 // ReorderSuggestionsQuery is the input of GET /purchase/reorder-suggestions.
 type ReorderSuggestionsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Today    time.Time
 }
 
@@ -96,7 +96,7 @@ func (h ReorderSuggestionsHandler) Handle(ctx context.Context, q ReorderSuggesti
 	return append(out, more...), err
 }
 
-func (h ReorderSuggestionsHandler) suggest(ctx context.Context, tenantID tenant.ID, kind string, items []LowStockItem) ([]ReorderSuggestion, error) {
+func (h ReorderSuggestionsHandler) suggest(ctx context.Context, tenantID tenancy.ID, kind string, items []LowStockItem) ([]ReorderSuggestion, error) {
 	out := []ReorderSuggestion{}
 	if len(items) == 0 {
 		return out, nil

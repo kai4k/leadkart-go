@@ -1,0 +1,8 @@
+package adapters
+
+func get() error {
+	if true {
+		return pgx.ErrNoRows
+	}
+	return ErrNotFound
+}

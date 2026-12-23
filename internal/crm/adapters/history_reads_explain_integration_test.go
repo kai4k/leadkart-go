@@ -3,9 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds 40,000 history rows per table in one statement as the schema owner and
-// reads the plan of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
-// aggregate at a time.
 
 package adapters_test
 
@@ -19,6 +16,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Review G4 final I-2: the lead-history keyset reads must carry the tenant predicate. The RLS policy is
@@ -38,14 +36,14 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at, import_id, source_key)
-		SELECT gen_random_uuid(), md5('t' || (g % 20))::uuid, md5('l' || (g % 2000))::uuid, 'connected',
-		       md5('m' || (g % 7))::uuid, now() - (g || ' minutes')::interval,
-		       CASE WHEN g % 3 = 0 THEN md5('i' || (g % 20))::uuid END, CASE WHEN g % 3 = 0 THEN 'k' || g END
+		SELECT gen_random_uuid(), left(encode(sha256(convert_to('t' || (g % 20), 'UTF8')), 'hex'), 32)::uuid, left(encode(sha256(convert_to('l' || (g % 2000), 'UTF8')), 'hex'), 32)::uuid, 'connected',
+		       left(encode(sha256(convert_to('m' || (g % 7), 'UTF8')), 'hex'), 32)::uuid, now() - (g || ' minutes')::interval,
+		       CASE WHEN g % 3 = 0 THEN left(encode(sha256(convert_to('i' || (g % 20), 'UTF8')), 'hex'), 32)::uuid END, CASE WHEN g % 3 = 0 THEN 'k' || g END
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.assignment_history (id, tenant_id, lead_id, assignee_membership_id, assigned_by_membership_id, assigned_at)
-		SELECT gen_random_uuid(), md5('t' || (g % 20))::uuid, md5('l' || (g % 2000))::uuid,
-		       md5('m' || (g % 7))::uuid, md5('m' || (g % 5))::uuid, now() - (g || ' minutes')::interval
+		SELECT gen_random_uuid(), left(encode(sha256(convert_to('t' || (g % 20), 'UTF8')), 'hex'), 32)::uuid, left(encode(sha256(convert_to('l' || (g % 2000), 'UTF8')), 'hex'), 32)::uuid,
+		       left(encode(sha256(convert_to('m' || (g % 7), 'UTF8')), 'hex'), 32)::uuid, left(encode(sha256(convert_to('m' || (g % 5), 'UTF8')), 'hex'), 32)::uuid, now() - (g || ' minutes')::interval
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	// beside the long tail of one-row companies (crmTail), which also gathers both tables' statistics
@@ -53,7 +51,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 
 	// g = 20 lands in company 0, lead 20
 	var tenantID, leadID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('t0')::uuid, md5('l20')::uuid`).Scan(&tenantID, &leadID))
+	require.NoError(t, owner.QueryRow(ctx, `SELECT left(encode(sha256(convert_to('t0', 'UTF8')), 'hex'), 32)::uuid, left(encode(sha256(convert_to('l20', 'UTF8')), 'hex'), 32)::uuid`).Scan(&tenantID, &leadID))
 
 	pageArgs := func(st pgtest.Statement) []any {
 		return st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
@@ -81,7 +79,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 			for mode, plan := range plans {
 				tx, err := sharedPG.Pool(t).Begin(ctx)
 				require.NoError(t, err)
-				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+				rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tenantID.String()))
 				got, err := plan(tx)
 				require.NoError(t, tx.Rollback(ctx))
 				require.NoError(t, err)

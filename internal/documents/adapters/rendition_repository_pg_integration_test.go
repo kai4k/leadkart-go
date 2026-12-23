@@ -21,24 +21,24 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestRenditionRepository_RoundTripAndFirstWins(t *testing.T) {
 	t.Parallel()
 	repo := adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool(t)))
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	key := rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 3, Variant: rendition.VariantShare, ParamsKey: "a..b"}
 	build := func() *rendition.Rendition {
 		r, err := rendition.New(rendition.ID(uuid.NewString()), tid, key, "INV/1", 2, []byte("%PDF"), 4, rendition.TriggerRequested,
-			rendition.Author{MembershipID: membership.ID(uuid.NewString())}, time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC))
+			rendition.Author{MembershipID: memberid.ID(uuid.NewString())}, time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC))
 		require.NoError(t, err)
 		return r
 	}
@@ -69,7 +69,9 @@ type raceWorld struct{ arrived *sync.WaitGroup }
 func (raceWorld) Load(context.Context, printdoc.LoadQuery) (printdoc.Document, error) {
 	return raceSheet{}, nil
 }
-func (raceWorld) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) { return nil, nil }
+func (raceWorld) CopyLabels(context.Context, tenancy.ID, kind.Slug) ([]string, error) {
+	return nil, nil
+}
 func (raceWorld) Render(string, printdoc.Picturer, string) (printdoc.Page, error) {
 	return printdoc.Page{}, nil
 }
@@ -118,7 +120,7 @@ func TestRender_TwoRacersShareOneRendition(t *testing.T) {
 		Meter:      noop.NewMeterProvider().Meter("test"),
 	})
 	cmd := command.RenderDocumentCommand{
-		TenantID: tenant.ID(uuid.NewString()), Kind: kind.Invoice, SourceID: uuid.NewString(),
+		TenantID: tenancy.ID(uuid.NewString()), Kind: kind.Invoice, SourceID: uuid.NewString(),
 		Variant: rendition.VariantShare, Trigger: rendition.TriggerRequested,
 	}
 

@@ -5,7 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -37,15 +37,15 @@ type Repository interface {
 	// ONE multi-row statement, joining the ambient unit of work or opening a tenant transaction of
 	// its own. Imported movements carry no events; one that has some is refused (this path would
 	// lose them). All or nothing.
-	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Movement) error
+	AddMany(ctx context.Context, tenantID tenancy.ID, ms []*Movement) error
 
 	// GetByID returns a movement by ID in the supplied tenant scope or
 	// ErrNotFound.
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Movement, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Movement, error)
 
 	// ListByBatchPage returns the per-batch ledger in the supplied
 	// tenant, keyset-paginated by (occurred_at DESC, id DESC) per ADR 0038.
-	ListByBatchPage(ctx context.Context, tenantID tenant.ID, batchID batch.ID, req PageRequest) (pagination.Page[*Movement], error)
+	ListByBatchPage(ctx context.Context, tenantID tenancy.ID, batchID batch.ID, req PageRequest) (pagination.Page[*Movement], error)
 }
 
 // OutstandingReservation is the net still-held reserved quantity for one

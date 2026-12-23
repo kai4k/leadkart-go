@@ -10,16 +10,17 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ----- GetPersonByEmail (Platform) ------------------------------------------
@@ -167,6 +168,10 @@ func handleListPersonMemberships(log *slog.Logger, a app.Application) http.Handl
 		if !ok {
 			return
 		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
 		views, err := a.Queries.ListPersonMemberships.Handle(r.Context(),
 			query.ListPersonMembershipsQuery{PersonID: id})
 		switch {
@@ -178,8 +183,9 @@ func handleListPersonMemberships(log *slog.Logger, a app.Application) http.Handl
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		out := ListPersonMembershipsResponse{Memberships: make([]UserDto, 0, len(views))}
-		for _, v := range views {
+		page := pagination.FirstPage(views, size)
+		out := ListPersonMembershipsResponse{Memberships: make([]UserDto, 0, len(page.Items)), HasMore: page.HasMore}
+		for _, v := range page.Items {
 			out.Memberships = append(out.Memberships, projectUserViewToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
@@ -367,7 +373,7 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 				OperatorID:            c.Subject,
 				OperatorSecurityStamp: c.SecurityStamp, // NEW (Wave 4) — pass operator's stamp into scoped token
 				OperatorSessionID:     c.FamilyID,      // the operator's device session; the scoped token dies with it
-				TargetTenantID:        tenant.ID(targetTenantID),
+				TargetTenantID:        tenancy.ID(targetTenantID),
 				Reason:                req.Reason,
 				Duration:              dur,
 				OperatorIsSuperUser:   c.IsSuperUser,
@@ -447,6 +453,10 @@ func handleListImpersonationSessions(log *slog.Logger, a app.Application) http.H
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
+		size, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
+		if !ok {
+			return
+		}
 		views, err := a.Queries.ListImpersonationSessions.Handle(r.Context(),
 			query.ListImpersonationSessionsQuery{OperatorID: c.Subject})
 		if err != nil {
@@ -454,10 +464,12 @@ func handleListImpersonationSessions(log *slog.Logger, a app.Application) http.H
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
+		page := pagination.FirstPage(views, size)
 		out := ListImpersonationSessionsResponse{
-			Sessions: make([]ImpersonationSessionDto, 0, len(views)),
+			Sessions: make([]ImpersonationSessionDto, 0, len(page.Items)),
+			HasMore:  page.HasMore,
 		}
-		for _, v := range views {
+		for _, v := range page.Items {
 			out.Sessions = append(out.Sessions, ImpersonationSessionDto{
 				SessionID:         v.SessionID,
 				OperatorID:        v.OperatorID,
@@ -534,7 +546,7 @@ func handlePlatformStats(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // _ guards the unused import stub when only some handlers are wired.
-var _ = tenant.ID("")
+var _ = tenancy.ID("")
 
 // withMfaEnrolled fills dto's mfa_enrolled from the person's live factor.
 func withMfaEnrolled(ctx context.Context, a app.Application, dto PersonDto) (PersonDto, error) {

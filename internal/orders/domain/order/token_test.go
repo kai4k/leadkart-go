@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -19,7 +19,7 @@ func chequeRef() order.TokenRef {
 // refused, and an order that is not waiting for its token says why.
 func TestOrder_RecordTokenIsIdempotentOnItsRef(t *testing.T) {
 	t.Parallel()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	at := fixedNow().Add(time.Hour)
 
 	o, err := order.New(sampleNewInput(t))
@@ -64,7 +64,7 @@ func TestOrder_RecordTokenIsIdempotentOnItsRef(t *testing.T) {
 // A token is reopened only by the ref that paid it: any other ref, or an order that moved on, is left alone.
 func TestOrder_ReopenTokenOnlyForItsRef(t *testing.T) {
 	t.Parallel()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	at := fixedNow().Add(time.Hour)
 
 	o, err := order.New(sampleNewInput(t))
@@ -104,7 +104,7 @@ func TestOrder_ReopenTokenOnlyForItsRef(t *testing.T) {
 // money: the order stays token_paid, the ref changes, and one event says so. Only the ref that paid it moves it.
 func TestOrder_MoveTokenOnlyFromItsRef(t *testing.T) {
 	t.Parallel()
-	actor := membership.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
 	at := fixedNow().Add(time.Hour)
 
 	o, err := order.New(sampleNewInput(t))

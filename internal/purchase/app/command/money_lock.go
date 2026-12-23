@@ -3,7 +3,7 @@ package command
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
@@ -18,7 +18,7 @@ import (
 // It needs the unit of work on ctx and holds the lock to the transaction's end.
 type MoneyLocker interface {
 	// LockMoney takes the supplier's money lock.
-	LockMoney(ctx context.Context, tid tenant.ID, supplierID string) error
+	LockMoney(ctx context.Context, tid tenancy.ID, supplierID string) error
 }
 
 // TargetPartyReader reads whose each bill and opening payable a credit write names is, in one read before any of them
@@ -26,7 +26,7 @@ type MoneyLocker interface {
 type TargetPartyReader interface {
 	// TargetParties answers the supplier of each bill and each opening payable named, keyed by the id as named; one
 	// that is not there (or is no id) is absent.
-	TargetParties(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (bills, openings map[string]string, err error)
+	TargetParties(ctx context.Context, tid tenancy.ID, billIDs, openingIDs []string) (bills, openings map[string]string, err error)
 }
 
 // TargetBalanceReader reads how each bill and opening payable a payment names stands, in one read under the
@@ -35,7 +35,7 @@ type TargetPartyReader interface {
 type TargetBalanceReader interface {
 	// TargetBalances answers the balance of each bill and each opening payable named, keyed by the id as named; one
 	// that is not there (or is no id) is absent.
-	TargetBalances(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (bills map[string]bill.Balance, openings map[string]openingpayable.Balance, err error)
+	TargetBalances(ctx context.Context, tid tenancy.ID, billIDs, openingIDs []string) (bills map[string]bill.Balance, openings map[string]openingpayable.Balance, err error)
 }
 
 // TargetReader is both reads of a payment's targets before their row locks: whose each is, before the money lock

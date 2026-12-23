@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -23,19 +23,19 @@ func testNewMovementID() stockmovement.ID { return stockmovement.ID(ids.NewV7().
 // fixedNow is the deterministic instant tests pass to every factory and mutator.
 var fixedNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 
-func newTenantID(t *testing.T) tenant.ID {
+func newTenantID(t *testing.T) tenancy.ID {
 	t.Helper()
-	return tenant.ID(ids.NewV7().String())
+	return tenancy.ID(ids.NewV7().String())
 }
 
-func newMembershipID(t *testing.T) membership.ID {
+func newMembershipID(t *testing.T) memberid.ID {
 	t.Helper()
-	return membership.ID(ids.NewV7().String())
+	return memberid.ID(ids.NewV7().String())
 }
 
 // seedProduct creates and Adds a Product; SKU is per-call so tests can drive
 // ErrSKUTaken paths.
-func seedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenant.ID, actor membership.ID, sku string) *product.Product {
+func seedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenancy.ID, actor memberid.ID, sku string) *product.Product {
 	t.Helper()
 	p, err := product.New(
 		product.ID(ids.NewV7().String()),
@@ -58,7 +58,7 @@ func seedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenant.ID, 
 
 // seedBatch creates and Adds a live Batch for the product, starting at
 // quantity_on_hand=0.
-func seedBatch(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string) *batch.Batch {
+func seedBatch(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor memberid.ID, batchNumber string) *batch.Batch {
 	t.Helper()
 	mfg := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	exp := time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC)
@@ -87,13 +87,13 @@ func seedBatch(t *testing.T, repo *batchtest.FakeRepository, p *product.Product,
 
 // seedBatchExpiryStock creates a live Batch with an explicit expiry date then
 // stocks it via an Inbound movement (so FEFO ordering + available are testable).
-func seedBatchExpiryStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string, expiry time.Time, qty int64) *batch.Batch {
+func seedBatchExpiryStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor memberid.ID, batchNumber string, expiry time.Time, qty int64) *batch.Batch {
 	t.Helper()
 	return seedBatchExpiryMrpStock(t, repo, p, actor, batchNumber, expiry, 25000, qty)
 }
 
 // seedBatchExpiryMrpStock seeds a batch with the given expiry and printed MRP carrying qty on-hand.
-func seedBatchExpiryMrpStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string, expiry time.Time, mrpPaise, qty int64) *batch.Batch {
+func seedBatchExpiryMrpStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor memberid.ID, batchNumber string, expiry time.Time, mrpPaise, qty int64) *batch.Batch {
 	t.Helper()
 	mfg := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	b, err := batch.New(
@@ -125,14 +125,14 @@ func seedBatchExpiryMrpStock(t *testing.T, repo *batchtest.FakeRepository, p *pr
 }
 
 // seedBatchWithStock seeds a batch (default 2028 expiry) carrying qty on-hand.
-func seedBatchWithStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string, qty int64) *batch.Batch {
+func seedBatchWithStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor memberid.ID, batchNumber string, qty int64) *batch.Batch {
 	t.Helper()
 	return seedBatchExpiryStock(t, repo, p, actor, batchNumber, time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC), qty)
 }
 
 // seedBatchLaterExpiryWithStock seeds a batch with a 2029 expiry (sorts AFTER a
 // default 2028 batch under FEFO) carrying qty on-hand.
-func seedBatchLaterExpiryWithStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor membership.ID, batchNumber string, qty int64) *batch.Batch {
+func seedBatchLaterExpiryWithStock(t *testing.T, repo *batchtest.FakeRepository, p *product.Product, actor memberid.ID, batchNumber string, qty int64) *batch.Batch {
 	t.Helper()
 	return seedBatchExpiryStock(t, repo, p, actor, batchNumber, time.Date(2029, 1, 31, 0, 0, 0, 0, time.UTC), qty)
 }

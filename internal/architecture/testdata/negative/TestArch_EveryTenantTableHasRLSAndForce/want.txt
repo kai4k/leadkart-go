@@ -1,0 +1,2 @@
+migrations/20260101000001_bad.sql:orders.widgets:ENABLE ROW LEVEL SECURITY
+migrations/20260101000001_bad.sql:orders.widgets:FORCE ROW LEVEL SECURITY

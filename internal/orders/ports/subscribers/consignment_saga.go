@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
@@ -51,7 +51,7 @@ func NewConsignmentCreatedSubscriber(
 // Handle is the typed cqrs handler for `dispatch.consignment_note_created.v1`.
 func (h *ConsignmentCreatedSubscriber) Handle(ctx context.Context, evt *dispatchevents.ConsignmentNoteCreatedV1) error {
 	if err := h.attach.Handle(ctx, command.AttachConsignmentCommand{
-		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:          tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:           order.ID(evt.OrderID.String()),
 		ConsignmentNoteID: evt.ConsignmentNoteID.String(),
 	}); err != nil {
@@ -84,9 +84,9 @@ func NewConsignmentDeliveredSubscriber(
 
 // Handle is the typed cqrs handler for `dispatch.consignment_delivered.v1`.
 func (h *ConsignmentDeliveredSubscriber) Handle(ctx context.Context, evt *dispatchevents.ConsignmentDeliveredV1) error {
-	tid := tenant.ID(evt.TenantIDClaim.String())
+	tid := tenancy.ID(evt.TenantIDClaim.String())
 	oid := order.ID(evt.OrderID.String())
-	actor := membership.ID(evt.TransitionedByMembership.String())
+	actor := memberid.ID(evt.TransitionedByMembership.String())
 
 	if err := h.attach.Handle(ctx, command.AttachConsignmentCommand{
 		TenantID:          tid,

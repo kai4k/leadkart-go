@@ -1,15 +1,15 @@
 package role_test
 
 import (
-	"time"
-
 	"errors"
-	"testing"
-
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"strings"
+	"testing"
+	"time"
 )
 
 // testNow is the deterministic instant test fixtures pass to domain
@@ -23,7 +23,7 @@ func newRole(t *testing.T) *role.Role {
 	t.Helper()
 	r, err := role.New(
 		role.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		"Sales Manager",
 		false,
 		role.HierarchyLevelDefault,
@@ -40,7 +40,7 @@ func TestNew_AcceptsValidInputs(t *testing.T) {
 	t.Parallel()
 	r, err := role.New(
 		role.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		"Sales Manager",
 		false, role.HierarchyLevelDefault, false,
 		testNow,
@@ -62,7 +62,7 @@ func TestNew_AcceptsValidInputs(t *testing.T) {
 
 func TestNew_RejectsZeroID(t *testing.T) {
 	t.Parallel()
-	_, err := role.New(role.ID(""), tenant.ID(ids.NewV7().String()), "X", false, 50, false, testNow)
+	_, err := role.New(role.ID(""), tenancy.ID(ids.NewV7().String()), "X", false, 50, false, testNow)
 	if !errors.Is(err, role.ErrInvalid) {
 		t.Fatalf("want ErrInvalid got %v", err)
 	}
@@ -70,7 +70,7 @@ func TestNew_RejectsZeroID(t *testing.T) {
 
 func TestNew_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
-	_, err := role.New(role.ID(ids.NewV7().String()), tenant.ID(""), "X", false, 50, false, testNow)
+	_, err := role.New(role.ID(ids.NewV7().String()), tenancy.ID(""), "X", false, 50, false, testNow)
 	if !errors.Is(err, role.ErrInvalid) {
 		t.Fatalf("want ErrInvalid got %v", err)
 	}
@@ -79,7 +79,7 @@ func TestNew_RejectsZeroTenantID(t *testing.T) {
 func TestNew_RejectsBadName(t *testing.T) {
 	t.Parallel()
 	for _, n := range []string{"", " ", "a"} {
-		_, err := role.New(role.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), n, false, 50, false, testNow)
+		_, err := role.New(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), n, false, 50, false, testNow)
 		if !errors.Is(err, role.ErrInvalid) {
 			t.Fatalf("name=%q want ErrInvalid got %v", n, err)
 		}
@@ -89,7 +89,7 @@ func TestNew_RejectsBadName(t *testing.T) {
 func TestNew_RejectsHierarchyOutOfRange(t *testing.T) {
 	t.Parallel()
 	for _, lvl := range []int{-1, 100, 200} {
-		_, err := role.New(role.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), "X", false, lvl, false, testNow)
+		_, err := role.New(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), "X", false, lvl, false, testNow)
 		if !errors.Is(err, role.ErrInvalid) {
 			t.Fatalf("lvl=%d should reject", lvl)
 		}
@@ -147,7 +147,7 @@ func TestRename_RejectsSystemDefault(t *testing.T) {
 	t.Parallel()
 	r, err := role.New(
 		role.ID(ids.NewV7().String()),
-		tenant.ID(ids.NewV7().String()),
+		tenancy.ID(ids.NewV7().String()),
 		"TenantAdmin", true, 10, false,
 		testNow,
 	)
@@ -203,7 +203,7 @@ func TestChangeHierarchyLevel_RejectsOutOfRange(t *testing.T) {
 
 func TestChangeHierarchyLevel_RejectsSystemDefault(t *testing.T) {
 	t.Parallel()
-	r, _ := role.New(role.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	r, _ := role.New(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		"TenantAdmin", true, 10, false, testNow)
 	if err := r.ChangeHierarchyLevel(20); !errors.Is(err, role.ErrSystemDefault) {
 		t.Fatalf("want ErrSystemDefault got %v", err)
@@ -367,7 +367,7 @@ func TestDeactivate_TransitionsAndEmits(t *testing.T) {
 
 func TestDeactivate_RejectsSystemDefault(t *testing.T) {
 	t.Parallel()
-	r, _ := role.New(role.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	r, _ := role.New(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		"TenantAdmin", true, 10, false, testNow)
 	if err := r.Deactivate("admin-1", testNow); !errors.Is(err, role.ErrSystemDefault) {
 		t.Fatalf("want ErrSystemDefault got %v", err)
@@ -452,7 +452,7 @@ func TestUnmarshalFromDB_RoundTripsAllFields(t *testing.T) {
 	t.Parallel()
 	view := permission.FromConstant(permission.IdentityPermissions.Users.View)
 	rid := role.ID(ids.NewV7().String())
-	tid := tenant.ID(ids.NewV7().String())
+	tid := tenancy.ID(ids.NewV7().String())
 	r := role.UnmarshalFromDB(role.Snapshot{
 		ID:              rid,
 		TenantID:        tid,
@@ -480,7 +480,7 @@ func TestUnmarshalFromDB_RoundTripsAllFields(t *testing.T) {
 func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 	t.Parallel()
 	r := role.UnmarshalFromDB(role.Snapshot{
-		ID: role.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()),
+		ID: role.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
 		Name: "Hydrated", HierarchyLevel: 50, IsActive: true,
 	})
 	if events := r.PullEvents(); len(events) != 0 {
@@ -527,7 +527,7 @@ func newSystemRole(t *testing.T, perms ...string) *role.Role {
 	for _, n := range perms {
 		ps = append(ps, permission.FromConstant(n))
 	}
-	r, err := role.NewWithPermissions(role.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
+	r, err := role.NewWithPermissions(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()),
 		role.SystemRoles.Tenant.CompanyOwner, true, role.HierarchyLevelOwner, false, ps, testNow)
 	if err != nil {
 		t.Fatalf("NewWithPermissions: %v", err)
@@ -568,7 +568,7 @@ func TestSystemDefaultRole_RefusesEveryPermissionChange(t *testing.T) {
 
 func TestLevelZeroIsReservedToSystemRoles(t *testing.T) {
 	t.Parallel()
-	id, tid := role.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	id, tid := role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
 	if _, err := role.New(id, tid, "Custom Owner", false, 0, false, testNow); !errors.Is(err, role.ErrInvalid) {
 		t.Errorf("New level 0 non-system: %v, want ErrInvalid", err)
 	}
@@ -581,5 +581,53 @@ func TestLevelZeroIsReservedToSystemRoles(t *testing.T) {
 	}
 	if r.HierarchyLevel() != role.HierarchyLevelDefault {
 		t.Errorf("level changed to %d", r.HierarchyLevel())
+	}
+}
+
+// The column checks length(name) between 2 and 100 characters; the domain counts
+// the same unit, so a one-character Devanagari name (3 bytes) is a refusal, not a
+// CHECK violation.
+func TestRoleName_IsCountedInCharacters(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		in string
+		ok bool
+	}{
+		"1 character (3 bytes)": {"अ", false},
+		"2 characters":          {"अब", true},
+		"100 characters":        {strings.Repeat("अ", role.NameMaxLength), true},
+		"101 characters":        {strings.Repeat("अ", role.NameMaxLength+1), false},
+	} {
+		_, err := role.New(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), tc.in, false, 5, false, testNow)
+		if tc.ok != (err == nil) {
+			t.Errorf("%s: err = %v, want ok=%v", name, err, tc.ok)
+		}
+	}
+}
+
+var rloName = "Sales" + string(rune(0x202e)) + "Lead"
+
+func TestNew_RefusesANameWithDirectionOverride(t *testing.T) {
+	t.Parallel()
+	_, err := role.New(role.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), rloName, false, role.HierarchyLevelDefault, false, testNow)
+	var he *humantext.Error
+	if !errors.Is(err, role.ErrInvalid) || !errors.As(err, &he) || he.Field != "name" {
+		t.Fatalf("err = %v, want role.ErrInvalid + humantext.Error for name", err)
+	}
+}
+
+func TestRename_RefusesAChangedNameButAcceptsAnUnchangedLegacyOne(t *testing.T) {
+	t.Parallel()
+	legacy := role.UnmarshalFromDB(role.Snapshot{ID: role.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
+		Name: rloName, HierarchyLevel: role.HierarchyLevelDefault, CreatedAt: testNow, IsActive: true})
+	if err := legacy.Rename(rloName, testNow); err != nil {
+		t.Fatalf("an unchanged legacy name must be accepted: %v", err)
+	}
+	err := legacy.Rename(rloName+"x", testNow)
+	if !errors.Is(err, role.ErrInvalid) || !errors.Is(err, humantext.ErrInvalidCharacters) {
+		t.Fatalf("changed name: err = %v", err)
+	}
+	if legacy.Name() != rloName {
+		t.Fatal("a refused rename must change nothing")
 	}
 }

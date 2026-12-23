@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 )
 
 // scopeWritableRoutes is the EXPLICIT set of routes that may write under a
@@ -146,7 +146,7 @@ func TestArch_EveryRouteIsScopeClassified(t *testing.T) {
 func TestScopeClassifier_FlagsMisclassifiedRoutes(t *testing.T) {
 	t.Parallel()
 	const src = `package ports
-import ("net/http"; "github.com/leadkart/leadkart-go/internal/identity/ports/authn")
+import ("net/http"; "github.com/leadkart/leadkart-go/internal/common/authn")
 func AddRoutes(mux *http.ServeMux, v authn.Verifier, s authn.StampValidator) {
 	auth := authn.RequireFreshStamp(v, s)
 	read := authn.RequirePermission(v, s, p.Orders.Read)

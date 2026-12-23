@@ -27,7 +27,7 @@ name: CI
 #   changes ─┬─ lint
 #            ├─ unit
 #            ├─ architecture
-#            ├─ integration (matrix: one shard per module, cmd/api dealt across 12)
+#            ├─ integration (matrix: one shard per module, its ports tests included)
 #            ├─ openapi-lint
 #            ├─ migrations-check
 #            └─ docker (build → smoke)
@@ -184,13 +184,12 @@ jobs:
   # shard's binaries share one migrated template rather than each booting its
   # own container and replaying the migrations (see internal/common/pgtest).
   #
-  # cmd/api holds the end-to-end suite (200+ tests, each against a real
-  # Postgres) and no longer fits one runner's 15 minutes under the race
-  # detector, so it is dealt across several runners with `slice` / `slices`.
-  # scripts/testshard builds each runner's -run pattern from `go test -list`:
-  # every test is in exactly one slice and a new test needs no change here.
-  # If a slice nears the timeout, add a slice (one more entry and a higher
-  # `slices` on all of them); do not raise the timeout.
+  # Each module's HTTP+DB tests live in its ports package, so a module's
+  # shard covers them. A shard that nears the timeout can be dealt across
+  # runners with `slice` / `slices` (scripts/testshard builds each runner's
+  # -run pattern from `go test -list`); do not raise the timeout.
+  # The cross-module journeys (test/e2e, tag `e2e`) run in the `e2e` job
+  # below on merge to main only.
   #
   # When adding a new module: append one matrix entry. The Taskfile
   # variant + the per-shard junit-path naming take care of the rest.
@@ -206,18 +205,6 @@ jobs:
           - { name: identity,       pkg: ./internal/identity/... }
           - { name: inventory,      pkg: ./internal/inventory/... }
           - { name: common,         pkg: ./internal/common/... }
-          - { name: cmd-api-1,      pkg: ./cmd/api/..., slice: '1', slices: '12' }
-          - { name: cmd-api-2,      pkg: ./cmd/api/..., slice: '2', slices: '12' }
-          - { name: cmd-api-3,      pkg: ./cmd/api/..., slice: '3', slices: '12' }
-          - { name: cmd-api-4,      pkg: ./cmd/api/..., slice: '4', slices: '12' }
-          - { name: cmd-api-5,      pkg: ./cmd/api/..., slice: '5', slices: '12' }
-          - { name: cmd-api-6,      pkg: ./cmd/api/..., slice: '6', slices: '12' }
-          - { name: cmd-api-7,      pkg: ./cmd/api/..., slice: '7', slices: '12' }
-          - { name: cmd-api-8,      pkg: ./cmd/api/..., slice: '8', slices: '12' }
-          - { name: cmd-api-9,      pkg: ./cmd/api/..., slice: '9', slices: '12' }
-          - { name: cmd-api-10,     pkg: ./cmd/api/..., slice: '10', slices: '12' }
-          - { name: cmd-api-11,     pkg: ./cmd/api/..., slice: '11', slices: '12' }
-          - { name: cmd-api-12,     pkg: ./cmd/api/..., slice: '12', slices: '12' }
           - { name: platform,       pkg: ./internal/platform/... }
           - { name: crm,            pkg: ./internal/crm/... }
           - { name: orders,         pkg: ./internal/orders/... }
@@ -228,6 +215,8 @@ jobs:
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }
           - { name: documents,      pkg: ./internal/documents/... }
+          - { name: home,           pkg: ./internal/home/... }
+          - { name: host,           pkg: ./internal/host/... }
           - { name: cmd-bootstrap,  pkg: ./cmd/bootstrap/... }
           - { name: cmd-mfa-keys,   pkg: ./cmd/mfa-keys/... }
           - { name: cmd-mfa-reset,  pkg: ./cmd/mfa-reset/... }
@@ -243,6 +232,22 @@ jobs:
       env-slice: ${{ matrix.slice }}
       env-slices: ${{ matrix.slices }}
       race: ${{ github.event_name == 'push' && '-race' || '' }}
+      needs-docker: true
+      needs-postgres: true
+
+  # Cross-module journeys (test/e2e): merge-to-main only, under -race.
+  e2e:
+    name: E2E journeys
+    needs: changes
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/_go-test.yml
+    with:
+      job-name: e2e
+      task-name: ci:test:e2e
+      junit-path: junit-e2e.xml
+      coverage-path: coverage-e2e.out
+      coverage-artifact-name: coverage-e2e
+      race: '-race'
       needs-docker: true
       needs-postgres: true
 

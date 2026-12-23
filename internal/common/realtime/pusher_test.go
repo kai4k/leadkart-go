@@ -6,17 +6,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/realtime"
 	"github.com/leadkart/leadkart-go/internal/common/realtime/realtimetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 func TestNoopPusher_DoesNotPanic(t *testing.T) {
 	t.Parallel()
 	p := realtime.NoopPusher{}
-	tID := tenant.ID(ids.NewV7().String())
-	mID := membership.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
+	mID := memberid.ID(ids.NewV7().String())
 	env, err := realtime.NewEnvelope("test.foo.v1", map[string]string{"k": "v"})
 	require.NoError(t, err)
 
@@ -34,8 +34,8 @@ func TestNoopPusher_DoesNotPanic(t *testing.T) {
 func TestFakePusher_RecordsMembershipPush(t *testing.T) {
 	t.Parallel()
 	p := realtimetest.NewFakePusher()
-	tID := tenant.ID(ids.NewV7().String())
-	mID := membership.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
+	mID := memberid.ID(ids.NewV7().String())
 	env, err := realtime.NewEnvelope("notifications.created.v1", map[string]int{"count": 42})
 	require.NoError(t, err)
 
@@ -59,7 +59,7 @@ func TestFakePusher_RecordsMembershipPush(t *testing.T) {
 func TestFakePusher_RecordsTenantPush(t *testing.T) {
 	t.Parallel()
 	p := realtimetest.NewFakePusher()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 	env := realtime.Envelope{Event: "identity.user_hierarchy_cascaded.v1"}
 
 	p.PushToTenant(t.Context(), tID, env)
@@ -79,7 +79,7 @@ func TestFakePusher_RecordsTenantPush(t *testing.T) {
 func TestFakePusher_CountByEvent(t *testing.T) {
 	t.Parallel()
 	p := realtimetest.NewFakePusher()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 
 	for range 3 {
 		p.PushToTenant(t.Context(), tID, realtime.Envelope{Event: "a.v1"})
@@ -102,7 +102,7 @@ func TestFakePusher_CountByEvent(t *testing.T) {
 func TestFakePusher_Reset(t *testing.T) {
 	t.Parallel()
 	p := realtimetest.NewFakePusher()
-	tID := tenant.ID(ids.NewV7().String())
+	tID := tenancy.ID(ids.NewV7().String())
 
 	p.PushToTenant(t.Context(), tID, realtime.Envelope{Event: "before.v1"})
 	if len(p.Pushes) != 1 {

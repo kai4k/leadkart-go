@@ -9,8 +9,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/handover"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -54,7 +54,7 @@ func (s *MemberHandoverSubscriber) HandleRetry(ctx context.Context, evt *identit
 func (s *MemberHandoverSubscriber) run(ctx context.Context, tenantID, leaver uuid.UUID, p identityevents.MemberHandoverPlan, at time.Time) error {
 	plan, reach := p.ForKind(leaver, handover.KindLeads)
 	cmd := command.MemberHandoverCommand{
-		TenantID: tenant.ID(tenantID.String()), Plan: plan,
+		TenantID: tenancy.ID(tenantID.String()), Plan: plan,
 		Reach: leadscope.Input{All: reach.All, Team: reach.Team}, At: at,
 	}
 	if err := s.handler.Handle(ctx, cmd); err != nil {

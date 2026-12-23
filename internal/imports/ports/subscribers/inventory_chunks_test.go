@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
@@ -45,7 +44,7 @@ func TestInventoryChunks_RecordEachChunkOnce(t *testing.T) {
 		kind            bulkimport.Kind
 		created, failed int
 	}{{products, bulkimport.KindProducts, 40, 2}, {batches, bulkimport.KindBatches, 9, 1}} {
-		e, err := repo.GetByID(t.Context(), tenant.ID(tid.String()), importlog.ID(want.id.String()))
+		e, err := repo.GetByID(t.Context(), tenancy.ID(tid.String()), importlog.ID(want.id.String()))
 		if err != nil {
 			t.Fatalf("GetByID: %v", err)
 		}

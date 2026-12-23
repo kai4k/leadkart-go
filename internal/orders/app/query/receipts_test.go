@@ -14,11 +14,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund/advancerefundtest"
@@ -48,7 +48,7 @@ type rowsReader struct {
 	askedSort listquery.Sort
 }
 
-func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.ReceiptFilter, sort listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
+func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenancy.ID, f query.ReceiptFilter, sort listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	r.asked, r.askedSort = &f, sort
 	return query.ReceiptScan{Rows: r.rows[:min(limit, len(r.rows))], Resume: r.resume}, nil
 }
@@ -59,7 +59,7 @@ func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.Re
 // asked and names the next.
 func TestListReceiptsPage_ScopeStallAndPage(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(scopeTenant)
+	tid := tenancy.ID(scopeTenant)
 	old, fresh := receiptsClock.Add(-messaging.SagaStallAfter-time.Minute), receiptsClock.Add(-time.Minute)
 	row := func(earmark string, created time.Time, mutate func(*query.ReceiptRow)) query.ReceiptRow {
 		r := query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", Earmark: earmark}, CreatedAt: created, PendingSince: created}
@@ -110,9 +110,9 @@ func TestListReceiptsPage_ScopeStallAndPage(t *testing.T) {
 
 // receiptBooks holds one company's orders, receipts, refunds and order effects in fakes.
 type receiptBooks struct {
-	tid      tenant.ID
+	tid      tenancy.ID
 	lead     string
-	by       membership.ID
+	by       memberid.ID
 	orders   *ordertest.FakeRepository
 	receipts *receipttest.FakeRepository
 	refunds  *advancerefundtest.FakeRepository
@@ -125,7 +125,7 @@ type receiptBooks struct {
 
 func newReceiptBooks() *receiptBooks {
 	lead := uuid.NewString()
-	return &receiptBooks{tid: tenant.ID(scopeTenant), lead: lead, by: membership.ID(uuid.NewString()), orders: ordertest.NewFakeRepository(),
+	return &receiptBooks{tid: tenancy.ID(scopeTenant), lead: lead, by: memberid.ID(uuid.NewString()), orders: ordertest.NewFakeRepository(),
 		receipts: receipttest.NewFakeRepository(), refunds: advancerefundtest.NewFakeRepository(), effects: receipteffecttest.NewFakeRepository(),
 		leads: &leadsFake{assignee: map[string]string{lead: scopeMe}}, apps: creditapplicationtest.NewFakeRepository(), money: &fakeCancelMoney{},
 		settling: map[creditapplication.DocRef]bool{}}
@@ -253,7 +253,7 @@ type fixedEffects struct {
 	err  error
 }
 
-func (f fixedEffects) ListFailedByOrder(context.Context, tenant.ID, string) ([]query.ReceiptEffectView, error) {
+func (f fixedEffects) ListFailedByOrder(context.Context, tenancy.ID, string) ([]query.ReceiptEffectView, error) {
 	return f.rows, f.err
 }
 
@@ -280,7 +280,7 @@ func TestListReceiptsPage_NamesThePageOnly(t *testing.T) {
 	dir := &directoryFake{contacts: map[string]leadcontact.Contact{"lead-0": {Name: "Sharma Medicos"}, "lead-1": {Name: "Gupta Pharma"},
 		"lead-2": {Name: "Next Page Chemists"}}}
 	h := query.NewListReceiptsPageHandler(&rowsReader{rows: rows}, &leadsFake{}, query.WithClock(receiptsNow), query.WithCustomers(dir))
-	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), PageSize: 2})
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenancy.ID(scopeTenant), Scope: leadscope.All(), PageSize: 2})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
 	require.Equal(t, []string{"Sharma Medicos", "Gupta Pharma"}, []string{page.Items[0].CustomerName, page.Items[1].CustomerName})
@@ -291,7 +291,7 @@ func TestListReceiptsPage_NamesThePageOnly(t *testing.T) {
 // settlingBalances answers, for each invoice asked, whether its order is being settled.
 type settlingBalances map[creditapplication.DocRef]bool
 
-func (s settlingBalances) Balances(_ context.Context, _ tenant.ID, _ int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+func (s settlingBalances) Balances(_ context.Context, _ tenancy.ID, _ int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	out := map[creditapplication.DocRef]creditapplication.Balance{}
 	for _, ref := range refs {
 		out[ref] = creditapplication.Balance{Ref: ref, OrderSettling: s[ref]}
@@ -413,7 +413,7 @@ func TestGetReceipt_AnswersTheStallFromTheLastRequest(t *testing.T) {
 // of the reference and the customers whose name starts with it, inside the caller's scope.
 func TestListReceiptsPage_SortFiltersAndSearch(t *testing.T) {
 	t.Parallel()
-	tid := tenant.ID(scopeTenant)
+	tid := tenancy.ID(scopeTenant)
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	rows := []query.ReceiptRow{
 		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", AmountPaise: 700, ReceivedOn: day(9)}},
@@ -479,7 +479,7 @@ func TestListReceiptsPage_NameSearchCountsAtMostTheWalkCap(t *testing.T) {
 			dir := &directoryFake{searchHits: hits}
 			reader := &rowsReader{}
 			_, err := query.NewListReceiptsPageHandler(reader, &leadsFake{}, query.WithClock(receiptsNow), query.WithCustomers(dir)).
-				Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), Search: "sha"})
+				Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenancy.ID(scopeTenant), Scope: leadscope.All(), Search: "sha"})
 			require.Equal(t, tc.wantLimit, dir.searchLimit)
 			if tc.tooBroad {
 				require.ErrorIs(t, err, query.ErrCustomerSearchTooBroad)
@@ -499,11 +499,11 @@ func TestListReceiptsPage_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) 
 	reader := &rowsReader{resume: &resume}
 	h := query.NewListReceiptsPageHandler(reader, &leadsFake{assignee: map[string]string{}}, query.WithClock(receiptsNow))
 	sort := listquery.Sort{Key: "amount", Dir: listquery.Desc}
-	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), Sort: sort, PageSize: 5})
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenancy.ID(scopeTenant), Scope: leadscope.All(), Sort: sort, PageSize: 5})
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
 	require.True(t, page.HasMore)
-	cur := bindtest.OpensFor(t, page.NextCursor, query.ReceiptsCursorBind(tenant.ID(scopeTenant)), sort.String(), pagination.ValueNum)
+	cur := bindtest.OpensFor(t, page.NextCursor, query.ReceiptsCursorBind(tenancy.ID(scopeTenant)), sort.String(), pagination.ValueNum)
 	require.Equal(t, resume.ID, cur.ID)
 	require.NotNil(t, cur.Num)
 	require.EqualValues(t, 4_200, *cur.Num)

@@ -12,7 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -46,10 +45,10 @@ type Page struct {
 
 // SupplierNamer answers the display names of suppliers, for the documents that carry only their id.
 type SupplierNamer interface {
-	SupplierNames(ctx context.Context, tenantID tenant.ID, ids []string) (map[string]string, error)
+	SupplierNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
 }
 
-func supplierName(ctx context.Context, n SupplierNamer, tenantID tenant.ID, id string) (string, error) {
+func supplierName(ctx context.Context, n SupplierNamer, tenantID tenancy.ID, id string) (string, error) {
 	m, err := n.SupplierNames(ctx, tenantID, []string{id})
 	if err != nil {
 		return "", fmt.Errorf("purchase query: supplier name: %w", err)
@@ -70,14 +69,14 @@ type SupplierFilter struct {
 // SupplierReader is the read port behind the supplier queries.
 type SupplierReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, f SupplierFilter, p Page) (pagination.Page[SupplierRow], error)
-	Options(ctx context.Context, tenantID tenant.ID, limit int) ([]SupplierOption, error)
-	Balance(ctx context.Context, tenantID tenant.ID, supplierID string) (outstanding, onAccount int64, err error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, f SupplierFilter, p Page) (pagination.Page[SupplierRow], error)
+	Options(ctx context.Context, tenantID tenancy.ID, limit int) ([]SupplierOption, error)
+	Balance(ctx context.Context, tenantID tenancy.ID, supplierID string) (outstanding, onAccount int64, err error)
 }
 
 // ListSuppliersQuery is the input of GET /purchase/suppliers.
 type ListSuppliersQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   SupplierFilter
 	Page     Page
 }
@@ -109,7 +108,7 @@ func (h ListSuppliersHandler) Handle(ctx context.Context, q ListSuppliersQuery) 
 }
 
 // SupplierOptionsQuery is the input of GET /purchase/suppliers/options.
-type SupplierOptionsQuery struct{ TenantID tenant.ID }
+type SupplierOptionsQuery struct{ TenantID tenancy.ID }
 
 // SupplierOptionsHandler lists the supplier picker entries.
 type SupplierOptionsHandler struct{ r SupplierReader }
@@ -129,7 +128,7 @@ func (h SupplierOptionsHandler) Handle(ctx context.Context, q SupplierOptionsQue
 
 // GetSupplierQuery is the input of GET /purchase/suppliers/{id}.
 type GetSupplierQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID supplier.ID
 	// WithBalance reads what is owed to the supplier and the advances paid (money: the caller reads bills
 	// or payments).
@@ -167,14 +166,14 @@ func (h GetSupplierHandler) Handle(ctx context.Context, q GetSupplierQuery) (Sup
 
 // MaterialReader is the read port behind the packing-material queries.
 type MaterialReader interface {
-	ListPage(ctx context.Context, tenantID tenant.ID, active string, p Page) (pagination.Page[MaterialRow], error)
-	Options(ctx context.Context, tenantID tenant.ID, limit int) ([]MaterialOption, error)
-	Movements(ctx context.Context, tenantID tenant.ID, materialID string, p Page) (pagination.Page[MovementRow], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, active string, p Page) (pagination.Page[MaterialRow], error)
+	Options(ctx context.Context, tenantID tenancy.ID, limit int) ([]MaterialOption, error)
+	Movements(ctx context.Context, tenantID tenancy.ID, materialID string, p Page) (pagination.Page[MovementRow], error)
 }
 
 // ListMaterialsQuery is the input of GET /purchase/materials; Active is "", "active" or "inactive".
 type ListMaterialsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Active   string
 	Page     Page
 }
@@ -196,7 +195,7 @@ func (h ListMaterialsHandler) Handle(ctx context.Context, q ListMaterialsQuery) 
 }
 
 // MaterialOptionsQuery is the input of GET /purchase/materials/options.
-type MaterialOptionsQuery struct{ TenantID tenant.ID }
+type MaterialOptionsQuery struct{ TenantID tenancy.ID }
 
 // MaterialOptionsHandler lists the material picker entries.
 type MaterialOptionsHandler struct{ r MaterialReader }
@@ -213,7 +212,7 @@ func (h MaterialOptionsHandler) Handle(ctx context.Context, q MaterialOptionsQue
 
 // GetMaterialQuery is the input of GET /purchase/materials/{id}.
 type GetMaterialQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	MaterialID material.ID
 }
 
@@ -236,7 +235,7 @@ func (h GetMaterialHandler) Handle(ctx context.Context, q GetMaterialQuery) (Mat
 
 // ListMaterialMovementsQuery is the input of GET /purchase/materials/{id}/movements.
 type ListMaterialMovementsQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	MaterialID material.ID
 	Page       Page
 }
@@ -286,13 +285,13 @@ func (f OrderFilter) States() (states []string, ok bool) {
 // OrderReader is the read port behind the purchase-order queries.
 type OrderReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, states []string, supplierID string, p Page) (pagination.Page[OrderRow], error)
-	ReceiptsOf(ctx context.Context, tenantID tenant.ID, orderID string) ([]LinkedDoc, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, states []string, supplierID string, p Page) (pagination.Page[OrderRow], error)
+	ReceiptsOf(ctx context.Context, tenantID tenancy.ID, orderID string) ([]LinkedDoc, error)
 }
 
 // ListOrdersQuery is the input of GET /purchase/orders.
 type ListOrdersQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   OrderFilter
 	Page     Page
 }
@@ -318,7 +317,7 @@ func (h ListOrdersHandler) Handle(ctx context.Context, q ListOrdersQuery) (pagin
 
 // GetOrderQuery is the input of GET /purchase/orders/{id}.
 type GetOrderQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	OrderID  purchaseorder.ID
 }
 
@@ -364,13 +363,13 @@ type ReceiptFilter struct {
 // ReceiptReader is the read port behind the goods-receipt queries.
 type ReceiptReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, p Page) (pagination.Page[ReceiptRow], error)
-	BillsOf(ctx context.Context, tenantID tenant.ID, receiptID string) ([]LinkedDoc, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, f ReceiptFilter, p Page) (pagination.Page[ReceiptRow], error)
+	BillsOf(ctx context.Context, tenantID tenancy.ID, receiptID string) ([]LinkedDoc, error)
 }
 
 // ListReceiptsQuery is the input of GET /purchase/goods-receipts.
 type ListReceiptsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   ReceiptFilter
 	Page     Page
 }
@@ -406,7 +405,7 @@ func (h ListReceiptsHandler) Handle(ctx context.Context, q ListReceiptsQuery) (p
 
 // GetReceiptQuery is the input of GET /purchase/goods-receipts/{id}.
 type GetReceiptQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ReceiptID goodsreceipt.ID
 }
 
@@ -450,14 +449,14 @@ type BillFilter struct {
 // BillReader is the read port behind the bill and payables queries.
 type BillReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, f BillFilter, p Page) (pagination.Page[BillRow], error)
-	Payables(ctx context.Context, tenantID tenant.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
-	Ageing(ctx context.Context, tenantID tenant.ID, today time.Time) (Ageing, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, f BillFilter, p Page) (pagination.Page[BillRow], error)
+	Payables(ctx context.Context, tenantID tenancy.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
+	Ageing(ctx context.Context, tenantID tenancy.ID, today time.Time) (Ageing, error)
 }
 
 // ListBillsQuery is the input of GET /purchase/bills.
 type ListBillsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Supplier string
 	Status   string
 	Page     Page
@@ -485,7 +484,7 @@ func (h ListBillsHandler) Handle(ctx context.Context, q ListBillsQuery) (paginat
 
 // GetBillQuery is the input of GET /purchase/bills/{id}.
 type GetBillQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	BillID   bill.ID
 }
 
@@ -578,7 +577,7 @@ func (f *PayablesFilter) ResolveBucket() bool {
 
 // ListPayablesQuery is the input of GET /purchase/payables.
 type ListPayablesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Filter   PayablesFilter
 	Page     Page
 }
@@ -603,7 +602,7 @@ func (h ListPayablesHandler) Handle(ctx context.Context, q ListPayablesQuery) (p
 
 // PayablesAgeingQuery is the input of GET /purchase/payables/ageing.
 type PayablesAgeingQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Today    time.Time
 }
 
@@ -625,7 +624,7 @@ type PaymentReader interface {
 	SupplierSearcher
 	// ListPage reads the sort's page: up to limit rows after the cursor (the first page when it is empty), in the sort's order, by a walk under the
 	// list scan budget ([pagination.ScanBudget]): fewer rows than limit, none even, with a Resume key when the walk stopped at its budget.
-	ListPage(ctx context.Context, tenantID tenant.ID, f PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (PaymentScan, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, f PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (PaymentScan, error)
 }
 
 // PaymentScan is what a payments read answers: the rows, and where the read stopped when it spent its scan budget before the page filled.
@@ -656,7 +655,7 @@ type PaymentSearch struct {
 
 // ListPaymentsQuery is the input of GET /purchase/payments.
 type ListPaymentsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Sort is the applied sort and Cursor the one issued for it.
 	Sort     listquery.Sort
 	Cursor   pagination.Cursor
@@ -713,7 +712,7 @@ func paymentCursor(sort listquery.Sort, r PaymentRow) pagination.Cursor {
 
 // GetPaymentQuery is the input of GET /purchase/payments/{id}.
 type GetPaymentQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	PaymentID payment.ID
 }
 
@@ -746,12 +745,12 @@ func (h GetPaymentHandler) Handle(ctx context.Context, q GetPaymentQuery) (Payme
 // DebitNoteReader is the read port behind the debit-note queries.
 type DebitNoteReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[DebitNoteRow], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, supplierID string, p Page) (pagination.Page[DebitNoteRow], error)
 }
 
 // ListDebitNotesQuery is the input of GET /purchase/debit-notes.
 type ListDebitNotesQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Supplier string
 	Page     Page
 }
@@ -775,7 +774,7 @@ func (h ListDebitNotesHandler) Handle(ctx context.Context, q ListDebitNotesQuery
 
 // GetDebitNoteQuery is the input of GET /purchase/debit-notes/{id}.
 type GetDebitNoteQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	NoteID   debitnote.ID
 }
 
@@ -808,10 +807,10 @@ func (h GetDebitNoteHandler) Handle(ctx context.Context, q GetDebitNoteQuery) (D
 // JobWorkReader is the read port behind the job-work queries.
 type JobWorkReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, f ChallanFilter, p Page) (pagination.Page[ChallanRow], error)
-	Balances(ctx context.Context, tenantID tenant.ID, jobWorkerID string, limit int) ([]BalanceRow, error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, f ChallanFilter, p Page) (pagination.Page[ChallanRow], error)
+	Balances(ctx context.Context, tenantID tenancy.ID, jobWorkerID string, limit int) ([]BalanceRow, error)
 	// Itc04 reads at most limit rows of each table, [ErrTooManyRows] beyond (never a silent cut).
-	Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time, limit int) (Itc04, error)
+	Itc04(ctx context.Context, tenantID tenancy.ID, from, to time.Time, limit int) (Itc04, error)
 }
 
 // ErrTooManyRows — an export does not fit its bound; ask for a shorter period (422 period_too_large).
@@ -820,7 +819,7 @@ var ErrTooManyRows = errors.New("purchase query: the period has more rows than o
 // CompanyStateReader answers the company's own GST facts as Identity records them; the ITC-04 rates of
 // tax by head follow from its state ([company.GST.State] applies the rule, a missing GSTIN included).
 type CompanyStateReader interface {
-	CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error)
+	CompanyGST(ctx context.Context, tenantID tenancy.ID) (company.GST, error)
 }
 
 // The values of the return-due filter of the challan list.
@@ -841,7 +840,7 @@ type ChallanFilter struct {
 // ListChallansQuery is the input of GET /purchase/job-work. ReturnDue lists only open challans whose inputs
 // are due back within [jobwork.ReturnDueSoonDays] days (soon) or by Today (overdue).
 type ListChallansQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	OpenOnly  bool
 	JobWorker string
 	ReturnDue string
@@ -887,7 +886,7 @@ func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (p
 
 // GetChallanQuery is the input of GET /purchase/job-work/{id}.
 type GetChallanQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	ChallanID jobwork.ID
 }
 
@@ -917,7 +916,7 @@ func (h GetChallanHandler) Handle(ctx context.Context, q GetChallanQuery) (Chall
 
 // JobWorkBalancesQuery is the input of GET /purchase/job-work/balances.
 type JobWorkBalancesQuery struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	JobWorker string
 }
 
@@ -939,7 +938,7 @@ func (h JobWorkBalancesHandler) Handle(ctx context.Context, q JobWorkBalancesQue
 
 // Itc04Query is the input of GET /purchase/job-work/itc-04.
 type Itc04Query struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	From     time.Time
 	To       time.Time
 }
@@ -1002,12 +1001,12 @@ func (h Itc04Handler) Handle(ctx context.Context, q Itc04Query) (Itc04, error) {
 
 // StatementReader is the read port behind the supplier statement.
 type StatementReader interface {
-	Statement(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[LedgerRow], error)
+	Statement(ctx context.Context, tenantID tenancy.ID, supplierID string, p Page) (pagination.Page[LedgerRow], error)
 }
 
 // SupplierStatementQuery is the input of GET /purchase/suppliers/{id}/statement.
 type SupplierStatementQuery struct {
-	TenantID   tenant.ID
+	TenantID   tenancy.ID
 	SupplierID supplier.ID
 	Page       Page
 }
@@ -1035,7 +1034,7 @@ func (h SupplierStatementHandler) Handle(ctx context.Context, q SupplierStatemen
 
 // SummaryReader is the read port behind the Purchase summary. It reads only the sections asked for.
 type SummaryReader interface {
-	Summary(ctx context.Context, tenantID tenant.ID, today time.Time, soon time.Time, rows int, sections SummarySections) (Summary, error)
+	Summary(ctx context.Context, tenantID tenancy.ID, today time.Time, soon time.Time, rows int, sections SummarySections) (Summary, error)
 }
 
 // SummarySections are the parts of the summary a caller may see, from its permissions: money is shown
@@ -1050,7 +1049,7 @@ type SummarySections struct {
 
 // SummaryQuery is the input of GET /purchase/summary.
 type SummaryQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Today    time.Time
 	Sections SummarySections
 }

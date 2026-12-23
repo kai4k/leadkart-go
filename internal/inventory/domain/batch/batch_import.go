@@ -11,9 +11,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -119,7 +119,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 // takes the opening stock in as an inbound movement). It records no domain event: the import
 // emits one integration event per committed chunk, never one per batch. actor and operator are
 // its author ([completeness.CheckAuthor]). Returns [ErrInvalid] (wrapped) on violation.
-func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, origin bulkimport.Origin, spec ImportSpec, now time.Time) (*Batch, error) {
+func NewImported(id ID, productID product.ID, tenantID tenancy.ID, actor memberid.ID, operator uuid.UUID, origin bulkimport.Origin, spec ImportSpec, now time.Time) (*Batch, error) {
 	if origin == (bulkimport.Origin{}) {
 		return nil, fmt.Errorf("%w: origin required (the import and the row's source key)", ErrInvalid)
 	}
@@ -236,7 +236,7 @@ type Fill struct {
 // changes nothing. The business-day bound on the manufacture date is the caller's (as create).
 // A fill that sets something bumps the version, as every batch write does, and records a
 // [FilledEvent] naming the filled fields and the actor.
-func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
+func (b *Batch) Fill(actorID memberid.ID, f Fill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}
@@ -347,7 +347,7 @@ func (b *Batch) PendingMakerKey() string { return b.pendingMakerKey }
 // (made by hand, already linked, or whose maker name a person filled: [Batch.Fill] of the name ends the wait, of the licence alone does not), so a
 // redelivered event changes nothing and a hand edit always wins. A change bumps the version and records a
 // [FilledEvent] naming what was set, by actorID (empty for LeadKart staff). Reports whether the batch changed.
-func (b *Batch) LinkMaker(supplierKey string, maker MakerFacts, actorID membership.ID, now time.Time) (bool, error) {
+func (b *Batch) LinkMaker(supplierKey string, maker MakerFacts, actorID memberid.ID, now time.Time) (bool, error) {
 	if b.pendingMakerKey == "" || b.pendingMakerKey != supplierKey || maker.Link != MakerLanded {
 		return false, nil
 	}

@@ -18,13 +18,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -47,8 +46,8 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	store := adapters.NewReceivableStore(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	seedInvoiceGraph(t, tx, other, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -195,8 +194,8 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 	store := adapters.NewReceivableStore(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -266,8 +265,8 @@ func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -320,8 +319,8 @@ func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	lead := uuid.NewString()
@@ -350,8 +349,8 @@ func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
@@ -385,8 +384,8 @@ func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
@@ -433,8 +432,8 @@ func TestChequeToken_TheOrderTakesTheClearedLineByItsRef(t *testing.T) {
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
@@ -517,8 +516,8 @@ func TestChequeToken_AnotherLivePaymentKeepsTheToken(t *testing.T) {
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
 	orders := adapters.NewOrderRepository(pool, tx)
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
 	invID := seedInvoiceGraph(t, tx, tid, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)

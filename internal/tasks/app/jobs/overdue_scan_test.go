@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -27,7 +27,7 @@ type fakeCandidates struct {
 	gotLimit int
 }
 
-func (f *fakeCandidates) ListOverdueCandidates(_ context.Context, _ tenant.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error) {
+func (f *fakeCandidates) ListOverdueCandidates(_ context.Context, _ tenancy.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error) {
 	f.gotAsOf, f.gotLimit = asOf, limit
 	if f.err != nil {
 		return nil, f.err
@@ -52,7 +52,7 @@ func newItem(t *testing.T) *workitem.WorkItem {
 	t.Helper()
 	w, err := workitem.NewManual(workitem.NewParams{
 		ID:                     workitem.ID(uuid.NewString()),
-		TenantID:               tenant.ID(uuid.NewString()),
+		TenantID:               tenancy.ID(uuid.NewString()),
 		Type:                   workitem.TypeManual,
 		Title:                  "overdue task",
 		AssignedToMembershipID: uuid.NewString(),

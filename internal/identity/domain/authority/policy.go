@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -28,7 +29,7 @@ func tenantAdminName() string { return permission.IdentityPermissions.Meta.Tenan
 
 // validTenant: the id canonicalises. An exemption is only ever granted for a
 // tenant that is a real, canonical id; garbage is not "another tenant".
-func validTenant(t tenant.ID) bool {
+func validTenant(t tenancy.ID) bool {
 	_, err := ids.Canonical(string(t))
 	return err == nil
 }
@@ -46,7 +47,7 @@ func (a Actor) operatorExempt() bool {
 // exemptOperatorIn: the operator exemption (R3) is for cross-tenant repair
 // only, and only for a valid tenant id. Inside the operator's own tenant it
 // follows rank like anyone else.
-func (a Actor) exemptOperatorIn(tenantID tenant.ID) bool {
+func (a Actor) exemptOperatorIn(tenantID tenancy.ID) bool {
 	return a.operatorExempt() && validTenant(tenantID) && !sameTenant(tenantID, a.tenantID)
 }
 
@@ -62,7 +63,7 @@ func ownershipName() string { return permission.IdentityPermissions.Platform.Ten
 // that rule lives; every ownership decision below calls it. It binds only an
 // operator acting under the exemption; super users and every actor deciding in
 // their own tenant are not touched.
-func (a Actor) mayChangeOwnershipIn(tenantID tenant.ID) error {
+func (a Actor) mayChangeOwnershipIn(tenantID tenancy.ID) error {
 	if a.superUser || !a.exemptOperatorIn(tenantID) || a.hasOwn(ownershipName()) {
 		return nil
 	}
@@ -71,7 +72,7 @@ func (a Actor) mayChangeOwnershipIn(tenantID tenant.ID) error {
 
 // exemptIn: super users and exempt operators in other tenants; never for a
 // tenant id that does not canonicalise.
-func (a Actor) exemptIn(tenantID tenant.ID) bool {
+func (a Actor) exemptIn(tenantID tenancy.ID) bool {
 	return a.valid && validTenant(tenantID) && (a.superUser || a.exemptOperatorIn(tenantID))
 }
 
@@ -110,7 +111,7 @@ func (a Actor) MayActOn(t Member) error {
 // tenantID? The tenant must canonicalise; unknown or empty names are refused
 // for everyone, super users included. tenant.admin is owner-only (R5);
 // platform-reserved names are super-only.
-func (a Actor) mayChangePermissions(tenantID tenant.ID, names []string) error {
+func (a Actor) mayChangePermissions(tenantID tenancy.ID, names []string) error {
 	if !a.valid || !validTenant(tenantID) {
 		return ErrNoAuthority
 	}
@@ -149,7 +150,7 @@ func (a Actor) mayChangePermissions(tenantID tenant.ID, names []string) error {
 // tenant for a super user, an impersonation session or an operator holding platform.roles.manage
 // (the same reach the route gate gives). An operator holding only platform.users.manage is exempt
 // in a company but may not write its roles.
-func (a Actor) mayManageRolesIn(tid tenant.ID) bool {
+func (a Actor) mayManageRolesIn(tid tenancy.ID) bool {
 	return a.valid && a.mayManageRoles &&
 		(sameTenant(tid, a.tenantID) || a.superUser || a.impersonation || a.hasOwn(permission.IdentityPermissions.Platform.RolesManage))
 }
@@ -159,7 +160,7 @@ func (a Actor) mayManageRolesIn(tid tenant.ID) bool {
 // actor, LeadKart included, may confer them on a role or a member's override anywhere but the
 // platform tenant, and inside it only an actor with the platform role fact acting from there.
 // Conferring only: removing a managed name is never refused here (S1b).
-func (a Actor) mayConferManaged(tid tenant.ID, conferred []string) error {
+func (a Actor) mayConferManaged(tid tenancy.ID, conferred []string) error {
 	if !a.valid || !validTenant(tid) {
 		return ErrNoAuthority
 	}
@@ -178,7 +179,7 @@ func (a Actor) mayConferManaged(tid tenant.ID, conferred []string) error {
 // conferred names also pass mayConferManaged; in a company a removed platform-managed name is
 // outside the ceiling (an inert name must always be removable, S1b). Inside the platform tenant
 // the names are real authority, so removing one stays under the ceiling (G2n M1).
-func (a Actor) mayChange(tid tenant.ID, conferred, removed []string) error {
+func (a Actor) mayChange(tid tenancy.ID, conferred, removed []string) error {
 	if err := a.mayConferManaged(tid, conferred); err != nil {
 		return err
 	}
@@ -196,7 +197,7 @@ func (a Actor) mayChange(tid tenant.ID, conferred, removed []string) error {
 // (the platform tenant id the actor was built with), never about the actor's kind: an impersonation
 // session or a company super user acting there is classified the same as an operator (G2o B1).
 // Unknown (no id) is "not the platform tenant": sameTenant refuses an empty or non-canonical id.
-func (a Actor) inPlatformTenant(tid tenant.ID) bool {
+func (a Actor) inPlatformTenant(tid tenancy.ID) bool {
 	return sameTenant(tid, a.platformTenantID)
 }
 
@@ -546,7 +547,7 @@ func (a Actor) MayReactivate(t Member) error {
 // actor, strictly below the actor, in the actor's own tenant unless exempt;
 // perms are within the ceiling. parent is optional: when present it must be in
 // the same tenant, live, and strictly more senior than level.
-func (a Actor) MayCreateRole(tenantID tenant.ID, level int, perms []string, parent *role.Role) error {
+func (a Actor) MayCreateRole(tenantID tenancy.ID, level int, perms []string, parent *role.Role) error {
 	tid, err := tenant.ParseID(string(tenantID))
 	if err != nil || !a.valid {
 		return ErrNoAuthority
@@ -689,8 +690,8 @@ func (a Actor) mayChangeRoleFor(h RoleHolders) error {
 // hold r keep their rank. Applies to every actor (it is data integrity, not
 // authority). A manager that was not loaded fails closed.
 func reportingHolds(r *role.Role, newLevel int, h RoleHolders) error {
-	byID := make(map[membership.ID]Member, len(h.Holders)+len(h.Linked))
-	holder := make(map[membership.ID]struct{}, len(h.Holders))
+	byID := make(map[memberid.ID]Member, len(h.Holders)+len(h.Linked))
+	holder := make(map[memberid.ID]struct{}, len(h.Holders))
 	for _, m := range h.Holders {
 		byID[m.id] = m
 		holder[m.id] = struct{}{}
@@ -1005,7 +1006,7 @@ func (a Actor) CapApprovalExpiry(requester Member, perm string, wanted time.Time
 // (never an impersonation session). Every other decider is the requester's
 // manager (with identity.roles.approve), so the approver queue of such an actor
 // is exactly the requests of their own reports.
-func (a Actor) DecidesWholeTenant(tenantID tenant.ID) bool {
+func (a Actor) DecidesWholeTenant(tenantID tenancy.ID) bool {
 	switch {
 	case !a.valid || a.impersonation:
 		return false
@@ -1021,7 +1022,7 @@ func (a Actor) DecidesWholeTenant(tenantID tenant.ID) bool {
 // user, an operator in another tenant). The zero Actor is bound at [RankNone], above which no rank
 // lies, so it decides nobody. The approver queue's count applies it in SQL (review FA-I4), so the
 // count is the set the policy would let the caller decide, not every request in their scope.
-func (a Actor) RequesterRankFloor(tenantID tenant.ID) (floor Rank, bound bool) {
+func (a Actor) RequesterRankFloor(tenantID tenancy.ID) (floor Rank, bound bool) {
 	if a.exemptIn(tenantID) {
 		return 0, false
 	}
@@ -1034,7 +1035,7 @@ func (a Actor) RequesterRankFloor(tenantID tenant.ID) (floor Rank, bound bool) {
 // tenant that is not exempt, and an actor below the Admin tier without
 // identity.roles.approve. True does not mean any particular request is
 // decidable; the per-request policy decides that.
-func (a Actor) MayDecideAny(tenantID tenant.ID) bool {
+func (a Actor) MayDecideAny(tenantID tenancy.ID) bool {
 	if a.DecidesWholeTenant(tenantID) {
 		return true
 	}

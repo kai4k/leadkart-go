@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // MovementTotal is how many ledger rows of one type a source wrote, and their summed quantity.
@@ -18,7 +18,7 @@ type MovementTotal struct {
 }
 
 // MovementTotals groups a source's ledger rows by type, ordered by type.
-func MovementTotals(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, source string) ([]MovementTotal, error) {
+func MovementTotals(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, source string) ([]MovementTotal, error) {
 	rows, err := MovementsBySource(ctx, tx, tenantID, source)
 	if err != nil {
 		return nil, err
@@ -43,7 +43,7 @@ func MovementTotals(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, source s
 
 // MovementsOfTypes is the count and summed quantity of a source's rows of the given types, and the
 // distinct members they are booked to (sorted).
-func MovementsOfTypes(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, source string, types ...string) (rows, sum int64, actors []string, err error) {
+func MovementsOfTypes(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, source string, types ...string) (rows, sum int64, actors []string, err error) {
 	all, err := MovementsBySource(ctx, tx, tenantID, source)
 	if err != nil {
 		return 0, 0, nil, err

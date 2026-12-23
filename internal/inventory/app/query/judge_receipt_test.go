@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -23,7 +23,7 @@ type receiptFactsFake struct {
 	err   error
 }
 
-func (f *receiptFactsFake) ReceiptFacts(_ context.Context, _ tenant.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error) {
+func (f *receiptFactsFake) ReceiptFacts(_ context.Context, _ tenancy.ID, lines []receiving.ReceiptLine) ([]receiving.LineFacts, error) {
 	f.asked = lines
 	return f.facts, f.err
 }
@@ -44,7 +44,7 @@ func TestJudgeReceipt_AnswersEveryLine(t *testing.T) {
 	reader := &receiptFactsFake{facts: []receiving.LineFacts{active, active, {}}}
 	h := query.NewJudgeReceiptHandler(reader, policytest.Default(), func() time.Time { return fixedNow })
 
-	got, err := h.Handle(t.Context(), query.JudgeReceiptQuery{TenantID: tenant.ID(ids.NewV7().String()), Lines: []receiving.ReceiptLine{good, noLicence, unknown}})
+	got, err := h.Handle(t.Context(), query.JudgeReceiptQuery{TenantID: tenancy.ID(ids.NewV7().String()), Lines: []receiving.ReceiptLine{good, noLicence, unknown}})
 
 	require.NoError(t, err)
 	require.Len(t, got, 3, "a verdict for every line, not the first refusal")
@@ -61,7 +61,7 @@ func TestJudgeReceipt_AWarningIsNotARefusal(t *testing.T) {
 	reader := &receiptFactsFake{facts: []receiving.LineFacts{{ProductFound: true, ProductActive: true}}}
 	h := query.NewJudgeReceiptHandler(reader, policytest.Default(), func() time.Time { return fixedNow })
 
-	got, err := h.Handle(t.Context(), query.JudgeReceiptQuery{TenantID: tenant.ID(ids.NewV7().String()), Lines: []receiving.ReceiptLine{l}})
+	got, err := h.Handle(t.Context(), query.JudgeReceiptQuery{TenantID: tenancy.ID(ids.NewV7().String()), Lines: []receiving.ReceiptLine{l}})
 
 	require.NoError(t, err)
 	require.Empty(t, got[0].Code)
@@ -71,6 +71,6 @@ func TestJudgeReceipt_AWarningIsNotARefusal(t *testing.T) {
 func TestJudgeReceipt_ANeedlessQuestionIsRefused(t *testing.T) {
 	t.Parallel()
 	h := query.NewJudgeReceiptHandler(&receiptFactsFake{}, policytest.Default(), func() time.Time { return fixedNow })
-	_, err := h.Handle(t.Context(), query.JudgeReceiptQuery{TenantID: tenant.ID(ids.NewV7().String())})
+	_, err := h.Handle(t.Context(), query.JudgeReceiptQuery{TenantID: tenancy.ID(ids.NewV7().String())})
 	require.Error(t, err)
 }

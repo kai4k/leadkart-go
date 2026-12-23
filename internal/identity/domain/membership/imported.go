@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ImportedMember is one row of a bulk import (plan 2026-12-07), as the import handler decided
@@ -16,7 +16,7 @@ import (
 type ImportedMember struct {
 	ID       ID
 	PersonID person.ID
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// CreatedBy is the importing member; zero when platform staff import inside the operator
 	// scope (they have no membership in the company), as for [New].
 	CreatedBy ID

@@ -1,0 +1,3 @@
+package app
+
+func Frobnicate() (*Thing, error) { return nil, nil }

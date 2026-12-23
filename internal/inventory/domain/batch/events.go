@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -29,8 +29,8 @@ const (
 type Registered struct {
 	BatchID    ID
 	ProductID  product.ID
-	TenantID   tenant.ID
-	ActorID    membership.ID
+	TenantID   tenancy.ID
+	ActorID    memberid.ID
 	Source     string
 	Origin     bulkimport.Origin
 	OpeningQty int64
@@ -44,8 +44,8 @@ func (Registered) isBatchEvent() {}
 type FilledEvent struct {
 	BatchID   ID
 	ProductID product.ID
-	TenantID  tenant.ID
-	ActorID   membership.ID
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
 	Fields    []string
 	At        time.Time
 }
@@ -57,8 +57,8 @@ func (FilledEvent) isBatchEvent() {}
 type CorrectedEvent struct {
 	BatchID       ID
 	ProductID     product.ID
-	TenantID      tenant.ID
-	ActorID       membership.ID
+	TenantID      tenancy.ID
+	ActorID       memberid.ID
 	ChangedFields []string
 	Reason        string
 	At            time.Time

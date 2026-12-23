@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalid means a link cannot be built or revoked as asked.
@@ -50,7 +50,7 @@ type Author = rendition.Author
 // ShareLink is the aggregate root.
 type ShareLink struct {
 	id           ID
-	tenantID     tenant.ID
+	tenantID     tenancy.ID
 	renditionID  rendition.ID
 	variant      rendition.Variant
 	kind         kind.Slug
@@ -74,7 +74,7 @@ func NewToken(random io.Reader) (string, error) {
 }
 
 // NewShareLink links token to r for ttlDays.
-func NewShareLink(id ID, tenantID tenant.ID, r *rendition.Rendition, ttlDays int, token string, by Author, now time.Time) (*ShareLink, error) {
+func NewShareLink(id ID, tenantID tenancy.ID, r *rendition.Rendition, ttlDays int, token string, by Author, now time.Time) (*ShareLink, error) {
 	hash, wellFormed := HashToken(token)
 	switch {
 	case id == "" || tenantID == "" || now.IsZero() || !wellFormed:
@@ -105,7 +105,7 @@ func HashToken(token string) ([sha256.Size]byte, bool) {
 // Stored is a link as the database holds it.
 type Stored struct {
 	ID           ID
-	TenantID     tenant.ID
+	TenantID     tenancy.ID
 	RenditionID  rendition.ID
 	Variant      rendition.Variant
 	Kind         kind.Slug
@@ -158,7 +158,7 @@ func (l *ShareLink) Usable(now time.Time) bool {
 func (l *ShareLink) ID() ID { return l.id }
 
 // TenantID is the company that owns it.
-func (l *ShareLink) TenantID() tenant.ID { return l.tenantID }
+func (l *ShareLink) TenantID() tenancy.ID { return l.tenantID }
 
 // RenditionID is the file it opens.
 func (l *ShareLink) RenditionID() rendition.ID { return l.renditionID }

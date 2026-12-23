@@ -16,7 +16,7 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
@@ -33,7 +33,7 @@ const OverdueScanBatchSize = 500
 // companies (platform scope), oldest due first. It only lists: it takes
 // no lock and claims nothing.
 type OverdueCandidateLister interface {
-	ListOverdueCandidates(ctx context.Context, tenantID tenant.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error)
+	ListOverdueCandidates(ctx context.Context, tenantID tenancy.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error)
 }
 
 // OverdueMarker flags one work item overdue in its own company
@@ -82,7 +82,7 @@ func NewOverdueScanWorker(repo OverdueCandidateLister, markOverdue OverdueMarker
 // Work executes one scan pass.
 func (w *OverdueScanWorker) Work(ctx context.Context, _ *river.Job[OverdueScanJob]) error {
 	asOf := w.now().UTC()
-	candidates, err := w.repo.ListOverdueCandidates(ctx, tenant.ID(""), asOf, OverdueScanBatchSize)
+	candidates, err := w.repo.ListOverdueCandidates(ctx, tenancy.ID(""), asOf, OverdueScanBatchSize)
 	if err != nil {
 		return fmt.Errorf("tasks overdue_scan: list: %w", err)
 	}

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
@@ -83,7 +83,7 @@ func (h LoginHandler) recognise(addr email.Address, token DeviceToken) *knownDev
 // counts on the browser's own rows, every other login on the login's. d nil (an unknown browser), or
 // trusted on none, is the logins' counter alone, as it always was. A known browser costs one more read
 // (the trust), which only a valid token for this address reaches.
-func (h LoginHandler) counterFor(ctx context.Context, d *knownDevice, epochs map[membership.ID]time.Time) (login.AttemptCounter, error) {
+func (h LoginHandler) counterFor(ctx context.Context, d *knownDevice, epochs map[memberid.ID]time.Time) (login.AttemptCounter, error) {
 	if d == nil || len(epochs) == 0 {
 		return h.logins, nil
 	}
@@ -91,7 +91,7 @@ func (h LoginHandler) counterFor(ctx context.Context, d *knownDevice, epochs map
 	if err != nil {
 		return nil, fmt.Errorf("login: read the browser's trust: %w", err)
 	}
-	on := make(map[membership.ID]bool, len(epochs))
+	on := make(map[memberid.ID]bool, len(epochs))
 	for id, epoch := range epochs {
 		if at, ok := trusted[id]; ok && !epoch.IsZero() && at.Equal(epoch) {
 			on[id] = true
@@ -104,8 +104,8 @@ func (h LoginHandler) counterFor(ctx context.Context, d *knownDevice, epochs map
 }
 
 // epochsOf is the password epoch of each candidate's login.
-func epochsOf(cs []signin.Candidate) map[membership.ID]time.Time {
-	out := make(map[membership.ID]time.Time, len(cs))
+func epochsOf(cs []signin.Candidate) map[memberid.ID]time.Time {
+	out := make(map[memberid.ID]time.Time, len(cs))
 	for _, c := range cs {
 		out[c.Company.MembershipID] = c.PasswordSetAt
 	}
@@ -114,12 +114,12 @@ func epochsOf(cs []signin.Candidate) map[membership.ID]time.Time {
 
 // loginEpochs reads, in one query, the password epoch of each login of ids that p holds (no lock): the
 // second step and the step-up know the person, not the candidates the sign-in resolved.
-func (h LoginHandler) loginEpochs(ctx context.Context, p *person.Person, ids []membership.ID) (map[membership.ID]time.Time, error) {
+func (h LoginHandler) loginEpochs(ctx context.Context, p *person.Person, ids []memberid.ID) (map[memberid.ID]time.Time, error) {
 	_, candidates, err := h.authRouter.ResolveByEmail(ctx, p.Email())
 	if err != nil {
 		return nil, fmt.Errorf("login: read the logins: %w", err)
 	}
-	out := make(map[membership.ID]time.Time, len(ids))
+	out := make(map[memberid.ID]time.Time, len(ids))
 	for _, c := range candidates {
 		if slices.Contains(ids, c.Company.MembershipID) {
 			out[c.Company.MembershipID] = c.PasswordSetAt
@@ -132,10 +132,10 @@ func (h LoginHandler) loginEpochs(ctx context.Context, p *person.Person, ids []m
 // logins the browser is trusted on count on its own rows, the others on the logins'.
 type routedCounter struct {
 	own, device login.AttemptCounter
-	onDevice    map[membership.ID]bool
+	onDevice    map[memberid.ID]bool
 }
 
-func (r routedCounter) of(id membership.ID) login.AttemptCounter {
+func (r routedCounter) of(id memberid.ID) login.AttemptCounter {
 	if r.onDevice[id] {
 		return r.device
 	}
@@ -143,8 +143,8 @@ func (r routedCounter) of(id membership.ID) login.AttemptCounter {
 }
 
 // UpdateByIDsOnFailedLogins counts on each side its own logins, one statement per side.
-func (r routedCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
-	var mine, theirs []membership.ID
+func (r routedCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memberid.ID, p login.LockoutPolicy, now time.Time) (map[memberid.ID]person.LockoutOutcome, error) {
+	var mine, theirs []memberid.ID
 	for _, id := range ids {
 		if r.onDevice[id] {
 			theirs = append(theirs, id)
@@ -152,10 +152,10 @@ func (r routedCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memb
 			mine = append(mine, id)
 		}
 	}
-	out := make(map[membership.ID]person.LockoutOutcome, len(ids))
+	out := make(map[memberid.ID]person.LockoutOutcome, len(ids))
 	for _, side := range []struct {
 		c   login.AttemptCounter
-		ids []membership.ID
+		ids []memberid.ID
 	}{{r.own, mine}, {r.device, theirs}} {
 		if len(side.ids) == 0 {
 			continue
@@ -170,18 +170,18 @@ func (r routedCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []memb
 }
 
 // UpdateByIDOnSuccessfulLogin clears where the login counted.
-func (r routedCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+func (r routedCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id memberid.ID, now, ownLock time.Time) (person.LockoutClear, error) {
 	return r.of(id).UpdateByIDOnSuccessfulLogin(ctx, id, now, ownLock)
 }
 
 // UpdateByIDOnAcceptedElsewhere undoes where the login counted.
-func (r routedCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+func (r routedCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
 	return r.of(id).UpdateByIDOnAcceptedElsewhere(ctx, id, registered, at)
 }
 
 // AddLockEvents announces only the logins' own locks: a browser's lock is its own, announced to no one.
-func (r routedCounter) AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
-	mine := make(map[membership.ID]person.LockoutOutcome, len(outs))
+func (r routedCounter) AddLockEvents(ctx context.Context, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error {
+	mine := make(map[memberid.ID]person.LockoutOutcome, len(outs))
 	for id, o := range outs {
 		if !r.onDevice[id] {
 			mine[id] = o
@@ -206,7 +206,7 @@ func (d *knownDevice) digestOf() *login.DeviceDigest {
 // browser's token again (the second step's header), which must be the very browser the challenge was bound
 // to ([jwt.Issuer.MfaChallengeDevice]); anything else spends the challenge's token no further
 // ([ErrMfaChallengeExpired]).
-func (h LoginHandler) counterOfChallenge(ctx context.Context, c jwt.MfaChallengeClaims, token DeviceToken, ids []membership.ID) (login.AttemptCounter, error) {
+func (h LoginHandler) counterOfChallenge(ctx context.Context, c jwt.MfaChallengeClaims, token DeviceToken, ids []memberid.ID) (login.AttemptCounter, error) {
 	if !c.HasDevice() || h.devices == nil {
 		return h.logins, nil
 	}
@@ -231,7 +231,7 @@ func (h LoginHandler) counterOfChallenge(ctx context.Context, c jwt.MfaChallenge
 // settled ([sessionOpener.trustBrowser]).
 type deviceGrant struct {
 	presented DeviceToken
-	proven    []membership.ID
+	proven    []memberid.ID
 }
 
 // trustBrowser is the device id a full sign-in answers for addr: the presented token's, renewed, when it
@@ -289,7 +289,7 @@ func (h LoginHandler) signedInCounter(ctx context.Context, s SignedInSession) (l
 	if d == nil {
 		return h.logins, nil
 	}
-	epochs, err := h.loginEpochs(ctx, p, []membership.ID{s.LoginID})
+	epochs, err := h.loginEpochs(ctx, p, []memberid.ID{s.LoginID})
 	if err != nil {
 		return nil, err
 	}
@@ -297,8 +297,8 @@ func (h LoginHandler) signedInCounter(ctx context.Context, s SignedInSession) (l
 }
 
 // provenIDs are the memberships of the logins a password matched.
-func provenIDs(cs []signin.Candidate) []membership.ID {
-	out := make([]membership.ID, len(cs))
+func provenIDs(cs []signin.Candidate) []memberid.ID {
+	out := make([]memberid.ID, len(cs))
 	for i, c := range cs {
 		out[i] = c.Company.MembershipID
 	}
@@ -306,10 +306,10 @@ func provenIDs(cs []signin.Candidate) []membership.ID {
 }
 
 // membershipIDsOf is the memberships a token names (its claims carry them as text).
-func membershipIDsOf(ids []string) []membership.ID {
-	out := make([]membership.ID, len(ids))
+func membershipIDsOf(ids []string) []memberid.ID {
+	out := make([]memberid.ID, len(ids))
 	for i, id := range ids {
-		out[i] = membership.ID(id)
+		out[i] = memberid.ID(id)
 	}
 	return out
 }

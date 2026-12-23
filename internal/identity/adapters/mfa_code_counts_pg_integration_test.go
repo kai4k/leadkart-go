@@ -149,8 +149,8 @@ func TestMfaResetHandler_EvictsTheGuardAndEndsTheCodeLock(t *testing.T) {
 
 	memberships, persons := adapters.NewMembershipRepository(pool, tx), adapters.NewPersonRepository(pool, tx)
 	clock := func() time.Time { return mfaNow }
-	guard := command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), memberships, adapters.NewRoleRepository(pool, tx), persons, logins, clock)
-	reset := command.NewMfaResetHandler(guard, memberships, logins, adapters.NewRefreshTokenFamilyRepository(pool, tx), factors, counts, adapters.NewOutboxEnqueuer(), clock)
+	guard := command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), memberships, adapters.NewRoleRepository(pool, tx), persons, logins, testNewStamp, clock)
+	reset := command.NewMfaResetHandler(guard, memberships, logins, adapters.NewRefreshTokenFamilyRepository(pool, tx), factors, counts, adapters.NewOutboxEnqueuer(), clock, testNewStamp)
 	operator, err := authority.NewActor(authority.ActorInput{
 		MembershipID: "0190a000-0000-7000-8000-0000000000a1", TenantID: "0190a000-0000-7000-8000-0000000000a2",
 		OperatorPersonID: "0190a000-0000-7000-8000-0000000000a3", IsSuperUser: true, IsPlatformOperator: true,

@@ -1,0 +1,1 @@
+internal/demo/adapters/bad_integration_test.go

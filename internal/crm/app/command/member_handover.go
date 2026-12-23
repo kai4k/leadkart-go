@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // OutboxEnqueuer writes integration events no aggregate carries, in the active unit of work.
@@ -32,27 +31,27 @@ type HeldReminder struct {
 // HandoverLeadReads are the reads a hand-over of leads needs (ADR 0077), each one statement.
 type HandoverLeadReads interface {
 	// LeadLoads is every member's open leads and when a lead was last given to them, in one read.
-	LeadLoads(ctx context.Context, tenantID tenant.ID, members []string) (map[string]handover.Load, error)
+	LeadLoads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]handover.Load, error)
 	// LeadBatch is what the batch's history rows took from the leaver so far (see [handover.Batch]).
-	LeadBatch(ctx context.Context, tenantID tenant.ID, batchID, from string, receivers []string) (handover.Batch, error)
+	LeadBatch(ctx context.Context, tenantID tenancy.ID, batchID, from string, receivers []string) (handover.Batch, error)
 	// LeadsLeftWith is what stayed with the member: every lead they hold and their pending reminders on
 	// a lead someone else (or nobody) holds.
-	LeadsLeftWith(ctx context.Context, tenantID tenant.ID, member string) (int, error)
+	LeadsLeftWith(ctx context.Context, tenantID tenancy.ID, member string) (int, error)
 	// RemindersOnOthersLeads is up to limit of the member's pending reminders on a lead someone else
 	// holds, with that lead's holder (no cursor: a moved reminder drops out of the next read).
-	RemindersOnOthersLeads(ctx context.Context, tenantID tenant.ID, member string, limit int) ([]HeldReminder, error)
+	RemindersOnOthersLeads(ctx context.Context, tenantID tenancy.ID, member string, limit int) ([]HeldReminder, error)
 }
 
 // LeadWorkAuthorizer answers whether a member holds the permission to work leads (crm.leads.manage)
 // now: identity owns permissions, the composition root binds it (ADR 0077, LVR-I6).
 type LeadWorkAuthorizer interface {
-	MayWorkLeads(ctx context.Context, tenantID tenant.ID, member string) (bool, error)
+	MayWorkLeads(ctx context.Context, tenantID tenancy.ID, member string) (bool, error)
 }
 
 // MemberHandoverCommand moves every lead a deactivated member holds, as the plan their deactivation
 // carried (ADR 0077). Reach is the deactivating caller's lead scope: no receiver outside it.
 type MemberHandoverCommand struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	Plan     handover.Plan
 	Reach    leadscope.Input
 	At       time.Time
@@ -141,7 +140,7 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 // leadMover is the CRM's [handover.Mover] for one plan.
 type leadMover struct {
 	h     MemberHandoverHandler
-	tid   tenant.ID
+	tid   tenancy.ID
 	plan  handover.Plan
 	scope leadscope.Scope
 }

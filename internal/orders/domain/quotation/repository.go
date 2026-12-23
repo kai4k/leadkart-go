@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound is returned by [Repository.GetByID] when no row exists
@@ -21,11 +21,11 @@ type Repository interface {
 	Add(ctx context.Context, q *Quotation) error
 
 	// GetByID returns the aggregate or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Quotation, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Quotation, error)
 
 	// UpdateByID runs mutator against a freshly-loaded aggregate.
 	// (true, nil) persists the new state + drained events in the same
 	// tx; (false, nil) is a no-op; non-nil error rolls back.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID,
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID,
 		mutator func(*Quotation) (bool, error)) error
 }

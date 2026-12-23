@@ -12,9 +12,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Who holds leads now: a member a lead is assigned to, in this company only; a member with none,
@@ -30,11 +30,11 @@ func TestLeadOwners_AreTheCurrentAssignees_OfThisCompany(t *testing.T) {
 		crmtest.Lead{TenantID: tid, Name: "Lead", Phone: "+919800000002", Assignee: rep},
 		crmtest.Lead{TenantID: other, Name: "Lead", Phone: "+919800000003", Assignee: elsewhere},
 	)
-	got, err := adapters.NewLeadOwners(pool, pg.NewTransactor(pool)).Holding(ctx, tenant.ID(tid), []string{rep, idle, elsewhere})
+	got, err := adapters.NewLeadOwners(pool, pg.NewTransactor(pool)).Holding(ctx, tenancy.ID(tid), []string{rep, idle, elsewhere})
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{rep: true}, got)
 
-	none, err := adapters.NewLeadOwners(pool, pg.NewTransactor(pool)).Holding(ctx, tenant.ID(tid), nil)
+	none, err := adapters.NewLeadOwners(pool, pg.NewTransactor(pool)).Holding(ctx, tenancy.ID(tid), nil)
 	require.NoError(t, err)
 	require.Empty(t, none, "nobody asked, nothing read")
 }

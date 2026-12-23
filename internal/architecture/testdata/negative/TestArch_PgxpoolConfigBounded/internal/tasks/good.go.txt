@@ -1,0 +1,8 @@
+package tasks
+
+func f() {
+	c := pgxpool.Config{}
+	c.MaxConns = 1
+	c.MinConns = 1
+	c.MaxConnLifetime = 1
+}

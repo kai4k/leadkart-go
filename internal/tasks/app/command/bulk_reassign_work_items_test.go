@@ -10,7 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulktransfer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem/workitemtest"
@@ -21,7 +21,7 @@ import (
 // (common/bulktransfer): per-record skips, a shared batch id, a count of what is left.
 
 type bulkWorld struct {
-	tid              tenant.ID
+	tid              tenancy.ID
 	leaver, to, lead string
 	repo             *workitemtest.FakeRepository
 	h                command.BulkReassignWorkItemsHandler
@@ -31,7 +31,7 @@ type bulkWorld struct {
 
 func newBulkWorld(t *testing.T, nOpen int) *bulkWorld {
 	t.Helper()
-	w := &bulkWorld{tid: tenant.ID(uuid.NewString()), leaver: uuid.NewString(), to: uuid.NewString(), lead: uuid.NewString(), repo: workitemtest.NewFakeRepository()}
+	w := &bulkWorld{tid: tenancy.ID(uuid.NewString()), leaver: uuid.NewString(), to: uuid.NewString(), lead: uuid.NewString(), repo: workitemtest.NewFakeRepository()}
 	now := func() time.Time { return fixedNow }
 	add := func(holder string, finish bool) workitem.ID {
 		id := workitem.ID(uuid.NewString())
@@ -143,7 +143,7 @@ type movingRepo struct {
 	moved bool
 }
 
-func (r *movingRepo) ListPage(ctx context.Context, tid tenant.ID, f workitem.ListFilter, c pagination.Cursor, n int) (pagination.Page[*workitem.WorkItem], error) {
+func (r *movingRepo) ListPage(ctx context.Context, tid tenancy.ID, f workitem.ListFilter, c pagination.Cursor, n int) (pagination.Page[*workitem.WorkItem], error) {
 	page, err := r.FakeRepository.ListPage(ctx, tid, f, c, n)
 	if err == nil && !r.moved {
 		r.moved = true

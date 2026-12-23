@@ -1,0 +1,1 @@
+migrations/20260101000001_hot.sql:idx_events_ok on app.events

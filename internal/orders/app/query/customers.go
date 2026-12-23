@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrCustomerSearchTooBroad is returned when a customer-name search matches more leads than a list
@@ -39,7 +38,7 @@ func WithMemberNames(names MemberNameReader) Option {
 
 // nameOverriders fills CreditOverrideByName on the views that were confirmed past a credit hold, with
 // one read of the member directory; without a directory the names stay empty.
-func nameOverriders(ctx context.Context, names MemberNameReader, tid tenant.ID, views []OrderView) error {
+func nameOverriders(ctx context.Context, names MemberNameReader, tid tenancy.ID, views []OrderView) error {
 	if names == nil {
 		return nil
 	}
@@ -89,7 +88,7 @@ type customerNames struct{ dir LeadDirectory }
 
 // contacts reads the contact of every distinct lead of a page in ONE call (never one per row). With no
 // directory wired it answers an empty map.
-func (c customerNames) contacts(ctx context.Context, tid tenant.ID, leadIDs []string) (map[string]leadcontact.Contact, error) {
+func (c customerNames) contacts(ctx context.Context, tid tenancy.ID, leadIDs []string) (map[string]leadcontact.Contact, error) {
 	if c.dir == nil || len(leadIDs) == 0 {
 		return map[string]leadcontact.Contact{}, nil
 	}
@@ -105,7 +104,7 @@ func (c customerNames) contacts(ctx context.Context, tid tenant.ID, leadIDs []st
 
 // fill sets the customer of every row from ONE directory read for the whole slice; rows are filled in
 // place (the readers hand out fresh copies, and a single read passes a one-element slice).
-func fill[V any](ctx context.Context, c customerNames, tid tenant.ID, rows []V, leadOf func(*V) string, set func(*V, leadcontact.Contact)) error {
+func fill[V any](ctx context.Context, c customerNames, tid tenancy.ID, rows []V, leadOf func(*V) string, set func(*V, leadcontact.Contact)) error {
 	ids := make([]string, len(rows))
 	for i := range rows {
 		ids[i] = leadOf(&rows[i])
@@ -120,13 +119,13 @@ func fill[V any](ctx context.Context, c customerNames, tid tenant.ID, rows []V, 
 	return nil
 }
 
-func (c customerNames) nameOrders(ctx context.Context, tid tenant.ID, rows []OrderView) error {
+func (c customerNames) nameOrders(ctx context.Context, tid tenancy.ID, rows []OrderView) error {
 	return fill(ctx, c, tid, rows,
 		func(v *OrderView) string { return v.CustomerLeadID },
 		func(v *OrderView, k leadcontact.Contact) { v.CustomerName, v.CustomerPhoneE164 = k.Name, k.PhoneE164 })
 }
 
-func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows []QuotationView) error {
+func (c customerNames) nameQuotations(ctx context.Context, tid tenancy.ID, rows []QuotationView) error {
 	return fill(ctx, c, tid, rows,
 		func(v *QuotationView) string { return v.CustomerLeadID },
 		func(v *QuotationView, k leadcontact.Contact) {
@@ -141,7 +140,7 @@ func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows [
 // and the refusal tells them nothing about those leads. The result is always restricted when a search
 // ran (an empty list then means "nothing matches"). maxMatches is the most matches the list takes: [MaxCustomerMatches] for a list that
 // binds them, [MaxReceiptSearchCustomers] for the receipts list, which walks them.
-func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query string, scope leadscope.Scope, leads LeadSource, maxMatches int) (ids []string, restricted bool, err error) {
+func (c customerNames) leadFilter(ctx context.Context, tid tenancy.ID, query string, scope leadscope.Scope, leads LeadSource, maxMatches int) (ids []string, restricted bool, err error) {
 	return c.searchFilter(ctx, tid, CustomerSearch{Name: query}, scope, leads, maxMatches)
 }
 
@@ -173,7 +172,7 @@ func (s CustomerSearch) find(ctx context.Context, dir LeadDirectory, tid tenancy
 }
 
 // matches is find with the cap: more than maxMatches leads is [ErrCustomerSearchTooBroad], never a cut list.
-func (c customerNames) matches(ctx context.Context, tid tenant.ID, s CustomerSearch, members []string, maxMatches int) ([]string, error) {
+func (c customerNames) matches(ctx context.Context, tid tenancy.ID, s CustomerSearch, members []string, maxMatches int) ([]string, error) {
 	if c.dir == nil {
 		return nil, errors.New("customer search needs the lead directory wired")
 	}
@@ -188,7 +187,7 @@ func (c customerNames) matches(ctx context.Context, tid tenant.ID, s CustomerSea
 }
 
 // searchFilter is [customerNames.leadFilter] for any [CustomerSearch].
-func (c customerNames) searchFilter(ctx context.Context, tid tenant.ID, s CustomerSearch, scope leadscope.Scope, leads LeadSource, maxMatches int) (ids []string, restricted bool, err error) {
+func (c customerNames) searchFilter(ctx context.Context, tid tenancy.ID, s CustomerSearch, scope leadscope.Scope, leads LeadSource, maxMatches int) (ids []string, restricted bool, err error) {
 	if !s.asked() {
 		return leadIDsInScope(ctx, scope, leads, tenancy.ID(tid))
 	}

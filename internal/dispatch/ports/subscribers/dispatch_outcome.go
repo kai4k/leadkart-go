@@ -7,9 +7,9 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -39,7 +39,7 @@ func NewDispatchOutcomeSubscriber(complete command.CompleteDispatchHandler, fail
 // HandleDispatched is the typed cqrs handler for `orders.order_dispatched.v1`: the goods left.
 func (s *DispatchOutcomeSubscriber) HandleDispatched(ctx context.Context, evt *ordersevents.OrderDispatchedV1) error {
 	if err := s.complete.Handle(ctx, command.CompleteDispatchCommand{
-		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:          tenancy.ID(evt.TenantIDClaim.String()),
 		ConsignmentNoteID: consignmentnote.ID(evt.ConsignmentNoteID.String()),
 		AttemptID:         evt.AttemptID.String(),
 	}); err != nil {
@@ -56,7 +56,7 @@ func (s *DispatchOutcomeSubscriber) HandleRefused(ctx context.Context, evt *orde
 		return messaging.NonRetryable(fmt.Errorf("dispatch order-dispatch-refused: %w", err))
 	}
 	if err := s.fail.Handle(ctx, command.FailDispatchCommand{
-		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:          tenancy.ID(evt.TenantIDClaim.String()),
 		ConsignmentNoteID: consignmentnote.ID(evt.ConsignmentNoteID.String()),
 		AttemptID:         evt.AttemptID.String(),
 		Code:              code,

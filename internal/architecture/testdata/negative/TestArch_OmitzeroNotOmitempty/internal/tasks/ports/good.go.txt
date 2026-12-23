@@ -1,0 +1,9 @@
+package ports
+
+import "time"
+
+type Body struct {
+	Tags []string   `json:"tags,omitzero"`
+	At   *time.Time `json:"at,omitempty"`
+	Name string     `json:"name,omitempty"`
+}

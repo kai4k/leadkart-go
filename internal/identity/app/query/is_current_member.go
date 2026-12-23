@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // CurrentMemberReader is the read model of "is this member still with the company": a member of
@@ -19,8 +18,8 @@ type CurrentMemberReader interface {
 
 // IsCurrentMemberQuery asks whether MemberID is a current member of TenantID.
 type IsCurrentMemberQuery struct {
-	TenantID tenant.ID
-	MemberID membership.ID
+	TenantID tenancy.ID
+	MemberID memberid.ID
 }
 
 // IsCurrentMemberHandler serves Tasks (and the other modules that hold a member id) the one probe of

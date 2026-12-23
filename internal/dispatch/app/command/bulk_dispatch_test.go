@@ -8,14 +8,14 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-func addPending(t *testing.T, repo *consignmentnotetest.FakeRepository, tID tenant.ID, actor membership.ID) consignmentnote.ID {
+func addPending(t *testing.T, repo *consignmentnotetest.FakeRepository, tID tenancy.ID, actor memberid.ID) consignmentnote.ID {
 	t.Helper()
 	cn, err := consignmentnote.New(consignmentnote.NewInput{
 		ID:                    consignmentnote.ID(ids.NewV7().String()),

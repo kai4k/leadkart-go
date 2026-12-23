@@ -2,7 +2,7 @@ internal/orders/ports/listspecs.go:unregistered
 internal/tasks/ports/http.go:ListSpecs-outside-listspecs.go
 internal/platform/ports/browse_spec.go:ListSpec-literal-outside-listspecs.go
 internal/platform/app/query/specs.go:ListSpec-literal-outside-listspecs.go
-cmd/api/lists.go:ListSpec-literal-outside-listspecs.go
+internal/host/lists.go:ListSpec-literal-outside-listspecs.go
 internal/dispatch/ports/dot.go:ListSpec-literal-outside-listspecs.go
 internal/purchase/ports/elided.go:ListSpec-literal-outside-listspecs.go
 internal/imports/ports/new.go:ListSpec-new-outside-listspecs.go
@@ -17,7 +17,7 @@ internal/orders/ports/stray.go:ListSpec-var-outside-listspecs.go
 internal/orders/ports/stray.go:Seal-outside-the-registry
 internal/common/tablehttp/seal.go:Seal-outside-the-registry
 internal/dispatch/ports/dot.go:Seal-outside-the-registry
-cmd/api/lists.go:Seal-outside-the-registry
+internal/host/lists.go:Seal-outside-the-registry
 internal/tasks/ports/handler.go:ListSpec-field-outside-listspecs.go
 internal/tasks/ports/handler.go:ListSpec-var-outside-listspecs.go
 internal/purchase/ports/alias.go:ListSpec-type-outside-listspecs.go

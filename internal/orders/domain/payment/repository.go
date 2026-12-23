@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -25,9 +25,9 @@ type Repository interface {
 	Add(ctx context.Context, p *Payment) error
 
 	// GetByID returns the aggregate or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Payment, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Payment, error)
 
 	// ListByOrder returns the order's payments in receipt order; empty, not
 	// error, when none.
-	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID order.ID) ([]*Payment, error)
+	ListByOrder(ctx context.Context, tenantID tenancy.ID, orderID order.ID) ([]*Payment, error)
 }

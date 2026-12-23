@@ -9,15 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrRoleNotFound surfaces when the role ID has no live row in the
@@ -33,7 +34,7 @@ var ErrRoleNameTaken = errors.New("role: name already taken in this tenant")
 // Role commands decide through the authority policy (ADR 0069) inside the
 // target tenant's authority lock and ONE transaction: a role's permissions
 // reach every holder, so role writes serialise with membership writes. The
-// Actor is built once by the port (authn.AuthorityFrom); the zero Actor is
+// Actor is built once by the port (query.AuthorityFrom); the zero Actor is
 // refused before anything is locked or loaded.
 
 // MaxRoleInUseHolderNames is how many holder names a role_in_use refusal carries.
@@ -101,7 +102,7 @@ func definitionOf(r *role.Role) roleDefinition {
 // holders' reads are fixed ([authorityFacts.roleHolders]); the rotation is one
 // person write per active holder, which the per-person security-stamp event
 // requires.
-func (w roleWriter) updateRole(ctx context.Context, tenantID tenant.ID, id role.ID, actor authority.Actor, now time.Time, scope holderScope,
+func (w roleWriter) updateRole(ctx context.Context, tenantID tenancy.ID, id role.ID, actor authority.Actor, now time.Time, scope holderScope,
 	fn func(actor authority.Actor, r *role.Role, holders loadedHolders) error) error {
 	return w.locked(ctx, tenantID, actor, now, func(ctx context.Context, actor authority.Actor) error {
 		return w.facts.roles.UpdateByID(ctx, tenantID, id, func(r *role.Role) (bool, error) {
@@ -131,7 +132,7 @@ func (w roleWriter) updateRole(ctx context.Context, tenantID tenant.ID, id role.
 	})
 }
 
-func validateRoleCommand(op string, tenantID tenant.ID, id role.ID, needID bool, actor authority.Actor) error {
+func validateRoleCommand(op string, tenantID tenancy.ID, id role.ID, needID bool, actor authority.Actor) error {
 	if tenantID.IsZero() {
 		return errors.New(op + ": tenant id required")
 	}
@@ -159,13 +160,13 @@ func validateRoleCommand(op string, tenantID tenant.ID, id role.ID, needID bool,
 // ActorMembershipID is recorded on the edge for audit; zero is tolerated
 // (operator header scope, system paths).
 type CreateRoleCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	Name              string
 	HierarchyLevel    int
 	ParentRoleID      role.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Reason            string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -255,11 +256,11 @@ func (h CreateRoleHandler) Handle(ctx context.Context, cmd CreateRoleCommand) (C
 // UpdateRoleCommand renames and/or re-levels a role. Empty Name = no rename;
 // HierarchyLevel < 0 (-1) = no change.
 type UpdateRoleCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	RoleID         role.ID
 	Name           string // empty = no rename
 	HierarchyLevel int    // -1 = no change
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -267,8 +268,8 @@ type UpdateRoleCommand struct {
 type UpdateRoleHandler struct{ roleWriter }
 
 // NewUpdateRoleHandler wires the handler.
-func NewUpdateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) UpdateRoleHandler {
-	return UpdateRoleHandler{roleWriter{newAuthorityWriter("NewUpdateRoleHandler", uow, lock, m, r, p, now).rotating("NewUpdateRoleHandler", l)}}
+func NewUpdateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) UpdateRoleHandler {
+	return UpdateRoleHandler{roleWriter{newAuthorityWriter("NewUpdateRoleHandler", uow, lock, m, r, p, now).rotating("NewUpdateRoleHandler", l, newStamp)}}
 }
 
 // Handle decides [authority.Actor.MayEditRole], then renames / re-levels.
@@ -308,10 +309,10 @@ func (h UpdateRoleHandler) Handle(ctx context.Context, cmd UpdateRoleCommand) er
 // set. Names MUST be catalogue-known (ErrPermissionUnknown otherwise). An
 // empty (non-nil) set clears the role; the port refuses a missing key.
 type ReplaceRolePermissionsCommand struct {
-	TenantID        tenant.ID
+	TenantID        tenancy.ID
 	RoleID          role.ID
 	PermissionNames []string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -319,8 +320,8 @@ type ReplaceRolePermissionsCommand struct {
 type ReplaceRolePermissionsHandler struct{ roleWriter }
 
 // NewReplaceRolePermissionsHandler wires the handler.
-func NewReplaceRolePermissionsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) ReplaceRolePermissionsHandler {
-	return ReplaceRolePermissionsHandler{roleWriter{newAuthorityWriter("NewReplaceRolePermissionsHandler", uow, lock, m, r, p, now).rotating("NewReplaceRolePermissionsHandler", l)}}
+func NewReplaceRolePermissionsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) ReplaceRolePermissionsHandler {
+	return ReplaceRolePermissionsHandler{roleWriter{newAuthorityWriter("NewReplaceRolePermissionsHandler", uow, lock, m, r, p, now).rotating("NewReplaceRolePermissionsHandler", l, newStamp)}}
 }
 
 // Handle resolves names, decides [authority.Actor.MayReplaceRolePermissions]
@@ -347,10 +348,10 @@ func (h ReplaceRolePermissionsHandler) Handle(ctx context.Context, cmd ReplaceRo
 
 // GrantRolePermissionCommand adds a single permission to the role.
 type GrantRolePermissionCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	RoleID         role.ID
 	PermissionName string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -358,8 +359,8 @@ type GrantRolePermissionCommand struct {
 type GrantRolePermissionHandler struct{ roleWriter }
 
 // NewGrantRolePermissionHandler wires the handler.
-func NewGrantRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) GrantRolePermissionHandler {
-	return GrantRolePermissionHandler{roleWriter{newAuthorityWriter("NewGrantRolePermissionHandler", uow, lock, m, r, p, now).rotating("NewGrantRolePermissionHandler", l)}}
+func NewGrantRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) GrantRolePermissionHandler {
+	return GrantRolePermissionHandler{roleWriter{newAuthorityWriter("NewGrantRolePermissionHandler", uow, lock, m, r, p, now).rotating("NewGrantRolePermissionHandler", l, newStamp)}}
 }
 
 // Handle decides [authority.Actor.MayGrantRolePermission], then grants.
@@ -385,10 +386,10 @@ func (h GrantRolePermissionHandler) Handle(ctx context.Context, cmd GrantRolePer
 
 // RevokeRolePermissionCommand removes a single permission.
 type RevokeRolePermissionCommand struct {
-	TenantID       tenant.ID
+	TenantID       tenancy.ID
 	RoleID         role.ID
 	PermissionName string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -396,8 +397,8 @@ type RevokeRolePermissionCommand struct {
 type RevokeRolePermissionHandler struct{ roleWriter }
 
 // NewRevokeRolePermissionHandler wires the handler.
-func NewRevokeRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) RevokeRolePermissionHandler {
-	return RevokeRolePermissionHandler{roleWriter{newAuthorityWriter("NewRevokeRolePermissionHandler", uow, lock, m, r, p, now).rotating("NewRevokeRolePermissionHandler", l)}}
+func NewRevokeRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) RevokeRolePermissionHandler {
+	return RevokeRolePermissionHandler{roleWriter{newAuthorityWriter("NewRevokeRolePermissionHandler", uow, lock, m, r, p, now).rotating("NewRevokeRolePermissionHandler", l, newStamp)}}
 }
 
 // Handle decides [authority.Actor.MayRevokeRolePermission], then revokes.
@@ -424,10 +425,10 @@ func (h RevokeRolePermissionHandler) Handle(ctx context.Context, cmd RevokeRoleP
 // ChangeRoleStatusCommand moves a role between active and inactive. ChangedBy is the caller's
 // PersonID (from the JWT Subject claim), recorded for audit.
 type ChangeRoleStatusCommand struct {
-	TenantID  tenant.ID
+	TenantID  tenancy.ID
 	RoleID    role.ID
 	ChangedBy string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 
@@ -435,8 +436,8 @@ type ChangeRoleStatusCommand struct {
 type DeactivateRoleHandler struct{ roleWriter }
 
 // NewDeactivateRoleHandler wires the handler.
-func NewDeactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) DeactivateRoleHandler {
-	return DeactivateRoleHandler{roleWriter{newAuthorityWriter("NewDeactivateRoleHandler", uow, lock, m, r, p, now).rotating("NewDeactivateRoleHandler", l)}}
+func NewDeactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) DeactivateRoleHandler {
+	return DeactivateRoleHandler{roleWriter{newAuthorityWriter("NewDeactivateRoleHandler", uow, lock, m, r, p, now).rotating("NewDeactivateRoleHandler", l, newStamp)}}
 }
 
 // Handle decides [authority.Actor.MayDeactivateRole] (authority first), then applies the
@@ -503,8 +504,8 @@ func (h DeactivateRoleHandler) inUse(ctx context.Context, holders loadedHolders)
 type ReactivateRoleHandler struct{ roleWriter }
 
 // NewReactivateRoleHandler wires the handler.
-func NewReactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) ReactivateRoleHandler {
-	return ReactivateRoleHandler{roleWriter{newAuthorityWriter("NewReactivateRoleHandler", uow, lock, m, r, p, now).rotating("NewReactivateRoleHandler", l)}}
+func NewReactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, newStamp func() person.SecurityStamp, now func() time.Time) ReactivateRoleHandler {
+	return ReactivateRoleHandler{roleWriter{newAuthorityWriter("NewReactivateRoleHandler", uow, lock, m, r, p, now).rotating("NewReactivateRoleHandler", l, newStamp)}}
 }
 
 // Handle decides [authority.Actor.MayReactivateRole] over the role and every holder it has
@@ -543,12 +544,12 @@ func (h ReactivateRoleHandler) Handle(ctx context.Context, cmd ChangeRoleStatusC
 // single-parent invariant holds. ActorMembershipID is recorded on the edge
 // for audit (zero tolerated). Reason is optional ([rolehierarchy.MinReasonLength]).
 type SetRoleParentCommand struct {
-	TenantID          tenant.ID
+	TenantID          tenancy.ID
 	RoleID            role.ID
 	NewParentID       role.ID
-	ActorMembershipID membership.ID
+	ActorMembershipID memberid.ID
 	Reason            string
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
 

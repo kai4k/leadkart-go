@@ -1,0 +1,4 @@
+package domain
+
+var ErrNotFound = errors.New("not found")
+var errInternal = errors.New("internal")

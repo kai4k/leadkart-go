@@ -1,0 +1,5 @@
+package app
+
+import "reflect"
+
+var _ = reflect.DeepEqual

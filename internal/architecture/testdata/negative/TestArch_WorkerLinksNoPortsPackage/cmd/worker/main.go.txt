@@ -2,7 +2,7 @@ package main
 
 import (
 	apilists "github.com/leadkart/leadkart-go/api/lists"
-	"github.com/leadkart/leadkart-go/cmd/internal/lists"
+	"github.com/leadkart/leadkart-go/internal/host/lists"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
 	"github.com/leadkart/leadkart-go/scripts/devenv/seedlists"

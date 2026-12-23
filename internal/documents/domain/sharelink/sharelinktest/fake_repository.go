@@ -7,9 +7,9 @@ import (
 	"crypto/sha256"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is a [sharelink.Repository] over a map.
@@ -31,7 +31,7 @@ func (f *FakeRepository) Add(_ context.Context, l *sharelink.ShareLink) error {
 }
 
 // GetByID answers a copy of the company's link.
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id sharelink.ID) (*sharelink.ShareLink, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id sharelink.ID) (*sharelink.ShareLink, error) {
 	l, ok := f.links[id]
 	if !ok || l.TenantID() != tenantID {
 		return nil, sharelink.ErrNotFound
@@ -50,7 +50,7 @@ func (f *FakeRepository) GetByTokenHash(_ context.Context, hash [sha256.Size]byt
 }
 
 // ListBySource answers the document's links, newest first.
-func (f *FakeRepository) ListBySource(_ context.Context, tenantID tenant.ID, k kind.Slug, sourceID string, limit int) ([]*sharelink.ShareLink, error) {
+func (f *FakeRepository) ListBySource(_ context.Context, tenantID tenancy.ID, k kind.Slug, sourceID string, limit int) ([]*sharelink.ShareLink, error) {
 	var out []*sharelink.ShareLink
 	for _, l := range f.links {
 		if l.TenantID() == tenantID && l.Kind() == k && l.SourceID() == sourceID {
@@ -64,7 +64,7 @@ func (f *FakeRepository) ListBySource(_ context.Context, tenantID tenant.ID, k k
 }
 
 // UpdateByID applies fn to the company's link and keeps the result when fn answers true.
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id sharelink.ID, fn func(*sharelink.ShareLink) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id sharelink.ID, fn func(*sharelink.ShareLink) (bool, error)) error {
 	l, ok := f.links[id]
 	if !ok || l.TenantID() != tenantID {
 		return sharelink.ErrNotFound

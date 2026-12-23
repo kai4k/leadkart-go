@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog/calllogtest"
@@ -88,7 +89,7 @@ func TestImportFollowUps_ByMatchesOrKeepsTheName(t *testing.T) {
 
 	res := r.land(t,
 		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01", ByMobile: ownMobile},
-		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-01", ByEmail: "ghost@x.test", ByName: "Ghost Rep"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-01", ByEmail: faketest.New(t).Email("ghost"), ByName: "Ghost Rep"},
 		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", Date: "2026-12-01", Outcome: "very strange"},
 		command.ImportFollowUpRow{Key: "F4", LeadKey: "L1", Date: "2031-01-01"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateToFix}, states(res))

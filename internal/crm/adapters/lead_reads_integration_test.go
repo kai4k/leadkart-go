@@ -17,12 +17,12 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // The questions other modules ask of CRM's leads answer for the company in the transaction only: a lead of
@@ -51,7 +51,7 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 	)
 
 	reads := adapters.NewLeadReads(pool, pg.NewTransactor(pool))
-	company := tenant.ID(tid)
+	company := tenancy.ID(tid)
 
 	a, err := reads.AssigneeOf(ctx, company, crmlead.ID(assigned))
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 		return u
 	}
 
-	err := tx.WithinTxPgxTenant(ctx, b, func(ctx context.Context, q pgx.Tx) error {
+	err := tx.WithinTxPgxTenant(ctx, tenancy.ID(b), func(ctx context.Context, q pgx.Tx) error {
 		qs := db.New(pool).WithTx(q)
 		own, qerr := qs.GetCrmLeadAssignee(ctx, db.GetCrmLeadAssigneeParams{TenantID: uuidOf(b), LeadID: uuidOf(leadB)})
 		require.NoError(t, qerr)
@@ -135,7 +135,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = tx.WithinTxPgxTenant(ctx, b, func(ctx context.Context, q pgx.Tx) error {
+	err = tx.WithinTxPgxTenant(ctx, tenancy.ID(b), func(ctx context.Context, q pgx.Tx) error {
 		return crmtest.InsertLead(ctx, q, crmtest.Lead{TenantID: a, Name: "Intruder"})
 	})
 	var pgErr *pgconn.PgError

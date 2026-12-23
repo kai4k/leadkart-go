@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
@@ -35,16 +35,16 @@ func TestMayManageCredentials_DecisionTable(t *testing.T) {
 	aOwner := mkActor(t, authority.ActorInput{MembershipID: owner1.ID(), TenantID: tA, Rank: rk(authority.RankOwner), EffectivePermissions: adminEffective()})
 	aAdmin := mkActor(t, authority.ActorInput{MembershipID: admin.ID(), TenantID: tA, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective()})
 	aMgr := mkActor(t, authority.ActorInput{MembershipID: mgr.ID(), TenantID: tA, Rank: rk(authority.RankManager), EffectivePermissions: []string{p.Users.Update}})
-	aSenior := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(16)), TenantID: tA, Rank: rk(15), EffectivePermissions: []string{p.Users.Update}})
-	aNoPerm := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(17)), TenantID: tA, Rank: rk(authority.RankAdmin)})
+	aSenior := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(16)), TenantID: tA, Rank: rk(15), EffectivePermissions: []string{p.Users.Update}})
+	aNoPerm := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(17)), TenantID: tA, Rank: rk(authority.RankAdmin)})
 	// The platform tenant is no company for its own staff (ACR-M8).
 	staffUserR := mkRole(35, tP, role.SystemRoles.Tenant.SalesExecutive, false, 50, false)
 	staffColleague := mkMember(t, 38, tP, true, "", staffUserR)
-	aStaffAdmin := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(37)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective()})
+	aStaffAdmin := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(37)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective()})
 	aUser := mkActor(t, authority.ActorInput{MembershipID: user.ID(), TenantID: tA, Rank: rk(authority.RankUser)})
-	aSuper := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true})
-	aOp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: []string{p.Platform.UsersManage}})
-	aImp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(93)), TenantID: tA, Rank: rk(authority.RankOwner), IsImpersonation: true, EffectivePermissions: adminEffective()})
+	aSuper := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(90)), TenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true})
+	aOp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true, EffectivePermissions: []string{p.Platform.UsersManage}})
+	aImp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(93)), TenantID: tA, Rank: rk(authority.RankOwner), IsImpersonation: true, EffectivePermissions: adminEffective()})
 	var zero authority.Actor
 
 	cases := []struct {
@@ -131,17 +131,17 @@ func TestMayReturnMember_DecidedLikeAReset(t *testing.T) {
 	target := person.ID(uid(700))
 	opPerson := person.ID(uid(701))
 
-	aOwner := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(11)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankOwner), EffectivePermissions: adminEffective(), OperatorPersonID: person.ID(uid(702))})
+	aOwner := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(11)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankOwner), EffectivePermissions: adminEffective(), OperatorPersonID: person.ID(uid(702))})
 	aAdmin := mkActor(t, authority.ActorInput{MembershipID: admin.ID(), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective(), OperatorPersonID: person.ID(uid(703))})
-	aMgr := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(16)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankManager), EffectivePermissions: []string{p.Users.Update, p.Users.Reactivate}})
-	aImp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(93)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankOwner), IsImpersonation: true, EffectivePermissions: adminEffective()})
-	aOp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
+	aMgr := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(16)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankManager), EffectivePermissions: []string{p.Users.Update, p.Users.Reactivate}})
+	aImp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(93)), TenantID: tA, PlatformTenantID: tP, Rank: rk(authority.RankOwner), IsImpersonation: true, EffectivePermissions: adminEffective()})
+	aOp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
 		EffectivePermissions: []string{p.Platform.UsersManage}, OperatorPersonID: opPerson})
-	aOpOwnership := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(92)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
+	aOpOwnership := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(92)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
 		EffectivePermissions: []string{p.Platform.UsersManage, p.Platform.TenantsOwnership}, OperatorPersonID: opPerson})
-	aOpRoles := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(94)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
+	aOpRoles := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(94)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankAdmin), IsPlatformOperator: true,
 		EffectivePermissions: []string{p.Platform.RolesManage}, OperatorPersonID: opPerson})
-	aSuper := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true, OperatorPersonID: person.ID(uid(704))})
+	aSuper := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(90)), TenantID: tP, PlatformTenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true, OperatorPersonID: person.ID(uid(704))})
 	var zero authority.Actor
 
 	cases := []struct {
@@ -198,17 +198,17 @@ func TestMayReturnMember_DecidedLikeAReset(t *testing.T) {
 func TestActor_OperatorPersonIDIsCanonical(t *testing.T) {
 	t.Parallel()
 	upper := "0190F1E2-0000-7000-8000-0000000007AA"
-	a := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, IsPlatformOperator: true, OperatorPersonID: person.ID(upper),
+	a := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, IsPlatformOperator: true, OperatorPersonID: person.ID(upper),
 		EffectivePermissions: []string{permission.IdentityPermissions.Platform.UsersManage}})
 	if got := a.OperatorPersonID().String(); got != "0190f1e2-0000-7000-8000-0000000007aa" {
 		t.Errorf("OperatorPersonID = %q, want the canonical lower-case form", got)
 	}
-	junk := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, IsPlatformOperator: true, OperatorPersonID: "not-a-uuid",
+	junk := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, IsPlatformOperator: true, OperatorPersonID: "not-a-uuid",
 		EffectivePermissions: []string{permission.IdentityPermissions.Platform.UsersManage}})
 	if junk.OperatorPersonID() != "" || !errors.Is(junk.MayManageCredentialsAsStaff(person.ID(uid(700)), false), authority.ErrNoAuthority) {
 		t.Errorf("a non-uuid person id names no person: %q", junk.OperatorPersonID())
 	}
-	noPerson := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, IsPlatformOperator: true,
+	noPerson := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, IsPlatformOperator: true,
 		EffectivePermissions: []string{permission.IdentityPermissions.Platform.UsersManage}})
 	if err := noPerson.MayManageCredentialsAsStaff(person.ID(uid(700)), false); !errors.Is(err, authority.ErrNoAuthority) {
 		t.Errorf("staff without a person: got %v, want ErrNoAuthority", err)
@@ -223,12 +223,12 @@ func TestMayManageCredentialsAsStaff_DecisionTable(t *testing.T) {
 	p := permission.IdentityPermissions
 	target := person.ID(uid(700))
 	opPerson := person.ID(uid(701))
-	aOp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true,
+	aOp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(91)), TenantID: tP, Rank: rk(authority.RankNone), IsPlatformOperator: true,
 		EffectivePermissions: []string{p.Platform.UsersManage}, OperatorPersonID: opPerson})
-	aSuper := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(90)), TenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true, OperatorPersonID: person.ID(uid(702))})
-	aImp := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(93)), TenantID: tA, Rank: rk(authority.RankOwner), IsImpersonation: true,
+	aSuper := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(90)), TenantID: tP, Rank: rk(authority.RankOwner), IsSuperUser: true, OperatorPersonID: person.ID(uid(702))})
+	aImp := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(93)), TenantID: tA, Rank: rk(authority.RankOwner), IsImpersonation: true,
 		EffectivePermissions: adminEffective(), OperatorPersonID: person.ID(uid(703))})
-	aAdmin := mkActor(t, authority.ActorInput{MembershipID: membership.ID(uid(13)), TenantID: tA, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective()})
+	aAdmin := mkActor(t, authority.ActorInput{MembershipID: memberid.ID(uid(13)), TenantID: tA, Rank: rk(authority.RankAdmin), EffectivePermissions: adminEffective()})
 	var zero authority.Actor
 
 	cases := []struct {
@@ -258,7 +258,7 @@ func TestMayManageCredentialsAsStaff_DecisionTable(t *testing.T) {
 func TestMayGiveCredentialOnJoin(t *testing.T) {
 	t.Parallel()
 	r := authority.RankAdmin.Int()
-	in := authority.ActorInput{MembershipID: membership.ID("0190a000-0000-7000-8000-000000000301"), TenantID: tA, Rank: &r}
+	in := authority.ActorInput{MembershipID: memberid.ID("0190a000-0000-7000-8000-000000000301"), TenantID: tA, Rank: &r}
 	imp := in
 	imp.IsImpersonation = true
 	op := in

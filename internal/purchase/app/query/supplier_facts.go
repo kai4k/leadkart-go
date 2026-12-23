@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // SupplierFact is what another module may read of a supplier for the workbook importer (a batch's
@@ -22,15 +22,15 @@ type SupplierFact struct {
 type SupplierFactsReader interface {
 	// SupplierFactsByKeys answers the suppliers that carry one of keys as the key an import landed them under,
 	// keyed by that key.
-	SupplierFactsByKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]SupplierFact, error)
-	SupplierFactsByIDs(ctx context.Context, tenantID tenant.ID, ids []string) ([]SupplierFact, error)
-	SupplierFactsByNames(ctx context.Context, tenantID tenant.ID, names []string) (map[string][]SupplierFact, error)
+	SupplierFactsByKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]SupplierFact, error)
+	SupplierFactsByIDs(ctx context.Context, tenantID tenancy.ID, ids []string) ([]SupplierFact, error)
+	SupplierFactsByNames(ctx context.Context, tenantID tenancy.ID, names []string) (map[string][]SupplierFact, error)
 }
 
 // SupplierFactsQuery asks the facts of a company's suppliers by id, by exact name and by the source key an import
 // landed them under.
 type SupplierFactsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	IDs      []string
 	Names    []string
 	Keys     []string

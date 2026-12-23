@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -132,7 +132,7 @@ func (m Method) IsValid() bool {
 // Payment is the aggregate root. Append-only.
 type Payment struct {
 	id                   ID
-	tenantID             tenant.ID
+	tenantID             tenancy.ID
 	orderID              order.ID
 	kind                 Kind
 	method               Method
@@ -141,7 +141,7 @@ type Payment struct {
 	notes                string
 	receivedAt           time.Time
 	recordedAt           time.Time
-	recordedByMembership membership.ID
+	recordedByMembership memberid.ID
 	chequeID             string
 	chequePresentation   int
 }
@@ -149,7 +149,7 @@ type Payment struct {
 // NewInput is the ctor input.
 type NewInput struct {
 	ID                   ID
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	OrderID              order.ID
 	Kind                 Kind
 	Method               Method
@@ -158,7 +158,7 @@ type NewInput struct {
 	Notes                string
 	ReceivedAt           time.Time
 	RecordedAt           time.Time
-	RecordedByMembership membership.ID
+	RecordedByMembership memberid.ID
 	// ChequeID is the cheque whose clearance wrote this payment ("" for every other receipt).
 	ChequeID string
 	// ChequePresentation is which presentation of that cheque it was (a cheque that bounces and is
@@ -252,7 +252,7 @@ func build(in NewInput) (*Payment, error) {
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
 	ID                   ID
-	TenantID             tenant.ID
+	TenantID             tenancy.ID
 	OrderID              order.ID
 	Kind                 Kind
 	Method               Method
@@ -261,7 +261,7 @@ type Snapshot struct {
 	Notes                string
 	ReceivedAt           time.Time
 	RecordedAt           time.Time
-	RecordedByMembership membership.ID
+	RecordedByMembership memberid.ID
 	ChequeID             string
 	ChequePresentation   int
 }
@@ -297,7 +297,7 @@ func (p *Payment) ChequePresentation() int { return p.chequePresentation }
 func (p *Payment) ID() ID { return p.id }
 
 // TenantID returns the owning tenant.
-func (p *Payment) TenantID() tenant.ID { return p.tenantID }
+func (p *Payment) TenantID() tenancy.ID { return p.tenantID }
 
 // OrderID returns the linked order.
 func (p *Payment) OrderID() order.ID { return p.orderID }
@@ -325,4 +325,4 @@ func (p *Payment) ReceivedAt() time.Time { return p.receivedAt }
 func (p *Payment) RecordedAt() time.Time { return p.recordedAt }
 
 // RecordedByMembership returns the operator.
-func (p *Payment) RecordedByMembership() membership.ID { return p.recordedByMembership }
+func (p *Payment) RecordedByMembership() memberid.ID { return p.recordedByMembership }

@@ -7,11 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 )
@@ -24,7 +23,7 @@ import (
 func handleImportProducts(log *slog.Logger, h *command.ImportProductsHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "import products", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportProductRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportProductsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportProductsCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 
@@ -33,7 +32,7 @@ func handleImportProducts(log *slog.Logger, h *command.ImportProductsHandler, bu
 func handleImportBatches(log *slog.Logger, h *command.ImportBatchesHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "import batches", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportBatchRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, command.ImportBatchesCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+			return h.Handle(ctx, command.ImportBatchesCommand{TenantID: tenancy.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
 }
 

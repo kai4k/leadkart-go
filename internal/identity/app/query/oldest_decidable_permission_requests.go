@@ -10,22 +10,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // OldestPendingReader is the read model of a tenant's pending permission requests that a filter
 // keeps: how many wait, counted up to a window, and the longest-waiting of them. The permission
 // request repository satisfies it.
 type OldestPendingReader interface {
-	ListOldestPending(ctx context.Context, tenantID tenant.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error)
+	ListOldestPending(ctx context.Context, tenantID tenancy.ID, filter permissionrequest.PendingFilter, rows, window int) (permissionrequest.OldestPending, error)
 }
 
 // OldestDecidablePermissionRequestsQuery asks for the longest-waiting requests the caller may decide.
 type OldestDecidablePermissionRequestsQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	// Rows is how many of the oldest decidable requests to return.
 	Rows int
-	// Actor is built once by the port via authn.AuthorityFrom; the zero value is refused.
+	// Actor is built once by the port via AuthorityFrom; the zero value is refused.
 	Actor authority.Actor
 }
 

@@ -1,0 +1,5 @@
+package adapters
+
+type R struct{}
+
+func (r *R) ListPage() {}

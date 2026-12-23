@@ -15,11 +15,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -41,7 +40,7 @@ func TestQuotationSorts_OrderAndPagesAgree(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewQuotationRepository(pool, tx)
 	reader := adapters.NewQuotationReader(pool, tx)
-	tid := tenant.ID(uuid.NewString())
+	tid := tenancy.ID(uuid.NewString())
 	lead := uuid.NewString()
 
 	var docs []sortedDoc
@@ -55,7 +54,7 @@ func TestQuotationSorts_OrderAndPagesAgree(t *testing.T) {
 		q, err := quotation.New(quotation.NewInput{
 			NumberSeq: d.number, ID: quotation.ID(uuid.NewString()), TenantID: tid,
 			CustomerLeadID: quotation.CustomerLeadID(lead), InitialItems: []quotation.LineItem{line},
-			CreatedByMembershipID: membership.ID(uuid.NewString()), Now: d.at, TaxBasis: quotationtest.Within,
+			CreatedByMembershipID: memberid.ID(uuid.NewString()), Now: d.at, TaxBasis: quotationtest.Within,
 		})
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), q))

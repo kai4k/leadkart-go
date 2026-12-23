@@ -9,25 +9,25 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Tenant-scoped via TxScopeTenant (the tenant transaction helper below); RLS filters rows by the app.tenant_id GUC.
 var _ crmlead.OwnerWaits = (*CrmLeadRepository)(nil)
 
 // inTenantTx runs fn on the transaction on ctx, or on one of its own bound to tenantID.
-func (r *CrmLeadRepository) inTenantTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func (r *CrmLeadRepository) inTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), fn)
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), fn)
 }
 
 // ListIDsByPendingOwners satisfies [crmlead.OwnerWaits] (ListCrmLeadIDsByPendingOwners, on the two partial
 // indexes).
-func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID tenant.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
+func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
 	if keys.IsEmpty() || limit <= 0 {
 		return nil, nil
 	}
@@ -52,7 +52,7 @@ func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID
 }
 
 // ListPendingOwners satisfies [crmlead.OwnerWaits]: the customers locked in id order (ListPendingOwnersOfCrmLeads).
-func (r *CrmLeadRepository) ListPendingOwners(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.OwnerKeys, error) {
+func (r *CrmLeadRepository) ListPendingOwners(ctx context.Context, tenantID tenancy.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.OwnerKeys, error) {
 	out := map[crmlead.ID]crmlead.OwnerKeys{}
 	if len(ids) == 0 {
 		return out, nil
@@ -82,7 +82,7 @@ func (r *CrmLeadRepository) ListPendingOwners(ctx context.Context, tenantID tena
 // changed ones written by ONE narrow statement (UpdateCrmLeadOwners: the assignee and the keys), their
 // events drained together. A change that records anything but an assignment is refused: the statement
 // would not store it.
-func (r *CrmLeadRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID, updateFn func(*crmlead.CrmLead) (bool, error)) error {
+func (r *CrmLeadRepository) UpdateByIDs(ctx context.Context, tenantID tenancy.ID, ids []crmlead.ID, updateFn func(*crmlead.CrmLead) (bool, error)) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -93,12 +93,12 @@ func (r *CrmLeadRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID,
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOwnersOnTx(ctx, tx, tenantID, pids, updateFn)
 	}
-	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		return r.updateOwnersOnTx(ctx, tx, tenantID, pids, updateFn)
 	})
 }
 
-func (r *CrmLeadRepository) updateOwnersOnTx(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, pids []pgtype.UUID, updateFn func(*crmlead.CrmLead) (bool, error)) error {
+func (r *CrmLeadRepository) updateOwnersOnTx(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, pids []pgtype.UUID, updateFn func(*crmlead.CrmLead) (bool, error)) error {
 	q := r.q.WithTx(tx)
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {

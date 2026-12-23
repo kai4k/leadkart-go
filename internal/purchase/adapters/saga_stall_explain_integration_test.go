@@ -5,8 +5,6 @@
 //
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-reason — seeds thousands of documents per table in one statement as the schema owner (FK
-// triggers off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test
 
@@ -20,10 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
@@ -119,7 +117,7 @@ type seededLines struct {
 // receipt's medicine line before and after Inventory took it into a batch, and the expiry return of that batch.
 func reachableLines(t *testing.T) seededLines {
 	t.Helper()
-	tid, actor, supplier := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	tid, actor, supplier := tenancy.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()), ids.NewV7().String()
 	now := time.Now().UTC()
 	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: tid, NumberSeq: 1, Actor: actor,
 		SupplierID: supplier, SupplierRef: "CH-1", ReceivedOn: now, Now: now,

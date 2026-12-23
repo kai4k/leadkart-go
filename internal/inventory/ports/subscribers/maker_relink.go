@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -91,7 +90,7 @@ func (s *MakerRelinkSubscriber) Handle(ctx context.Context, evt *purchaseevents.
 		keys[i] = c.SourceKey
 	}
 	out, err := s.link.Handle(ctx, command.LinkMakersCommand{
-		TenantID:     tenant.ID(evt.TenantIDClaim.String()),
+		TenantID:     tenancy.ID(evt.TenantIDClaim.String()),
 		Actor:        bulkimport.Actor{MembershipID: evt.ActorMembershipID, OperatorPersonID: evt.OperatorPersonID},
 		SupplierKeys: keys,
 	})
@@ -111,7 +110,7 @@ func (s *MakerRelinkSubscriber) HandleProductsRegistered(ctx context.Context, ev
 	for i, it := range evt.Items {
 		ids[i] = product.ID(it.ProductID.String())
 	}
-	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), Actor: bulkimport.Actor{MembershipID: evt.CreatedByMembershipID}, ProductIDs: ids})
+	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenancy.ID(evt.TenantIDClaim.String()), Actor: bulkimport.Actor{MembershipID: evt.CreatedByMembershipID}, ProductIDs: ids})
 	return s.finish(ctx, HandlerMakerRelinkProducts, evt.TenantIDClaim, evt.ImportID, out, err)
 }
 
@@ -127,7 +126,7 @@ func (s *MakerRelinkSubscriber) HandleBatchesRegistered(ctx context.Context, evt
 	for i, it := range evt.Items {
 		ids[i] = batch.ID(it.BatchID.String())
 	}
-	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), Actor: bulkimport.Actor{MembershipID: evt.CreatedByMembershipID}, BatchIDs: ids})
+	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenancy.ID(evt.TenantIDClaim.String()), Actor: bulkimport.Actor{MembershipID: evt.CreatedByMembershipID}, BatchIDs: ids})
 	return s.finish(ctx, HandlerMakerRelinkBatches, evt.TenantIDClaim, evt.ImportID, out, err)
 }
 

@@ -25,6 +25,10 @@ const (
 	defaultHealthCheckTick = 30 * time.Second
 )
 
+// Pool is the application's connection pool. Composition roots name it through this alias so they
+// import no driver package (TestArch_CmdHoldsNoSQL).
+type Pool = pgxpool.Pool
+
 // PoolConfig configures [NewPool]. Zero values fall back to the
 // pkg-level default* constants — every field is optional, but every
 // bound is set explicitly so the arch-test gate is satisfied + so the

@@ -2,7 +2,6 @@
 
 // arch-test:no-timeout-needed — bounded by the go test -timeout of the integration run.
 // arch-test:sql-contract — the job-work return scan: which challans it reads, through which index, and the ledger's CHECK.
-// arch-test:raw-sql-reason — plan and CHECK gates: bulk, backdated and deliberately invalid rows no repository can write.
 
 package adapters_test
 
@@ -13,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
 )
@@ -36,10 +37,11 @@ func TestScan_ClosedChallanNeverAlerts(t *testing.T) {
 	now := time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC)
 	add := func(seq int, sent, state string) uuid.UUID {
 		id := uuid.New()
-		_, err := owner.Exec(t.Context(), `INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
-		        lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-		   VALUES ($1, $2, $3, $4, $5::date, $6, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid())`,
-			id, tid, seq, b.supplier.String(), sent, state)
+		day, err := time.Parse(time.DateOnly, sent)
+		require.NoError(t, err)
+		err = ownerseed.New(owner).InsertJobWorkChallan(t.Context(), ownerseed.InsertJobWorkChallanParams{
+			ID: id.String(), TenantID: tid.String(), NumberSeq: int64(seq), JobWorkerID: b.supplier.String(),
+			ChallanDate: pgtype.Date{Time: day, Valid: true}, State: state})
 		require.NoError(t, err)
 		return id
 	}
@@ -84,17 +86,10 @@ func TestDueScan_ChallansDueBackPlan(t *testing.T) {
 	// with the challans' job_worker_id and costs a merge join that stops early, which hides the by-date index.
 	suppliers := tail
 	suppliers.Each = 20
-	_, err := owner.Exec(ctx, `SET session_replication_role = replica`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
-	   SELECT md5('jwdsup' || g)::uuid, md5('jwd0')::uuid, 'Job worker ' || g, 'other', '27', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 19) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
-	        lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), md5('jwd0')::uuid, g, md5('jwdsup' || g % 20)::uuid, current_date - g % 700,
-	          CASE WHEN g % 10 = 0 THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid()
-	   FROM generate_series(1, 5000) g`)
-	require.NoError(t, err)
+	seeds := ownerseed.New(owner)
+	require.NoError(t, seeds.SetSessionReplicaRole(ctx))
+	require.NoError(t, seeds.SeedJobWorkers(ctx))
+	require.NoError(t, seeds.SeedChallansOfOneCompany(ctx))
 	pgtest.SeedTail(t, owner, suppliers, "purchase.suppliers")   // and analysed
 	pgtest.SeedTail(t, owner, tail, "purchase.jobwork_challans") // and analysed
 
@@ -118,8 +113,7 @@ func TestMigration_JobWorkAlertChecks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
 	insert := func(kind string) error {
-		_, err := tx.Exec(t.Context(), `INSERT INTO purchase.alert_emissions (tenant_id, kind, subject_id, emission_key, emitted_on)
-		   VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'soon:2026-12-30', current_date)`, kind)
+		err := ownerseed.New(tx).InsertAlertEmissionOfKind(t.Context(), kind)
 		return err
 	}
 	require.NoError(t, insert("job_work_return_due"))

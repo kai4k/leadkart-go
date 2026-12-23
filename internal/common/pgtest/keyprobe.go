@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — reads pg_catalog to answer which unique key an index covers: catalog introspection, which no
-//   generated query can express.
-
 package pgtest
 
 import (
@@ -14,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // PlanNode is the part of an EXPLAIN (FORMAT JSON) node a plan gate reads.
@@ -67,7 +65,9 @@ func ParsePlan(t testing.TB, plan string) PlanNode {
 
 // Querier is a pool, a connection or a transaction.
 type Querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // UniqueKeys are the unique indexes of Table that contain Column, each with its key columns in order:
@@ -84,33 +84,19 @@ type UniqueKeys struct {
 // never counts.
 func UniqueKeysWith(t testing.TB, q Querier, table, column string) UniqueKeys {
 	t.Helper()
-	rows, err := q.Query(t.Context(), `
-		SELECT c.relname, array_agg(a.attname::text ORDER BY k.ord)
-		FROM   pg_index i
-		JOIN   pg_class c ON c.oid = i.indexrelid
-		CROSS  JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
-		JOIN   pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-		WHERE  i.indrelid = $1::regclass AND i.indisunique AND i.indisvalid
-		  AND  i.indpred IS NULL AND i.indexprs IS NULL AND k.ord <= i.indnkeyatts
-		GROUP  BY c.relname`, table)
+	found, err := queries(q).ListUniqueKeys(t.Context(), table)
 	if err != nil {
 		t.Fatalf("pgtest.UniqueKeysWith(%s): %v", table, err)
 		return UniqueKeys{}
 	}
 	keys := UniqueKeys{Table: table, Column: column, Indexes: map[string][]string{}}
-	for rows.Next() {
-		var name string
-		var cols []string
-		if err := rows.Scan(&name, &cols); err != nil {
-			t.Fatalf("pgtest.UniqueKeysWith(%s): %v", table, err)
-			return UniqueKeys{}
-		}
-		if slices.Contains(cols, column) {
-			keys.Indexes[name] = cols
+	for _, k := range found {
+		if slices.Contains(k.Columns, column) {
+			keys.Indexes[k.IndexName] = k.Columns
 		}
 	}
-	if err := rows.Err(); err != nil || len(keys.Indexes) == 0 {
-		t.Fatalf("pgtest.UniqueKeysWith(%s): no unique key contains %s (%v)", table, column, err)
+	if len(keys.Indexes) == 0 {
+		t.Fatalf("pgtest.UniqueKeysWith(%s): no unique key contains %s", table, column)
 	}
 	return keys
 }

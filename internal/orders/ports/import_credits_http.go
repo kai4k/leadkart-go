@@ -7,7 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -54,7 +54,7 @@ type ImportCreditLineDto struct {
 }
 
 // importLeadFilter is the caller's lead scope over the import's customers (the preview and the confirm use the same).
-func importLeadFilter(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, op string) (ids []string,
+func importLeadFilter(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenancy.ID, op string) (ids []string,
 	restricted, ok bool) {
 	scope, err := orderScope(r.Context(), a)
 	if err != nil {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -140,7 +140,7 @@ func mustParseUUID(s string) uuid.UUID {
 
 // optionalMember is the member an event names, uuid.Nil for none: a change LeadKart staff made (the
 // maker link of a staff-run import) has no membership.
-func optionalMember(id membership.ID) uuid.UUID {
+func optionalMember(id memberid.ID) uuid.UUID {
 	if id.IsZero() {
 		return uuid.Nil
 	}

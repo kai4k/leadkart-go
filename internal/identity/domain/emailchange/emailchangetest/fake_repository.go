@@ -7,11 +7,11 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository honours the contract: the zero tenant sees every company, any other
@@ -28,7 +28,7 @@ func NewFakeRepository() *FakeRepository {
 	return &FakeRepository{requests: map[emailchange.ID]*emailchange.Request{}}
 }
 
-func visible(tenantID tenant.ID, r *emailchange.Request) bool {
+func visible(tenantID tenancy.ID, r *emailchange.Request) bool {
 	return tenantID.IsZero() || r.TenantID() == tenantID
 }
 
@@ -45,7 +45,7 @@ func (f *FakeRepository) Add(_ context.Context, r *emailchange.Request) error {
 }
 
 // UpdateByID satisfies [emailchange.Repository].
-func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
 	r, ok := f.requests[id]
 	if !ok || !visible(tenantID, r) {
 		return emailchange.ErrNotFound
@@ -61,7 +61,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id em
 }
 
 // GetByID satisfies [emailchange.Repository].
-func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id emailchange.ID) (*emailchange.Request, error) {
+func (f *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id emailchange.ID) (*emailchange.Request, error) {
 	r, ok := f.requests[id]
 	if !ok || !visible(tenantID, r) {
 		return nil, emailchange.ErrNotFound
@@ -70,7 +70,7 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id email
 }
 
 // GetPendingForPerson satisfies [emailchange.Repository].
-func (f *FakeRepository) GetPendingForPerson(_ context.Context, tenantID tenant.ID, personID person.ID) (*emailchange.Request, error) {
+func (f *FakeRepository) GetPendingForPerson(_ context.Context, tenantID tenancy.ID, personID person.ID) (*emailchange.Request, error) {
 	for _, r := range f.requests {
 		if r.PersonID() == personID && r.State() == emailchange.StatePending && visible(tenantID, r) {
 			return emailchange.UnmarshalFromDB(snapshot(r)), nil
@@ -80,7 +80,7 @@ func (f *FakeRepository) GetPendingForPerson(_ context.Context, tenantID tenant.
 }
 
 // ListPending satisfies [emailchange.Repository]: oldest first.
-func (f *FakeRepository) ListPending(_ context.Context, tenantID tenant.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
+func (f *FakeRepository) ListPending(_ context.Context, tenantID tenancy.ID, approver emailchange.Approver, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	return f.page(func(r *emailchange.Request) bool {
 		anyApprover := approver == "" && tenantID.IsZero()
 		return visible(tenantID, r) && r.State() == emailchange.StatePending && (anyApprover || r.Approver() == approver)
@@ -88,7 +88,7 @@ func (f *FakeRepository) ListPending(_ context.Context, tenantID tenant.ID, appr
 }
 
 // ListByRequester satisfies [emailchange.Repository]: newest first.
-func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
+func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenancy.ID, requester memberid.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	return f.page(func(r *emailchange.Request) bool {
 		return visible(tenantID, r) && r.RequesterMembershipID() == requester
 	}, true, pageSize, cursor, pagination.BindTenant(pagination.ListIdentityMyEmailChangeRequests, tenantID))
@@ -135,7 +135,7 @@ func snapshot(r *emailchange.Request) emailchange.Snapshot {
 var _ emailchange.Repository = (*FakeRepository)(nil)
 
 // pendingBind is the pending list's cursor binding: staff (no tenant) read every company's, a company's approver their own.
-func pendingBind(tenantID tenant.ID) pagination.Binding {
+func pendingBind(tenantID tenancy.ID) pagination.Binding {
 	if tenantID.IsZero() {
 		return pagination.BindPlatform(pagination.ListIdentityStaffEmailChangeRequests)
 	}

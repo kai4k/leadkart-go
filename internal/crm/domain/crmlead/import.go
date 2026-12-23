@@ -11,8 +11,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrGSTINInvalid is a customer GSTIN that is not a GSTIN (common/gst); wrapped with [ErrInvalid].
@@ -46,7 +46,7 @@ func GapFields() []string {
 // inside operator scope ([completeness.CheckAuthor], preflight H1). It records [Registered]: the
 // adapter that stores a chunk batches its customers' events into one integration event. Returns
 // [ErrInvalid] (wrapped) on violation.
-func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+func NewImported(id ID, tenantID tenancy.ID, p Profile, origin bulkimport.Origin, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
 	st := ImportedState{Stage: StageConverted, Temperature: TemperatureWarm}
 	l, err := buildImported(id, tenantID, p, origin, st, createdByMembershipID, operator, now)
 	if err != nil {
@@ -71,7 +71,7 @@ type ImportedState struct {
 // NewImportedLead constructs a lead a leads workbook import created: like [NewImported], at the stage and
 // temperature the row says (converted: converted at now; lost: lost at now, with the row's reason, which is
 // required). Returns [ErrInvalid] (wrapped) on violation.
-func NewImportedLead(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, st ImportedState, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+func NewImportedLead(id ID, tenantID tenancy.ID, p Profile, origin bulkimport.Origin, st ImportedState, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
 	l, err := buildImported(id, tenantID, p, origin, st, createdByMembershipID, operator, now)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func NewImportedLead(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Ori
 }
 
 // buildImported is the validated imported lead the two factories share, before it records that it was registered.
-func buildImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, st ImportedState, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+func buildImported(id ID, tenantID tenancy.ID, p Profile, origin bulkimport.Origin, st ImportedState, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
 	switch {
 	case !st.Stage.IsValid():
 		return nil, fmt.Errorf("%w: stage %q", ErrInvalid, st.Stage)

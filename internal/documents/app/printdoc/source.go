@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 var (
@@ -32,7 +32,7 @@ func (p Params) Key() string {
 
 // LoadQuery asks for one business document as the caller may see it.
 type LoadQuery struct {
-	TenantID tenant.ID
+	TenantID tenancy.ID
 	SourceID string
 	Scope    leadscope.Scope
 	Params   Params
@@ -69,5 +69,5 @@ func (l Loaders) Reach(ctx context.Context, k kind.Slug, q LoadQuery) error {
 // LabelReader answers the copies a company prints of a kind whose labels it may set; none means one
 // unlabelled copy.
 type LabelReader interface {
-	CopyLabels(ctx context.Context, tenantID tenant.ID, k kind.Slug) ([]string, error)
+	CopyLabels(ctx context.Context, tenantID tenancy.ID, k kind.Slug) ([]string, error)
 }

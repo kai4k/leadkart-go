@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // One device per login (owner decision 2026-11-29, per login since the ADR 0079 amendment fix
@@ -16,15 +16,15 @@ func TestStartSession_MakesItTheOneSessionAndNamesTheOneItReplaced(t *testing.T)
 	t.Parallel()
 	p := newPerson(t)
 	_ = p.PullEvents()
-	if !p.SessionIn(tenant.ID(inCompany.TenantID)).IsZero() {
-		t.Fatalf("a new person has session %q, want none", p.SessionIn(tenant.ID(inCompany.TenantID)))
+	if !p.SessionIn(tenancy.ID(inCompany.TenantID)).IsZero() {
+		t.Fatalf("a new person has session %q, want none", p.SessionIn(tenancy.ID(inCompany.TenantID)))
 	}
 
 	if err := p.StartSession("family-a", inCompany, testNow); err != nil {
 		t.Fatal(err)
 	}
-	if p.SessionIn(tenant.ID(inCompany.TenantID)) != "family-a" {
-		t.Fatalf("current session = %q, want family-a", p.SessionIn(tenant.ID(inCompany.TenantID)))
+	if p.SessionIn(tenancy.ID(inCompany.TenantID)) != "family-a" {
+		t.Fatalf("current session = %q, want family-a", p.SessionIn(tenancy.ID(inCompany.TenantID)))
 	}
 	first := p.PullEvents()
 	if len(first) != 1 {
@@ -37,8 +37,8 @@ func TestStartSession_MakesItTheOneSessionAndNamesTheOneItReplaced(t *testing.T)
 	if err := p.StartSession("family-b", inCompany, testNow); err != nil {
 		t.Fatal(err)
 	}
-	if p.SessionIn(tenant.ID(inCompany.TenantID)) != "family-b" {
-		t.Fatalf("current session = %q, want family-b (the last sign-in wins)", p.SessionIn(tenant.ID(inCompany.TenantID)))
+	if p.SessionIn(tenancy.ID(inCompany.TenantID)) != "family-b" {
+		t.Fatalf("current session = %q, want family-b (the last sign-in wins)", p.SessionIn(tenancy.ID(inCompany.TenantID)))
 	}
 	second := p.PullEvents()
 	if e, ok := second[0].(person.SessionStartedEvent); !ok || e.SessionID != "family-b" || e.PreviousSessionID != "family-a" {
@@ -95,7 +95,7 @@ func TestStartSession_Refusals(t *testing.T) {
 		if err := p.StartSession("family-a", inCompany, testNow); !errors.Is(err, person.ErrInvalid) {
 			t.Fatalf("err = %v, want ErrInvalid", err)
 		}
-		if !p.SessionIn(tenant.ID(inCompany.TenantID)).IsZero() || len(p.PullEvents()) != 0 {
+		if !p.SessionIn(tenancy.ID(inCompany.TenantID)).IsZero() || len(p.PullEvents()) != 0 {
 			t.Fatal("a refused start changed the person or recorded an event")
 		}
 	})
@@ -116,15 +116,15 @@ func TestEndSession_EndsOnlyTheCurrentSession(t *testing.T) {
 	if p.EndSession("family-b", testNow) || p.EndSession("", testNow) {
 		t.Fatal("ending a session that is not the current one reported a change")
 	}
-	if p.SessionIn(tenant.ID(inCompany.TenantID)) != "family-a" || len(p.PullEvents()) != 0 {
-		t.Fatalf("current session = %q, want family-a untouched and no event", p.SessionIn(tenant.ID(inCompany.TenantID)))
+	if p.SessionIn(tenancy.ID(inCompany.TenantID)) != "family-a" || len(p.PullEvents()) != 0 {
+		t.Fatalf("current session = %q, want family-a untouched and no event", p.SessionIn(tenancy.ID(inCompany.TenantID)))
 	}
 
 	if !p.EndSession("family-a", testNow) {
 		t.Fatal("ending the current session reported no change")
 	}
-	if !p.SessionIn(tenant.ID(inCompany.TenantID)).IsZero() {
-		t.Fatalf("current session = %q, want none", p.SessionIn(tenant.ID(inCompany.TenantID)))
+	if !p.SessionIn(tenancy.ID(inCompany.TenantID)).IsZero() {
+		t.Fatalf("current session = %q, want none", p.SessionIn(tenancy.ID(inCompany.TenantID)))
 	}
 	events := p.PullEvents()
 	if len(events) != 1 {
@@ -142,8 +142,8 @@ func TestEndSession_EndsOnlyTheCurrentSession(t *testing.T) {
 func TestUnmarshalFromDB_KeepsTheCurrentSessions(t *testing.T) {
 	t.Parallel()
 	p := person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Sessions: map[string]person.SessionID{inCompany.TenantID: "family-a"}})
-	if p.SessionIn(tenant.ID(inCompany.TenantID)) != "family-a" || !p.HoldsSession("family-a") || len(p.PullEvents()) != 0 {
-		t.Fatalf("current session = %q (events %v), want family-a and no events", p.SessionIn(tenant.ID(inCompany.TenantID)), p.PullEvents())
+	if p.SessionIn(tenancy.ID(inCompany.TenantID)) != "family-a" || !p.HoldsSession("family-a") || len(p.PullEvents()) != 0 {
+		t.Fatalf("current session = %q (events %v), want family-a and no events", p.SessionIn(tenancy.ID(inCompany.TenantID)), p.PullEvents())
 	}
 }
 
@@ -165,10 +165,10 @@ func TestStartSession_OtherCompaniesSessionsAreUntouched(t *testing.T) {
 	if e, ok := p.PullEvents()[0].(person.SessionStartedEvent); !ok || !e.PreviousSessionID.IsZero() {
 		t.Fatalf("event = %#v, want a first session in Z replacing nothing", e)
 	}
-	if p.SessionIn(tenant.ID(inCompany.TenantID)) != "family-x" || p.SessionIn(tenant.ID(otherCompany.TenantID)) != "family-z" {
+	if p.SessionIn(tenancy.ID(inCompany.TenantID)) != "family-x" || p.SessionIn(tenancy.ID(otherCompany.TenantID)) != "family-z" {
 		t.Fatalf("sessions %v, want X and Z both current", p.Sessions())
 	}
-	if !p.EndSessionIn(tenant.ID(otherCompany.TenantID), testNow) || p.SessionIn(tenant.ID(inCompany.TenantID)) != "family-x" || p.HoldsSession("family-z") {
+	if !p.EndSessionIn(tenancy.ID(otherCompany.TenantID), testNow) || p.SessionIn(tenancy.ID(inCompany.TenantID)) != "family-x" || p.HoldsSession("family-z") {
 		t.Fatalf("after ending Z: sessions %v, want X only", p.Sessions())
 	}
 }

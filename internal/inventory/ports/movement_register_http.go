@@ -4,10 +4,10 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -15,7 +15,7 @@ import (
 
 // parseMovementRegisterQuery reads the movement register's query through its registered spec; a refusal is answered
 // (400) and false.
-func parseMovementRegisterQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenant.ID) (query.ListMovementRegisterQuery, bool) {
+func parseMovementRegisterQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenancy.ID) (query.ListMovementRegisterQuery, bool) {
 	q := r.URL.Query()
 	none := query.ListMovementRegisterQuery{}
 	fail := func(err error) (query.ListMovementRegisterQuery, bool) {
@@ -72,7 +72,7 @@ func handleListMovementRegister(log *slog.Logger, a app.Application) http.Handle
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 			return
 		}
-		lq, ok := parseMovementRegisterQuery(w, log, r, tenant.ID(effTenant))
+		lq, ok := parseMovementRegisterQuery(w, log, r, tenancy.ID(effTenant))
 		if !ok {
 			return
 		}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ErrNotFound — the order's cancel has no recorded settlement (still pending, or never cancelled).
@@ -20,5 +20,5 @@ type Repository interface {
 	// Add writes the settlement in the money transaction on ctx; a second one for an order is [ErrAlreadyRecorded].
 	Add(ctx context.Context, s *Settlement) error
 	// GetByID returns the settlement of the order's cancel, or [ErrNotFound].
-	GetByID(ctx context.Context, tenantID tenant.ID, orderID ID) (*Settlement, error)
+	GetByID(ctx context.Context, tenantID tenancy.ID, orderID ID) (*Settlement, error)
 }

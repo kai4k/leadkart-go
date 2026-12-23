@@ -22,37 +22,31 @@
 //     resolver read GetByIDs drops it (`AND is_active`): it confers nothing.
 //   - pgx ROLLBACK on UpdateByID closure error (real tx rollback, not
 //     fake in-memory revert).
-//
-// arch-test:raw-sql-reason — TestRoleRepository_UpdateByID_Deactivate_
-//   KeepsTheRowAndDropsItFromTheResolverRead intentionally bypasses the
-//   adapter with a direct SELECT to assert the PHYSICAL row state
-//   (`is_active=false`) after Deactivate, proving nothing is deleted at
-//   the SQL layer. Per ADR 0062 §6 canonical SQL-contract test shape
-//   (matches the rolehierarchy soft-delete sharpening in commit
-//   85bb585).
 
 package adapters_test
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql owner-DSN RLS-bypass
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // newRole is a shared factory for a non-system-default role with one
 // permission baked in so the JSONB round-trip is non-trivial.
-func newRole(t *testing.T, tenantID tenant.ID, name string) *role.Role {
+func newRole(t *testing.T, tenantID tenancy.ID, name string) *role.Role {
 	t.Helper()
 	r, err := role.New(
 		role.ID(ids.NewV7().String()),
@@ -208,19 +202,16 @@ func TestRoleRepository_UpdateByID_Deactivate_KeepsTheRowAndDropsItFromTheResolv
 	}
 
 	// The physical row survives with is_active=false (an owner-DSN read, outside the adapter).
-	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN(t))
+	ownerConn, openErr := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if openErr != nil {
-		t.Fatalf("open owner DB: %v", openErr)
+		t.Fatalf("open owner conn: %v", openErr)
 	}
-	defer func() { _ = ownerDB.Close() }()
-	var isActive bool
-	if err := ownerDB.QueryRowContext(t.Context(),
-		`SELECT is_active FROM identity.roles WHERE id = $1`,
-		r.ID().String(),
-	).Scan(&isActive); err != nil {
-		t.Fatalf("direct SELECT for physical row: %v", err)
+	defer func() { _ = ownerConn.Close(context.WithoutCancel(t.Context())) }()
+	physical, err := db.New(ownerConn).GetRoleByID(t.Context(), pgconv.PgUUID(uuid.MustParse(r.ID().String())))
+	if err != nil {
+		t.Fatalf("direct read of the physical row: %v", err)
 	}
-	if isActive {
+	if physical.IsActive {
 		t.Fatal("physical row's is_active is true after Deactivate")
 	}
 

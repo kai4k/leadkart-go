@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -37,7 +36,7 @@ func (c CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([]
 		return nil, nil, fmt.Errorf("purchase completeness: parse tenant id: %w", err)
 	}
 	var row db.CompletenessSupplierCountsRow
-	err = c.r.read(ctx, tenant.ID(string(tenantID)), func(q *db.Queries) error {
+	err = c.r.read(ctx, tenancy.ID(string(tenantID)), func(q *db.Queries) error {
 		var qerr error
 		row, qerr = q.CompletenessSupplierCounts(ctx, pgconv.PgUUID(tid))
 		return qerr
@@ -72,7 +71,7 @@ func (c OpeningPayableCompletenessCounts) Counts(ctx context.Context, tenantID t
 		return nil, nil, fmt.Errorf("purchase completeness: parse tenant id: %w", err)
 	}
 	var row db.CompletenessOpeningPayableCountsRow
-	err = c.r.read(ctx, tenant.ID(string(tenantID)), func(q *db.Queries) error {
+	err = c.r.read(ctx, tenancy.ID(string(tenantID)), func(q *db.Queries) error {
 		var qerr error
 		row, qerr = q.CompletenessOpeningPayableCounts(ctx, pgconv.PgUUID(tid))
 		return qerr

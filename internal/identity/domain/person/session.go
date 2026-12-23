@@ -5,7 +5,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // SessionID names one signed-in device: the id of the refresh-token family a sign-in
@@ -30,7 +30,7 @@ type SessionCompany struct {
 // SessionIn returns the person's current session in the company tenantID: one device per
 // login (ADR 0079 amendment, fix round 1, I1; a login is a membership, one per company).
 // Zero when they have none there.
-func (p *Person) SessionIn(tenantID tenant.ID) SessionID { return p.sessions[tenantID.String()] }
+func (p *Person) SessionIn(tenantID tenancy.ID) SessionID { return p.sessions[tenantID.String()] }
 
 // Sessions returns a copy of the current session of each company, keyed by tenant id.
 func (p *Person) Sessions() map[string]SessionID { return copySessions(p.sessions) }
@@ -101,7 +101,7 @@ func (p *Person) EndSession(id SessionID, now time.Time) bool {
 
 // EndSessionIn ends the person's current session in the company tenantID, if any (their
 // membership there moved to another person: an email change). Reports whether it ended one.
-func (p *Person) EndSessionIn(tenantID tenant.ID, now time.Time) bool {
+func (p *Person) EndSessionIn(tenantID tenancy.ID, now time.Time) bool {
 	return p.EndSession(p.sessions[tenantID.String()], now)
 }
 

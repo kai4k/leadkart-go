@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -42,7 +43,7 @@ func (r *PurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.Te
 		return query.PurchaseRecord{}, platformlead.ErrPurchaseNotFound
 	}
 	var out query.PurchaseRecord
-	err = r.tx.WithinTxPgxTenant(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).GetLeadPurchase(ctx, pgconv.PgUUID(pid))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return platformlead.ErrPurchaseNotFound
@@ -86,7 +87,7 @@ func (r *PurchaseReader) ListPurchases(
 	desc := sort.Desc()
 	t, _, id := bound(cursor, desc)
 	var out []query.PurchaseRecord
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if desc {
 			rows, err := q.ListTenantPurchasesNewest(ctx, db.ListTenantPurchasesNewestParams{

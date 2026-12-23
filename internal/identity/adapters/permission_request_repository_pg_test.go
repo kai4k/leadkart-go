@@ -19,15 +19,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestPermissionRequestRepository_ListPendingInTenant_PendingOnlyNewestFirstKeyset(t *testing.T) {
@@ -40,9 +41,9 @@ func TestPermissionRequestRepository_ListPendingInTenant_PendingOnlyNewestFirstK
 	reqs := adapters.NewPermissionRequestRepository(pool, tx)
 
 	tn, other := seedTenant(t, tenants), seedTenant(t, tenants)
-	member := func(tid tenant.ID, email string) membership.ID {
+	member := func(tid tenancy.ID, email string) memberid.ID {
 		p := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tid, memberid.ID(""), testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -52,10 +53,10 @@ func TestPermissionRequestRepository_ListPendingInTenant_PendingOnlyNewestFirstK
 		return m.ID()
 	}
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	requester := member(tn.ID(), "queue-a@example.test")
-	otherRequester := member(other.ID(), "queue-b@example.test")
+	requester := member(tn.ID(), faketest.New(t).Email("queue-a"))
+	otherRequester := member(other.ID(), faketest.New(t).Email("queue-b"))
 
-	file := func(tid tenant.ID, who membership.ID, perm string, at time.Time) *permissionrequest.Request {
+	file := func(tid tenancy.ID, who memberid.ID, perm string, at time.Time) *permissionrequest.Request {
 		r, err := permissionrequest.New(permissionrequest.ID(ids.NewV7().String()), tid, who, permission.FromConstant(perm), 7, "needed for the quarterly close", at)
 		if err != nil {
 			t.Fatalf("permissionrequest.New: %v", err)
@@ -110,11 +111,11 @@ func ids3(p pagination.Page[*permissionrequest.Request]) []string {
 // newestFirst is the unfiltered queue newest first.
 var newestFirst = permissionrequest.QueueFilter{NewestFirst: true}
 
-func reportsOf(m membership.ID) permissionrequest.QueueFilter {
+func reportsOf(m memberid.ID) permissionrequest.QueueFilter {
 	return permissionrequest.QueueFilter{ReportsTo: m, NewestFirst: true}
 }
 
-func decodeQueueCursor(t *testing.T, tid tenant.ID, raw string) pagination.Cursor {
+func decodeQueueCursor(t *testing.T, tid tenancy.ID, raw string) pagination.Cursor {
 	t.Helper()
 	c, err := pagination.DecodeFor(raw, pagination.BindTenant(pagination.ListIdentityPermissionRequests, tid), "created:desc", pagination.ValueTime)
 	if err != nil {
@@ -145,9 +146,9 @@ func TestPermissionRequestRepository_ListPendingInTenant_ReportsToFilter(t *test
 	reqs := adapters.NewPermissionRequestRepository(pool, tx)
 	tn := seedTenant(t, tenants)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	member := func(email string, manager membership.ID) membership.ID {
+	member := func(email string, manager memberid.ID) memberid.ID {
 		pe := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), pe.ID(), tn.ID(), "", testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), pe.ID(), tn.ID(), "", testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -163,10 +164,10 @@ func TestPermissionRequestRepository_ListPendingInTenant_ReportsToFilter(t *test
 		}
 		return m.ID()
 	}
-	boss := member("rt-boss@example.test", "")
-	mine := member("rt-mine@example.test", boss)
-	stranger := member("rt-stranger@example.test", "")
-	file := func(who membership.ID, at time.Time) *permissionrequest.Request {
+	boss := member(faketest.New(t).Email("rt-boss"), "")
+	mine := member(faketest.New(t).Email("rt-mine"), boss)
+	stranger := member(faketest.New(t).Email("rt-stranger"), "")
+	file := func(who memberid.ID, at time.Time) *permissionrequest.Request {
 		r, err := permissionrequest.New(permissionrequest.ID(ids.NewV7().String()), tn.ID(), who, permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), 7, "needed for the quarterly close", at)
 		if err != nil {
 			t.Fatalf("permissionrequest.New: %v", err)
@@ -210,9 +211,9 @@ func TestPermissionRequestRepository_UpdateByID_WritersSerialiseOnTheRow(t *test
 	reqs := adapters.NewPermissionRequestRepository(pool, tx)
 	tn := seedTenant(t, tenants)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	member := func(email string) membership.ID {
+	member := func(email string) memberid.ID {
 		pe := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), pe.ID(), tn.ID(), "", testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), pe.ID(), tn.ID(), "", testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -282,9 +283,9 @@ func TestPermissionRequestRepository_ListPendingInTenant_RequesterDateAndOrder(t
 	reqs := adapters.NewPermissionRequestRepository(pool, tx)
 	tn := seedTenant(t, tenants)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
-	member := func(email string) membership.ID {
+	member := func(email string) memberid.ID {
 		pe := seedPerson(t, persons, email)
-		m, err := membership.New(membership.ID(ids.NewV7().String()), pe.ID(), tn.ID(), "", testNow)
+		m, err := membership.New(memberid.ID(ids.NewV7().String()), pe.ID(), tn.ID(), "", testNow)
 		if err != nil {
 			t.Fatalf("membership.New: %v", err)
 		}
@@ -293,9 +294,9 @@ func TestPermissionRequestRepository_ListPendingInTenant_RequesterDateAndOrder(t
 		}
 		return m.ID()
 	}
-	one, two := member("rd-one@example.test"), member("rd-two@example.test")
+	one, two := member(faketest.New(t).Email("rd-one")), member(faketest.New(t).Email("rd-two"))
 	p := permission.IdentityPermissions
-	file := func(who membership.ID, perm string, at time.Time) string {
+	file := func(who memberid.ID, perm string, at time.Time) string {
 		r, err := permissionrequest.New(permissionrequest.ID(ids.NewV7().String()), tn.ID(), who, permission.FromConstant(perm), 7, "needed for the quarterly close", at)
 		if err != nil {
 			t.Fatalf("permissionrequest.New: %v", err)
@@ -316,9 +317,9 @@ func TestPermissionRequestRepository_ListPendingInTenant_RequesterDateAndOrder(t
 	}{
 		"oldest first":    {permissionrequest.QueueFilter{}, []string{first, second, third}},
 		"newest first":    {newestFirst, []string{third, second, first}},
-		"one requester":   {permissionrequest.QueueFilter{Requesters: []membership.ID{one}}, []string{first, third}},
+		"one requester":   {permissionrequest.QueueFilter{Requesters: []memberid.ID{one}}, []string{first, third}},
 		"a date range":    {permissionrequest.QueueFilter{CreatedFrom: at(time.Hour), CreatedBefore: at(2 * time.Hour)}, []string{second}},
-		"requester dated": {permissionrequest.QueueFilter{Requesters: []membership.ID{two}, CreatedFrom: at(2 * time.Hour)}, []string{}},
+		"requester dated": {permissionrequest.QueueFilter{Requesters: []memberid.ID{two}, CreatedFrom: at(2 * time.Hour)}, []string{}},
 	} {
 		var got []string
 		cursor := pagination.Cursor{}

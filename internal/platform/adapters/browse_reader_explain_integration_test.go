@@ -1,8 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-reason — seeds 5,000 leads, their contacts and 3,000 purchases in a few statements as the schema
-//   owner, copied from one real row each, for realistic statistics; the repositories write one lead at a time.
 
 package adapters_test
 
@@ -140,7 +138,7 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 	tenantSeed := newTenant()
 	f.buy(f.firstLead(t), tenantSeed) // a real purchase row to copy
 	owner := ownerConn(t)
-	execAll(t, owner, tenantSeed.String(), bulkLeadStatements(5000)...)
+	seedBulkLeads(t, owner, 5000)
 	// purchases: a fifth of the leads by the browsing company, the rest by others
 	execAll(t, owner, tenantSeed.String(), `INSERT INTO platform.lead_purchases
 		   SELECT (jsonb_populate_record(NULL::platform.lead_purchases, to_jsonb(t) || jsonb_build_object(

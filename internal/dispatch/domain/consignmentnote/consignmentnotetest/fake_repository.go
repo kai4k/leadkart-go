@@ -6,9 +6,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // FakeRepository is an in-memory [consignmentnote.Repository].
@@ -43,7 +43,7 @@ func (r *FakeRepository) Add(_ context.Context, cn *consignmentnote.ConsignmentN
 
 // GetByID satisfies [consignmentnote.Repository].
 func (r *FakeRepository) GetByID(
-	_ context.Context, tenantID tenant.ID, id consignmentnote.ID,
+	_ context.Context, tenantID tenancy.ID, id consignmentnote.ID,
 ) (*consignmentnote.ConsignmentNote, error) {
 	cn, ok := r.Store[id]
 	if !ok || cn.TenantID() != tenantID {
@@ -54,7 +54,7 @@ func (r *FakeRepository) GetByID(
 
 // GetByOrderID satisfies [consignmentnote.Repository].
 func (r *FakeRepository) GetByOrderID(
-	_ context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID,
+	_ context.Context, tenantID tenancy.ID, orderID consignmentnote.OrderID,
 ) (*consignmentnote.ConsignmentNote, error) {
 	id, ok := r.ByOrderID[orderID]
 	if !ok {
@@ -69,7 +69,7 @@ func (r *FakeRepository) GetByOrderID(
 
 // UpdateByID satisfies [consignmentnote.Repository].
 func (r *FakeRepository) UpdateByID(
-	ctx context.Context, tenantID tenant.ID, id consignmentnote.ID,
+	ctx context.Context, tenantID tenancy.ID, id consignmentnote.ID,
 	mutator func(*consignmentnote.ConsignmentNote) (bool, error),
 ) error {
 	cn, err := r.GetByID(ctx, tenantID, id)
@@ -100,7 +100,7 @@ func NewFakeReopenRepository() *FakeReopenRepository {
 var _ consignmentnote.ReopenRepository = (*FakeReopenRepository)(nil)
 
 // Add satisfies [consignmentnote.ReopenRepository]: the later reopen is kept.
-func (r *FakeReopenRepository) Add(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, _ membership.ID) error {
+func (r *FakeReopenRepository) Add(_ context.Context, _ tenancy.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, _ memberid.ID) error {
 	if cur, ok := r.At[orderID]; !ok || reopenedAt.After(cur) {
 		r.At[orderID] = reopenedAt
 	}
@@ -108,7 +108,7 @@ func (r *FakeReopenRepository) Add(_ context.Context, _ tenant.ID, orderID consi
 }
 
 // GetByOrderID satisfies [consignmentnote.ReopenRepository].
-func (r *FakeReopenRepository) GetByOrderID(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
+func (r *FakeReopenRepository) GetByOrderID(_ context.Context, _ tenancy.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
 	at, ok := r.At[orderID]
 	return at, ok, nil
 }
@@ -122,7 +122,7 @@ type FakeOrderNotesLocker struct {
 var _ consignmentnote.OrderNotesLocker = (*FakeOrderNotesLocker)(nil)
 
 // LockOrderNotes satisfies [consignmentnote.OrderNotesLocker].
-func (l *FakeOrderNotesLocker) LockOrderNotes(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) error {
+func (l *FakeOrderNotesLocker) LockOrderNotes(_ context.Context, _ tenancy.ID, orderID consignmentnote.OrderID) error {
 	l.Locked = append(l.Locked, orderID)
 	return nil
 }
@@ -140,7 +140,7 @@ func NewFakeCancellationRepository() *FakeCancellationRepository {
 var _ consignmentnote.CancellationRepository = (*FakeCancellationRepository)(nil)
 
 // Add satisfies [consignmentnote.CancellationRepository]: a cancel already recorded is kept.
-func (r *FakeCancellationRepository) Add(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID, c consignmentnote.OrderCancellation) error {
+func (r *FakeCancellationRepository) Add(_ context.Context, _ tenancy.ID, orderID consignmentnote.OrderID, c consignmentnote.OrderCancellation) error {
 	if _, ok := r.ByOrder[orderID]; !ok {
 		r.ByOrder[orderID] = c
 	}
@@ -148,7 +148,7 @@ func (r *FakeCancellationRepository) Add(_ context.Context, _ tenant.ID, orderID
 }
 
 // GetByOrderID satisfies [consignmentnote.CancellationRepository].
-func (r *FakeCancellationRepository) GetByOrderID(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) (consignmentnote.OrderCancellation, bool, error) {
+func (r *FakeCancellationRepository) GetByOrderID(_ context.Context, _ tenancy.ID, orderID consignmentnote.OrderID) (consignmentnote.OrderCancellation, bool, error) {
 	c, ok := r.ByOrder[orderID]
 	return c, ok, nil
 }
