@@ -347,7 +347,7 @@ var parsedSources sync.Map // *byte → func() parsedSource
 func parseSource(t *testing.T, rel string, src []byte) *ast.File {
 	t.Helper()
 	parse := func() parsedSource {
-		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution|parser.ParseComments)
 		return parsedSource{f, err}
 	}
 	p := parsedSource{}
