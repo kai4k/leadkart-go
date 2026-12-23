@@ -100,7 +100,7 @@ The 404 returned from "doesn't exist" and the 404 returned from "exists but no a
 - Same message (empty, or identical helpful-but-non-leaking text)
 - No differences in headers that an attacker can use
 
-This is enforced by a mandatory integration test pattern (see ADR 0046 EXPLAIN-like-discipline) — every guessable-key endpoint MUST have a `TestE2E_*_ResponseShapesIdentical` test that asserts `bytes.Equal(crossTenant.body, missing.body)`.
+This is enforced by a mandatory integration test pattern (see ADR 0046 EXPLAIN-like-discipline) — every guessable-key endpoint MUST have a `TestHTTP_*_ResponseShapesIdentical` test that asserts `bytes.Equal(crossTenant.body, missing.body)`.
 
 ### Why inline, not middleware
 
@@ -144,7 +144,7 @@ The pattern is universal at scale. Returning 403 on guessable-key access denial 
 
 - **Tenant existence is not enumerable.** External observers cannot determine which tenants run on the platform by probing slugs.
 - **Industry-canon behaviour.** Matches GitHub, Stripe, Auth0, Twilio. New engineers recognise the shape immediately.
-- **Byte-equality test gate.** `TestE2E_*_ResponseShapesIdentical` per endpoint catches regressions where a future contributor accidentally adds a "helpful" message to one 404 path.
+- **Byte-equality test gate.** `TestHTTP_*_ResponseShapesIdentical` per endpoint catches regressions where a future contributor accidentally adds a "helpful" message to one 404 path.
 - **Operator path unaffected.** Platform operators with `is_platform=true` JWT see real data — their cross-tenant probing is authorised + audit-logged.
 - **Reviewer-friendly.** Inline authz check is 5-7 lines visible in every guessable-key handler. No middleware indirection to chase.
 
@@ -182,4 +182,4 @@ The pattern is universal at scale. Returning 403 on guessable-key access denial 
 - `security.md` — "Login flow — enumeration safety" rule (existing project doctrine; this ADR extends it from auth to all guessable-key reads).
 
 
-**Fitness function:** convention-only — not mechanically expressible. Enumeration-safety is per-handler discipline (byte-equality test in `TestE2E_TenantBySlug_ResponseShapesIdentical`); a whole-suite test would require shape-comparing every error path.
+**Fitness function:** convention-only — not mechanically expressible. Enumeration-safety is per-handler discipline (byte-equality test in `TestHTTP_TenantBySlug_ResponseShapesIdentical`); a whole-suite test would require shape-comparing every error path.

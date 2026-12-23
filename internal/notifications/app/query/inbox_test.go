@@ -106,7 +106,7 @@ func TestUnreadCount_CountsOnlyUnreadForRecipient(t *testing.T) {
 }
 
 // A request without page_size (PageSize 0) against a non-empty inbox returns the
-// first page. Today only the Docker e2e covered this; the unclamped size used to
+// first page. Today only the Docker http covered this; the unclamped size used to
 // index items[-1] in pagination.BuildPage and panic.
 func TestListInbox_ZeroPageSizeReturnsFirstPage(t *testing.T) {
 	t.Parallel()

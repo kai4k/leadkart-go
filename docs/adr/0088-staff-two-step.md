@@ -135,5 +135,5 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
 - `TestMfaServerReset_*` (`internal/identity/app/command/mfa_server_reset_test.go`) and `cmd/mfa-reset`'s integration
   test: the server reset does what the staff reset does, is audited with no actor, and leaves the password alone.
 - `TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn` (`internal/identity/app/jwt/mfa_challenge_test.go`).
-- The end-to-end suites `cmd/api/mfa_login_e2e_test.go` and `cmd/api/mfa_step_up_e2e_test.go` (sign-in order,
+- The end-to-end suites `cmd/api/mfa_login_integration_test.go` and `cmd/api/mfa_step_up_integration_test.go` (sign-in order,
   lockout counts, parallel wrong codes, step-up, impersonation gate, self-service, reset).

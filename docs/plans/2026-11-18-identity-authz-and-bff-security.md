@@ -54,7 +54,7 @@ No new business endpoints, no DTO reshaping, no 204→200 changes.
   - Grounds: ADR 0061 amendment 1 says CompanyOwner "short-circuits via `Meta.TenantAdmin`". The seed godoc says tenant.admin gives "full operational authority". ADR 0045 says operators "get the full CompanyOwner permission set inside the session", and the impersonation token carries `["tenant.admin"]`.
   - I rejected re-seeding: ADR 0036 Alternative 5 argues against enumerating permissions on a role, and stored roles would need data migrations each time the catalogue grows.
 - **D2 – platform equivalents on the unified surface.** On the unified surface (`/v1/users`, `/v1/roles`, `/v1/tenants`, ADR 0039 Context), a slug-anchored, non-impersonation platform operator also satisfies `identity.users|roles|tenants.*` through the unused `platform.*` catalogue entries (view→view|manage, mutations→manage, users.create→create|manage).
-  - Grounds: this mirrors the .NET `PlatformTenant{User,Role,Management}Endpoints` gates and the existing E2E `mintPlatformToken` intent.
+  - Grounds: this mirrors the .NET `PlatformTenant{User,Role,Management}Endpoints` gates and the existing HTTP `mintPlatformToken` intent.
 - **D3 – self-service rules.**
   - `GET /users/{id}` and `PATCH /users/{id}/profile` pass for self (path id equals the caller's `membership_id`) or with `users.view` / `users.update`.
   - Roles, permission overrides, deactivate/reactivate and manager changes are **denied on self** for everyone except super users. This prevents both self-escalation and owner self-lockout.
@@ -705,7 +705,7 @@ func DenySelfTarget(pathVar string) func(http.Handler) http.Handler {
 - Modify `internal/crm/ports/http.go` (line ~140), `internal/crm/ports/http_reminders.go` (~134), `internal/tasks/ports/http.go` (~181, ~372)
 - Modify `api/openapi.yaml`
 - Create `internal/identity/ports/route_authz_test.go`
-- Create `cmd/api/authz_e2e_test.go`
+- Create `cmd/api/authz_integration_test.go`
 
 **Depends on** Task 2: `authn.Satisfies`, `RequireTenantPermission`, `RequirePermissionOrSelf`, `DenySelfTarget`, `EffectivePermissions`.
 
@@ -1006,7 +1006,7 @@ func requireGrantWithinAuthority(w http.ResponseWriter, r *http.Request, names [
    - **Role assign/grant/replace and overrides:** mention `grant_exceeds_authority`.
    - **`CapabilitiesDto`:** add `effective_permissions: { type: array, items: { type: string }, description: 'Every catalogue permission the caller satisfies in their own tenant (tenant.admin expanded). Use this — not permissions[] — for UI gating.' }` and add it to `required`.
    - **`info.description`:** add an `**Authorization error codes:**` paragraph listing `forbidden`, `self_modification_forbidden` and `grant_exceeds_authority`.
-9. Write the integration test `cmd/api/authz_e2e_test.go`. Copy the `//go:build integration` header and the `arch-test:no-timeout-needed` marker comment from `cross_tenant_e2e_test.go`.
+9. Write the integration test `cmd/api/authz_integration_test.go`. Copy the `//go:build integration` header and the `arch-test:no-timeout-needed` marker comment from `cross_tenant_http_test.go`.
 ```go
 //go:build integration
 
@@ -1022,11 +1022,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-func (f e2eFixture) createMemberAndLogin(t *testing.T, owner registeredTenant, prefix string) (string, string) {
+func (f httpFixture) createMemberAndLogin(t *testing.T, owner registeredTenant, prefix string) (string, string) {
 	t.Helper()
 	id := ids.NewV7().String()
 	suffix := id[len(id)-8:]
-	email := prefix + "-" + suffix + "@e2e.test"
+	email := prefix + "-" + suffix + "@http.test"
 	password := "Member-Pass-2026!" + suffix
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
 		ports.CreateUserRequest{Email: email, Password: password, FirstName: prefix, LastName: "Member"})
@@ -1040,9 +1040,9 @@ func (f e2eFixture) createMemberAndLogin(t *testing.T, owner registeredTenant, p
 	return cu.MembershipID, f.loginToken(t, email, password)
 }
 
-func (f e2eFixture) loginToken(t *testing.T, email, password string) string {
+func (f httpFixture) loginToken(t *testing.T, email, password string) string {
 	t.Helper()
-	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: email, Password: password, DeviceLabel: "e2e"})
+	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: email, Password: password, DeviceLabel: "http"})
 	if resp.status != http.StatusOK {
 		t.Fatalf("login %s: %d %s", email, resp.status, resp.body)
 	}
@@ -1053,7 +1053,7 @@ func (f e2eFixture) loginToken(t *testing.T, email, password string) string {
 	return lr.AccessToken
 }
 
-func (f e2eFixture) roleIDByName(t *testing.T, token, name string) string {
+func (f httpFixture) roleIDByName(t *testing.T, token, name string) string {
 	t.Helper()
 	resp := f.authedJSON(t, http.MethodGet, "/api/v1/roles", token, nil)
 	if resp.status != http.StatusOK {
@@ -1072,8 +1072,8 @@ func (f e2eFixture) roleIDByName(t *testing.T, token, name string) string {
 	return ""
 }
 
-func TestE2E_Authz_MemberCannotEscalateButCanSelfServe(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authz_MemberCannotEscalateButCanSelfServe(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "authz")
 	memberID, memberTok := f.createMemberAndLogin(t, owner, "member")
 	ownerRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
@@ -1105,8 +1105,8 @@ func TestE2E_Authz_MemberCannotEscalateButCanSelfServe(t *testing.T) {
 	}
 }
 
-func TestE2E_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "owner")
 	memberID, _ := f.createMemberAndLogin(t, owner, "staff")
 	for _, path := range []string{"/api/v1/users", "/api/v1/roles", "/api/v1/tenants/" + owner.TenantID} {
@@ -1128,9 +1128,9 @@ func TestE2E_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
 ```
    `DeactivateUserRequest` has a `Reason` field; check it in `dto.go`.
 10. Run the unit tests: `go test ./internal/identity/... ./internal/crm/... ./internal/tasks/...`. Expect `ok`.
-11. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -timeout=15m -run 'TestE2E_' ./cmd/api/... ; go test -tags=integration -p 1 -count=1 ./internal/identity/...`.
-    - Existing E2E tests that read routes now gated as a plain member must use the owner token or be updated to expect 403.
-    - `TestE2E_PlatformOperator_BypassesTenantGate` stays green through D2 (`platform.tenants.view`).
+11. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -timeout=15m -run 'TestHTTP_' ./cmd/api/... ; go test -tags=integration -p 1 -count=1 ./internal/identity/...`.
+    - Existing HTTP tests that read routes now gated as a plain member must use the owner token or be updated to expect 403.
+    - `TestHTTP_PlatformOperator_BypassesTenantGate` stays green through D2 (`platform.tenants.view`).
 12. Commit: `fix(identity): permission-gate user/role/tenant routes; self-target + grant-authority rules; effective_permissions (ADR 0036/0068)`.
 
 ---
@@ -1279,10 +1279,10 @@ func TestArch_MutatingRoutesRequireAuthorization(t *testing.T) {
 - Modify `internal/architecture/auth_middleware_arch_test.go`: remove `"POST /api/v1/tenants"` from `publicRoutesAllowList`
 - Modify `api/openapi.yaml`
 - Modify `scripts/smoke.sh`
-- Modify `cmd/api/cross_tenant_e2e_test.go` (`registerAndLogin`, a new helper, `TestE2E_RegisterTenant_SameAdminEmailRejected`)
-- Create `cmd/api/register_tenant_gate_e2e_test.go`
+- Modify `cmd/api/cross_tenant_http_test.go` (`registerAndLogin`, a new helper, `TestHTTP_RegisterTenant_SameAdminEmailRejected`)
+- Create `cmd/api/register_tenant_gate_integration_test.go`
 
-1. Write the failing integration test `register_tenant_gate_e2e_test.go`:
+1. Write the failing integration test `register_tenant_gate_integration_test.go`:
 ```go
 //go:build integration
 
@@ -1295,10 +1295,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-func TestE2E_RegisterTenant_RequiresPlatformOperator(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_RegisterTenant_RequiresPlatformOperator(t *testing.T) {
+	f := newHTTPFixture(t)
 	body := ports.RegisterTenantRequest{Slug: "gate-co", LegalName: "Gate Co Pvt Ltd", DisplayName: "Gate",
-		AdminEmail: "gate-admin@e2e.test", AdminPassword: "Gate-Admin-2026!x", AdminFirstName: "Gate", AdminLastName: "Admin"}
+		AdminEmail: "gate-admin@http.test", AdminPassword: "Gate-Admin-2026!x", AdminFirstName: "Gate", AdminLastName: "Admin"}
 	if resp := f.postJSON(t, "/api/v1/tenants", body); resp.status != http.StatusUnauthorized {
 		t.Fatalf("anonymous: %d, want 401", resp.status)
 	}
@@ -1312,10 +1312,10 @@ func TestE2E_RegisterTenant_RequiresPlatformOperator(t *testing.T) {
 	}
 }
 ```
-2. Update the fixture in `cross_tenant_e2e_test.go`.
+2. Update the fixture in `cross_tenant_http_test.go`.
    - Add `mintPlatformTokenWith(t, perms []string, superUser bool) string`. It has the same body as `mintPlatformToken`, but its `IssueArgs` carry `IsSuperUser: superUser` and `Permissions: append([]string{permission.IdentityPermissions.Platform.TenantsCreate}, perms...)`.
    - Make `mintPlatformToken(t, id)` delegate to a shared helper so its behaviour doesn't change.
-   - Change `registerAndLogin` so it no longer calls HTTP `POST /api/v1/tenants`. It should call the command directly. This keeps the person counts that `TestE2E_PlatformStats_ReflectsState` relies on.
+   - Change `registerAndLogin` so it no longer calls HTTP `POST /api/v1/tenants`. It should call the command directly. This keeps the person counts that `TestHTTP_PlatformStats_ReflectsState` relies on.
 ```go
 	regOut, err := f.app.Commands.RegisterTenant.Handle(t.Context(), command.RegisterTenantCommand{
 		Slug: slug.MustNew(slugStr), LegalName: namePrefix + " Pharma Pvt Ltd", DisplayName: namePrefix,
@@ -1328,9 +1328,9 @@ func TestE2E_RegisterTenant_RequiresPlatformOperator(t *testing.T) {
    - If `slug.MustNew` / `email.MustNew` do not exist, use `slug.New` / `email.New` plus `t.Fatalf`.
    - Set `password := "Correct-Horse-Battery-9!" + suffix` now, so Task 12 needs no further fixture churn.
    - Fill `registeredTenant` from `regOut`.
-   - `TestE2E_RegisterTenant_SameAdminEmailRejected` now sends its HTTP calls with `f.mintPlatformTokenWith(t, nil, true)`.
+   - `TestHTTP_RegisterTenant_SameAdminEmailRejected` now sends its HTTP calls with `f.mintPlatformTokenWith(t, nil, true)`.
    - Then run `grep -rn '"/api/v1/tenants",' cmd/api internal --include=*_test.go` and update any remaining anonymous POST callers the same way.
-3. Run G7 on that file: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_RegisterTenant' ./cmd/api/...`. Expect the anonymous case to FAIL with 201 instead of 401.
+3. Run G7 on that file: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_RegisterTenant' ./cmd/api/...`. Expect the anonymous case to FAIL with 201 instead of 401.
 4. Implement in `http.go`.
    - Remove the anonymous `mux.Handle("POST /api/v1/tenants", ...)`.
    - Inside the verifier block, after `platform := ...`, add:
@@ -1358,7 +1358,7 @@ OP_TOKEN=$(echo "${OP_RESP}" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
 ```
    - Add `-H "Authorization: Bearer ${OP_TOKEN}"` to the registration curl.
    - Set `ADMIN_PASSWORD="Correct-Horse-Battery-Staple-1234!"`.
-8. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...`.
+8. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...`.
 9. Commit: `fix(identity): tenant registration requires a platform operator with platform.tenants.create (ADR 0053/0068)`.
 
 ---
@@ -1372,8 +1372,8 @@ OP_TOKEN=$(echo "${OP_RESP}" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
 - Modify `authorize.go`: `RequireTenantPermission`
 - Create `internal/identity/ports/scope_resolver.go`
 - Modify `cmd/api/main.go` (`newServer`)
-- Modify `cmd/api/cross_tenant_e2e_test.go` (add a `doWithHeaders` helper)
-- Create `cmd/api/tenant_scope_e2e_test.go`
+- Modify `cmd/api/cross_tenant_http_test.go` (add a `doWithHeaders` helper)
+- Create `cmd/api/tenant_scope_integration_test.go`
 - Modify `api/openapi.yaml`
 
 **Interfaces produced:**
@@ -1633,7 +1633,7 @@ func (r TenantScopeResolver) TenantExists(ctx context.Context, id string) (bool,
 	// ADR 0039 per-request scope selection (ADR 0068 D7).
 	return authn.TenantScope(verifier, ports.NewTenantScopeResolver(identityApp), log)(mux)
 ```
-7. Write the E2E test `tenant_scope_e2e_test.go` (integration). First add a `doWithHeaders(t, method, path, token string, body any, headers map[string]string) httpResp` helper next to `do` in `cross_tenant_e2e_test.go`. It has the same body as `do`, plus `for k, v := range headers { req.Header.Set(k, v) }`.
+7. Write the HTTP test `tenant_scope_integration_test.go` (integration). First add a `doWithHeaders(t, method, path, token string, body any, headers map[string]string) httpResp` helper next to `do` in `cross_tenant_http_test.go`. It has the same body as `do`, plus `for k, v := range headers { req.Header.Set(k, v) }`.
 ```go
 //go:build integration
 
@@ -1661,8 +1661,8 @@ func userIDs(t *testing.T, body []byte) []string {
 	return out
 }
 
-func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
+	f := newHTTPFixture(t)
 	a := f.registerAndLogin(t, "scopea")
 	b := f.registerAndLogin(t, "scopeb")
 	op := f.mintPlatformTokenWith(t, nil, true)
@@ -1686,7 +1686,7 @@ func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
 		t.Errorf("path/header conflict: %d", resp.status)
 	}
 	created := f.doWithHeaders(t, http.MethodPost, "/api/v1/users", op,
-		ports.CreateUserRequest{Email: "scoped-new@e2e.test", Password: "Scoped-User-2026!", FirstName: "Scoped", LastName: "User"}, h(a.TenantID))
+		ports.CreateUserRequest{Email: "scoped-new@http.test", Password: "Scoped-User-2026!", FirstName: "Scoped", LastName: "User"}, h(a.TenantID))
 	if created.status != http.StatusCreated {
 		t.Fatalf("operator create in A: %d %s", created.status, created.body)
 	}
@@ -1702,7 +1702,7 @@ func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
    - Add a reusable parameter `XTenantId` (header, uuid, optional) with the D7 semantics and its error codes.
    - Reference it from every tenant-plane operation under `/api/v1/users*`, `/api/v1/roles*`, `/api/v1/tenants/{tenantId}*`, `/api/v1/permission-requests*`.
    - Update the `info.description` scope paragraph: "honoured only for platform operators; ignored for others; path tenant wins; 400 invalid_tenant_scope / tenant_scope_conflict, 404 tenant_scope_not_found".
-9. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...`.
+9. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...`.
 10. Commit: `feat(authn): X-Tenant-Id operator scope selection with validation + audit log line (ADR 0039/0068)`.
 
 ---
@@ -1717,8 +1717,8 @@ func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
 - Modify `internal/identity/ports/authn/security_stamp.go` and `security_stamp_test.go`
 - Modify `internal/identity/ports/http.go` (refresh response, change-password and capabilities routes)
 - Modify `dto.go` (`CapabilitiesDto.MustChangePassword`) and `me_http.go`
-- Modify `cmd/api/cross_tenant_e2e_test.go` (`registerAndLogin` completes the first change; `createMemberAndLogin` likewise)
-- Create `cmd/api/must_change_password_e2e_test.go`
+- Modify `cmd/api/cross_tenant_http_test.go` (`registerAndLogin` completes the first change; `createMemberAndLogin` likewise)
+- Create `cmd/api/must_change_password_integration_test.go`
 - Modify `api/openapi.yaml`
 
 **Interface produced** (Task 8 extends it):
@@ -1796,7 +1796,7 @@ func RequireFreshStampAllowingPendingPasswordChange(verifier Verifier, validator
 ```
    - **http.go routes:** add `pendingOK := authn.RequireFreshStampAllowingPendingPasswordChange(verifier, stampValidator)`, and switch `POST /api/v1/auth/change-password` and `GET /api/v1/auth/me/capabilities` to `pendingOK(...)`.
    - **Capabilities:** add `MustChangePassword bool `json:"must_change_password"`` to `CapabilitiesDto` and set it from `c.MustChangePassword`.
-4. Update the E2E fixtures.
+4. Update the HTTP fixtures.
    - In `registerAndLogin`, after the first login, complete the rotation:
 ```go
 	newPassword := "Rotated-Pass-2026!" + suffix
@@ -1806,12 +1806,12 @@ func RequireFreshStampAllowingPendingPasswordChange(verifier Verifier, validator
 	}
 	password = newPassword
 	// re-login: the change rotated the security stamp (ADR 0028).
-	loginResp = f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: email, Password: password, DeviceLabel: "e2e test device " + suffix})
+	loginResp = f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: email, Password: password, DeviceLabel: "http test device " + suffix})
 	// decode into login again as above
 ```
    - `createMemberAndLogin` does the same.
-   - Grep `"/api/v1/auth/login"` in `cmd/api/*_test.go` and `internal/identity/app/command/flow_integration_test.go`. Any login of an admin-provisioned user that then calls a protected route must do the same rotation. `TestE2E_LoginThenRequirePermissionGate` is one of them.
-5. Write `must_change_password_e2e_test.go`. Add a `registerOnly` helper alongside: the command-based registration without the login and rotation.
+   - Grep `"/api/v1/auth/login"` in `cmd/api/*_test.go` and `internal/identity/app/command/flow_integration_test.go`. Any login of an admin-provisioned user that then calls a protected route must do the same rotation. `TestHTTP_LoginThenRequirePermissionGate` is one of them.
+5. Write `must_change_password_integration_test.go`. Add a `registerOnly` helper alongside: the command-based registration without the login and rotation.
 ```go
 //go:build integration
 
@@ -1825,10 +1825,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-func TestE2E_MustChangePassword_BlocksUntilRotated(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_MustChangePassword_BlocksUntilRotated(t *testing.T) {
+	f := newHTTPFixture(t)
 	reg := f.registerOnly(t, "mcp") // returns Email, Password (no login)
-	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: reg.Email, Password: reg.Password, DeviceLabel: "e2e"})
+	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: reg.Email, Password: reg.Password, DeviceLabel: "http"})
 	var lr ports.LoginResponse
 	_ = json.Unmarshal(resp.body, &lr)
 	if !lr.MustChangePassword {
@@ -1870,7 +1870,7 @@ func TestE2E_MustChangePassword_BlocksUntilRotated(t *testing.T) {
    - Note on the `LoginResponse` field that refresh returns it too.
    - Every authenticated operation's 403 now also includes `password_change_required`; say this once in the `info.description` error-codes paragraph.
    - Add the description to change-password and capabilities: "allowed while must_change_password is pending".
-7. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...`.
+7. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...`.
 8. Commit: `feat(identity): enforce must_change_password via JWT claim + allow-list middleware (ADR 0053 deferred #1)`.
 
 ---
@@ -1885,7 +1885,7 @@ func TestE2E_MustChangePassword_BlocksUntilRotated(t *testing.T) {
 - Create `internal/identity/ports/impersonation_checker.go`
 - Modify `http.go` routes
 - Modify `cmd/api/main.go` (wire the query and the middleware)
-- Modify `cmd/api/impersonation_scoped_token_e2e_test.go`
+- Modify `cmd/api/impersonation_scoped_token_integration_test.go`
 - Modify `api/openapi.yaml`
 
 **Interfaces produced:**
@@ -2046,10 +2046,10 @@ func (c ImpersonationSessionChecker) SessionActive(ctx context.Context, sessionI
    - `POST /auth/request-email-change`, `GET /auth/sessions`, `DELETE /auth/sessions/{familyId}`, `DELETE /auth/sessions`, `GET /auth/me/activity`, and `POST /permission-requests` plus its `/approve`, `/deny`, `/cancel` → `self(...)`.
    - Capabilities stays `pendingOK`, and GET permission-requests stays `auth`.
    - In `handleGetPermissionRequest`, change `isPlatform := c.IsPlatform` to `isPlatform := c.IsPlatform && c.TenantSlug == authn.PlatformTenantSlug && !c.IsImpersonation()`.
-6. Add the E2E test to `impersonation_scoped_token_e2e_test.go`:
+6. Add the HTTP test to `impersonation_scoped_token_integration_test.go`:
 ```go
-func TestE2E_Impersonation_ScopedToken_ReachAndRefusals(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Impersonation_ScopedToken_ReachAndRefusals(t *testing.T) {
+	f := newHTTPFixture(t)
 	tenantA := f.registerAndLogin(t, "imp")
 	platformTok := f.mintPlatformToken(t, "")
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", platformTok,
@@ -2083,7 +2083,7 @@ func TestE2E_Impersonation_ScopedToken_ReachAndRefusals(t *testing.T) {
 ```
    The JSON field names (`SessionID`, `AccessToken`) come from `CreateImpersonationSessionResponse`; confirm them in `dto.go`.
 7. OpenAPI: document `impersonation_not_allowed` on the self-service routes, the post-end 401 `stale_token` on `BearerAuth`, and the aud/act consistency rule.
-8. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/... ; go test -tags=integration -p 1 -count=1 ./internal/identity/...`.
+8. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/... ; go test -tags=integration -p 1 -count=1 ./internal/identity/...`.
 9. Commit: `fix(authn): refuse impersonation tokens on self-service + platform routes; enforce aud/act + session liveness (ADR 0045/0068)`.
 
 ---
@@ -2097,7 +2097,7 @@ func TestE2E_Impersonation_ScopedToken_ReachAndRefusals(t *testing.T) {
 - Modify `internal/common/config/config.go` and `validate.go` (+ tests)
 - Modify `cmd/api/main.go`
 - Modify `docker/compose.yml`
-- Create `cmd/api/ratelimit_e2e_test.go`
+- Create `cmd/api/ratelimit_http_test.go`
 
 **Interfaces produced:**
 ```go
@@ -2361,7 +2361,7 @@ type RateLimitConfig struct {
 ```
    - Log at WARN on boot when `trustedProxies` is empty: "behind a BFF all clients share one rate-limit bucket".
    - In `docker/compose.yml` api env, add `LEADKART_HTTP__TRUSTED_PROXIES: "${LEADKART_HTTP__TRUSTED_PROXIES:-}"`.
-6. Integration test `cmd/api/ratelimit_e2e_test.go`. It wires the real chain and the real Postgres idempotency store:
+6. Integration test `cmd/api/ratelimit_http_test.go`. It wires the real chain and the real Postgres idempotency store:
 ```go
 //go:build integration
 
@@ -2378,8 +2378,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 )
 
-func TestE2E_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
+	f := newHTTPFixture(t)
 	trusted, _ := httpmw.ParseTrustedProxies("127.0.0.1/32,::1/128")
 	chain := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger: silentLogger(), IdempotencyStore: idempotency.NewPostgresStore(f.Pool), Now: time.Now,
@@ -2413,9 +2413,9 @@ func TestE2E_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 }
 ```
    - This test exercises the real chain and Postgres idempotency store around a stub handler.
-   - The `f.Pool` field already exists on `e2eFixture`.
+   - The `f.Pool` field already exists on `httpFixture`.
    - If `PublicChain` cannot accept an `http.Handler` stub, wrap `newServer(...)` exactly as `run()` does.
-7. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_RateLimit' ./cmd/api/... ; go test -tags=integration -p 1 -count=1 ./internal/common/...`.
+7. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_RateLimit' ./cmd/api/... ; go test -tags=integration -p 1 -count=1 ./internal/common/...`.
 8. Commit: `feat(httpmw): trusted-proxy client IP + per-route limits on credential routes (ADR 0030/0068)`.
 
 ---
@@ -2430,7 +2430,7 @@ func TestE2E_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 - Modify `internal/identity/ports/http.go` (reset route)
 - Modify `cmd/api/main.go` (wiring)
 - Modify `internal/identity/app/command/fixture_integration_test.go` and any other `NewLoginHandler` callers (`grep -rn NewLoginHandler`)
-- Create `cmd/api/enumeration_e2e_test.go`
+- Create `cmd/api/enumeration_integration_test.go`
 
 **Interfaces produced:**
 ```go
@@ -2689,7 +2689,7 @@ func (b *bufferedResponse) Write(p []byte) (int, error) {
    - Add `const passwordResetResponseFloor = 300 * time.Millisecond` with a godoc noting it must exceed the p99 of the known-email path.
    - Change the route to `mux.Handle("POST /api/v1/auth/request-password-reset", httpmw.MinDuration(passwordResetResponseFloor)(handleRequestPasswordReset(log, a)))`.
    - Add the import `github.com/leadkart/leadkart-go/internal/common/httpmw`.
-6. Integration test `enumeration_e2e_test.go`: real Postgres, so the real Person counter runs against the phantom counter.
+6. Integration test `enumeration_integration_test.go`: real Postgres, so the real Person counter runs against the phantom counter.
 ```go
 //go:build integration
 
@@ -2703,8 +2703,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-func TestE2E_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
+	f := newHTTPFixture(t)
 	real := f.registerAndLogin(t, "enum")
 	seq := func(email string) []int {
 		var out []int
@@ -2715,7 +2715,7 @@ func TestE2E_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
 		return out
 	}
 	realSeq := seq(real.Email)
-	unknownSeq := seq("nobody-here-0001@e2e.test")
+	unknownSeq := seq("nobody-here-0001@http.test")
 	if !slices.Equal(realSeq, unknownSeq) {
 		t.Fatalf("status sequences differ: real=%v unknown=%v", realSeq, unknownSeq)
 	}
@@ -2724,7 +2724,7 @@ func TestE2E_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
 	}
 }
 ```
-7. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestE2E_Login' ./cmd/api/...`.
+7. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestHTTP_Login' ./cmd/api/...`.
 8. Commit: `fix(identity): enumeration-safe lockout surface + timing-flat locked branch + reset response floor (ADR 0044/0053)`.
 
 ---
@@ -2736,7 +2736,7 @@ func TestE2E_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
 - Modify `internal/identity/app/refreshmint/refreshmint.go` (+ test)
 - Modify `internal/identity/app/command/refresh.go` (+ `refresh_test.go`)
 - Modify `cmd/api/main.go`, `internal/identity/app/command/fixture_integration_test.go`, and every `NewRefreshHandler` caller
-- Create `cmd/api/refresh_grace_e2e_test.go`
+- Create `cmd/api/refresh_grace_integration_test.go`
 
 **Interfaces produced:**
 ```go
@@ -2937,7 +2937,7 @@ func DeriveSuccessorKey(jwtSigningKey []byte) ([]byte, error) {
    if err != nil { return identityWiring{}, fmt.Errorf("derive refresh successor key: %w", err) }
    ```
    and `command.NewRefreshHandler(..., cfg.Refresh.AbsoluteTTL, cfg.Refresh.GraceWindow, succKey)`. Update the other callers; test rigs use `[]byte("0123456789abcdef0123456789abcdef")`.
-4. Integration test `refresh_grace_e2e_test.go`. The fixture clock is fixed, so every replay falls inside the window.
+4. Integration test `refresh_grace_integration_test.go`. The fixture clock is fixed, so every replay falls inside the window.
 ```go
 //go:build integration
 
@@ -2951,8 +2951,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-func TestE2E_Refresh_GraceReplayThenReuseRevokes(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Refresh_GraceReplayThenReuseRevokes(t *testing.T) {
+	f := newHTTPFixture(t)
 	tn := f.registerAndLogin(t, "grace")
 	refresh := func(tok string) (int, ports.LoginResponse) {
 		resp := f.postJSON(t, "/api/v1/auth/refresh", ports.RefreshRequest{RefreshToken: tok})
@@ -2977,7 +2977,7 @@ func TestE2E_Refresh_GraceReplayThenReuseRevokes(t *testing.T) {
 	}
 }
 ```
-5. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestE2E_Refresh|TestE2E_' ./cmd/api/...`. `refresh_token_repository_pg_test` proves that `(false, nil)` persists nothing.
+5. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestHTTP_Refresh|TestHTTP_' ./cmd/api/...`. `refresh_token_repository_pg_test` proves that `(false, nil)` persists nothing.
 6. OpenAPI for `POST /auth/refresh`: add the description "Re-presenting a just-rotated token within the grace window (default 30 s) returns the same successor; outside it, or after the successor was used, the family is revoked (401 refresh_rejected)."
 7. Commit: `fix(identity): refresh rotation grace window with deterministic successor (ADR 0068 D10)`.
 
@@ -2991,7 +2991,7 @@ func TestE2E_Refresh_GraceReplayThenReuseRevokes(t *testing.T) {
 - Modify `internal/identity/ports/http.go` and `users_http.go`, plus `errcodes.go`
 - Modify `cmd/api/main.go` and the other constructor callers
 - Modify `api/openapi.yaml`
-- Create `cmd/api/password_policy_e2e_test.go`
+- Create `cmd/api/password_policy_integration_test.go`
 
 **Interfaces produced:**
 ```go
@@ -3174,7 +3174,7 @@ func writePasswordPolicyError(w http.ResponseWriter, field string, err error) bo
    - `handleChangePassword` passes `TenantID: tenant.ID(c.TenantID)`.
 
    Wiring: update the `main.go` constructor calls to pass `tenants` / `memberships`, and update the test rigs.
-4. Integration test `password_policy_e2e_test.go`:
+4. Integration test `password_policy_integration_test.go`:
 ```go
 //go:build integration
 
@@ -3188,11 +3188,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-func TestE2E_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "pwpol")
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
-		ports.CreateUserRequest{Email: "weak@e2e.test", Password: "weak", FirstName: "W", LastName: "K"})
+		ports.CreateUserRequest{Email: "weak@http.test", Password: "weak", FirstName: "W", LastName: "K"})
 	if resp.status != http.StatusUnprocessableEntity {
 		t.Fatalf("weak password: %d %s", resp.status, resp.body)
 	}
@@ -3206,7 +3206,7 @@ func TestE2E_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
 5. OpenAPI:
    - Add `'422'` responses referencing `ValidationError` on `POST /tenants`, `POST /users`, `POST /auth/change-password`, `POST /auth/reset-password`, described as `password_policy_violation` with the `errors.<field>` rule codes.
    - Document the rule codes in the `info.description` error-codes paragraph.
-6. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...`.
+6. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...`.
 7. Commit: `feat(identity): enforce tenant password policy on register/create/change/reset (ADR 0068 D13)`.
 
 ---
@@ -3268,7 +3268,7 @@ func TestArch_EmbeddedSpecMatchesCanonical(t *testing.T) {
     cmds:
       - cp api/openapi.yaml internal/common/openapi/all_routes.yaml
 ```
-4. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_Auth' ./cmd/api/...`.
+4. Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_Auth' ./cmd/api/...`.
 5. Commit: `fix: WWW-Authenticate only on 401; tenant status enum; embedded spec synced + gated; document 10-min access TTL`.
 
 ---
@@ -3364,4 +3364,4 @@ Run G1–G6, then `task test:int ; echo INT=$?` (serial, about 15 min), then `ta
 - `D:\Development\leadkart-go\internal\identity\ports\http.go`
 - `D:\Development\leadkart-go\internal\identity\domain\permission\permission.go` (and the new `implication.go`)
 - `D:\Development\leadkart-go\internal\identity\domain\refreshtoken\family.go` and `D:\Development\leadkart-go\internal\identity\app\command\refresh.go`
-- `D:\Development\leadkart-go\cmd\api\main.go` and `D:\Development\leadkart-go\cmd\api\cross_tenant_e2e_test.go` (the E2E fixture every integration task extends)
+- `D:\Development\leadkart-go\cmd\api\main.go` and `D:\Development\leadkart-go\cmd\api\cross_tenant_http_test.go` (the HTTP fixture every integration task extends)

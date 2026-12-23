@@ -1,4 +1,4 @@
--- Bulk seed of a realistic company for the Home latency test (internal/home/ports/home_perf_e2e_test.go): tens of thousands of
+-- Bulk seed of a realistic company for the Home latency test (internal/home/ports/home_perf_integration_test.go): tens of thousands of
 -- rows set-based under the company's tenant. Run in one tenant transaction, in the order below. Test support only.
 
 -- name: SeedPerfLeads :exec

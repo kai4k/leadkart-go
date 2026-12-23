@@ -48,4 +48,4 @@ The web needs the registers and reports a business files and shares (decisions D
 - `TestAuditWrites_RecordsAnExportRouteOnce`, `TestAuditWrites_ARefusedExportIsAPIExport`, `TestAuditRefusalsBeforeRouting_RecordsARefusedExport`: one row, refusals included.
 - `TestExporter_CapsAMemberACompanyAndTheProcess`, `TestExporter_AClientThatStopsReadingFreesItsSlot`, `TestExporter_ASlowWalkIsNotAStalledClient`: the slots and the rolling deadline.
 - `TestRun_AListThatGrewPastTheCapAbortsTheFile`, `TestRun_XLSXHasALowerCapThanCSV`, `TestSendFile_*`, `TestRunBook_*`: the caps, and nothing read outside a slot.
-- `TestE2E_ITC04Export_*`: the real route leaves its row, refuses without the permission and inside operator scope, and records no search text.
+- `TestHTTP_ITC04Export_*`: the real route leaves its row, refuses without the permission and inside operator scope, and records no search text.

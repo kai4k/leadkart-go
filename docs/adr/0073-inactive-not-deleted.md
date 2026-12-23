@@ -46,7 +46,7 @@ Deactivate keeps every one of those rules and loosens none:
 * **Same in-use rule:** an active holder is `409 role_in_use`.
 * **An inactive role confers nothing**, through the same reads a deleted role was skipped by (`IsActive` replaces `IsDeleted` in each). SQL that decided who holds a permission or a super-admin role filters `is_active`.
 * **One difference, tighter on data and equal on authority:** the assignments of the INACTIVE holders are kept (nothing is deleted). Consequence: such a member may be reactivated while the role is inactive; they receive nothing from it (proved end to end). When the role is reactivated they get it back, which is why reactivating asks `MayReactivateRole`: the deactivate authority (over the role, the ceiling over its permissions, every holder active or not) PLUS what every conferral asks, the role-tier rule and a durable hold of each of the role's permissions (a time-bound holder cannot make a permission permanent for others this way), and it rotates every active holder's security stamp so their tokens carry the restored permissions at once.
-* A race between deactivating and assigning is serialised by the tenant authority lock: whichever runs second sees the other's result (the assign is refused `role_inactive`, or the deactivate `role_in_use`), so that race never leaves an active member holding an inactive role (asserted in the race e2e). An active member CAN hold an inactive role by another path: a holder who was inactive when the role was deactivated is later reactivated. That member receives nothing from the role.
+* A race between deactivating and assigning is serialised by the tenant authority lock: whichever runs second sees the other's result (the assign is refused `role_inactive`, or the deactivate `role_in_use`), so that race never leaves an active member holding an inactive role (asserted in the race http). An active member CAN hold an inactive role by another path: a holder who was inactive when the role was deactivated is later reactivated. That member receives nothing from the role.
 
 ## Consequences
 
@@ -57,7 +57,7 @@ Deactivate keeps every one of those rules and loosens none:
 
 ## Fitness function
 
-`TestArch_InactiveNotDeleted_NoDeleteRouteOnTheThreeResources` (in `internal/architecture/`) fails when a module registers a `DELETE` route for a product, a role or a drug schedule class, or when the product or role table models carry a soft-delete column again. `TestArch_RouteHasSpecOperation` keeps `api/openapi.yaml` and the routes in step, and the per-resource end-to-end tests in `cmd/api/inactive_not_deleted_e2e_test.go` (deactivate, hidden from the default list, shown by `status=inactive`, the effect enforced, reactivate) plus the role security proofs in `role_authority_e2e_test.go` carry the behaviour.
+`TestArch_InactiveNotDeleted_NoDeleteRouteOnTheThreeResources` (in `internal/architecture/`) fails when a module registers a `DELETE` route for a product, a role or a drug schedule class, or when the product or role table models carry a soft-delete column again. `TestArch_RouteHasSpecOperation` keeps `api/openapi.yaml` and the routes in step, and the per-resource end-to-end tests in `cmd/api/inactive_not_deleted_integration_test.go` (deactivate, hidden from the default list, shown by `status=inactive`, the effect enforced, reactivate) plus the role security proofs in `role_authority_integration_test.go` carry the behaviour.
 
 ## Addendum 2026-11-25: names free up on delete; SKUs never do
 

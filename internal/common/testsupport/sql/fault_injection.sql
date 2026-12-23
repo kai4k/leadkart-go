@@ -1,4 +1,4 @@
--- Fault injection for the wired e2e tests: throwaway triggers installed by the schema owner inside one test database,
+-- Fault injection for the wired http tests: throwaway triggers installed by the schema owner inside one test database,
 -- never part of the migrations. Test support only.
 
 -- name: CreateFailTargetsTable :exec

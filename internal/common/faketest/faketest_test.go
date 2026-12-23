@@ -22,7 +22,7 @@ func TestLabelAndEmail_CarryTheToken(t *testing.T) {
 	if got, want := f.Label("navratna"), "navratna-"+f.Token()+"-1"; got != want {
 		t.Errorf("Label() = %q, want %q", got, want)
 	}
-	if got, want := f.Email("admin"), "admin-"+f.Token()+"-2@e2e.test"; got != want {
+	if got, want := f.Email("admin"), "admin-"+f.Token()+"-2@http.test"; got != want {
 		t.Errorf("Email() = %q, want %q", got, want)
 	}
 	// One test draws the same label twice (two members under one prefix): the address

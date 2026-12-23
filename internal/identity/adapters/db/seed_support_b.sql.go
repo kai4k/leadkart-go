@@ -426,7 +426,7 @@ func (q *Queries) SeedLatestHandovers(ctx context.Context) error {
 
 const seedMemberPersons = `-- name: SeedMemberPersons :exec
 INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
-SELECT p, 'seed-' || p || '@e2e.test', 'Seed', 'Member', now() FROM unnest($1::uuid[]) AS p
+SELECT p, 'seed-' || p || '@http.test', 'Seed', 'Member', now() FROM unnest($1::uuid[]) AS p
 `
 
 func (q *Queries) SeedMemberPersons(ctx context.Context, personIds []pgtype.UUID) error {

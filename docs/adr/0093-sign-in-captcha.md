@@ -35,4 +35,4 @@ Sign-in is email and password only. Since 2026-11-29 it has no per-address limit
 - `TestSignInCaptcha_AWrongSolutionSpendsTheChallenge`, `TestSignInCaptcha_VerifyingDerivesNothing` — one attempt per challenge, no key derivation on verify.
 - `TestUsedCaptchas_FullAndRedisDownRefuses` — an unrecordable signature is refused.
 - `TestLogin_CaptchaIsCheckedBeforeTheAccountIsLookedUp` — decision 3.
-- `TestE2E_Login_RequiredCaptcha`, `TestE2E_Login_CaptchaOffChangesNothing` — the wire contract and the `off` setting.
+- `TestHTTP_Login_RequiredCaptcha`, `TestHTTP_Login_CaptchaOffChangesNothing` — the wire contract and the `off` setting.

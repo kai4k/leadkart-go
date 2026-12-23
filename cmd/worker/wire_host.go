@@ -58,7 +58,7 @@ type moduleWiring struct {
 // takes its part. signingKey is the server secret Identity's phantom lockout repository is built with.
 func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]moduleWiring, *riverRescanEnqueuer, error) {
 	// ADR 0077: a deactivation's handover plan moves the leaver's leads and open tasks, and identity stores
-	// each module's result; the one wiring the wired e2e proves (internal/host/bridges, LVR-I12).
+	// each module's result; the one wiring the wired http proves (internal/host/bridges, LVR-I12).
 	handover := bridges.NewHandoverSubscribers(deps.Tx, deps.Tree, deps.Log)
 	identity, err := wireIdentity(deps, workers, signingKey, handover.Results)
 	if err != nil {

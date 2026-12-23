@@ -13,12 +13,12 @@ import (
 
 const listOutput = `TestZeta
 TestAlpha
-TestE2E_Login_Works
+TestHTTP_Login_Works
 ExampleThing
 FuzzParse
 TestAlpha
 ok  	github.com/leadkart/leadkart-go/cmd/api	0.512s
-TestE2E_Login
+TestHTTP_Login
 BenchmarkNotATest
 --- some build noise
 `
@@ -26,7 +26,7 @@ BenchmarkNotATest
 func TestParseNames_SortedUniqueAndOnlyTests(t *testing.T) {
 	t.Parallel()
 	got := ParseNames(listOutput)
-	want := []string{"ExampleThing", "FuzzParse", "TestAlpha", "TestE2E_Login", "TestE2E_Login_Works", "TestZeta"}
+	want := []string{"ExampleThing", "FuzzParse", "TestAlpha", "TestHTTP_Login", "TestHTTP_Login_Works", "TestZeta"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("ParseNames = %v, want %v", got, want)
 	}
@@ -97,16 +97,16 @@ func TestDeal_RefusesAnEmptySliceAndBadArguments(t *testing.T) {
 }
 
 // The pattern must select exactly the named tests: a name that is a prefix
-// of another (TestE2E_Login / TestE2E_Login_Works) must not pull it in.
+// of another (TestHTTP_Login / TestHTTP_Login_Works) must not pull it in.
 func TestPattern_MatchesExactlyTheNamedTests(t *testing.T) {
 	t.Parallel()
-	re := regexp.MustCompile(Pattern([]string{"TestE2E_Login", "TestAlpha"}))
+	re := regexp.MustCompile(Pattern([]string{"TestHTTP_Login", "TestAlpha"}))
 	for name, want := range map[string]bool{
-		"TestE2E_Login":       true,
-		"TestAlpha":           true,
-		"TestE2E_Login_Works": false,
-		"TestAlphabet":        false,
-		"XTestAlpha":          false,
+		"TestHTTP_Login":       true,
+		"TestAlpha":            true,
+		"TestHTTP_Login_Works": false,
+		"TestAlphabet":         false,
+		"XTestAlpha":           false,
 	} {
 		if got := re.MatchString(name); got != want {
 			t.Errorf("Pattern matches %q = %v, want %v", name, got, want)

@@ -388,11 +388,11 @@ func TestFlow_CheckSessionTarget_ReadsTheCurrentState(t *testing.T) {
 	}
 }
 
-// TestE2E_LoginThenRequirePermissionGate exercises the full chain: onboard
+// TestHTTP_LoginThenRequirePermissionGate exercises the full chain: onboard
 // (CompanyOwner auto-seeded with Meta.TenantAdmin) → login → call a handler
 // guarded by [authn.RequirePermission] → assert it grants the seeded permission
 // and rejects an unrelated one + a tampered token.
-func TestE2E_LoginThenRequirePermissionGate(t *testing.T) {
+func TestHTTP_LoginThenRequirePermissionGate(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
 	register, login, issuer, stamps := app.register, app.login, app.issuer, app.stamps
@@ -400,12 +400,12 @@ func TestE2E_LoginThenRequirePermissionGate(t *testing.T) {
 
 	// 1. Onboard. CompanyOwner auto-assigned, carrying Meta.TenantAdmin.
 	full := ids.NewV7().String()
-	registerSlug, _ := slug.New("e2e-gate-" + full[len(full)-8:])
-	adminEmail, _ := email.New("e2e-gate-" + ids.NewV7().String() + "@flow.test") // unique per run, as above
+	registerSlug, _ := slug.New("http-gate-" + full[len(full)-8:])
+	adminEmail, _ := email.New("http-gate-" + ids.NewV7().String() + "@flow.test") // unique per run, as above
 	if _, err := register.Handle(ctx, command.RegisterTenantCommand{
 		Slug:           registerSlug,
-		LegalName:      "E2E Gate Pharma Pvt Ltd",
-		DisplayName:    "E2E",
+		LegalName:      "HTTP Gate Pharma Pvt Ltd",
+		DisplayName:    "HTTP",
 		AdminEmail:     adminEmail,
 		AdminPassword:  "Correct-Horse-Battery-9!",
 		AdminFirstName: "Eve",
@@ -422,7 +422,7 @@ func TestE2E_LoginThenRequirePermissionGate(t *testing.T) {
 	loginOut, err := login.Handle(ctx, command.LoginCommand{
 		Email:       adminEmail,
 		Password:    "Correct-Horse-Battery-9!",
-		DeviceLabel: "E2E Test Browser",
+		DeviceLabel: "HTTP Test Browser",
 	})
 	if err != nil {
 		t.Fatalf("Login: %v", err)

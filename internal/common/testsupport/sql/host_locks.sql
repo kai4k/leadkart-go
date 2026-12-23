@@ -1,4 +1,4 @@
--- Lock and deadlock probes of the wired e2e tests (pg_stat_* views, stubbed in schema/pg_stat_stubs.sql). Test support only.
+-- Lock and deadlock probes of the wired http tests (pg_stat_* views, stubbed in schema/pg_stat_stubs.sql). Test support only.
 
 -- name: DatabaseDeadlocks :one
 SELECT deadlocks FROM pg_stat_database WHERE datname = current_database();

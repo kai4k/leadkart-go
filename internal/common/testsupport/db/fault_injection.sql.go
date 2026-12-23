@@ -72,7 +72,7 @@ const createFailTargetsTable = `-- name: CreateFailTargetsTable :exec
 CREATE TABLE public.zz_fail_targets (target_id text)
 `
 
-// Fault injection for the wired e2e tests: throwaway triggers installed by the schema owner inside one test database,
+// Fault injection for the wired http tests: throwaway triggers installed by the schema owner inside one test database,
 // never part of the migrations. Test support only.
 func (q *Queries) CreateFailTargetsTable(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, createFailTargetsTable)

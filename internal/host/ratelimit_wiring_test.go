@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — newE2EFixtureAt → startWiredPostgresForHTTP uses
+// arch-test:no-timeout-needed — newHTTPFixtureAt → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
 
 package host_test
@@ -28,11 +28,11 @@ import (
 // Postgres idempotency store) around a stub handler — the limiter's own rules are proved in
 // internal/common/httpmw/chain_test.go; what only this test can see is the wired Postgres store.
 // The test client is the "BFF" (socket peer 127.0.0.1) and names the end client in X-Forwarded-For.
-// The file name carries the layer; the second func below keeps its TestE2E_ prefix because it is a
+// The file name carries the layer; the second func below keeps its TestHTTP_ prefix because it is a
 // journey (two tenants, two commands, one replay).
 func TestWiring_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixture(t)
+	f := hosttest.NewHTTPFixture(t)
 	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1/32,::1/128")
 	if err != nil {
 		t.Fatal(err)
@@ -71,9 +71,9 @@ func TestWiring_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 // Two tenants behind the same BFF and client address that choose the same
 // X-Command-Id each run their command; neither replays the other's stored
 // response, through the real Issuer and the Postgres store.
-func TestE2E_Idempotency_ScopedPerVerifiedTenantNotPerBFF(t *testing.T) {
+func TestHTTP_Idempotency_ScopedPerVerifiedTenantNotPerBFF(t *testing.T) {
 	t.Parallel()
-	f := hosttest.NewE2EFixtureAt(t, time.Now)
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
 	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1/32,::1/128")
 	if err != nil {
 		t.Fatal(err)

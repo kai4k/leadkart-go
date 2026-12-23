@@ -188,8 +188,6 @@ jobs:
   # shard covers them. A shard that nears the timeout can be dealt across
   # runners with `slice` / `slices` (scripts/testshard builds each runner's
   # -run pattern from `go test -list`); do not raise the timeout.
-  # The cross-module journeys (test/e2e, tag `e2e`) run in the `e2e` job
-  # below on merge to main only.
   #
   # When adding a new module: append one matrix entry. The Taskfile
   # variant + the per-shard junit-path naming take care of the rest.
@@ -232,22 +230,6 @@ jobs:
       env-slice: ${{ matrix.slice }}
       env-slices: ${{ matrix.slices }}
       race: ${{ github.event_name == 'push' && '-race' || '' }}
-      needs-docker: true
-      needs-postgres: true
-
-  # Cross-module journeys (test/e2e): merge-to-main only, under -race.
-  e2e:
-    name: E2E journeys
-    needs: changes
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/_go-test.yml
-    with:
-      job-name: e2e
-      task-name: ci:test:e2e
-      junit-path: junit-e2e.xml
-      coverage-path: coverage-e2e.out
-      coverage-artifact-name: coverage-e2e
-      race: '-race'
       needs-docker: true
       needs-postgres: true
 

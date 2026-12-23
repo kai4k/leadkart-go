@@ -47,7 +47,7 @@ Exit codes: 0 done, 1 failed or cancelled (Ctrl+C), 2 a usage error.
 Tests and end-to-end runs use only workbooks the generator writes (no real customer data):
 
 ```sh
-go run ./cmd/import-workbook/workbooktest/gentest -seed 20261209 -out D:/tmp/wb-e2e/synthetic-v1.xlsx
+go run ./cmd/import-workbook/workbooktest/gentest -seed 20261209 -out D:/tmp/wb-http/synthetic-v1.xlsx
 ```
 
 `-problems=false` drops the one row of each problem class; `-suppliers`, `-products`,

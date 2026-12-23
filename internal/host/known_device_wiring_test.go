@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — newE2EChainFixture → startWiredPostgresForHTTP uses
+// arch-test:no-timeout-needed — newHTTPChainFixture → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally.
 
 // Wiring layer, not a journey: it reads the composition root's issuer. The digest rule itself is
@@ -25,7 +25,7 @@ import (
 func TestWiring_KnownBrowser_TheDigestIsKeyedByTheLockoutKeyNotTheSigningKey(t *testing.T) {
 	t.Parallel()
 	lockout := []byte("0123456789abcdef0123456789abcdef")
-	_, wiring := hosttest.NewE2EChainFixture(t, func(c *config.AppConfig) {
+	_, wiring := hosttest.NewHTTPChainFixture(t, func(c *config.AppConfig) {
 		c.Identity.LockoutKey = base64.StdEncoding.EncodeToString(lockout)
 	})
 	id, err := jwt.NewDeviceID()

@@ -143,7 +143,7 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 
 // A key already landed posts nothing again. Within its own import it is a repeat in the workbook (to fix);
 // from another import it is already there, with the first record's id. (The replay of one command id is
-// the idempotency middleware's: cmd/api's opening_receivables bulk e2e.)
+// the idempotency middleware's: cmd/api's opening_receivables bulk http.)
 func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 	t.Parallel()
 	t.Run("opening_receivables", func(t *testing.T) {

@@ -1,4 +1,4 @@
--- Test-support probes for the wired (host) e2e tests: counts and reads of other modules' tables, taken as the schema owner
+-- Test-support probes for the wired (host) http tests: counts and reads of other modules' tables, taken as the schema owner
 -- or in the company's transaction. ADR 0004: tests go through sqlc too. Test support only; never used by production code.
 
 -- name: CountDistributionPicks :one
@@ -73,7 +73,7 @@ LEFT JOIN orders.receivables r ON r.tenant_id = o.tenant_id AND r.document_kind 
 WHERE o.tenant_id = sqlc.arg(tenant_id)::uuid GROUP BY o.kind;
 
 -- name: WorkbookBooks :one
--- The company's stock and balances, read off the ledgers (the workbook import e2e).
+-- The company's stock and balances, read off the ledgers (the workbook import http).
 SELECT
     (SELECT count(*) FROM inventory.stock_movements WHERE tenant_id = sqlc.arg(tenant_id)::uuid)::bigint AS movements,
     (SELECT coalesce(sum(quantity_on_hand), 0) FROM inventory.batches WHERE tenant_id = sqlc.arg(tenant_id)::uuid)::bigint AS on_hand,

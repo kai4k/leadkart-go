@@ -1,6 +1,6 @@
 // Command gentest writes a synthetic v1 import workbook (workbooktest.Build) for an end-to-end run:
 //
-//	go run ./cmd/import-workbook/workbooktest/gentest -seed 20261209 -out D:/tmp/wb-e2e/synthetic-v1.xlsx
+//	go run ./cmd/import-workbook/workbooktest/gentest -seed 20261209 -out D:/tmp/wb-http/synthetic-v1.xlsx
 //
 // It holds no real customer data. The directory ends in "test" because it links the test helper
 // package workbooktest, which only test tooling may (TestArch_NoProductionCodeImportsATestHelperPackage).

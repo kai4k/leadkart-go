@@ -63,9 +63,9 @@ type IdentityWiring struct {
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
-	// MfaFactors is the second-factor store (exposed so the e2e harness can seed a factor).
+	// MfaFactors is the second-factor store (exposed so the http harness can seed a factor).
 	MfaFactors *adapters.MfaRepositoryPG
-	// MfaBox seals a seeded factor under the wiring's keyring (the e2e harness).
+	// MfaBox seals a seeded factor under the wiring's keyring (the http harness).
 	MfaBox *adapters.MfaSecretBox
 }
 

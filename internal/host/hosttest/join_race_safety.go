@@ -12,7 +12,7 @@ import (
 
 // raceJoins fires POST /users of addr into two companies at the same instant, one with each
 // admin token and password, and answers the two responses in that order.
-func (f E2eFixture) RaceJoins(t *testing.T, addr string, tokens, passwords [2]string) [2]HttpResp {
+func (f HTTPFixture) RaceJoins(t *testing.T, addr string, tokens, passwords [2]string) [2]HttpResp {
 	t.Helper()
 	var res [2]HttpResp
 	var errs [2]error

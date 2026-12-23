@@ -12,7 +12,7 @@ Wave 7 surfaced two classes of bug that local `task ci` did NOT catch but remote
 
 ### Bug A — Integration-tagged build failure
 
-`cmd/api/cross_tenant_e2e_test.go` (a `//go:build integration` file) had its `commonemail` alias stripped during the platform→common sed-rewrite; the unaliased `email` import was not re-added. Local `task ci` did NOT compile the integration-tagged file (Go skips files outside the active build tag by default), so the build break only surfaced on the remote CI job that runs `go test -tags=integration ./...`.
+`cmd/api/cross_tenant_http_test.go` (a `//go:build integration` file) had its `commonemail` alias stripped during the platform→common sed-rewrite; the unaliased `email` import was not re-added. Local `task ci` did NOT compile the integration-tagged file (Go skips files outside the active build tag by default), so the build break only surfaced on the remote CI job that runs `go test -tags=integration ./...`.
 
 ### Bug B — Go 1.22 ServeMux pattern conflict
 

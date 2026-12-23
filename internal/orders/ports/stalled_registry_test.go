@@ -129,10 +129,10 @@ func declaredStallCauses(t *testing.T) []string {
 	return out
 }
 
-// stallProblems are what is wrong with a registry of stalled states against the causes the code declares, the e2e source and the routes: a
+// stallProblems are what is wrong with a registry of stalled states against the causes the code declares, the test source and the routes: a
 // cause with no state, a state of no cause, a state without its Try again route or its end-to-end scenario (keyed by the cause), or a cause
 // registered twice.
-func stallProblems(states []ports.StalledState, causes []string, e2e string, isRoute func(string) bool) []string {
+func stallProblems(states []ports.StalledState, causes []string, src string, isRoute func(string) bool) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, s := range states {
@@ -147,7 +147,7 @@ func stallProblems(states []ports.StalledState, causes []string, e2e string, isR
 		if s.Retry == "" || !isRoute(s.Retry) {
 			out = append(out, c+": no registered Try again route")
 		}
-		if !strings.Contains(e2e, "\""+c+"\": {") {
+		if !strings.Contains(src, "\""+c+"\": {") {
 			out = append(out, c+": no end-to-end scenario keyed by the cause")
 		}
 	}
@@ -163,7 +163,7 @@ func stallProblems(states []ports.StalledState, causes []string, e2e string, isR
 // cause under a field that already reads stalled still needs its Try again route and its end-to-end scenario.
 func TestStalledStates_EveryCauseHasARouteAndAScenario(t *testing.T) {
 	t.Parallel()
-	e2e, err := os.ReadFile("orders_credit_e2e_test.go")
+	src, err := os.ReadFile("orders_credit_integration_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestStalledStates_EveryCauseHasARouteAndAScenario(t *testing.T) {
 		_, pattern := mux.Handler(req)
 		return pattern == retry
 	}
-	if p := stallProblems(ports.StalledStates, declaredStallCauses(t), string(e2e), isRoute); len(p) > 0 {
+	if p := stallProblems(ports.StalledStates, declaredStallCauses(t), string(src), isRoute); len(p) > 0 {
 		t.Errorf("the stalled states and the causes disagree:\n  %s", strings.Join(p, "\n  "))
 	}
 }
@@ -188,7 +188,7 @@ func TestStalledStates_TheCheckNamesWhatIsMissing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		states []ports.StalledState
 		causes []string
-		e2e    string
+		src    string
 		route  func(string) bool
 		want   string
 	}{
@@ -199,7 +199,7 @@ func TestStalledStates_TheCheckNamesWhatIsMissing(t *testing.T) {
 		"a state without its scenario":        {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a"}, `"b": {`, ok, "a: no end-to-end scenario"},
 		"a cause twice":                       {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}, {Cause: "a", Retry: "POST /a"}}, []string{"a"}, `"a": {`, ok, "a: registered twice"},
 	} {
-		found := stallProblems(tc.states, tc.causes, tc.e2e, tc.route)
+		found := stallProblems(tc.states, tc.causes, tc.src, tc.route)
 		if !slices.ContainsFunc(found, func(p string) bool { return strings.Contains(p, tc.want) }) {
 			t.Errorf("%s: the check found %v, want one naming %q", name, found, tc.want)
 		}

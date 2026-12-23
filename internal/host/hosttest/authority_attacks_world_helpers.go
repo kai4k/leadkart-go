@@ -76,7 +76,7 @@ func atkSpecs() []atkSpec {
 
 // attackWorld is the shared fixture of the attack suite.
 type AttackWorld struct {
-	F      E2eFixture
+	F      HTTPFixture
 	Owner  RegisteredTenant
 	Victim RegisteredTenant
 	VExec  CreatedMember // a member of the victim tenant
@@ -101,7 +101,7 @@ func NewAttackWorld(t *testing.T) *AttackWorld {
 // families, so a stale token answers 401 on the next request.
 func NewAttackWorldWith(t *testing.T, cascade bool) *AttackWorld {
 	t.Helper()
-	f := newE2EFixtureWith(t, time.Now, cascade)
+	f := newHTTPFixtureWith(t, time.Now, cascade)
 	w := &AttackWorld{F: f, Owner: f.RegisterAndLogin(t, "atk"), Victim: f.RegisterAndLogin(t, "atkvic"),
 		Roles: map[string]string{}, Who: map[string]*atkPersona{}}
 	ownTok := w.Owner.AccessToken
@@ -375,7 +375,7 @@ func (w *AttackWorld) AssertGrouped(t *testing.T, rows []Attack) {
 					// persona is answered by the route gate whatever the rank ladder would have said. The
 					// ladder itself is covered by the policy unit tests and the platform-actor scenarios.
 					wantStatus, wantAlt, wantCode = http.StatusForbidden, 0, "forbidden"
-					hdr = map[string]string{"X-E2E-As-Company": "1"}
+					hdr = map[string]string{"X-HTTP-As-Company": "1"}
 					for k, v := range a.Hdr {
 						hdr[k] = v
 					}

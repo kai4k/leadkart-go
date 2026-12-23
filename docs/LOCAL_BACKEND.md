@@ -100,7 +100,7 @@ NODE_ENV=development
 ```
 
 - `GO_API_URL` is the only variable that points the BFF at Go. For a built server
-  (preview, e2e, production) `SCOPE_COOKIE_SECRET` is also required, see the web's
+  (preview, http, production) `SCOPE_COOKIE_SECRET` is also required, see the web's
   `.env.example`.
 - The BFF already sends `X-Forwarded-For: <the browser's address>` on every call to Go
   (web commit "every call to Go carries the caller's address"). Nothing to configure for it.

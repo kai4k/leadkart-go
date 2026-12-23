@@ -10,7 +10,7 @@
 //
 //  1. ACTIVE: the ADR contains a `## Fitness function` section, and every
 //     test that section names exists in the repository (any `func Test…`
-//     of a *_test.go file: TestArch_, TestMeta_, TestE2E_ and unit tests
+//     of a *_test.go file: TestArch_, TestMeta_, TestHTTP_ and unit tests
 //     alike). A name holding `*` is a pattern and must match at least
 //     one test (`*` anywhere, as a glob). There is no escape: the
 //     history of a removed test lives outside the section.
@@ -119,7 +119,7 @@ func fitnessSection(text string) (string, bool) {
 }
 
 // testResolves reports whether ref names a test, or, holding a `*`, matches at least one as a glob
-// (path.Match: `*` anywhere, so `TestE2E_*Saga_*` needs a Saga test, not just any e2e test).
+// (path.Match: `*` anywhere, so `TestHTTP_*Saga_*` needs a Saga test, not just any http test).
 func testResolves(ref string, tests map[string]bool) bool {
 	if !strings.Contains(ref, "*") {
 		return tests[ref]
@@ -133,7 +133,7 @@ func testResolves(ref string, tests map[string]bool) bool {
 }
 
 // discoverTestNames returns every `func Test…` declared in a source named *_test + ext under root's
-// internal/, cmd/, scripts/ and test/ (build tags ignored: an integration or e2e test counts).
+// internal/, cmd/, scripts/ and test/ (build tags ignored: an integration or http test counts).
 func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 	t.Helper()
 	out := map[string]bool{}

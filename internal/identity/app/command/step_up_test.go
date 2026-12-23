@@ -17,7 +17,7 @@ import (
 )
 
 // Staff two-step sign-in, signed in (production lane Task 15): the command layer over fakes. The
-// wire, the lockout counts and the gates are proven end to end in cmd/api (mfa_step_up_e2e_test.go).
+// wire, the lockout counts and the gates are proven end to end in cmd/api (mfa_step_up_integration_test.go).
 
 // signedInWithFactor signs a new person in with the code of their factor (at testNow) and answers the session,
 // its access token's claims and the factor's secret.

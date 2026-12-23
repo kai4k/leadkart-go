@@ -100,7 +100,7 @@ const countDistributionPicks = `-- name: CountDistributionPicks :one
 SELECT count(*) FROM crm.distribution_picks
 `
 
-// Test-support probes for the wired (host) e2e tests: counts and reads of other modules' tables, taken as the schema owner
+// Test-support probes for the wired (host) http tests: counts and reads of other modules' tables, taken as the schema owner
 // or in the company's transaction. ADR 0004: tests go through sqlc too. Test support only; never used by production code.
 func (q *Queries) CountDistributionPicks(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, countDistributionPicks)
@@ -492,7 +492,7 @@ type WorkbookBooksRow struct {
 	Leads           int64
 }
 
-// The company's stock and balances, read off the ledgers (the workbook import e2e).
+// The company's stock and balances, read off the ledgers (the workbook import http).
 func (q *Queries) WorkbookBooks(ctx context.Context, tenantID string) (WorkbookBooksRow, error) {
 	row := q.db.QueryRow(ctx, workbookBooks, tenantID)
 	var i WorkbookBooksRow

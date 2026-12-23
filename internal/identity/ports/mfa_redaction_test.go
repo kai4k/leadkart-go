@@ -1111,8 +1111,8 @@ func TestRouteAuthz_GrantBeyondAuthorityRejected(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
 	// Override escalation is decided by the authority policy inside the command
-	// (authority_commands_test, membership_rank_e2e_test); role edits are decided
-	// the same way (role_management_test, role_authority_e2e_test) and reach it
+	// (authority_commands_test, membership_rank_http_test); role edits are decided
+	// the same way (role_management_test, role_authority_http_test) and reach it
 	// here through the real handlers: a caller holding only roles.update confers
 	// nothing it does not hold.
 	a := selfTargetApp(t)

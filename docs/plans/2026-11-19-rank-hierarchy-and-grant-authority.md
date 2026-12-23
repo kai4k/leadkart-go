@@ -1643,7 +1643,7 @@ func DenySelfPerson(pathVar string) func(http.Handler) http.Handler {
 	}
 }
 ```
-- **`authn.go`:** delete `RequireTenantContext` (it has no production caller), its tests in `authorize_test.go` / `authorize_decision_test.go`, and comment references in `tenant_http.go`, `audit_http.go`, `http.go` and `cross_tenant_e2e_test.go`. Do not touch arch-test regexes.
+- **`authn.go`:** delete `RequireTenantContext` (it has no production caller), its tests in `authorize_test.go` / `authorize_decision_test.go`, and comment references in `tenant_http.go`, `audit_http.go`, `http.go` and `cross_tenant_http_test.go`. Do not touch arch-test regexes.
 - **`tenant_http.go`, both slug handlers:** replace the two-line inline `operator := …; if !operator && c.TenantID != view.ID` with:
 ```go
 		if !authn.SatisfiesInTenant(r.Context(), view.ID, permission.IdentityPermissions.Tenants.View) {
@@ -1671,7 +1671,7 @@ func DenySelfPerson(pathVar string) func(http.Handler) http.Handler {
 
 **3.** Run `go test ./internal/identity/...`. Expect `ok`.
 
-**4.** Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...`. If an existing E2E reads its own tenant by slug as a plain member, update it to use the owner token (Q5).
+**4.** Run G1–G6. For G7: `go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...`. If an existing HTTP reads its own tenant by slug as a plain member, update it to use the owner token (Q5).
 
 **5.** Commit: `feat(authn): rank claim + AuthorityFrom (claims-only actor), capabilities rank/tier, slug reads via single decision, person self rule; drop RequireTenantContext (ADR 0069)`.
 
@@ -2490,7 +2490,7 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
   - In `handleAssignUserManager`: `mid, err := membership.ParseID(req.ManagerID)` → 400 `invalid_manager_id`. Use `ParseID` wherever the coordinator's fix used `authn.CanonicalID` for body ids, so there is one canonical parser per type.
   - Drop the now-unused `query` import.
   - `authority.go` keeps `requireGrantWithinAuthority` until A5 (roles still use it).
-- `route_authz_test.go`: in `TestRouteAuthz_GrantBeyondAuthorityRejected`, delete the override-escalation block only. The command test and the A8 E2E cover it now.
+- `route_authz_test.go`: in `TestRouteAuthz_GrantBeyondAuthorityRejected`, delete the override-escalation block only. The command test and the A8 HTTP cover it now.
 - `cmd/api/main.go`:
   - add `authorityLock := adapters.NewAuthorityLockPG()` beside the repositories;
   - change the seven constructors to `command.NewXHandler(tx, authorityLock, memberships, roles, now)`;
@@ -2499,7 +2499,7 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 
 **9.** Run `go test ./internal/identity/...`. Expect `ok`. Run G1–G6. For G7:
 ```
-go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...
+go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...
 ```
 
 **10.** Commit: `fix(identity): membership authority enforced in-command under a per-tenant lock — rank, symmetric diff ceiling, manager rules, last-owner guard (ADR 0069)`.
@@ -2940,7 +2940,7 @@ ListPendingForApprover:   query.NewListPendingForApproverHandler(permissionReque
 
 **6.** Run G1–G6. For G7:
 ```
-go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestE2E_' ./cmd/api/...
+go test -tags=integration -p 1 -count=1 ./internal/identity/... ; go test -tags=integration -p 1 -count=1 -run 'TestHTTP_' ./cmd/api/...
 ```
 
 **7.** Commit: `fix(identity): permission-request approval bound by rank + approver authority; tenant.admin not requestable; approver queue fixed (ADR 0069 H4, supersedes ADR 0055 §4)`.
@@ -3058,7 +3058,7 @@ Body:
   - Team Lead lacks `read_all` until the follow-up;
   - the approver queue was empty before this change.
 - **Follow-up:** the team-scoped visibility feature, a reports-to cycle trigger, and authz-version rotation (Q4).
-- `## Fitness function`: `TestArch_AuthorityCommandsCarryActor` (in `internal/architecture/`); the policy decision table `TestPolicy_DecisionTable`; the attack E2E suite (A8).
+- `## Fitness function`: `TestArch_AuthorityCommandsCarryActor` (in `internal/architecture/`); the policy decision table `TestPolicy_DecisionTable`; the attack HTTP suite (A8).
 
 Add the README row `| 0069 | Rank hierarchy and grant authority — tiers, act-downward, diff-based grant ceiling, approver rule, owner invariants | Accepted |`.
 
@@ -3068,18 +3068,18 @@ Add the README row `| 0069 | Rank hierarchy and grant authority — tiers, act-d
 
 ---
 
-## Task A8 — E2E attack suite in `cmd/api`
+## Task A8 — HTTP attack suite in `cmd/api`
 
-**Files:** create `cmd/api/authority_attacks_e2e_test.go`.
+**Files:** create `cmd/api/authority_attacks_http_test.go`.
 
-**Depends on** A1–A6 and the fixture helpers `newE2EFixture`, `registerAndLogin`, `authedJSON`, `postJSON`, `roleIDByName`, `loginToken`, `mintPlatformToken`, `decodeError`.
+**Depends on** A1–A6 and the fixture helpers `newHTTPFixture`, `registerAndLogin`, `authedJSON`, `postJSON`, `roleIDByName`, `loginToken`, `mintPlatformToken`, `decodeError`.
 
 ```go
 //go:build integration
 
 package main
 
-// arch-test:no-timeout-needed — copy the exact marker comment used in cross_tenant_e2e_test.go here.
+// arch-test:no-timeout-needed — copy the exact marker comment used in cross_tenant_http_test.go here.
 
 import (
 	"encoding/json"
@@ -3098,10 +3098,10 @@ type staff struct{ ID, Email, Password, Token string }
 
 // staffWithRole: owner creates a member, assigns roleName (if any), then the
 // member logs in (completing a pending first-login password change).
-func (f e2eFixture) staffWithRole(t *testing.T, owner registeredTenant, prefix, roleName string) staff {
+func (f httpFixture) staffWithRole(t *testing.T, owner registeredTenant, prefix, roleName string) staff {
 	t.Helper()
 	id := ids.NewV7().String()
-	s := staff{Email: prefix + "-" + id[len(id)-8:] + "@e2e.test", Password: "Staff-Pass-2026!" + id[len(id)-8:]}
+	s := staff{Email: prefix + "-" + id[len(id)-8:] + "@http.test", Password: "Staff-Pass-2026!" + id[len(id)-8:]}
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
 		ports.CreateUserRequest{Email: s.Email, Password: s.Password, FirstName: prefix, LastName: "Staff"})
 	if resp.status != http.StatusCreated {
@@ -3119,9 +3119,9 @@ func (f e2eFixture) staffWithRole(t *testing.T, owner registeredTenant, prefix, 
 }
 
 // firstLogin logs in and, when must_change_password is set (ADR 0053/D8), rotates once and re-logs in.
-func (f e2eFixture) firstLogin(t *testing.T, s *staff) string {
+func (f httpFixture) firstLogin(t *testing.T, s *staff) string {
 	t.Helper()
-	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: s.Email, Password: s.Password, DeviceLabel: "e2e"})
+	resp := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: s.Email, Password: s.Password, DeviceLabel: "http"})
 	var lr ports.LoginResponse
 	if resp.status != http.StatusOK || json.Unmarshal(resp.body, &lr) != nil {
 		t.Fatalf("login %s: %d %s", s.Email, resp.status, resp.body)
@@ -3136,23 +3136,23 @@ func (f e2eFixture) firstLogin(t *testing.T, s *staff) string {
 	return f.loginToken(t, s.Email, s.Password)
 }
 
-func (f e2eFixture) relogin(t *testing.T, s *staff) { s.Token = f.loginToken(t, s.Email, s.Password) }
+func (f httpFixture) relogin(t *testing.T, s *staff) { s.Token = f.loginToken(t, s.Email, s.Password) }
 
-func (f e2eFixture) mustStatus(t *testing.T, r httpResp, want int, what string) {
+func (f httpFixture) mustStatus(t *testing.T, r httpResp, want int, what string) {
 	t.Helper()
 	if r.status != want {
 		t.Fatalf("%s: %d %s, want %d", what, r.status, r.body, want)
 	}
 }
 
-func (f e2eFixture) mustCode(t *testing.T, r httpResp, want int, code, what string) {
+func (f httpFixture) mustCode(t *testing.T, r httpResp, want int, code, what string) {
 	t.Helper()
 	if r.status != want || decodeError(t, r.body).Error != code {
 		t.Errorf("%s: %d %s, want %d %s", what, r.status, r.body, want, code)
 	}
 }
 
-func (f e2eFixture) request(t *testing.T, s staff, perm string) string {
+func (f httpFixture) request(t *testing.T, s staff, perm string) string {
 	t.Helper()
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/permission-requests", s.Token,
 		ports.CreatePermissionRequestRequest{Permission: perm, Reason: "need this for the quarterly push"})
@@ -3163,7 +3163,7 @@ func (f e2eFixture) request(t *testing.T, s staff, perm string) string {
 }
 
 // mintSuperUserToken: synthetic super user scoped to tenantID (mirrors mintPlatformToken).
-func (f e2eFixture) mintSuperUserToken(t *testing.T, tenantID, slug string) string {
+func (f httpFixture) mintSuperUserToken(t *testing.T, tenantID, slug string) string {
 	t.Helper()
 	pid := ids.NewV7().String()
 	addr, _ := email.New("super-" + pid[len(pid)-12:] + "@platform.test") // arch-test:ignore-err - test fixture setup
@@ -3186,8 +3186,8 @@ func (f e2eFixture) mintSuperUserToken(t *testing.T, tenantID, slug string) stri
 	return tok
 }
 
-func TestE2E_Authority_DelegateCannotStripOwner(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_DelegateCannotStripOwner(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "strip")
 	d := f.staffWithRole(t, owner, "delegate", role.SystemRoles.Tenant.Administrator)
 	ownerRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
@@ -3211,8 +3211,8 @@ func TestE2E_Authority_DelegateCannotStripOwner(t *testing.T) {
 		ports.DeactivateUserRequest{Reason: "second owner leaves"}), http.StatusNoContent, "owner deactivates second owner")
 }
 
-func TestE2E_Authority_RoleAtOrAboveOwnRankRejected(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_RoleAtOrAboveOwnRankRejected(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "rankrole")
 	d := f.staffWithRole(t, owner, "admin", role.SystemRoles.Tenant.Administrator)
 	s := f.staffWithRole(t, owner, "exec", role.SystemRoles.Tenant.SalesExecutive)
@@ -3230,8 +3230,8 @@ func TestE2E_Authority_RoleAtOrAboveOwnRankRejected(t *testing.T) {
 	}
 }
 
-func TestE2E_Authority_ManagerLinksLateralUpwardRejected(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_ManagerLinksLateralUpwardRejected(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "links")
 	m1 := f.staffWithRole(t, owner, "m1", role.SystemRoles.Tenant.SalesManager)
 	m2 := f.staffWithRole(t, owner, "m2", role.SystemRoles.Tenant.SalesManager)
@@ -3244,8 +3244,8 @@ func TestE2E_Authority_ManagerLinksLateralUpwardRejected(t *testing.T) {
 	f.mustStatus(t, link(s.ID, m1.ID), http.StatusNoContent, "downward")
 }
 
-func TestE2E_Authority_SockPuppetChainBounded(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_SockPuppetChainBounded(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "puppet")
 	x := f.staffWithRole(t, owner, "hr", role.SystemRoles.Tenant.HrManager)
 	f.mustStatus(t, f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+x.ID+"/permission-overrides", owner.AccessToken,
@@ -3264,8 +3264,8 @@ func TestE2E_Authority_SockPuppetChainBounded(t *testing.T) {
 		ports.ApprovePermissionRequestRequest{}), http.StatusNoContent, "approve within own authority (bounded)")
 }
 
-func TestE2E_Authority_AdminSelfManagerThenApproveBounded(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_AdminSelfManagerThenApproveBounded(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "selfmgr")
 	d := f.staffWithRole(t, owner, "admin", role.SystemRoles.Tenant.Administrator)
 	s := f.staffWithRole(t, owner, "exec", role.SystemRoles.Tenant.SalesExecutive)
@@ -3285,8 +3285,8 @@ func TestE2E_Authority_AdminSelfManagerThenApproveBounded(t *testing.T) {
 		ports.ApprovePermissionRequestRequest{}), http.StatusNoContent, "admin approves within tenant.admin")
 }
 
-func TestE2E_Authority_ManagerSubordinateCollusion(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_ManagerSubordinateCollusion(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "collude")
 	m := f.staffWithRole(t, owner, "mgr", role.SystemRoles.Tenant.SalesManager)
 	s := f.staffWithRole(t, owner, "sub", role.SystemRoles.Tenant.SalesExecutive)
@@ -3302,8 +3302,8 @@ func TestE2E_Authority_ManagerSubordinateCollusion(t *testing.T) {
 		ports.ApprovePermissionRequestRequest{}), http.StatusNoContent, "manager approves held permission")
 }
 
-func TestE2E_Authority_ImpersonationIsAdminEquivalent(t *testing.T) {
-	f := newE2EFixture(t)
+func TestHTTP_Authority_ImpersonationIsAdminEquivalent(t *testing.T) {
+	f := newHTTPFixture(t)
 	owner := f.registerAndLogin(t, "impauth")
 	s := f.staffWithRole(t, owner, "exec", role.SystemRoles.Tenant.SalesExecutive)
 	pending := f.request(t, s, "crm.leads.read_all")
@@ -3326,9 +3326,9 @@ func TestE2E_Authority_ImpersonationIsAdminEquivalent(t *testing.T) {
 }
 ```
 - `staffWithRole(t, registeredTenant{AccessToken: x.Token}, …)` reuses the helper with the attacker as creator. `roleName == ""` skips the assignment.
-- If `persons` / `Issuer` are named differently on `e2eFixture`, use the names `mintPlatformToken` uses.
-- Run G1–G6, then `go test -tags=integration -p 1 -count=1 -timeout=15m -run 'TestE2E_Authority' ./cmd/api/... ; echo INT=$?` (expect 0). Then run the full `task test:int ; echo INT=$?`.
-- Commit: `test(e2e): rank/grant-authority attack suite — sock-puppet, collusion, owner strip, empty owner role, lateral/upward links, self-approval, impersonation (ADR 0069)`.
+- If `persons` / `Issuer` are named differently on `httpFixture`, use the names `mintPlatformToken` uses.
+- Run G1–G6, then `go test -tags=integration -p 1 -count=1 -timeout=15m -run 'TestHTTP_Authority' ./cmd/api/... ; echo INT=$?` (expect 0). Then run the full `task test:int ; echo INT=$?`.
+- Commit: `test(http): rank/grant-authority attack suite — sock-puppet, collusion, owner strip, empty owner role, lateral/upward links, self-approval, impersonation (ADR 0069)`.
 
 ---
 
