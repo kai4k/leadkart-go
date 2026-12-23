@@ -22,6 +22,7 @@ package architecture_test
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -669,28 +670,64 @@ func checkMaxBytesReaderOnWrites(t *testing.T, root, ext string) []finding {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoIoReadAllOnRequestBody(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoIoReadAllOnRequestBody", checkNoIoReadAllOnRequestBody)
+}
 
-	root := internalDir(t)
-	bad := []string{}
-
-	readAllRE := regexp.MustCompile(`io\.ReadAll\(\s*r\.Body`)
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := stripGoComments(string(src))
-		if !readAllRE.MatchString(body) {
+// checkNoIoReadAllOnRequestBody flags io.ReadAll over any `.Body` selector (r.Body, req.Body, c.Request.Body)
+// in an HTTP-facing file (one importing net/http) unless the SAME top-level declaration bounds the read with
+// http.MaxBytesReader or io.LimitReader: a bound in another function of the file protects nothing here.
+func checkNoIoReadAllOnRequestBody(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if inTestPackage(rel) {
+			return // an e2e helper reads the responses it provoked, never a request
+		}
+		f := parseSource(t, rel, src)
+		if f == nil || !slices.Contains(importPaths(f), "net/http") {
 			return
 		}
-		// MaxBytesReader on the same body within 5 lines BEFORE is OK.
-		// Pragmatic: file must reference MaxBytesReader / MaxBodyBytes.
-		if strings.Contains(body, "MaxBytesReader") || strings.Contains(body, "MaxBodyBytes") {
-			return
+		examined++
+		for _, d := range f.Decls {
+			unit := "var"
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				unit = fd.Name.Name
+			}
+			reads, bounded := false, false
+			ast.Inspect(d, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				switch sel.Sel.Name {
+				case "MaxBytesReader", "LimitReader":
+					bounded = true
+				case "ReadAll":
+					for _, arg := range call.Args {
+						ast.Inspect(arg, func(m ast.Node) bool {
+							if s, ok := m.(*ast.SelectorExpr); ok && s.Sel.Name == "Body" {
+								reads = true
+							}
+							return true
+						})
+					}
+				}
+				return true
+			})
+			if reads && !bounded {
+				out = append(out, finding{key: rel + ":" + unit, msg: "io.ReadAll over a .Body with no MaxBytesReader/LimitReader in the same function (unbounded allocation)"})
+			}
 		}
-		bad = append(bad, pathToSlash(path))
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("io.ReadAll(r.Body) without MaxBytesReader wrap (unbounded allocation):\n  %s",
-			strings.Join(bad, "\n  "))
+	if examined == 0 {
+		out = append(out, finding{key: "internal", msg: "the gate examined no net/http source: it is scanning nothing"})
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------

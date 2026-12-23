@@ -206,26 +206,6 @@ func TestRevokeAllSessions_ZeroSessions_ReturnsZero(t *testing.T) {
 	}
 }
 
-func TestNewRevokeSessionHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil families repo")
-		}
-	}()
-	_ = command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) // arch-test:ignore-err - test fixture setup
-}
-
-func TestNewRevokeAllSessionsHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil families repo")
-		}
-	}()
-	_ = command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) // arch-test:ignore-err - test fixture setup
-}
-
 func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, deviceLabel string) *refreshtoken.Family {
 	t.Helper()
 	hash, err := refreshtoken.NewTokenHash("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
@@ -245,4 +225,12 @@ func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, devi
 		t.Fatalf("NewFamily: %v", err)
 	}
 	return f
+}
+
+func TestNewRevokeSessionHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"RevokeSessionHandler":     func() { command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) },     // arch-test:ignore-err - test fixture setup
+		"RevokeAllSessionsHandler": func() { command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) }, // arch-test:ignore-err - test fixture setup
+	})
 }

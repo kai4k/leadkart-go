@@ -1,0 +1,3 @@
+package adapters
+
+const q = "SELECT id FROM demo.outbox"

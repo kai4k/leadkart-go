@@ -28,9 +28,24 @@ func TestGuardEvictionHook_EvictsTheNamedPerson(t *testing.T) {
 	if len(ev.got) != 1 || ev.got[0] != "0190a000-0000-7000-8000-0000000000e1" {
 		t.Fatalf("evicted %v, want the named person once", ev.got)
 	}
+}
+
+func TestGuardEvictionHook_AFailedEvictionIsAttemptedOnTheNamedPersonAndSwallowed(t *testing.T) {
+	t.Parallel()
 	failing := &recordingEvictor{err: errors.New("redis down")}
+	// The hook has no error return: reaching the assertions below means the failure did not panic the write.
 	adapters.GuardEvictionHook(failing)(t.Context(), "p2")
-	if len(failing.got) != 1 {
-		t.Fatalf("a failing eviction was not attempted: %v", failing.got)
+	if len(failing.got) != 1 || failing.got[0] != "p2" {
+		t.Fatalf("evicted %v, want the named person attempted once", failing.got)
 	}
+}
+
+func TestGuardEvictionHook_PanicsWithoutTheGuardCache(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Error("want a panic on a nil guard cache")
+		}
+	}()
+	adapters.GuardEvictionHook(nil)
 }

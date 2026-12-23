@@ -1,0 +1,2 @@
+internal/demo/ports/bad.go:Bounded
+internal/demo/ports/bad.go:Limited

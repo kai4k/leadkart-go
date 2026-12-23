@@ -18,7 +18,7 @@ on every run.
 
 **384 top-level tests in this package: 338 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
 
-**Negative-fixture catalog — 264 directories under `testdata/negative/`: 263 live, 1 stubs.**
+**Negative-fixture catalog — 297 directories under `testdata/negative/`: 297 live, 0 stubs.**
 
 Both lines are read by `TestArch_KnownViolationsCountsMatchTheCode`, so each
 stays on one line and neither can rot the way this file's old "230 tests total"
@@ -28,11 +28,11 @@ one anywhere else.
 
 | State | Count | What it proves |
 |---|---|---|
-| Live | 263 | The directory holds the fixture its test reads. 37 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 5 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
-| Stub | 1 | A `PLACEHOLDER.md` and nothing else. Satisfies `TestMeta_EveryFitnessFunctionHasNegativeFixture`'s presence check and proves nothing about the gate. Filling one means writing a fixture the test is shown to fail on. |
+| Live | 297 | The directory holds the fixture its test reads. 294 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 3 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
+| Stub | 0 | A `PLACEHOLDER.md` and nothing else. Satisfies `TestMeta_EveryFitnessFunctionHasNegativeFixture`'s presence check and proves nothing about the gate. Filling one means writing a fixture the test is shown to fail on. |
 
 The stubs are counted, not hidden: `TestMeta_EveryFitnessFunctionHasNegativeFixture`
-logs the live/stub split on every run. The 37 gates driven by `runGate` prove
+logs the live/stub split on every run. The 294 gates driven by `runGate` prove
 they bite on every run — `runGate` fails a gate whose fixture it cannot make
 report. A gate whose fixture directory is a stub is the case that proves
 nothing.

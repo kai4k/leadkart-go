@@ -68,3 +68,5 @@ func TestEmailChangeApprovers_StaffRequestGoesToThePlatform(t *testing.T) {
 		t.Fatal("a staff request with no platform tenant is an error")
 	}
 }
+
+const testPersonMember = testMembershipID

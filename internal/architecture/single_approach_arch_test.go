@@ -7,6 +7,7 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"strings"
@@ -24,26 +25,24 @@ import (
 // and middleware; test files construct envelopes freely.
 //
 // arch-test:no-synctest — purely-static analysis test.
-//
-// arch-test:no-negative-fixture — the three forwarders that used literal
-// keys (pre-fix on this branch) are the recorded RED→GREEN proof; a
-// fixture file would itself be the banned shape.
 func TestArch_MessageMetadataUsesHeaderConstants(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MessageMetadataUsesHeaderConstants", checkMessageMetadataUsesHeaderConstants)
+}
 
-	type violation struct {
-		file string
-		line int
-		key  string
-	}
-	var violations []violation
+func checkMessageMetadataUsesHeaderConstants(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slash := pathToSlash(path)
+	var out []finding
+	examined := 0
+
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		slash := rel
 		if strings.Contains(slash, "/adapters/db/") { // generated
 			return
 		}
-		fset, f := parseFile(t, path, src)
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok || len(call.Args) == 0 {
@@ -63,21 +62,12 @@ func TestArch_MessageMetadataUsesHeaderConstants(t *testing.T) {
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}
-			violations = append(violations, violation{
-				file: slash,
-				line: fset.Position(lit.Pos()).Line,
-				key:  lit.Value,
-			})
+			out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: msg.Metadata key %s is a string literal — use the messaging.Header* constants", fset.Position(lit.Pos()).Line, lit.Value)})
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d msg.Metadata.Set/Get call(s) using a string-literal key — use the messaging.Header* constants so producer and consumer share one source of truth:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — %s", v.file, v.line, v.key)
-		}
-	}
+	return append(out, vacuous(examined, "Go file")...)
 }
 
 // TestArch_EventTypeFilterUsesConstant bans comparing a
@@ -91,18 +81,16 @@ func TestArch_MessageMetadataUsesHeaderConstants(t *testing.T) {
 // test files may compare against literals freely.
 //
 // arch-test:no-synctest — purely-static analysis test.
-//
-// arch-test:no-negative-fixture — the CRM subscriber that compared
-// against the literal "platform.lead-purchased.v1" (pre-fix on this
-// branch) is the recorded RED→GREEN proof.
 func TestArch_EventTypeFilterUsesConstant(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EventTypeFilterUsesConstant", checkEventTypeFilterUsesConstant)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
+func checkEventTypeFilterUsesConstant(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	var out []finding
+	examined := 0
 
 	// getsEventType reports whether expr is a call
 	// `<x>.Get(<...>HeaderEventType)` — the event_type lookup.
@@ -125,8 +113,9 @@ func TestArch_EventTypeFilterUsesConstant(t *testing.T) {
 		return false
 	}
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			bin, ok := n.(*ast.BinaryExpr)
 			if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
@@ -139,20 +128,12 @@ func TestArch_EventTypeFilterUsesConstant(t *testing.T) {
 			}
 			for _, side := range []ast.Expr{bin.X, bin.Y} {
 				if lit, ok := side.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					violations = append(violations, violation{
-						file: pathToSlash(path),
-						line: fset.Position(lit.Pos()).Line,
-					})
+					out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: event_type compared against a string literal — compare the producer's exported Topic constant", fset.Position(lit.Pos()).Line)})
 				}
 			}
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d event_type filter(s) compared against a string literal — import and compare the producer's exported Topic constant so producer/consumer cannot drift:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d", v.file, v.line)
-		}
-	}
+	return append(out, vacuous(examined, "Go file")...)
 }

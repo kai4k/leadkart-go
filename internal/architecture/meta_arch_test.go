@@ -181,14 +181,12 @@ func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 // godoc carries the explicit opt-out marker
 // `// arch-test:no-negative-fixture (<rationale>)`.
 //
-// What a fixture directory proves depends on what is in it, and this
-// check reads only the name: a directory holding a fixture a gate is
-// run against, and one holding nothing but PLACEHOLDER.md, both
-// satisfy it. The count of each is logged on every run. Proving a gate
-// bites is `runGate`'s job (see gate_helpers_test.go): it runs the
-// gate against the fixture and fails unless the gate reports the keys
-// in want.txt. See KNOWN_VIOLATIONS.md, "Current state — measured
-// 2026-12-22", for the live/stub split.
+// A fixture directory must hold a real fixture (any file but *.md, so a
+// PLACEHOLDER.md does not count), and the gate must actually use it: its
+// body has to call runGate, assertFixtureFindings or fixtureRoot. A gate
+// that opts out with `arch-test:no-negative-fixture` must give a
+// rationale of at least a few words. `runGate` is what proves the gate
+// bites: it fails unless the gate reports the keys in want.txt.
 //
 // Per Ford / Parsons / Kua *Building Evolutionary Architectures* ch.4:
 // a fitness function that has never been shown to FAIL might be
@@ -199,9 +197,9 @@ func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 // Implementation strategy — STATIC catalog presence:
 //
 //   - Enumerate every TestArch_* from this package.
-//   - For each, look up `testdata/negative/<name>/` (any contents
-//     accepted; the directory's existence is the marker), OR a
-//     fitness-function godoc containing `arch-test:no-negative-fixture`.
+//   - For each, look up a real file in `testdata/negative/<name>/` that
+//     the test body uses, OR a godoc `arch-test:no-negative-fixture`
+//     with a rationale.
 //   - List violations; fail with the closure plan in the message.
 //
 // The runtime side (re-invoking the test against the fixture) is the
@@ -219,19 +217,22 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 	// docblock preceding the func decl.
 	optOutRE := regexp.MustCompile(`arch-test:no-negative-fixture`)
 
+	// A fixture counts only when the gate runs it: runGate / assertFixtureFindings / fixtureRoot
+	// in the test's own body, so a stray want.txt that no test reads proves nothing.
+	gateUseRE := regexp.MustCompile(`\b(runGate|assertFixtureFindings|fixtureRoot)\(`)
+	// The text after the marker, through the end of the godoc, with comment punctuation removed.
+	reasonRE := regexp.MustCompile(`(?m)^\s*//|[\s—\-.:()]+`)
+
 	type entry struct {
-		name        string
-		hasOptOut   bool
-		fixtureDir  string
-		fixtureSeen bool
+		name      string
+		optOut    bool
+		hasReason bool
+		usesGate  bool
 	}
 
 	entries := map[string]*entry{}
 	walkGoFiles(t, archDir, true, func(_ string, src []byte) {
 		text := string(src)
-		// Slice the file into per-function blocks; for each TestArch_*
-		// match, look backwards for godoc + forward for the matching
-		// opt-out marker.
 		for _, m := range declRE.FindAllStringSubmatchIndex(text, -1) {
 			name := text[m[2]:m[3]]
 			if _, exists := entries[name]; exists {
@@ -239,15 +240,17 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 			}
 			// Godoc window: 800 chars before the decl is enough to
 			// capture the // comment block immediately preceding.
-			start := m[0] - 800
-			if start < 0 {
-				start = 0
+			godoc := text[max(m[0]-800, 0):m[0]]
+			body := text[m[0]:]
+			if end := strings.Index(body, "\n}\n"); end >= 0 {
+				body = body[:end]
 			}
-			godoc := text[start:m[0]]
-			entries[name] = &entry{
-				name:      name,
-				hasOptOut: optOutRE.MatchString(godoc),
+			e := &entry{name: name, usesGate: gateUseRE.MatchString(body)}
+			if loc := optOutRE.FindStringIndex(godoc); loc != nil {
+				e.optOut = true
+				e.hasReason = len(reasonRE.ReplaceAllString(godoc[loc[1]:], "")) >= 12
 			}
+			entries[name] = e
 		}
 	})
 
@@ -255,46 +258,50 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 		t.Fatal("no TestArch_* functions discovered — meta-test broken")
 	}
 
-	// Pass 2: directory presence under testdata/negative/<name>/.
+	// Pass 2: a fixture directory must hold a real fixture (want.txt or a *.go.txt source,
+	// not PLACEHOLDER.md) AND the test must run it.
 	negativeRoot := filepath.Join(archDir, "testdata", "negative")
-	seen, stubs := 0, 0
-	if _, err := os.Stat(negativeRoot); err == nil {
-		dirs, _ := os.ReadDir(negativeRoot)
-		for _, d := range dirs {
-			if !d.IsDir() {
-				continue
-			}
-			if e, ok := entries[d.Name()]; ok {
-				e.fixtureSeen = true
-				e.fixtureDir = filepath.Join(negativeRoot, d.Name())
-				seen++
-				// A directory holding only PLACEHOLDER.md satisfies the presence
-				// check below and proves nothing about the gate. Count it, so the
-				// gap is a number on every run instead of an implied claim:
-				// `runGate` is what proves a gate bites (see KNOWN_VIOLATIONS.md,
-				// "Current state").
-				if _, err := os.Stat(filepath.Join(e.fixtureDir, "PLACEHOLDER.md")); err == nil {
-					stubs++
-				}
-			}
-		}
+	dirs, err := os.ReadDir(negativeRoot)
+	if err != nil {
+		t.Fatalf("read %s: %v", negativeRoot, err)
 	}
-	t.Logf("negative-fixture catalog: %d of %d TestArch_* have a fixture directory, %d of those are PLACEHOLDER.md stubs that prove nothing about their gate", seen, len(entries), stubs)
-
-	var missing []string
-	for _, e := range entries {
-		if e.hasOptOut || e.fixtureSeen {
+	real := map[string]bool{}
+	for _, d := range dirs {
+		if !d.IsDir() {
 			continue
 		}
-		missing = append(missing, e.name)
+		walkFilesByExt(t, filepath.Join(negativeRoot, d.Name()), "", func(path string, _ []byte) {
+			// want.txt / *.go.txt, or the in-test fixtures of the two bespoke gates (golden.txt, *_test.go); a .md is a stub.
+			if b := filepath.Base(path); !strings.HasSuffix(b, ".md") {
+				real[d.Name()] = true
+			}
+		})
 	}
-	slices.Sort(missing)
 
-	if len(missing) > 0 {
-		t.Errorf("%d TestArch_* function(s) carry neither a negative fixture nor an `arch-test:no-negative-fixture` godoc marker — pick one (Ford / Parsons / Kua 'Building Evolutionary Architectures' ch.4):", len(missing))
-		for _, n := range missing {
-			t.Logf("  %s — add testdata/negative/%s/ OR add `// arch-test:no-negative-fixture (rationale)` to the godoc", n, n)
+	var missing, unused, bare []string
+	for _, e := range entries {
+		switch {
+		case e.optOut && !e.hasReason:
+			bare = append(bare, e.name)
+		case e.optOut:
+		case !real[e.name]:
+			missing = append(missing, e.name)
+		case !e.usesGate:
+			unused = append(unused, e.name)
 		}
+	}
+	for _, l := range [][]string{missing, unused, bare} {
+		slices.Sort(l)
+	}
+	t.Logf("negative-fixture catalog: %d TestArch_*, %d with a real fixture", len(entries), len(real))
+	for _, n := range missing {
+		t.Errorf("%s has no real negative fixture (want.txt or *.go.txt under testdata/negative/%s/; a PLACEHOLDER.md proves nothing) — add one and run it with runGate, OR add `// arch-test:no-negative-fixture (rationale)` to the godoc", n, n)
+	}
+	for _, n := range unused {
+		t.Errorf("%s has a fixture but its body never calls runGate/assertFixtureFindings/fixtureRoot — the fixture is dead; run it", n)
+	}
+	for _, n := range bare {
+		t.Errorf("%s carries `arch-test:no-negative-fixture` with no rationale — say why in the godoc", n)
 	}
 }
 

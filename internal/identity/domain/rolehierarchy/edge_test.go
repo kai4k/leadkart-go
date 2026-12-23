@@ -359,7 +359,7 @@ func TestRemove_RecordsEveryEventField(t *testing.T) {
 
 // ----- Post-Remove getters --------------------------------------------------
 
-func TestPostRemove_GettersPopulated(t *testing.T) {
+func TestRemove_RecordsRemovalAndLeavesEstablishmentUntouched(t *testing.T) {
 	t.Parallel()
 	e := validNew(t)
 	_ = e.PullEvents()

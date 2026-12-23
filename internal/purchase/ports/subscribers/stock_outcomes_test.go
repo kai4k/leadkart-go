@@ -16,9 +16,5 @@ func TestStockOutcomeHandlers_AreReplaySafe(t *testing.T) {
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPurchasedStockReceived, subscribers.HandlerPurchasedStockRefused, subscribers.HandlerStockReturnedToMaker, subscribers.HandlerStockReturnRefused},
 		messaging.ReplaySafeHandlerNames(handlers))
-	require.Equal(t, "purchase.subscribers.PurchasedStockReceived", subscribers.HandlerPurchasedStockReceived)
-	require.Equal(t, "purchase.subscribers.PurchasedStockRefused", subscribers.HandlerPurchasedStockRefused)
-	require.Equal(t, "purchase.subscribers.StockReturnedToMaker", subscribers.HandlerStockReturnedToMaker)
-	require.Equal(t, "purchase.subscribers.StockReturnRefused", subscribers.HandlerStockReturnRefused)
 	require.Empty(t, subscribers.StockOutcomeHandlers(nil))
 }

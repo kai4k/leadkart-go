@@ -448,7 +448,7 @@ func TestMutations_RejectWhileInactive(t *testing.T) {
 	}
 }
 
-func TestUnmarshalFromDB_RoundTripsAllFields(t *testing.T) {
+func TestUnmarshalFromDB_RoundTripsAllFields_AndDoesNotEmitEvents(t *testing.T) {
 	t.Parallel()
 	view := permission.FromConstant(permission.IdentityPermissions.Users.View)
 	rid := role.ID(ids.NewV7().String())
@@ -475,14 +475,6 @@ func TestUnmarshalFromDB_RoundTripsAllFields(t *testing.T) {
 	if !r.HasPermission(view) {
 		t.Fatal("permissions did not round-trip")
 	}
-}
-
-func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
-	t.Parallel()
-	r := role.UnmarshalFromDB(role.Snapshot{
-		ID: role.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),
-		Name: "Hydrated", HierarchyLevel: 50, IsActive: true,
-	})
 	if events := r.PullEvents(); len(events) != 0 {
 		t.Fatalf("UnmarshalFromDB emitted %d events (must be 0 — TDL canon)", len(events))
 	}

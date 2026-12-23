@@ -141,12 +141,9 @@ func TestListSessions_PropagatesRepoError(t *testing.T) {
 	}
 }
 
-func TestNewListSessionsHandler_PanicsOnNilRepo(t *testing.T) {
+func TestNewListSessionsHandler_PanicsOnNilDependencies(t *testing.T) {
 	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListSessionsHandler(nil) // arch-test:ignore-err - test fixture setup
+	requirePanics(t, map[string]func(){
+		"ListSessions": func() { query.NewListSessionsHandler(nil) },
+	})
 }

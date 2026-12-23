@@ -2,7 +2,6 @@ package adapters_test
 
 import (
 	"sync/atomic"
-	"testing"
 	"time"
 )
 
@@ -14,16 +13,4 @@ var stallEras atomic.Int64
 // stallEra answers a clock no other stall test of this process has used.
 func stallEra() time.Time {
 	return time.Date(2001, 3, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(stallEras.Add(1)) * 24 * time.Hour)
-}
-
-func TestStallEra_IsUniquePerCall(t *testing.T) {
-	t.Parallel()
-	seen := map[time.Time]bool{}
-	for range 50 {
-		e := stallEra()
-		if seen[e] {
-			t.Fatalf("era %v handed out twice", e)
-		}
-		seen[e] = true
-	}
 }

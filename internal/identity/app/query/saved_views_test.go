@@ -1,7 +1,9 @@
 package query_test
 
 import (
+	"context"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"testing"
 	"time"
 
@@ -51,4 +53,11 @@ func TestSavedViewsHandler_OwnAndManagersTeamViews(t *testing.T) {
 	if err != nil || none == nil || len(none) != 0 {
 		t.Errorf("no membership: %v %v", none, err)
 	}
+}
+
+// fixedAncestors is shared with saved_views_test.go.
+type fixedAncestors []hierarchy.Node
+
+func (f fixedAncestors) Ancestors(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	return f, nil
 }

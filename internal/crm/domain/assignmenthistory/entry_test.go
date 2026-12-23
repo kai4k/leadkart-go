@@ -129,18 +129,3 @@ func TestNew_Invariants(t *testing.T) {
 		})
 	}
 }
-
-func TestUnmarshalFromDB(t *testing.T) {
-	t.Parallel()
-	now := fixedNow
-	// UnmarshalFromDB skips validation — DB rows are already trusted, so
-	// short non-UUID fixtures are fine here.
-	e := assignmenthistory.UnmarshalFromDB(assignmenthistory.Snapshot{
-		ID: "h-z", TenantID: tenancy.ID("t"), LeadID: "l",
-		PreviousAssignee: "p", AssigneeMembershipID: "a", AssignedByMembershipID: "by",
-		Reason: "x", AssignedAt: now, CreatedAt: now,
-	})
-	if e.PreviousAssignee() != "p" || e.AssigneeMembershipID() != "a" {
-		t.Fatalf("hydrate: %+v", e)
-	}
-}

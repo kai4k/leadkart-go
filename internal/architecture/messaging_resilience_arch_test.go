@@ -5,24 +5,32 @@
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/printer"
-	"go/token"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// renderAddMiddlewareCalls returns each .AddMiddleware argument list from router.go.
-func renderAddMiddlewareCalls(t *testing.T) [][]string {
+const messagingDir = "internal/common/messaging"
+
+// messagingSource returns the file named base of the messaging substrate,
+// keyed by its repo-relative path; ok is false when the tree lacks it.
+func messagingSource(t *testing.T, root, ext, base string) (rel string, src []byte, ok bool) {
 	t.Helper()
-	path := filepath.Join(internalDir(t), "common", "messaging", "router.go")
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, nil, 0)
-	if err != nil {
-		t.Fatalf("parse router.go: %v", err)
-	}
+	walkSources(t, root, messagingDir, ext, false, func(r string, b []byte) {
+		if filepath.Base(r) == base {
+			rel, src, ok = r, b, true
+		}
+	})
+	return rel, src, ok
+}
+
+// renderAddMiddlewareCalls returns each .AddMiddleware argument list of router.go.
+func renderAddMiddlewareCalls(t *testing.T, rel string, src []byte) [][]string {
+	t.Helper()
+	fset, f := parseFile(t, rel, src)
 	var calls [][]string
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -44,9 +52,6 @@ func renderAddMiddlewareCalls(t *testing.T) [][]string {
 		calls = append(calls, args)
 		return true
 	})
-	if len(calls) == 0 {
-		t.Fatal("no .AddMiddleware calls found in router.go")
-	}
 	return calls
 }
 
@@ -66,14 +71,21 @@ func contains(ss []string, sub string) int {
 // row is written only on genuine success), and that the global setup chain
 // does NOT carry Recoverer (which would make it outermost and defeat
 // panic-retry — the original P0).
-//
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test
-// (move Recoverer to the global chain, swap PoisonQueue/Idempotency, or drop
-// r.poison → RED; revert → GREEN). A committed fixture would be a second
-// router.go.
 func TestArch_MessagingMiddlewareOrderResilient(t *testing.T) {
 	t.Parallel()
-	calls := renderAddMiddlewareCalls(t)
+	runGate(t, "TestArch_MessagingMiddlewareOrderResilient", checkMessagingMiddlewareOrder)
+}
+
+func checkMessagingMiddlewareOrder(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	rel, src, ok := messagingSource(t, root, ext, "router.go")
+	if !ok {
+		return []finding{{key: messagingDir + "/router.go", msg: "router.go not found"}}
+	}
+	calls := renderAddMiddlewareCalls(t, rel, src)
+	if len(calls) == 0 {
+		return []finding{{key: rel, msg: "no .AddMiddleware calls found"}}
+	}
 
 	// Per-handler stack: the call containing both Idempotency and poison.
 	var stack []string
@@ -84,33 +96,32 @@ func TestArch_MessagingMiddlewareOrderResilient(t *testing.T) {
 		}
 	}
 	if stack == nil {
-		t.Fatal("per-handler AddMiddleware stack (Idempotency + poison) not found")
+		return []finding{{key: rel + ":stack", msg: "per-handler AddMiddleware stack (Idempotency + poison) not found"}}
 	}
-	order := []string{"poison", "Idempotency", "Audit", "retry", "Recoverer"}
+	var out []finding
 	prev := -1
-	for _, want := range order {
+	for _, want := range []string{"poison", "Idempotency", "Audit", "retry", "Recoverer"} {
 		at := contains(stack, want)
 		if at < 0 {
-			t.Errorf("per-handler stack missing %q (got %v)", want, stack)
+			out = append(out, finding{key: rel + ":missing:" + want, msg: fmt.Sprintf("per-handler stack missing %q (got %v)", want, stack)})
 			continue
 		}
 		if at <= prev {
-			t.Errorf("per-handler stack out of order: %q at %d, expected after %d (got %v)", want, at, prev, stack)
+			out = append(out, finding{key: rel + ":order:" + want, msg: fmt.Sprintf("per-handler stack out of order: %q at %d, expected after %d (got %v)", want, at, prev, stack)})
 		}
 		prev = at
 	}
 	if last := stack[len(stack)-1]; !strings.Contains(last, "Recoverer") {
-		t.Errorf("Recoverer must be INNERMOST (last arg) so panics retry; got last=%q", last)
+		out = append(out, finding{key: rel + ":innermost", msg: fmt.Sprintf("Recoverer must be INNERMOST (last arg) so panics retry; got last=%q", last)})
 	}
 
 	// Global setup chain (Correlation/Trace/Tenant) must NOT include Recoverer.
 	for _, c := range calls {
-		if contains(c, "CorrelationID") >= 0 || contains(c, "TenantContext") >= 0 {
-			if contains(c, "Recoverer") >= 0 {
-				t.Errorf("global setup AddMiddleware must not contain Recoverer (would be outermost, panics skip Retry): %v", c)
-			}
+		if (contains(c, "CorrelationID") >= 0 || contains(c, "TenantContext") >= 0) && contains(c, "Recoverer") >= 0 {
+			out = append(out, finding{key: rel + ":global-recoverer", msg: fmt.Sprintf("global setup AddMiddleware must not contain Recoverer (would be outermost, panics skip Retry): %v", c)})
 		}
 	}
+	return out
 }
 
 // TestArch_PoisonQueueWired asserts the DLQ machinery is present: router.go
@@ -118,32 +129,34 @@ func TestArch_MessagingMiddlewareOrderResilient(t *testing.T) {
 // NonRetryable sentinel is wired into the retry ShouldRetry decision.
 //
 // Scope: production — inspects router.go + errors.go (non-test substrate).
-//
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test
-// (delete the PoisonQueueWithFilter wiring or the NonRetryable sentinel →
-// RED; revert → GREEN).
 func TestArch_PoisonQueueWired(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(internalDir(t), "common", "messaging")
-	var routerSrc, errorsSrc string
-	walkGoFiles(t, dir, false, func(path string, src []byte) {
-		switch filepath.Base(pathToSlash(path)) {
-		case "router.go":
-			routerSrc = string(src)
-		case "errors.go":
-			errorsSrc = string(src)
+	runGate(t, "TestArch_PoisonQueueWired", checkPoisonQueueWired)
+}
+
+func checkPoisonQueueWired(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	routerRel, router, okR := messagingSource(t, root, ext, "router.go")
+	errorsRel, errs, okE := messagingSource(t, root, ext, "errors.go")
+	var out []finding
+	if !okR {
+		out = append(out, finding{key: messagingDir + "/router.go", msg: "router.go not found"})
+	}
+	if !okE {
+		out = append(out, finding{key: messagingDir + "/errors.go", msg: "errors.go not found"})
+	}
+	for _, c := range []struct {
+		key, msg string
+		ok       bool
+	}{
+		{routerRel + ":poison-queue", "router.go does not construct a PoisonQueueWithFilter (no DLQ salvage)", okR && strings.Contains(string(router), "PoisonQueueWithFilter")},
+		{routerRel + ":dead-letter-topic", "router.go does not reference DeadLetterTopic", okR && strings.Contains(string(router), "DeadLetterTopic")},
+		{routerRel + ":is-non-retryable", "router.go retry middleware does not consult IsNonRetryable (ShouldRetry)", okR && strings.Contains(string(router), "IsNonRetryable")},
+		{errorsRel + ":sentinel", "messaging/errors.go missing NonRetryable / IsNonRetryable sentinel", okE && strings.Contains(string(errs), "func NonRetryable(") && strings.Contains(string(errs), "func IsNonRetryable(")},
+	} {
+		if okR && okE && !c.ok {
+			out = append(out, finding{key: c.key, msg: c.msg})
 		}
-	})
-	if !strings.Contains(routerSrc, "PoisonQueueWithFilter") {
-		t.Error("router.go does not construct a PoisonQueueWithFilter (no DLQ salvage)")
 	}
-	if !strings.Contains(routerSrc, "DeadLetterTopic") {
-		t.Error("router.go does not reference DeadLetterTopic")
-	}
-	if !strings.Contains(routerSrc, "IsNonRetryable") {
-		t.Error("router.go retry middleware does not consult IsNonRetryable (ShouldRetry)")
-	}
-	if !strings.Contains(errorsSrc, "func NonRetryable(") || !strings.Contains(errorsSrc, "func IsNonRetryable(") {
-		t.Error("messaging/errors.go missing NonRetryable / IsNonRetryable sentinel")
-	}
+	return out
 }

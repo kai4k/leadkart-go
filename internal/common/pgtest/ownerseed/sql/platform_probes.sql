@@ -59,6 +59,10 @@ UPDATE platform.unverified_contacts SET state = 'verified', busy_callback_at = N
 UPDATE platform.unverified_contacts SET busy_callback_at = busy_callback_at + interval '1 day',
   busy_callback_end_at = busy_callback_end_at + interval '1 day' WHERE id = $1;
 
+-- name: RewriteContactsCompact :exec
+-- Packs every heap page full, so no page but the last has room for an update to stay HOT (see UpdateStreetOfAThirdOfContacts).
+VACUUM (FULL) platform.unverified_contacts;
+
 -- name: VacuumAnalyzeContacts :exec
 VACUUM (ANALYZE) platform.unverified_contacts;
 

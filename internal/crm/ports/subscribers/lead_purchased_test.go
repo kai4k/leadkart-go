@@ -73,26 +73,6 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	}
 }
 
-func TestPurchasedLeadIngestor_IdempotentOnReplay(t *testing.T) {
-	t.Parallel()
-	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, leads, assignmenthistorytest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, everyoneCurrent{}, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }))
-	tenantID := uuid.NewString()
-	purchase := uuid.NewString()
-	evt := validEvent(tenantID, purchase)
-
-	if err := h.Handle(t.Context(), &evt); err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	if err := h.Handle(t.Context(), &evt); err != nil {
-		t.Fatalf("replay: %v", err)
-	}
-	// Still ONE lead.
-	if len(leads.ByPurchase) != 1 {
-		t.Fatalf("ByPurchase entries: %d", len(leads.ByPurchase))
-	}
-}
-
 // TestLeadPurchasedV1_FrozenWireContract pins the field types of the
 // LeadPurchasedV1 mirror against the brief's canonical JSON shape.
 //
@@ -167,7 +147,7 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 }
 
 // Review ops I-3: the purchased-lead ingest is replay-safe (a timed-out delivery is replayed): a
-// redelivery creates nothing twice (TestPurchasedLeadIngestor_IdempotentOnReplay; in Postgres the
+// redelivery creates nothing twice (in Postgres the
 // unique uq_crm_leads_source_purchase holds it, crm/adapters TestH9_DoubleDeliveryIdempotent).
 func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
 	t.Parallel()
@@ -177,6 +157,12 @@ func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
 	if !slices.Contains(names, subscribers.HandlerIngestLeadPurchased) {
 		t.Fatalf("replay-safe handlers %v, want %s", names, subscribers.HandlerIngestLeadPurchased)
 	}
+
+	evt := validEvent(uuid.NewString(), uuid.NewString())
+	for range 2 {
+		require.NoError(t, h.Handle(t.Context(), &evt))
+	}
+	require.Len(t, fakeLeads.ByPurchase, 1, "a replayed purchase must not create a second lead")
 }
 
 // everyoneCurrent is a member directory in which nobody has left.
@@ -184,12 +170,4 @@ type everyoneCurrent struct{}
 
 func (everyoneCurrent) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
 	return true, nil
-}
-
-// A purchase that is confirmed but whose lead never reached the buyer's CRM (the ingest dead-lettered) is healed by
-// replaying that dead letter: the ingest is idempotent by the purchase id, so it is replay-safe.
-func TestHandlers_TheLeadPurchasedIngestIsReplaySafe(t *testing.T) {
-	t.Parallel()
-	got := messaging.ReplaySafeHandlerNames(subscribers.Handlers(&subscribers.PurchasedLeadIngestor{}, nil, nil))
-	require.Equal(t, []string{subscribers.HandlerIngestLeadPurchased}, got)
 }

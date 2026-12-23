@@ -219,92 +219,34 @@ func TestNewManualReminder_RequiresCreatedBy(t *testing.T) {
 
 // ----- Factory: shared invariant gates --------------------------------------
 
-func TestFactory_RejectsZeroID(t *testing.T) {
+func TestFactory_RejectsInvalidInput(t *testing.T) {
 	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		"", testTenantID, testLeadID,
-		testAssignee, pinnedDueAt(), "", pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for empty ID, got %v", err)
-	}
-}
-
-func TestFactory_RejectsMalformedID(t *testing.T) {
-	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		reminder.ID("not-a-uuid"), testTenantID, testLeadID,
-		testAssignee, pinnedDueAt(), "", pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for malformed ID, got %v", err)
-	}
-}
-
-func TestFactory_RejectsZeroTenantID(t *testing.T) {
-	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, tenancy.ID(""), testLeadID,
-		testAssignee, pinnedDueAt(), "", pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for empty TenantID, got %v", err)
-	}
-}
-
-func TestFactory_RejectsZeroLeadID(t *testing.T) {
-	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, testTenantID, crmlead.ID(""),
-		testAssignee, pinnedDueAt(), "", pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for empty LeadID, got %v", err)
-	}
-}
-
-func TestFactory_RejectsEmptyAssignee(t *testing.T) {
-	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, testTenantID, testLeadID,
-		"", pinnedDueAt(), "", pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for empty assignee, got %v", err)
-	}
-}
-
-func TestFactory_RejectsZeroDueAt(t *testing.T) {
-	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, testTenantID, testLeadID,
-		testAssignee, time.Time{}, "", pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for zero DueAt, got %v", err)
-	}
-}
-
-func TestFactory_RejectsZeroNow(t *testing.T) {
-	t.Parallel()
-	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, testTenantID, testLeadID,
-		testAssignee, pinnedDueAt(), "", time.Time{},
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for zero now, got %v", err)
-	}
-}
-
-func TestFactory_RejectsOverlongNotes(t *testing.T) {
-	t.Parallel()
-	notes := strings.Repeat("x", 2001)
-	_, err := reminder.NewMatureLeadReminder(
-		testReminderID, testTenantID, testLeadID,
-		testAssignee, pinnedDueAt(), notes, pinnedNow(),
-	)
-	if !errors.Is(err, reminder.ErrInvalid) {
-		t.Fatalf("want ErrInvalid for overlong notes, got %v", err)
+	for _, tc := range []struct {
+		name string
+		id   reminder.ID
+		ten  tenancy.ID
+		lead crmlead.ID
+		who  string
+		due  time.Time
+		note string
+		now  time.Time
+	}{
+		{"zero id", "", testTenantID, testLeadID, testAssignee, pinnedDueAt(), "", pinnedNow()},
+		{"malformed id", reminder.ID("not-a-uuid"), testTenantID, testLeadID, testAssignee, pinnedDueAt(), "", pinnedNow()},
+		{"zero tenant id", testReminderID, tenancy.ID(""), testLeadID, testAssignee, pinnedDueAt(), "", pinnedNow()},
+		{"zero lead id", testReminderID, testTenantID, crmlead.ID(""), testAssignee, pinnedDueAt(), "", pinnedNow()},
+		{"empty assignee", testReminderID, testTenantID, testLeadID, "", pinnedDueAt(), "", pinnedNow()},
+		{"zero due at", testReminderID, testTenantID, testLeadID, testAssignee, time.Time{}, "", pinnedNow()},
+		{"zero now", testReminderID, testTenantID, testLeadID, testAssignee, pinnedDueAt(), "", time.Time{}},
+		{"overlong notes", testReminderID, testTenantID, testLeadID, testAssignee, pinnedDueAt(), strings.Repeat("x", 2001), pinnedNow()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := reminder.NewMatureLeadReminder(tc.id, tc.ten, tc.lead, tc.who, tc.due, tc.note, tc.now)
+			if !errors.Is(err, reminder.ErrInvalid) {
+				t.Fatalf("want ErrInvalid, got %v", err)
+			}
+		})
 	}
 }
 

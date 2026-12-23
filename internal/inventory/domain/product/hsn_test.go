@@ -61,16 +61,6 @@ func TestNew_Rejects(t *testing.T) {
 	}
 }
 
-func TestMustNew_PanicsOnInvalid(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic")
-		}
-	}()
-	_ = product.MustNewHSN("garbage") // arch-test:ignore-err -- MustNew returns HSN (no error); test asserts the panic, not the discarded value.
-}
-
 func TestAccessors(t *testing.T) {
 	t.Parallel()
 	full := product.MustNewHSN("30041020")

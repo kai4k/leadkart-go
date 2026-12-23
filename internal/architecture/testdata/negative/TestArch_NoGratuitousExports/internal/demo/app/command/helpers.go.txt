@@ -1,0 +1,10 @@
+package command
+
+func Unused() {}
+
+func UsedElsewhere() {}
+
+// Wired is passed as a value.
+//
+// arch-test:exported-for-wiring
+func Wired() {}

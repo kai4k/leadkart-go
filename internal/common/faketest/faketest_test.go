@@ -2,7 +2,6 @@ package faketest
 
 import (
 	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -64,7 +63,7 @@ func TestPassword_SatisfiesFourClassesAndTheFloor(t *testing.T) {
 	}
 }
 
-func TestMobile_IsAnIndianNumberDistinctPerCall(t *testing.T) {
+func TestMobile_IsAnIndianNumberDistinctPerCall_AndE164WithTheCountryCode(t *testing.T) {
 	t.Parallel()
 	f := New(t)
 	shape := regexp.MustCompile(`^[6-9][0-9]{9}$`)
@@ -79,24 +78,6 @@ func TestMobile_IsAnIndianNumberDistinctPerCall(t *testing.T) {
 		}
 		seen[m] = true
 	}
-}
-
-// Values must not repeat across runs: the test database holds the previous run's
-// rows, so a fixed value is a collision waiting to happen.
-func TestGenerators_DoNotRepeatAcrossFakers(t *testing.T) {
-	t.Parallel()
-	a, b := New(t), New(t)
-	if a.Mobile() == b.Mobile() {
-		t.Error("two testers drew the same mobile number")
-	}
-	if strings.EqualFold(a.FirstName(), "") {
-		t.Error("FirstName() is empty")
-	}
-}
-
-func TestMobileE164_IsTheMobileWithTheCountryCode(t *testing.T) {
-	t.Parallel()
-	f := New(t)
 	if got := f.MobileE164(); len(got) != 13 || got[:3] != "+91" {
 		t.Fatalf("MobileE164 = %q, want +91 and ten digits", got)
 	}

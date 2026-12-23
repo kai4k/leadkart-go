@@ -56,8 +56,7 @@ import (
 //     TestTenantRepository_Add_PersistsOutboxEventInSameTx for the
 //     canonical pattern.
 //
-// arch-test:no-negative-fixture — the assertion target is the live
-// internal/<module>/adapters/ tree. The test IS the gate.
+// arch-test:no-negative-fixture — walks the live adapters/ integration tests with filepath.Walk; not yet re-rooted for runGate (follow-up: take a root and plant an unmarked integration test).
 func TestArch_AdapterIntegrationTestsHaveSQLContractMarker(t *testing.T) {
 	t.Parallel()
 

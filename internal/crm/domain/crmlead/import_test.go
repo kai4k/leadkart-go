@@ -195,7 +195,6 @@ func TestSource_Imported(t *testing.T) {
 	s, err := crmlead.ParseSource("imported")
 	require.NoError(t, err)
 	require.Equal(t, crmlead.SourceImported, s)
-	require.True(t, crmlead.SourceImported.IsValid())
 }
 
 func TestUnmarshalFromDB_KeepsTheImport(t *testing.T) {

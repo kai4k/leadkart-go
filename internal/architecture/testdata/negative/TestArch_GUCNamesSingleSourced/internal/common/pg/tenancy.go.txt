@@ -1,0 +1,3 @@
+package pg
+
+const GUCTenantID = "app.tenant_id"

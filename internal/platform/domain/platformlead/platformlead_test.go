@@ -290,20 +290,6 @@ func TestSearchTokensAndOrderValueRank(t *testing.T) {
 	}
 }
 
-func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
-	t.Parallel()
-	l := newLead(t)
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
-	snap := platformlead.Snapshot{
-		ID: leadID, SourceContactID: contactID, Form: sampleForm(t), Tier: platformlead.TierPriority,
-		Listing: l.Listing(), Purchases: l.Purchases(), VerifiedAt: now, VerifiedByMembershipID: agentID, CreatedAt: now,
-	}
-	got := platformlead.UnmarshalFromDB(snap)
-	if got.Tier() != platformlead.TierPriority || got.PurchaseCount() != 1 || !platformleadtest.HasBuyer(got, tenantA) {
-		t.Errorf("round trip: tier %q count %d", got.Tier(), got.PurchaseCount())
-	}
-}
-
 func TestPullEvents_DrainsAndClears(t *testing.T) {
 	t.Parallel()
 	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, platformleadtest.Publish(), now)

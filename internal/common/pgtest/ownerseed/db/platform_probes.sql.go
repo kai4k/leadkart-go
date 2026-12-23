@@ -322,6 +322,16 @@ func (q *Queries) RejectContactAndMoveItToMobile(ctx context.Context, arg Reject
 	return err
 }
 
+const rewriteContactsCompact = `-- name: RewriteContactsCompact :exec
+VACUUM (FULL) platform.unverified_contacts
+`
+
+// Packs every heap page full, so no page but the last has room for an update to stay HOT (see UpdateStreetOfAThirdOfContacts).
+func (q *Queries) RewriteContactsCompact(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, rewriteContactsCompact)
+	return err
+}
+
 const thousandthContactByCreated = `-- name: ThousandthContactByCreated :one
 SELECT id::text FROM platform.unverified_contacts ORDER BY created_at, id OFFSET 999 LIMIT 1
 `

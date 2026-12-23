@@ -12,39 +12,46 @@
 // halves are held by the round trips (pagination/bindtest, the query tests that decode the cursor a page issued, the readers' integration tests).
 //
 // arch-test:no-synctest — purely static AST analysis; no goroutines, no time-bound, no DB.
-// arch-test:no-negative-fixture — the recorded RED is the mutation: swapping the mint key of one list for another's (inventory product movements) fails it.
 
 package architecture_test
 
 import (
+	"fmt"
 	"go/ast"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 // Scope: production — the keys are named by production code; a test that seals its own cursor names a key too and would hide a key no production file mints.
 func TestArch_EveryListKeyHasADecodeSiteAndAMintSite(t *testing.T) {
 	t.Parallel()
-	keys := listKeyConstants(t)
-	require.NotEmpty(t, keys)
+	runGate(t, "TestArch_EveryListKeyHasADecodeSiteAndAMintSite", checkEveryListKeyHasADecodeSiteAndAMintSite)
+}
+
+func checkEveryListKeyHasADecodeSiteAndAMintSite(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	keys := listKeyConstants(t, root, ext)
+	if len(keys) == 0 {
+		return []finding{{key: "internal/common/pagination/lists.go", msg: "holds no list key constant (or is missing): the gate is scanning nothing"}}
+	}
 	ports, mints := map[string]bool{}, map[string]bool{}
 	scopes := map[string]map[string]bool{}
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if strings.Contains(slash, "/common/pagination/") || inTestPackage(slash) {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if strings.HasPrefix(rel, "internal/common/pagination/") || inTestPackage(rel) {
 			return // an in-memory fake (…test/) is no mint of production: it names a key its own way, and would hide a production mint that does not
 		}
-		_, f := parseFile(t, path, src)
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.SelectorExpr:
 				if key, ok := listKeyOf(x); ok {
 					// the decode is the port's, or a command's that walks a list's pages itself (the bulk transfers read the lists they move)
-					if strings.Contains(slash, "/ports/") || strings.Contains(slash, "/app/command/") {
+					if strings.Contains(rel, "/ports/") || strings.Contains(rel, "/app/command/") {
 						ports[key] = true
 					} else {
 						mints[key] = true
@@ -67,20 +74,22 @@ func TestArch_EveryListKeyHasADecodeSiteAndAMintSite(t *testing.T) {
 			return true
 		})
 	})
+	var out []finding
 	for _, key := range keys {
 		if _, ok := decodedThroughAHelper[key]; ok {
 			ports[key] = true
 		}
 		if !ports[key] {
-			t.Errorf("pagination.%s is named by no port: nothing decodes the cursors it mints", key)
+			out = append(out, finding{key: "pagination." + key + ":decode", msg: "named by no port: nothing decodes the cursors it mints"})
 		}
 		if !mints[key] {
-			t.Errorf("pagination.%s is named by nothing outside the ports: nothing mints the cursors its port decodes", key)
+			out = append(out, finding{key: "pagination." + key + ":mint", msg: "named by nothing outside the ports: nothing mints the cursors its port decodes"})
 		}
 		if len(scopes[key]) > 1 {
-			t.Errorf("pagination.%s is bound with more than one scope constructor (%v): a cursor minted under one is refused by the other", key, scopeNames(scopes[key]))
+			out = append(out, finding{key: "pagination." + key + ":scope", msg: fmt.Sprintf("bound with more than one scope constructor (%v): a cursor minted under one is refused by the other", scopeNames(scopes[key]))})
 		}
 	}
+	return out
 }
 
 // decodedThroughAHelper are the keys a port names through the function that picks them (the approvals endpoint's two boxes are two lists), the
@@ -122,15 +131,17 @@ func listKeyOf(s *ast.SelectorExpr) (string, bool) {
 }
 
 // listKeyConstants are the constants of pagination/lists.go.
-func listKeyConstants(t *testing.T) []string {
+func listKeyConstants(t *testing.T, root, ext string) []string {
 	t.Helper()
-	path := filepath.Join(internalDir(t), "common", "pagination", "lists.go")
 	var out []string
-	walkGoFiles(t, filepath.Dir(path), false, func(p string, src []byte) {
-		if filepath.Base(p) != "lists.go" {
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if rel != "internal/common/pagination/lists.go" {
 			return
 		}
-		_, f := parseFile(t, p, src)
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
 		for _, d := range f.Decls {
 			gd, ok := d.(*ast.GenDecl)
 			if !ok {

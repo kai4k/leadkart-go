@@ -38,6 +38,7 @@ func TestArch_RefreshFamilies_AreNeverDeleted(t *testing.T) {
 		}
 	}
 	root := repoRootDir(t)
+	examined := 0
 	for _, dir := range []string{"internal", "cmd", "migrations", "scripts", "docker"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
@@ -46,6 +47,7 @@ func TestArch_RefreshFamilies_AreNeverDeleted(t *testing.T) {
 			if strings.HasSuffix(p, "_test.go") || !scannedForFamilyDeletes(p) {
 				return nil
 			}
+			examined++
 			src := mustReadFile(t, p)
 			if strings.HasSuffix(p, ".sql") {
 				src, _, _ = strings.Cut(src, "-- +goose Down") // a down migration may drop the table
@@ -58,6 +60,9 @@ func TestArch_RefreshFamilies_AreNeverDeleted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if examined == 0 {
+		t.Fatal("no source file examined: the gate scanned nothing")
 	}
 	repo := mustReadFile(t, filepath.Join(root, "internal/identity/domain/refreshtoken/repository.go"))
 	if m := regexp.MustCompile(`(?m)^\s+(Delete|Remove|Purge)[A-Za-z]*\(`).FindString(repo); m != "" {

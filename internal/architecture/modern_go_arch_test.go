@@ -752,15 +752,14 @@ func checkNoNewTimeFormatStrings(t *testing.T, root, ext string) []finding {
 // _test.go (line-by-line source scanning) and are out of scope.
 // Production was confirmed clean before this gate landed.
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (introduce a production
-// `for _, x := range strings.Split(...)` → RED). A committed fixture would
-// itself be the banned shape; the AST range-over-Split matcher IS the
-// fitness function.
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_RangeOverSplitUsesSeq(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_RangeOverSplitUsesSeq", checkRangeOverSplitUsesSeq)
+}
+
+func checkRangeOverSplitUsesSeq(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// pkg.Fn → the Seq replacement to suggest.
 	splitFns := map[string]map[string]string{
@@ -768,15 +767,12 @@ func TestArch_RangeOverSplitUsesSeq(t *testing.T) {
 		"bytes":   {"Split": "SplitSeq", "Fields": "FieldsSeq"},
 	}
 
-	type violation struct {
-		file string
-		line int
-		repl string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			rs, ok := n.(*ast.RangeStmt)
 			if !ok {
@@ -795,21 +791,12 @@ func TestArch_RangeOverSplitUsesSeq(t *testing.T) {
 			if !ok {
 				return true
 			}
-			violations = append(violations, violation{
-				file: pathToSlash(path),
-				line: fset.Position(rs.Pos()).Line,
-				repl: pkg + "." + seq,
-			})
+			out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: range over Split/Fields; use %s instead", fset.Position(rs.Pos()).Line, pkg+"."+seq)})
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d production `for range %s.Split/Fields(...)` loop(s) — use the Go 1.24 iterator variant (no up-front slice allocation):", len(violations), "strings|bytes")
-		for _, v := range violations {
-			t.Errorf("  %s:%d — range over Split/Fields; use %s instead", v.file, v.line, v.repl)
-		}
-	}
+	return append(out, vacuous(examined, "production Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -833,21 +820,17 @@ func TestArch_RangeOverSplitUsesSeq(t *testing.T) {
 // WaitGroup user (internal/common/obs/health.go) already uses wg.Go();
 // production was confirmed clean before this gate landed.
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (rewrite health.go's wg.Go(...) back
-// into wg.Add(1)+go func(){defer wg.Done()} → RED). A committed fixture
-// would itself be the banned shape; the AST go-func-with-Done matcher IS
-// the fitness function.
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_WaitGroupUsesWgGo(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_WaitGroupUsesWgGo", checkWaitGroupUsesWgGo)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
+func checkWaitGroupUsesWgGo(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	var out []finding
+	examined := 0
 
 	// closureCallsDone reports whether the FuncLit body contains a
 	// `<x>.Done()` call (the WaitGroup.Done bookkeeping that wg.Go folds in).
@@ -871,8 +854,9 @@ func TestArch_WaitGroupUsesWgGo(t *testing.T) {
 		return found
 	}
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			gs, ok := n.(*ast.GoStmt)
 			if !ok {
@@ -883,21 +867,13 @@ func TestArch_WaitGroupUsesWgGo(t *testing.T) {
 				return true
 			}
 			if closureCallsDone(lit) {
-				violations = append(violations, violation{
-					file: pathToSlash(path),
-					line: fset.Position(gs.Pos()).Line,
-				})
+				out = append(out, finding{key: rel, msg: fmt.Sprintf("line %d: go func with wg.Done(): use wg.Go(func(){ ... })", fset.Position(gs.Pos()).Line)})
 			}
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d hand-spawned `go func(){ defer wg.Done(); ... }()` goroutine(s) — Go 1.25: use wg.Go(fn), which folds the Add/Done bookkeeping in and can't desync the counter:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — go func with wg.Done() (use wg.Go(func(){ ... }))", v.file, v.line)
-		}
-	}
+	return append(out, vacuous(examined, "production Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -916,14 +892,14 @@ func TestArch_WaitGroupUsesWgGo(t *testing.T) {
 // `func min(a, b int) int` lives in meta_arch_test.go (a _test.go file,
 // out of scope); production was confirmed clean before this gate landed.
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (add a production `func min(a, b int)
-// int` → RED). A committed fixture would itself be the banned shape; the
-// AST func-decl matcher IS the fitness function.
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_NoHandRolledMinMax(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoHandRolledMinMax", checkNoHandRolledMinMax)
+}
+
+func checkNoHandRolledMinMax(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	numericOrString := map[string]bool{
 		"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
@@ -956,15 +932,12 @@ func TestArch_NoHandRolledMinMax(t *testing.T) {
 		return len(types) == 2 && types[0] == types[1]
 	}
 
-	type violation struct {
-		file string
-		line int
-		name string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok || fd.Recv != nil { // methods are not the shadow
@@ -976,20 +949,11 @@ func TestArch_NoHandRolledMinMax(t *testing.T) {
 			if !twoOrderedSameTypedParams(fd.Type.Params) {
 				continue
 			}
-			violations = append(violations, violation{
-				file: pathToSlash(path),
-				line: fset.Position(fd.Pos()).Line,
-				name: fd.Name.Name,
-			})
+			out = append(out, finding{key: rel + ":" + fd.Name.Name, msg: fmt.Sprintf("line %d: func %s(a, b T) T shadows the builtin", fset.Position(fd.Pos()).Line, fd.Name.Name)})
 		}
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d hand-rolled top-level func min/max shadowing the Go 1.21 builtins — delete it and use the predeclared min/max:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — func %s(a, b T) T (use the builtin)", v.file, v.line, v.name)
-		}
-	}
+	return append(out, vacuous(examined, "production Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -1021,14 +985,14 @@ func TestArch_NoHandRolledMinMax(t *testing.T) {
 // call nodes). sort.Sort and sort.Search are NOT banned — they have no
 // drop-in slices replacement.
 //
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test in
-// the deliverable (reintroduce a sort.Slice call → RED; revert → GREEN). A
-// committed fixture would itself be the banned shape; the AST matcher IS
-// the fitness function.
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_NoLegacySortPackage(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoLegacySortPackage", checkNoLegacySortPackage)
+}
+
+func checkNoLegacySortPackage(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// Superseded by slices. Maps name → the canonical replacement shown in
 	// the failure message.
@@ -1040,15 +1004,12 @@ func TestArch_NoLegacySortPackage(t *testing.T) {
 		"Float64s":    "slices.Sort(s)",
 	}
 
-	type violation struct {
-		file string
-		line int
-		fn   string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), true, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -1061,22 +1022,12 @@ func TestArch_NoLegacySortPackage(t *testing.T) {
 			if _, banned := replacement[name]; !banned {
 				return true
 			}
-			violations = append(violations, violation{
-				file: pathToSlash(path),
-				line: fset.Position(call.Pos()).Line,
-				fn:   "sort." + name,
-			})
+			out = append(out, finding{key: rel + ":sort." + name, msg: fmt.Sprintf("line %d: sort.%s(...) → %s", fset.Position(call.Pos()).Line, name, replacement[name])})
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d legacy sort.* call(s) — Go 1.21: use the slices package instead of the reflection-based sort convenience funcs:", len(violations))
-		for _, v := range violations {
-			name := v.fn[len("sort."):]
-			t.Errorf("  %s:%d — %s(...) → %s", v.file, v.line, v.fn, replacement[name])
-		}
-	}
+	return append(out, vacuous(examined, "Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -1101,20 +1052,17 @@ func TestArch_NoLegacySortPackage(t *testing.T) {
 // a nice-to-have, not a correctness concern, and test fixtures occasionally
 // want a named local for clarity.
 //
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test
-// (reintroduce `t := true; return &t` → RED; revert → GREEN). A committed
-// fixture would be the banned shape itself.
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_NoAddressOfThrowawayLocal(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoAddressOfThrowawayLocal", checkNoAddressOfThrowawayLocal)
+}
 
-	type violation struct {
-		file string
-		line int
-		name string
-	}
-	var violations []violation
+func checkNoAddressOfThrowawayLocal(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	var out []finding
+	examined := 0
 
 	isConstLiteral := func(e ast.Expr) bool {
 		switch v := e.(type) {
@@ -1140,8 +1088,9 @@ func TestArch_NoAddressOfThrowawayLocal(t *testing.T) {
 		return false
 	}
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			block, ok := n.(*ast.BlockStmt)
 			if !ok {
@@ -1164,22 +1113,13 @@ func TestArch_NoAddressOfThrowawayLocal(t *testing.T) {
 				if !ok || !returnsAddressOf(ret, lhs.Name) {
 					continue
 				}
-				violations = append(violations, violation{
-					file: pathToSlash(path),
-					line: fset.Position(assign.Pos()).Line,
-					name: lhs.Name,
-				})
+				out = append(out, finding{key: rel + ":" + lhs.Name, msg: fmt.Sprintf("line %d: `%s := <lit>; return &%s` → `return new(<lit>)`", fset.Position(assign.Pos()).Line, lhs.Name, lhs.Name)})
 			}
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d throwaway-local-then-address site(s) — Go 1.26: return new(<literal>) instead of `x := lit; return &x`:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — `%s := <lit>; return &%s` → `return new(<lit>)`", v.file, v.line, v.name, v.name)
-		}
-	}
+	return append(out, vacuous(examined, "production Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -1197,12 +1137,14 @@ func TestArch_NoAddressOfThrowawayLocal(t *testing.T) {
 //
 // Scope: production struct definitions (.go under internal/, non-test).
 //
-// arch-test:no-negative-fixture — RED→GREEN proof is the mutation test
-// (re-add `omitempty` on a *time.Time field → RED; revert → GREEN).
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_TimeFieldsUseOmitzero(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TimeFieldsUseOmitzero", checkTimeFieldsUseOmitzero)
+}
+
+func checkTimeFieldsUseOmitzero(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	isTimeType := func(e ast.Expr) bool {
 		if star, ok := e.(*ast.StarExpr); ok {
@@ -1219,15 +1161,12 @@ func TestArch_TimeFieldsUseOmitzero(t *testing.T) {
 		return sel.Sel.Name == "Time" || sel.Sel.Name == "Duration"
 	}
 
-	type violation struct {
-		file  string
-		line  int
-		field string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	walkGoFiles(t, internalDir(t), false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		examined++
+		fset, f := parseFile(t, rel, src)
 		ast.Inspect(f, func(n ast.Node) bool {
 			st, ok := n.(*ast.StructType)
 			if !ok || st.Fields == nil {
@@ -1255,20 +1194,11 @@ func TestArch_TimeFieldsUseOmitzero(t *testing.T) {
 				if len(field.Names) > 0 {
 					name = field.Names[0].Name
 				}
-				violations = append(violations, violation{
-					file:  pathToSlash(path),
-					line:  fset.Position(field.Pos()).Line,
-					field: name,
-				})
+				out = append(out, finding{key: rel + ":" + name, msg: fmt.Sprintf("line %d: time field %s tagged omitempty: use omitzero", fset.Position(field.Pos()).Line, name)})
 			}
 			return true
 		})
 	})
 
-	if len(violations) > 0 {
-		t.Errorf("%d time.Time/time.Duration field(s) tagged json:\",omitempty\" — Go 1.24: use \",omitzero\":", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — field %s", v.file, v.line, v.field)
-		}
-	}
+	return append(out, vacuous(examined, "production Go file")...)
 }

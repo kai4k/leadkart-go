@@ -1,0 +1,18 @@
+package query
+
+import "example.com/internal/demo/domain/lead"
+
+type View struct{ ID string }
+
+type GetBad struct{}
+
+// Handle leaks the aggregate.
+func (GetBad) Handle() (*lead.Lead, error) { return nil, nil }
+
+type GetPageBad struct{}
+
+func (GetPageBad) Handle() ([]*lead.Lead, error) { return nil, nil }
+
+type GetGood struct{}
+
+func (GetGood) Handle() (View, error) { return View{}, nil }

@@ -22,6 +22,11 @@ func TestQueryCounter_CountsTraceQueryStarts(t *testing.T) {
 	if got := c.Count(); got != 5 {
 		t.Errorf("Count() = %d, want 5", got)
 	}
+
+	c.TraceQueryEnd(t.Context(), nil, pgx.TraceQueryEndData{})
+	if got := c.Count(); got != 5 {
+		t.Errorf("Count() after End = %d, want 5 (Start counts, End is no-op)", got)
+	}
 }
 
 func TestQueryCounter_ResetZeroes(t *testing.T) {
@@ -33,16 +38,5 @@ func TestQueryCounter_ResetZeroes(t *testing.T) {
 	c.Reset()
 	if got := c.Count(); got != 0 {
 		t.Errorf("Count() after Reset = %d, want 0", got)
-	}
-}
-
-func TestQueryCounter_TraceQueryEnd_IsNoOp(t *testing.T) {
-	t.Parallel()
-
-	c := &pg.QueryCounter{}
-	c.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{})
-	c.TraceQueryEnd(t.Context(), nil, pgx.TraceQueryEndData{})
-	if got := c.Count(); got != 1 {
-		t.Errorf("Count() after End-only = %d, want 1 (Start counts, End is no-op)", got)
 	}
 }

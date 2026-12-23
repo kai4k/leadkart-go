@@ -1,0 +1,1 @@
+internal/orders/domain/order/order.go:github.com/jackc/pgx/v5

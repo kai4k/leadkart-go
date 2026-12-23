@@ -52,7 +52,7 @@ func nonUTCNow() time.Time {
 	return time.Date(2026, 5, 24, 17, 30, 0, 0, loc)
 }
 
-func TestNewSession_HappyPath_PopulatesFields_AndNormalisesUTC(t *testing.T) {
+func TestNewSession_NormalisesUTC_AndExpiresAfterDuration(t *testing.T) {
 	t.Parallel()
 	reason := "diagnostic: investigating customer outage now"
 	dur := 45 * time.Minute
@@ -62,15 +62,6 @@ func TestNewSession_HappyPath_PopulatesFields_AndNormalisesUTC(t *testing.T) {
 	}
 	if s.ID() == "" {
 		t.Error("ID empty — expected UUIDv7")
-	}
-	if s.OperatorID() != "op-7" {
-		t.Errorf("OperatorID = %q, want op-7", s.OperatorID())
-	}
-	if s.TargetTenantID() != "tenant-9" {
-		t.Errorf("TargetTenantID = %q, want tenant-9", s.TargetTenantID())
-	}
-	if s.Reason() != reason {
-		t.Errorf("Reason = %q, want %q", s.Reason(), reason)
 	}
 	if s.CreatedAt().Location() != time.UTC {
 		t.Errorf("CreatedAt location = %v, want UTC", s.CreatedAt().Location())

@@ -15,16 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
-func TestNewListImpersonationSessionsHandler_PanicsOnNilStore(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListImpersonationSessionsHandler(nil, tenanttest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-}
-
 func TestListImpersonationSessions_RejectsEmptyOperator(t *testing.T) {
 	t.Parallel()
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
@@ -162,4 +152,11 @@ func TestListImpersonationSessions_EachSessionCarriesItsOwnTenantsCurrentName(t 
 		t.Fatal(err)
 	}
 	check("Acme Renamed")
+}
+
+func TestNewListImpersonationSessionsHandler_PanicsOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"ListImpersonationSessions": func() { query.NewListImpersonationSessionsHandler(nil, tenanttest.NewFakeRepository()) },
+	})
 }

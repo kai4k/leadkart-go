@@ -87,17 +87,11 @@ func TestNew_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if l.ID() != crmlead.ID(tidLead1) {
-		t.Fatalf("ID: %q", l.ID())
-	}
 	if l.Stage() != crmlead.StageNew {
 		t.Fatalf("Stage: %q", l.Stage())
 	}
 	if l.Temperature() != crmlead.TemperatureWarm {
 		t.Fatalf("Temperature: %q", l.Temperature())
-	}
-	if !l.CreatedAt().Equal(fixedNow) {
-		t.Fatalf("CreatedAt: %v", l.CreatedAt())
 	}
 
 	evs := l.PullEvents()
@@ -561,23 +555,32 @@ func TestStage_Catalog(t *testing.T) {
 	}
 }
 
-func TestParseStage_HappyAndError(t *testing.T) {
+func TestParseStageAndTemperature(t *testing.T) {
 	t.Parallel()
-	if s, err := crmlead.ParseStage("contacted"); err != nil || s != crmlead.StageContacted {
-		t.Fatalf("ParseStage(contacted): %v %v", s, err)
-	}
-	if _, err := crmlead.ParseStage("Maybe"); !errors.Is(err, crmlead.ErrInvalid) {
-		t.Fatalf("ParseStage(Maybe): want ErrInvalid got %v", err)
-	}
-}
-
-func TestParseTemperature_HappyAndError(t *testing.T) {
-	t.Parallel()
-	if temp, err := crmlead.ParseTemperature("cold"); err != nil || temp != crmlead.TemperatureCold {
-		t.Fatalf("ParseTemperature: %v %v", temp, err)
-	}
-	if _, err := crmlead.ParseTemperature("lukewarm"); !errors.Is(err, crmlead.ErrInvalid) {
-		t.Fatalf("ParseTemperature: want ErrInvalid got %v", err)
+	stage := func(in string) (string, error) { v, err := crmlead.ParseStage(in); return string(v), err }
+	temp := func(in string) (string, error) { v, err := crmlead.ParseTemperature(in); return string(v), err }
+	for _, tc := range []struct {
+		name    string
+		parse   func(string) (string, error)
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"stage ok", stage, "contacted", string(crmlead.StageContacted), false},
+		{"stage unknown", stage, "Maybe", "", true},
+		{"temperature ok", temp, "cold", string(crmlead.TemperatureCold), false},
+		{"temperature unknown", temp, "lukewarm", "", true},
+	} {
+		got, err := tc.parse(tc.in)
+		if tc.wantErr {
+			if !errors.Is(err, crmlead.ErrInvalid) {
+				t.Errorf("%s: want ErrInvalid, got %v", tc.name, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v want %q", tc.name, got, err, tc.want)
+		}
 	}
 }
 

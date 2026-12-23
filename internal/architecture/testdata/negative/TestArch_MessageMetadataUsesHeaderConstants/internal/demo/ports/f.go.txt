@@ -1,0 +1,5 @@
+package ports
+
+func bad(msg M) { msg.Metadata.Set("event_type", "x") }
+
+func good(msg M) { msg.Metadata.Set(messaging.HeaderEventType, "x") }

@@ -70,11 +70,7 @@ import (
 // Orphan PRODUCERS (a Topic() with no consumer yet) are ALLOWED — not
 // every event has a subscriber. They're logged as info only.
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (flip platform LeadPurchasedV1.Topic()
-// to a hyphen variant → this gate goes RED). A sibling fixture file with
-// a dangling consumed topic would itself be the banned shape under the
-// path-anchored walk; the bijection matcher IS the fitness function.
+// arch-test:no-negative-fixture — multi-pass scan over every module's integrationevents/ and subscriber filters at once; not yet re-rooted for runGate (follow-up: take a root and plant a dangling consumed topic).
 //
 // arch-test:no-synctest — purely-static analysis test.
 //
@@ -465,11 +461,7 @@ func topicFromCompositeLitDotTopic(call *ast.CallExpr, producedByTypeName map[st
 //   - only schema qualifiers in the known-app-schema set are considered;
 //   - same-migration references are fine (the CREATE is in the same file).
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (add `CREATE INDEX … ON platform.outbox`
-// to identity_init → RED). A committed fixture migration referencing a
-// later schema would itself be the broken-migration shape this gate
-// exists to ban; the ordered-scan matcher IS the fitness function.
+// arch-test:no-negative-fixture — reads the live ordered migration set through loadMigrations; not yet re-rooted for runGate (follow-up: take a migrations root and plant a later-schema reference).
 //
 // arch-test:no-synctest — purely-static analysis test.
 func TestArch_MigrationDoesNotReferenceLaterSchema(t *testing.T) {
@@ -607,150 +599,138 @@ func stripSQLLiterals(s string) string {
 // search.go is already FIXED (disjoint per-goroutine locals composed after
 // Wait), so this gate is GREEN now.
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (reintroduce a shared `view.HasPartial
-// = true` write from both closures in search.go → RED). A committed
-// fixture file with a racy closure would itself be the banned shape; the
-// AST free-variable-assignment matcher IS the fitness function.
-//
 // arch-test:no-synctest — purely-static analysis test.
 //
 // Scope: production — errgroup fan-out lives in production app/ query
 // handlers; test files may share state under their own discipline.
 func TestArch_ErrgroupClosuresNoSharedWrite(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ErrgroupClosuresNoSharedWrite", checkErrgroupClosuresNoSharedWrite)
+}
 
-	type violation struct {
-		file string
-		line int
-		name string
-	}
-	var violations []violation
+func checkErrgroupClosuresNoSharedWrite(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
-	for _, mod := range modulesUnderInternal(t) {
-		appDir := filepath.Join(internalDir(t), mod, "app")
-		walkGoFiles(t, appDir, false, func(path string, src []byte) {
-			imports := parseImports(t, path, src)
-			usesErrgroup := false
-			for _, imp := range imports {
-				if imp == "golang.org/x/sync/errgroup" {
-					usesErrgroup = true
-					break
-				}
+	var out []finding
+	examined := 0
+
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "app") {
+			return
+		}
+		examined++
+		_, pf := parseFile(t, rel, src)
+		imports := importPaths(pf)
+		usesErrgroup := false
+		for _, imp := range imports {
+			if imp == "golang.org/x/sync/errgroup" {
+				usesErrgroup = true
+				break
 			}
-			if !usesErrgroup {
-				return
-			}
-			fset, f := parseFile(t, path, src)
+		}
+		if !usesErrgroup {
+			return
+		}
+		fset, f := parseFile(t, rel, src)
 
-			ast.Inspect(f, func(n ast.Node) bool {
-				outer, ok := n.(*ast.FuncDecl)
-				if !ok || outer.Body == nil {
+		ast.Inspect(f, func(n ast.Node) bool {
+			outer, ok := n.(*ast.FuncDecl)
+			if !ok || outer.Body == nil {
+				return true
+			}
+			// Variables declared at the enclosing-function scope (params,
+			// receiver, named results, and `:=` / var decls in the body).
+			// An ASSIGNMENT to one of these inside a g.Go closure is a
+			// FREE (captured-by-reference) write.
+			enclosing := collectEnclosingVars(outer)
+
+			// Per closure: the set of free variables it writes (unguarded)
+			// + the line of the first such write (for diagnostics).
+			type closureWrites struct {
+				vars map[string]int // free var -> first write line
+			}
+			var closures []closureWrites
+
+			ast.Inspect(outer.Body, func(m ast.Node) bool {
+				call, ok := m.(*ast.CallExpr)
+				if !ok {
 					return true
 				}
-				// Variables declared at the enclosing-function scope (params,
-				// receiver, named results, and `:=` / var decls in the body).
-				// An ASSIGNMENT to one of these inside a g.Go closure is a
-				// FREE (captured-by-reference) write.
-				enclosing := collectEnclosingVars(outer)
-
-				// Per closure: the set of free variables it writes (unguarded)
-				// + the line of the first such write (for diagnostics).
-				type closureWrites struct {
-					vars map[string]int // free var -> first write line
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Go" || len(call.Args) != 1 {
+					return true
 				}
-				var closures []closureWrites
+				lit, ok := call.Args[0].(*ast.FuncLit)
+				if !ok || lit.Body == nil {
+					return true
+				}
+				closureLocals := collectClosureLocals(lit)
+				guarded := closureUsesMutexOrAtomic(lit)
+				cw := closureWrites{vars: map[string]int{}}
 
-				ast.Inspect(outer.Body, func(m ast.Node) bool {
-					call, ok := m.(*ast.CallExpr)
+				ast.Inspect(lit.Body, func(k ast.Node) bool {
+					as, ok := k.(*ast.AssignStmt)
 					if !ok {
 						return true
 					}
-					sel, ok := call.Fun.(*ast.SelectorExpr)
-					if !ok || sel.Sel.Name != "Go" || len(call.Args) != 1 {
-						return true
-					}
-					lit, ok := call.Args[0].(*ast.FuncLit)
-					if !ok || lit.Body == nil {
-						return true
-					}
-					closureLocals := collectClosureLocals(lit)
-					guarded := closureUsesMutexOrAtomic(lit)
-					cw := closureWrites{vars: map[string]int{}}
-
-					ast.Inspect(lit.Body, func(k ast.Node) bool {
-						as, ok := k.(*ast.AssignStmt)
-						if !ok {
-							return true
+					for _, lhs := range as.Lhs {
+						base, isIndexedConst := assignTargetBase(lhs)
+						if base == "" {
+							continue
 						}
-						for _, lhs := range as.Lhs {
-							base, isIndexedConst := assignTargetBase(lhs)
-							if base == "" {
-								continue
-							}
-							// Indexed write with a CONSTANT index to a free slice
-							// is the disjoint-cell fan-in pattern — safe.
-							if isIndexedConst {
-								continue
-							}
-							if closureLocals[base] {
-								continue // closure-local, not free
-							}
-							if !enclosing[base] {
-								continue // not an enclosing-scope var (e.g. pkg-level)
-							}
-							if guarded {
-								continue // mutex/atomic guards the write
-							}
-							if _, seen := cw.vars[base]; !seen {
-								cw.vars[base] = fset.Position(as.Pos()).Line
-							}
+						// Indexed write with a CONSTANT index to a free slice
+						// is the disjoint-cell fan-in pattern — safe.
+						if isIndexedConst {
+							continue
 						}
-						return true
-					})
-					closures = append(closures, cw)
+						if closureLocals[base] {
+							continue // closure-local, not free
+						}
+						if !enclosing[base] {
+							continue // not an enclosing-scope var (e.g. pkg-level)
+						}
+						if guarded {
+							continue // mutex/atomic guards the write
+						}
+						if _, seen := cw.vars[base]; !seen {
+							cw.vars[base] = fset.Position(as.Pos()).Line
+						}
+					}
 					return true
 				})
-
-				// SOUND RULE — flag a free variable only when ≥2 SIBLING
-				// closures of the same errgroup write it. That is the actual
-				// data race: two goroutines mutating the same shared cell
-				// concurrently. DISJOINT per-goroutine writes (search.go's
-				// fixed shape — closure A writes `persons`, closure B writes
-				// `tenants`) are NOT a race and do NOT flag. The reintroduced
-				// defect (BOTH closures writing the same `view.HasPartial`)
-				// has the same var in ≥2 closures → flagged. This keeps the
-				// gate green repo-wide while still catching the mutation.
-				writerCount := map[string]int{}
-				firstLine := map[string]int{}
-				for _, cw := range closures {
-					for v, ln := range cw.vars {
-						writerCount[v]++
-						if _, ok := firstLine[v]; !ok {
-							firstLine[v] = ln
-						}
-					}
-				}
-				for v, count := range writerCount {
-					if count >= 2 {
-						violations = append(violations, violation{
-							file: pathToSlash(path),
-							line: firstLine[v],
-							name: v,
-						})
-					}
-				}
+				closures = append(closures, cw)
 				return true
 			})
-		})
-	}
 
-	if len(violations) > 0 {
-		t.Errorf("%d enclosing-scope variable(s) written by ≥2 SIBLING errgroup g.Go closures without a mutex/atomic — concurrent goroutines racing on the same shared cell (the search.go data-race class). Give each goroutine its own local + compose after g.Wait(), use a channel, or a distinct constant slice index:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — free variable %q written by multiple concurrent g.Go closures", v.file, v.line, v.name)
-		}
-	}
+			// SOUND RULE — flag a free variable only when ≥2 SIBLING
+			// closures of the same errgroup write it. That is the actual
+			// data race: two goroutines mutating the same shared cell
+			// concurrently. DISJOINT per-goroutine writes (search.go's
+			// fixed shape — closure A writes `persons`, closure B writes
+			// `tenants`) are NOT a race and do NOT flag. The reintroduced
+			// defect (BOTH closures writing the same `view.HasPartial`)
+			// has the same var in ≥2 closures → flagged. This keeps the
+			// gate green repo-wide while still catching the mutation.
+			writerCount := map[string]int{}
+			firstLine := map[string]int{}
+			for _, cw := range closures {
+				for v, ln := range cw.vars {
+					writerCount[v]++
+					if _, ok := firstLine[v]; !ok {
+						firstLine[v] = ln
+					}
+				}
+			}
+			for v, count := range writerCount {
+				if count >= 2 {
+					out = append(out, finding{rel + ":" + v, "free variable " + v + " written by multiple concurrent g.Go closures"})
+				}
+			}
+			return true
+		})
+	})
+
+	return append(out, vacuous(examined, "app file")...)
 }
 
 // collectEnclosingVars returns the set of identifier names introduced at

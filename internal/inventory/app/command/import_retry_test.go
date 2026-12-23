@@ -229,21 +229,15 @@ func TestImportBatches_ReleasedRowsOfAnotherImportFailClosed(t *testing.T) {
 	require.Empty(t, w.events.got)
 }
 
-func TestNewImportProductsHandler_PanicsOnNilNow(t *testing.T) {
+func TestImportHandlers_PanicOnNilNow(t *testing.T) {
 	t.Parallel()
-	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+	pw, bw := newProductWorld(t, commercepolicy.DrugScheduleOptional), newBatchWorld(t)
 	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
 	require.Panics(t, func() {
-		command.NewImportProductsHandler(&fakeUoW{}, w.products, pol, w.suppliers, newFakeHeldRows(), w.events, nil, testNewProductID, uuid.New)
+		command.NewImportProductsHandler(&fakeUoW{}, pw.products, pol, pw.suppliers, newFakeHeldRows(), pw.events, nil, testNewProductID, uuid.New)
 	})
-}
-
-func TestNewImportBatchesHandler_PanicsOnNilNow(t *testing.T) {
-	t.Parallel()
-	w := newBatchWorld(t)
-	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
 	require.Panics(t, func() {
-		command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, pol, w.suppliers, newFakeHeldRows(), w.events,
+		command.NewImportBatchesHandler(&fakeUoW{}, bw.batches, bw.products, bw.movements, pol, bw.suppliers, newFakeHeldRows(), bw.events,
 			nil, testNewBatchID, testNewMovementID, uuid.New)
 	})
 }

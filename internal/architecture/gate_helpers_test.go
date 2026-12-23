@@ -417,3 +417,32 @@ func internalModuleOf(p string) (mod, rest string, ok bool) {
 func compositionRootSource(rel string) bool {
 	return strings.HasPrefix(rel, "internal/host/") && !strings.HasPrefix(rel, "internal/host/hosttest/")
 }
+
+// vacuous is the finding of a gate that examined nothing (n == 0): a scan over zero units
+// passes whatever the tree holds, so it fails instead. what names the unit, for the message.
+func vacuous(n int, what string) []finding {
+	if n > 0 {
+		return nil
+	}
+	return []finding{{key: "internal", msg: "the gate examined no " + what + ": it is scanning nothing"}}
+}
+
+// mustWalkGoFiles is walkGoFiles for a root that must exist and hold sources: a missing or
+// empty root fails the test (walkGoFiles itself stays lenient for per-module roots a module
+// may not have). It returns the number of files visited.
+func mustWalkGoFiles(t *testing.T, root string, includeTests bool, fn func(path string, src []byte)) int {
+	t.Helper()
+	if _, err := os.Stat(root); err != nil {
+		t.Errorf("walk root %s: %v: the gate would examine nothing", root, err)
+		return 0
+	}
+	n := 0
+	walkGoFiles(t, root, includeTests, func(path string, src []byte) {
+		n++
+		fn(path, src)
+	})
+	if n == 0 {
+		t.Errorf("walk root %s holds no Go source: the gate would examine nothing", root)
+	}
+	return n
+}

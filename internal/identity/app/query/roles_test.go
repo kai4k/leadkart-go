@@ -15,16 +15,6 @@ import (
 
 // ----- GetRoleHandler ------------------------------------------------------
 
-func TestNewGetRoleHandler_PanicsOnNilRoles(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil roles")
-		}
-	}()
-	_ = query.NewGetRoleHandler(nil, rolehierarchytest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-}
-
 func TestNewGetRoleHandler_NilEdgesAllowed(t *testing.T) {
 	t.Parallel()
 	// Edges may be nil; ctor must not panic, and nil edges means "always root".
@@ -183,16 +173,6 @@ func TestGetRole_PropagatesEdgesError(t *testing.T) {
 
 // ----- ListRolesHandler ----------------------------------------------------
 
-func TestNewListRolesHandler_PanicsOnNilRoles(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil roles")
-		}
-	}()
-	_ = query.NewListRolesHandler(nil, rolehierarchytest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-}
-
 func TestNewListRolesHandler_NilEdgesAllowed(t *testing.T) {
 	t.Parallel()
 	defer func() {
@@ -313,4 +293,12 @@ func TestListRoles_NilEdgesReturnsViewsWithEmptyParent(t *testing.T) {
 	if got.Roles[0].ParentRoleID != "" {
 		t.Errorf("ParentRoleID = %q, want empty", got.Roles[0].ParentRoleID)
 	}
+}
+
+func TestNewRoleHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetRole":   func() { query.NewGetRoleHandler(nil, rolehierarchytest.NewFakeRepository()) },
+		"ListRoles": func() { query.NewListRolesHandler(nil, rolehierarchytest.NewFakeRepository()) },
+	})
 }

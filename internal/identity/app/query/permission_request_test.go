@@ -28,16 +28,6 @@ func newPermissionRequest(t *testing.T, id permissionrequest.ID, tenantID tenanc
 
 // ----- GetPermissionRequestHandler ----------------------------------------
 
-func TestNewGetPermissionRequestHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetPermissionRequestHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestGetPermissionRequest_RejectsZeroInputs(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetPermissionRequestHandler(permissionrequesttest.NewFakeRepository())
@@ -170,16 +160,6 @@ func TestGetPermissionRequest_PropagatesGenericError(t *testing.T) {
 
 // ----- ListMyPermissionRequestsHandler ------------------------------------
 
-func TestNewListMyPermissionRequestsHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListMyPermissionRequestsHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestListMyPermissionRequests_RejectsZeroInputs(t *testing.T) {
 	t.Parallel()
 	h := query.NewListMyPermissionRequestsHandler(permissionrequesttest.NewFakeRepository())
@@ -251,4 +231,12 @@ func TestListMyPermissionRequests_EmptyRepoReturnsEmptyPage(t *testing.T) {
 	if page.HasMore {
 		t.Errorf("HasMore = true on empty")
 	}
+}
+
+func TestNewPermissionRequestHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetPermissionRequest":     func() { query.NewGetPermissionRequestHandler(nil) },
+		"ListMyPermissionRequests": func() { query.NewListMyPermissionRequestsHandler(nil) },
+	})
 }

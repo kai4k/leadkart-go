@@ -49,51 +49,31 @@ import (
 // concern. Test files under orders/domain are allowed to import
 // fakes from sibling <aggregate>test/ packages per TD/TP test-pyramid
 // canon (ADR 0062).
-//
-// arch-test:no-negative-fixture — the assertion target is a
-// production-code import statement (Orders domain → pgx). Creating a
-// fixture file that imports pgx in `internal/orders/domain/...` would
-// itself violate the rule; the test would then catch its own fixture
-// and the fixture would need to be ignored, defeating the purpose.
-// The rule's negative case is the very thing the test prevents.
 func TestArch_OrdersAggregatesDoNotImportPgx(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OrdersAggregatesDoNotImportPgx", checkOrdersAggregatesDoNotImportPgx)
+}
 
+func checkOrdersAggregatesDoNotImportPgx(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	banned := []string{
 		"github.com/jackc/pgx",
 		"github.com/leadkart/leadkart-go/internal/orders/adapters",
 	}
-
-	ordersDomainDir := filepath.Join(internalDir(t), "orders", "domain")
-	if _, err := os.Stat(ordersDomainDir); os.IsNotExist(err) {
-		t.Fatalf("internal/orders/domain not present — every module owns a domain/ tree; its absence is the violation, not a reason to pass")
-	}
-
-	type violation struct {
-		file string
-		imp  string
-	}
-	var violations []violation
-
-	walkGoFiles(t, ordersDomainDir, false, func(path string, src []byte) {
-		for _, imp := range parseImports(t, path, src) {
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal/orders/domain", ext, false, func(rel string, src []byte) {
+		examined++
+		_, f := parseFile(t, rel, src)
+		for _, imp := range importPaths(f) {
 			for _, b := range banned {
 				if strings.HasPrefix(imp, b) {
-					violations = append(violations, violation{file: path, imp: imp})
+					out = append(out, finding{rel + ":" + imp, "orders/domain imports " + imp + " (ADR 0047/0063 §1: driver vocabulary belongs in orders/adapters)"})
 				}
 			}
 		}
 	})
-
-	if len(violations) > 0 {
-		t.Logf("ORDERS-DOMAIN-IMPORT VIOLATIONS — %d", len(violations))
-		t.Logf("Per ADR 0047 + ADR 0063 §1: orders/domain MUST stay pure Go +")
-		t.Logf("identity-domain imports only. Driver vocabulary + sqlc-generated")
-		t.Logf("code belong in orders/adapters.")
-		for _, v := range violations {
-			t.Errorf("%s — forbidden import %q", v.file, v.imp)
-		}
-	}
+	return append(out, vacuous(examined, "orders domain file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -107,10 +87,7 @@ func TestArch_OrdersAggregatesDoNotImportPgx(t *testing.T) {
 //
 // Per ADR 0063 §3 + BRD §A-014.
 //
-// arch-test:no-negative-fixture — the assertion target is the SQL shape of a
-// SINGLE specific production file. A path-anchored matcher reads only that one
-// canonical file, so a sibling fixture with the forbidden `nextval(` shape
-// would not trigger the rule.
+// arch-test:no-negative-fixture — reads the one live SQL file by fixed path; not yet re-rooted for runGate (follow-up: take a root and plant a nextval() file).
 func TestArch_OrdersInvoiceNumberHasGaplessAllocation(t *testing.T) {
 	t.Parallel()
 

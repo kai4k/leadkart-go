@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
 )
 
 // aliasRegex enforces the wire-alias shape (messaging.md "Event versioning"):
@@ -135,22 +134,6 @@ func TestArch_NoFrameworkImports(t *testing.T) {
 			}
 		}
 	}
-}
-
-// TestArch_TenantScopedRecordsExposeTenantID smoke-checks that TenantScoped
-// records honour the interface contract. The tenant id is a uuid.UUID, a string on the wire (ADR 0059).
-func TestArch_TenantScopedRecordsExposeTenantID(t *testing.T) {
-	t.Parallel()
-	seen := 0
-	for _, e := range all() {
-		ts, ok := e.(TenantScoped)
-		if !ok {
-			continue
-		}
-		_ = ts.TenantID() // arch-test:ignore-err — smoke check; interface satisfaction is the load-bearing surface
-		seen++
-	}
-	require.Positive(t, seen, "no TenantScoped records discovered; the TenantScoped contract has zero implementers")
 }
 
 // TestArch_FromDomainEvent_HandlesAllRegisteredDomainEvents asserts

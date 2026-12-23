@@ -3,8 +3,12 @@ package ports
 import (
 	"encoding/json"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/pan"
+	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/stretchr/testify/require"
 	"io"
 	"log/slog"
@@ -41,6 +45,12 @@ func TestWriteTenantMutationResult_MapsOutcomes(t *testing.T) {
 		wantCode string
 	}{
 		{"not found", command.ErrTenantNotFound, http.StatusNotFound, ErrCodeTenantNotFound},
+		{"domain not found", tenant.ErrNotFound, http.StatusNotFound, ErrCodeTenantNotFound},
+		{"version conflict", tenant.VersionConflictError{Current: 7}, http.StatusConflict, ErrCodeTenantVersionConflict},
+		{"invalid tenant", tenant.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeTenantInvalid},
+		{"invalid gstin", gst.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeValidationFailed},
+		{"invalid pan", pan.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeValidationFailed},
+		{"invalid phone", phone.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeValidationFailed},
 		{"platform tenant", command.ErrPlatformTenantUndeletable, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable},
 		{"unexpected", errors.New("boom"), http.StatusInternalServerError, ErrCodeInternalError},
 	} {
@@ -50,9 +60,6 @@ func TestWriteTenantMutationResult_MapsOutcomes(t *testing.T) {
 			writeTenantMutationError(rec, log, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/x", nil), tc.err)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
-			}
-			if tc.wantCode == "" {
-				return
 			}
 			var body ErrorResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

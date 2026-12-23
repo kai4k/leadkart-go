@@ -66,27 +66,27 @@ func TestLogCall_RefusesTerminalLead(t *testing.T) {
 
 // ----- Input validation -----------------------------------------------------
 
-func TestLogCall_RejectsZeroTenantID(t *testing.T) {
+func TestLogCall_RejectsZeroIDs(t *testing.T) {
 	t.Parallel()
-	h := command.NewLogCallHandler(newFakeLeads(), newFakeCallLogs(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-	_, err := h.Handle(t.Context(), command.LogCallCommand{
-		TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"),
-		Outcome: calllog.OutcomeConnected, LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
-	})
-	if err == nil {
-		t.Fatal("want input-validation error on zero TenantID")
-	}
-}
-
-func TestLogCall_RejectsZeroLeadID(t *testing.T) {
-	t.Parallel()
-	h := command.NewLogCallHandler(newFakeLeads(), newFakeCallLogs(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-	_, err := h.Handle(t.Context(), command.LogCallCommand{
-		TenantID: testTenantID, LeadID: crmlead.ID(""),
-		Outcome: calllog.OutcomeConnected, LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
-	})
-	if err == nil {
-		t.Fatal("want input-validation error on zero LeadID")
+	for _, tc := range []struct {
+		name string
+		mut  func(*command.LogCallCommand)
+	}{
+		{"zero tenant id", func(c *command.LogCallCommand) { c.TenantID = tenancy.ID("") }},
+		{"zero lead id", func(c *command.LogCallCommand) { c.LeadID = crmlead.ID("") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := command.NewLogCallHandler(newFakeLeads(), newFakeCallLogs(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
+			cmd := command.LogCallCommand{
+				TenantID: testTenantID, LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"),
+				Outcome: calllog.OutcomeConnected, LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
+			}
+			tc.mut(&cmd)
+			if _, err := h.Handle(t.Context(), cmd); err == nil {
+				t.Fatal("want input-validation error")
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package stockmovement_test
 
 import (
 	"errors"
+	"github.com/google/go-cmp/cmp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -46,27 +47,15 @@ func TestNew_InboundHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if m.ID() != mid || m.BatchID() != bid || m.TenantID() != tid {
-		t.Fatalf("ids: %q %q %q", m.ID(), m.BatchID(), m.TenantID())
+	if m.Quantity() != 100 {
+		t.Fatalf("an inbound movement carries a positive quantity: got %d", m.Quantity())
 	}
-	if m.Type() != batch.MovementInbound || m.Quantity() != 100 {
-		t.Fatalf("type/qty: %v %d", m.Type(), m.Quantity())
+	want := stockmovement.LoggedEvent{
+		MovementID: mid, BatchID: bid, ProductID: pid, TenantID: tid, Type: batch.MovementInbound,
+		Quantity: 100, QuantityOnHandAfter: 100, ActorMembershipID: actor, SourceReference: &src, At: fixedNow,
 	}
-	if m.SourceReference() == nil || *m.SourceReference() != "po-123" {
-		t.Fatalf("source ref: %v", m.SourceReference())
-	}
-	if m.QuantityOnHandAfter() != 100 {
-		t.Fatalf("on-hand after: %d", m.QuantityOnHandAfter())
-	}
-	if m.OccurredAt().IsZero() {
-		t.Fatal("OccurredAt zero")
-	}
-	evs := m.PullEvents()
-	if len(evs) != 1 {
-		t.Fatalf("events: %d", len(evs))
-	}
-	if _, ok := evs[0].(stockmovement.LoggedEvent); !ok {
-		t.Fatalf("event type: %T", evs[0])
+	if diff := cmp.Diff([]stockmovement.Event{want}, m.PullEvents()); diff != "" {
+		t.Fatalf("events (-want +got):\n%s", diff)
 	}
 }
 

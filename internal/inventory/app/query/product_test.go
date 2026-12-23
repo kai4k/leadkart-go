@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/google/go-cmp/cmp"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -84,6 +85,11 @@ type fakeBatchRepo struct {
 	getErr   error
 	listPage pagination.Page[*batch.Batch]
 	listErr  error
+	// what the list reads were asked, for the tests that check the handler passes its arguments on.
+	gotFilter   batch.ListFilter
+	gotCursor   pagination.Cursor
+	gotPageSize int
+	gotFefoMin  time.Time
 }
 
 func newFakeBatchRepo() *fakeBatchRepo {
@@ -121,14 +127,16 @@ func (r *fakeBatchRepo) GetByID(_ context.Context, _ tenancy.ID, id batch.ID) (*
 	return b, nil
 }
 
-func (r *fakeBatchRepo) ListByProductPage(_ context.Context, _ tenancy.ID, _ product.ID, _ batch.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*batch.Batch], error) {
+func (r *fakeBatchRepo) ListByProductPage(_ context.Context, _ tenancy.ID, _ product.ID, f batch.ListFilter, c pagination.Cursor, n int) (pagination.Page[*batch.Batch], error) {
+	r.gotFilter, r.gotCursor, r.gotPageSize = f, c, n
 	if r.listErr != nil {
 		return pagination.Page[*batch.Batch]{}, r.listErr
 	}
 	return r.listPage, nil
 }
 
-func (r *fakeBatchRepo) ListFefoForProduct(_ context.Context, _ tenancy.ID, _ product.ID, _ time.Time) ([]*batch.Batch, error) {
+func (r *fakeBatchRepo) ListFefoForProduct(_ context.Context, _ tenancy.ID, _ product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+	r.gotFefoMin = minSellable
 	if r.listErr != nil {
 		return nil, r.listErr
 	}
@@ -138,6 +146,7 @@ func (r *fakeBatchRepo) ListFefoForProduct(_ context.Context, _ tenancy.ID, _ pr
 type fakeMovementRepo struct {
 	listPage pagination.Page[*stockmovement.Movement]
 	listErr  error
+	gotReq   stockmovement.PageRequest
 }
 
 func (r *fakeMovementRepo) Add(context.Context, *stockmovement.Movement) error { return nil }
@@ -147,7 +156,8 @@ func (r *fakeMovementRepo) AddMany(context.Context, tenancy.ID, []*stockmovement
 func (r *fakeMovementRepo) GetByID(context.Context, tenancy.ID, stockmovement.ID) (*stockmovement.Movement, error) {
 	return nil, stockmovement.ErrNotFound
 }
-func (r *fakeMovementRepo) ListByBatchPage(_ context.Context, _ tenancy.ID, _ batch.ID, _ stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error) {
+func (r *fakeMovementRepo) ListByBatchPage(_ context.Context, _ tenancy.ID, _ batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error) {
+	r.gotReq = req
 	if r.listErr != nil {
 		return pagination.Page[*stockmovement.Movement]{}, r.listErr
 	}
@@ -208,15 +218,6 @@ func TestGetProductHandler_NotFound(t *testing.T) {
 	}
 }
 
-func TestGetProductHandler_ReaderError_Propagates(t *testing.T) {
-	t.Parallel()
-	h := query.NewGetProductHandler(&fakeProductReader{err: errSentinel}, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.GetProductQuery{ProductID: product.ID("any")})
-	if !errors.Is(err, errSentinel) {
-		t.Fatalf("err: got %v want errSentinel propagated", err)
-	}
-}
-
 // ----- ListProductsPage ----------------------------------------------------
 
 func TestListProductsPageHandler_PassesFilterAndClockAndAsksOneExtraRow(t *testing.T) {
@@ -270,15 +271,6 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 	}
 }
 
-func TestListProductsPageHandler_ReaderError_Propagates(t *testing.T) {
-	t.Parallel()
-	h := query.NewListProductsPageHandler(&fakeProductReader{err: errSentinel}, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.ListProductsPageQuery{TenantID: newTenantID(t), PageSize: 25})
-	if !errors.Is(err, errSentinel) {
-		t.Fatalf("err: got %v want errSentinel propagated", err)
-	}
-}
-
 // ----- GetBatch ------------------------------------------------------------
 
 func TestGetBatchHandler_NotFound(t *testing.T) {
@@ -291,56 +283,69 @@ func TestGetBatchHandler_NotFound(t *testing.T) {
 	}
 }
 
-func TestGetBatchHandler_RepoError_Propagates(t *testing.T) {
-	t.Parallel()
-	repo := newFakeBatchRepo()
-	repo.getErr = errSentinel
-	h := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.GetBatchQuery{BatchID: batch.ID("any")})
-	if !errors.Is(err, errSentinel) {
-		t.Fatalf("err: got %v want errSentinel propagated", err)
-	}
-}
-
 // ----- ListBatchesByProduct ------------------------------------------------
 
-func TestListBatchesByProductHandler_HappyPath(t *testing.T) {
+// batchAt is a stored batch with a number and the given expiry.
+func batchAt(tid tenancy.ID, pid product.ID, number string, expiry time.Time, onHand int64) *batch.Batch {
+	return batch.UnmarshalFromDB(batch.Snapshot{
+		ID: batch.ID(ids.NewV7().String()), TenantID: tid, ProductID: pid,
+		BatchNumber: number, ExpiryDate: expiry, QuantityOnHand: onHand,
+	})
+}
+
+func TestListBatchesByProductHandler_MapsTheRepoPageAndPassesTheWindowOn(t *testing.T) {
 	t.Parallel()
+	tid, pid := newTenantID(t), product.ID(ids.NewV7().String())
+	b1 := batchAt(tid, pid, "B1", fixedNow.AddDate(1, 0, 0), 40)
+	b2 := batchAt(tid, pid, "B2", fixedNow.AddDate(2, 0, 0), 10)
 	repo := newFakeBatchRepo()
-	repo.listPage = pagination.Page[*batch.Batch]{Items: []*batch.Batch{}}
-	h := query.NewListBatchesByProductHandler(repo, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.ListBatchesByProductQuery{
-		ProductID: product.ID("p"), PageSize: 10,
+	repo.listPage = pagination.Page[*batch.Batch]{Items: []*batch.Batch{b1, b2}, HasMore: true, NextCursor: "next"}
+	cur := pagination.Cursor{ID: "last"}
+
+	page, err := query.NewListBatchesByProductHandler(repo, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.ListBatchesByProductQuery{
+		TenantID: tid, ProductID: pid, Cursor: cur, PageSize: 10, IncludeExpired: true,
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-}
-
-func TestListBatchesByProductHandler_RepoError_Propagates(t *testing.T) {
-	t.Parallel()
-	repo := newFakeBatchRepo()
-	repo.listErr = errSentinel
-	h := query.NewListBatchesByProductHandler(repo, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.ListBatchesByProductQuery{
-		ProductID: product.ID("p"), PageSize: 10,
-	})
-	if !errors.Is(err, errSentinel) {
-		t.Fatalf("err: got %v want errSentinel propagated", err)
+	if len(page.Items) != 2 || page.Items[0].ID != b1.ID().String() || page.Items[0].BatchNumber != "B1" || page.Items[0].QuantityOnHand != 40 ||
+		page.Items[1].ID != b2.ID().String() || !page.HasMore || page.NextCursor != "next" {
+		t.Fatalf("page %+v; want both batches in order, has_more and the repo's cursor", page)
+	}
+	wantMin := batch.SaleWindowFrom(commercepolicy.Default(), fixedNow).MinSellable
+	if repo.gotPageSize != 10 || repo.gotCursor != cur || !repo.gotFilter.IncludeExpired || !repo.gotFilter.MinSellable.Equal(wantMin) {
+		t.Fatalf("repo asked size %d cursor %+v filter %+v; want 10, %+v, include_expired and MinSellable %v", repo.gotPageSize, repo.gotCursor, repo.gotFilter, cur, wantMin)
 	}
 }
 
 // ----- ListBatchMovementsPage ----------------------------------------------
 
-func TestListBatchMovementsPageHandler_HappyPath(t *testing.T) {
+func TestListBatchMovementsPageHandler_MapsTheRepoPageAndPassesTheRequestOn(t *testing.T) {
 	t.Parallel()
-	repo := &fakeMovementRepo{listPage: pagination.Page[*stockmovement.Movement]{Items: []*stockmovement.Movement{}}}
-	h := query.NewListBatchMovementsPageHandler(repo)
-	_, err := h.Handle(t.Context(), query.ListBatchMovementsPageQuery{
-		BatchID: batch.ID("b"), PageSize: 25,
+	tid, bid, pid := newTenantID(t), batch.ID(ids.NewV7().String()), product.ID(ids.NewV7().String())
+	m := stockmovement.UnmarshalFromDB(stockmovement.Snapshot{
+		ID: stockmovement.ID(ids.NewV7().String()), BatchID: bid, ProductID: pid, TenantID: tid,
+		Type: batch.MovementInbound, Quantity: 25, QuantityOnHandAfter: 125, Reason: "stock-in", OccurredAt: fixedNow,
+	})
+	repo := &fakeMovementRepo{listPage: pagination.Page[*stockmovement.Movement]{Items: []*stockmovement.Movement{m}, HasMore: true, NextCursor: "next"}}
+	cur := pagination.Cursor{ID: "last"}
+
+	page, err := query.NewListBatchMovementsPageHandler(repo).Handle(t.Context(), query.ListBatchMovementsPageQuery{
+		TenantID: tid, BatchID: bid, Cursor: cur, PageSize: 25, Type: batch.MovementInbound,
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
+	}
+	want := query.MovementView{
+		ID: m.ID().String(), BatchID: bid.String(), ProductID: pid.String(), TenantID: tid.String(),
+		Type: string(batch.MovementInbound), Quantity: 25, QuantityOnHandAfter: 125, Reason: "stock-in",
+		ActorMembershipID: m.ActorMembershipID().String(), OccurredAt: fixedNow,
+	}
+	if diff := cmp.Diff([]query.MovementView{want}, page.Items); diff != "" || !page.HasMore || page.NextCursor != "next" {
+		t.Fatalf("page mismatch (-want +got):\n%s\nhas_more %v cursor %q", diff, page.HasMore, page.NextCursor)
+	}
+	if repo.gotReq.PageSize != 25 || repo.gotReq.Cursor != cur || repo.gotReq.Filter.Type != batch.MovementInbound {
+		t.Fatalf("repo asked %+v; want size 25, the cursor and the inbound filter", repo.gotReq)
 	}
 }
 
@@ -358,44 +363,74 @@ func TestListBatchMovementsPageHandler_InvalidType_ReturnsErrInvalid(t *testing.
 	}
 }
 
-func TestListBatchMovementsPageHandler_RepoError_Propagates(t *testing.T) {
-	t.Parallel()
-	repo := &fakeMovementRepo{listErr: errSentinel}
-	h := query.NewListBatchMovementsPageHandler(repo)
-	_, err := h.Handle(t.Context(), query.ListBatchMovementsPageQuery{
-		BatchID:  batch.ID("b"),
-		PageSize: 25,
-	})
-	if !errors.Is(err, errSentinel) {
-		t.Fatalf("err: got %v want errSentinel propagated", err)
-	}
-}
-
 // ----- FefoBatches ---------------------------------------------------------
 
-func TestFefoBatchesHandler_HappyPath_ReturnsItems(t *testing.T) {
+func TestFefoBatchesHandler_ReturnsTheRepoOrderAndAsksFromMinSellable(t *testing.T) {
 	t.Parallel()
+	tid, pid := newTenantID(t), product.ID(ids.NewV7().String())
+	first := batchAt(tid, pid, "SOON", fixedNow.AddDate(0, 6, 0), 30)
+	second := batchAt(tid, pid, "LATE", fixedNow.AddDate(2, 0, 0), 20)
 	repo := newFakeBatchRepo()
-	repo.listPage = pagination.Page[*batch.Batch]{Items: []*batch.Batch{}}
-	h := query.NewFefoBatchesHandler(repo, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.FefoBatchesQuery{
-		TenantID: newTenantID(t), ProductID: product.ID("p"),
-	})
+	repo.listPage = pagination.Page[*batch.Batch]{Items: []*batch.Batch{first, second}}
+
+	got, err := query.NewFefoBatchesHandler(repo, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.FefoBatchesQuery{TenantID: tid, ProductID: pid})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
+	if len(got) != 2 || got[0].BatchNumber != "SOON" || got[1].BatchNumber != "LATE" || !got[0].Sellable || got[0].QuantityAvailable != 30 {
+		t.Fatalf("got %+v; want SOON then LATE, both sellable with their free units", got)
+	}
+	if wantMin := batch.SaleWindowFrom(commercepolicy.Default(), fixedNow).MinSellable; !repo.gotFefoMin.Equal(wantMin) {
+		t.Fatalf("repo asked from %v; want MinSellable %v", repo.gotFefoMin, wantMin)
+	}
 }
 
-func TestFefoBatchesHandler_RepoError_Propagates(t *testing.T) {
+// Every handler hands its reader's error back (wrapped is fine): one case per reader.
+func TestHandlers_PropagateReaderErrors(t *testing.T) {
 	t.Parallel()
-	repo := newFakeBatchRepo()
-	repo.listErr = errSentinel
-	h := query.NewFefoBatchesHandler(repo, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.FefoBatchesQuery{
-		TenantID: newTenantID(t), ProductID: product.ID("p"),
-	})
-	if !errors.Is(err, errSentinel) {
-		t.Fatalf("err: got %v want errSentinel", err)
+	tid, pol, clk := newTenantID(t), policytest.Default(), clockAt(fixedNow)
+	failing := func() *fakeBatchRepo {
+		r := newFakeBatchRepo()
+		r.getErr, r.listErr = errSentinel, errSentinel
+		return r
+	}
+	cases := map[string]func(context.Context) error{
+		"get product": func(ctx context.Context) error {
+			_, err := query.NewGetProductHandler(&fakeProductReader{err: errSentinel}, pol, clk).Handle(ctx, query.GetProductQuery{ProductID: "any"})
+			return err
+		},
+		"list products": func(ctx context.Context) error {
+			_, err := query.NewListProductsPageHandler(&fakeProductReader{err: errSentinel}, pol, clk).Handle(ctx, query.ListProductsPageQuery{TenantID: tid, PageSize: 25})
+			return err
+		},
+		"get batch": func(ctx context.Context) error {
+			_, err := query.NewGetBatchHandler(failing(), pol, clk).Handle(ctx, query.GetBatchQuery{BatchID: "any"})
+			return err
+		},
+		"list batches": func(ctx context.Context) error {
+			_, err := query.NewListBatchesByProductHandler(failing(), pol, clk).Handle(ctx, query.ListBatchesByProductQuery{ProductID: "p", PageSize: 10})
+			return err
+		},
+		"list movements": func(ctx context.Context) error {
+			_, err := query.NewListBatchMovementsPageHandler(&fakeMovementRepo{listErr: errSentinel}).Handle(ctx, query.ListBatchMovementsPageQuery{BatchID: "b", PageSize: 25})
+			return err
+		},
+		"fefo batches": func(ctx context.Context) error {
+			_, err := query.NewFefoBatchesHandler(failing(), pol, clk).Handle(ctx, query.FefoBatchesQuery{TenantID: tid, ProductID: "p"})
+			return err
+		},
+		"list categories": func(ctx context.Context) error {
+			_, err := query.NewListProductCategoriesHandler(fakeCategoryReader{err: errSentinel}).Handle(ctx, query.ListProductCategoriesQuery{})
+			return err
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if err := run(t.Context()); !errors.Is(err, errSentinel) {
+				t.Fatalf("err: got %v want errSentinel propagated", err)
+			}
+		})
 	}
 }
 
@@ -419,15 +454,6 @@ func TestListProductCategoriesHandler_ReturnsTheReferenceList(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
-	}
-}
-
-func TestListProductCategoriesHandler_ReaderError_Propagates(t *testing.T) {
-	t.Parallel()
-	boom := errors.New("boom")
-	_, err := query.NewListProductCategoriesHandler(fakeCategoryReader{err: boom}).Handle(t.Context(), query.ListProductCategoriesQuery{})
-	if !errors.Is(err, boom) {
-		t.Fatalf("err %v, want it to wrap the reader's error", err)
 	}
 }
 

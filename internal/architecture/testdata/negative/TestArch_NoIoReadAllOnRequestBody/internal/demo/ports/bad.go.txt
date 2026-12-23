@@ -1,0 +1,24 @@
+package ports
+
+import (
+	"io"
+	"net/http"
+)
+
+// Bounded is the same-file bound that must NOT excuse Unbounded.
+func Bounded(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	_, _ = io.ReadAll(r.Body)
+}
+
+func Unbounded(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.ReadAll(r.Body)
+}
+
+func OtherName(w http.ResponseWriter, req *http.Request) {
+	_, _ = io.ReadAll(req.Body)
+}
+
+func Limited(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+}

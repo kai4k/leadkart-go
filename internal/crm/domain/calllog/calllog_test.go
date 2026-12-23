@@ -90,11 +90,15 @@ func TestNew_Invariants(t *testing.T) {
 
 func TestParseOutcome(t *testing.T) {
 	t.Parallel()
-	if o, err := calllog.ParseOutcome("connected"); err != nil || o != calllog.OutcomeConnected {
-		t.Fatalf("ParseOutcome: %v %v", o, err)
-	}
-	if _, err := calllog.ParseOutcome("snowing"); !errors.Is(err, calllog.ErrInvalid) {
-		t.Fatalf("want ErrInvalid, got %v", err)
+	for in, want := range map[string]calllog.Outcome{"connected": calllog.OutcomeConnected, "snowing": ""} {
+		o, err := calllog.ParseOutcome(in)
+		if want == "" {
+			if !errors.Is(err, calllog.ErrInvalid) {
+				t.Errorf("ParseOutcome(%q): want ErrInvalid, got %v", in, err)
+			}
+		} else if err != nil || o != want {
+			t.Errorf("ParseOutcome(%q) = %v, %v", in, o, err)
+		}
 	}
 }
 

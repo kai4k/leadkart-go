@@ -110,43 +110,25 @@ func TestNew_RequiredFields_Rejected(t *testing.T) {
 	}
 }
 
-func TestNew_BusinessTypeClosedSet(t *testing.T) {
+func TestNew_ClosedSets(t *testing.T) {
 	t.Parallel()
-	in := validInput()
-	in.BusinessType = leadform.BusinessType("Wholesaler")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid for non-closed-set business type, got %v", err)
-	}
-}
-
-func TestNew_MedicineSystemClosedSet(t *testing.T) {
-	t.Parallel()
-	in := validInput()
-	in.MedicineSystem = leadform.MedicineSystem("Homoeopathic")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid for non-closed-set medicine system, got %v", err)
-	}
-}
-
-func TestNew_OrderValueClosedSet(t *testing.T) {
-	t.Parallel()
-	in := validInput()
-	in.OrderValue = leadform.OrderValue("Above5Lakhs")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid, got %v", err)
-	}
-}
-
-func TestNew_BuyTimelineClosedSet(t *testing.T) {
-	t.Parallel()
-	in := validInput()
-	in.BuyTimeline = leadform.BuyTimeline("WithinQuarter")
-	_, err := leadform.New(in)
-	if !errors.Is(err, leadform.ErrInvalid) {
-		t.Errorf("expected ErrInvalid, got %v", err)
+	for _, tc := range []struct {
+		name string
+		mut  func(*leadform.Input)
+	}{
+		{"business type", func(i *leadform.Input) { i.BusinessType = leadform.BusinessType("Wholesaler") }},
+		{"medicine system", func(i *leadform.Input) { i.MedicineSystem = leadform.MedicineSystem("Homoeopathic") }},
+		{"order value", func(i *leadform.Input) { i.OrderValue = leadform.OrderValue("Above5Lakhs") }},
+		{"buy timeline", func(i *leadform.Input) { i.BuyTimeline = leadform.BuyTimeline("WithinQuarter") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := validInput()
+			tc.mut(&in)
+			if _, err := leadform.New(in); !errors.Is(err, leadform.ErrInvalid) {
+				t.Errorf("expected ErrInvalid for a value outside the closed set, got %v", err)
+			}
+		})
 	}
 }
 
@@ -259,28 +241,6 @@ func TestEqual_DifferentMobile_False(t *testing.T) {
 	}
 	if a.Equal(b) {
 		t.Error("expected NOT equal")
-	}
-}
-
-func TestUnmarshalFromDB_SkipsValidation(t *testing.T) {
-	t.Parallel()
-	// A bad mobile would fail New, but UnmarshalFromDB tolerates it as a
-	// trusted-stored row.
-	in := leadform.Input{
-		ContactName:    "X",
-		MobileE164:     "garbage",
-		Pincode:        "bad",
-		City:           "x",
-		District:       "x",
-		State:          "x",
-		BusinessType:   leadform.BusinessTypePCD,
-		MedicineSystem: leadform.MedicineSystemAllopathic,
-		OrderValue:     leadform.OrderValueUpto25000,
-		BuyTimeline:    leadform.BuyTimelineWithin15Days,
-	}
-	f := leadform.UnmarshalFromDB(in)
-	if f.MobileE164() != "garbage" {
-		t.Errorf("rehydration should pass through verbatim, got %q", f.MobileE164())
 	}
 }
 

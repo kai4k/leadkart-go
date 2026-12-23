@@ -30,8 +30,8 @@ import (
 func TestNewHostDeps_OneTransactorOverThePool(t *testing.T) {
 	t.Parallel()
 	d := hosttest.LazyHostDeps(t)
-	if d.Tx == nil {
-		t.Fatal("newHostDeps built no transactor")
+	if d.Tx == nil || d.Pool == nil || d.Tx.Pool() != d.Pool {
+		t.Fatal("the host's transactor is not built over the pool it hands the modules")
 	}
 	if d.Now == nil {
 		t.Fatal("newHostDeps dropped the clock")

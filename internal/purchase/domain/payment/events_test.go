@@ -24,5 +24,5 @@ func TestPayment_StepsRecordTheirFact(t *testing.T) {
 	require.NoError(t, p.Cancel("duplicate", creditapplication.Author{MembershipID: memberid.ID(ids.NewV7().String())}, now))
 	evs = p.PullEvents()
 	require.Len(t, evs, 1)
-	require.IsType(t, payment.Cancelled{}, evs[0])
+	require.Equal(t, payment.Cancelled{PaymentID: p.ID(), TenantID: p.TenantID(), SupplierID: p.SupplierID(), AmountPaise: 100000, Reason: "duplicate", At: now}, evs[0])
 }

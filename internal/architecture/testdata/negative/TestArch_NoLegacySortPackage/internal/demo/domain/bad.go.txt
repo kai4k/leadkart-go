@@ -1,0 +1,5 @@
+package demo
+
+import "sort"
+
+func Bad(s []string) { sort.Strings(s) }

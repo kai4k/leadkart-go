@@ -1,0 +1,6 @@
+package messaging
+
+func wire(r router) {
+	r.AddMiddleware(CorrelationID, TenantContext, Recoverer)
+	r.AddMiddleware(Idempotency, r.poison, Audit, r.retry)
+}

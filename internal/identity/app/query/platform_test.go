@@ -17,16 +17,6 @@ import (
 
 // ----- GetPersonHandler ----------------------------------------------------
 
-func TestNewGetPersonHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetPersonHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestGetPerson_RejectsZeroID(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetPersonHandler(persontest.NewFakeRepository())
@@ -78,16 +68,6 @@ func TestGetPerson_HappyPath_ProjectsAllFields(t *testing.T) {
 }
 
 // ----- GetPersonByEmailHandler --------------------------------------------
-
-func TestNewGetPersonByEmailHandler_PanicsOnNilRepo(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewGetPersonByEmailHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestGetPersonByEmail_RejectsZeroEmail(t *testing.T) {
 	t.Parallel()
@@ -254,4 +234,12 @@ func TestListPersonMemberships_HappyPath(t *testing.T) {
 			t.Errorf("PersonID mismatch on row: %+v", v)
 		}
 	}
+}
+
+func TestNewPersonHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"GetPerson":        func() { query.NewGetPersonHandler(nil) },
+		"GetPersonByEmail": func() { query.NewGetPersonByEmailHandler(nil) },
+	})
 }

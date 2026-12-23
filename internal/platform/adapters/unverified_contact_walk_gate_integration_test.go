@@ -31,6 +31,9 @@ import (
 func seedGateTable(t *testing.T) {
 	t.Helper()
 	seedGateRows(t)
+	if err := ownerseed.New(ownerConn(t)).RewriteContactsCompact(t.Context()); err != nil { // no page but the last keeps room for a HOT update
+		t.Fatalf("rewrite compact: %v", err)
+	}
 	// the walks are index-only scans: the visibility map is what a table the autovacuum has visited has
 	if err := ownerseed.New(ownerConn(t)).VacuumAnalyzeContacts(t.Context()); err != nil {
 		t.Fatalf("vacuum: %v", err)

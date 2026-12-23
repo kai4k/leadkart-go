@@ -1,0 +1,13 @@
+package command
+
+import "context"
+
+type BadHandler struct{}
+
+func (BadHandler) Handle(id string) error { return nil }
+
+type NoHandleHandler struct{}
+
+type GoodHandler struct{}
+
+func (GoodHandler) Handle(ctx context.Context, c int) error { return nil }

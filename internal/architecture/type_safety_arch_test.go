@@ -300,16 +300,14 @@ func checkNoHungarianNotation(t *testing.T, root, ext string) []finding {
 // Scope: production — domain aggregates + their VOs under
 // internal/<mod>/domain/. Test files declare fixtures freely.
 //
-// arch-test:no-negative-fixture — the recorded RED→GREEN proof is the
-// mutation test in the deliverable (revert one crmlead.Profile enum
-// field to bare `string` keeping its `"a" | "b"` comment → this gate
-// goes RED). A committed fixture struct under domain/ with the banned
-// shape would itself be the violation; the AST comment-vs-type matcher
-// IS the fitness function.
-//
 // arch-test:no-synctest — purely-static AST analysis test.
 func TestArch_ClosedSetFieldsAreTypedEnums(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_ClosedSetFieldsAreTypedEnums", checkClosedSetFieldsAreTypedEnums)
+}
+
+func checkClosedSetFieldsAreTypedEnums(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// closedSetRE matches a comment that enumerates two or more quoted
 	// alternatives separated by `|` — e.g. `"PCD" | "ThirdParty"` or
@@ -352,69 +350,54 @@ func TestArch_ClosedSetFieldsAreTypedEnums(t *testing.T) {
 		return closedSetRE.MatchString(g.Text())
 	}
 
-	type violation struct {
-		file  string
-		line  int
-		field string
-		strct string
-	}
-	var violations []violation
+	var out []finding
+	examined := 0
 
-	for _, mod := range modulesUnderInternal(t) {
-		domainDir := filepath.Join(internalDir(t), mod, "domain")
-		walkGoFiles(t, domainDir, false, func(path string, src []byte) {
-			slash := pathToSlash(path)
-			// Files under an integrationevents/ path are wire contracts even
-			// if (defensively) one ever lived under domain/.
-			if strings.Contains(slash, "/integrationevents/") {
-				return
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "domain") {
+			return
+		}
+		examined++
+		// Files under an integrationevents/ path are wire contracts even
+		// if (defensively) one ever lived under domain/.
+		if strings.Contains(rel, "/integrationevents/") {
+			return
+		}
+		_, f := parseFile(t, rel, src)
+
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
 			}
-			fset, f := parseFile(t, path, src)
-
-			for _, decl := range f.Decls {
-				gd, ok := decl.(*ast.GenDecl)
-				if !ok || gd.Tok != token.TYPE {
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
 					continue
 				}
-				for _, spec := range gd.Specs {
-					ts, ok := spec.(*ast.TypeSpec)
-					if !ok {
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				if isWireStructName(ts.Name.Name) {
+					continue // wire/boundary struct — strings are correct
+				}
+				for _, fld := range st.Fields.List {
+					if !commentDeclaresClosedSet(fld.Doc) && !commentDeclaresClosedSet(fld.Comment) {
 						continue
 					}
-					st, ok := ts.Type.(*ast.StructType)
-					if !ok || st.Fields == nil {
-						continue
+					if !isBareStringType(fld.Type) {
+						continue // already a named enum type — good
 					}
-					if isWireStructName(ts.Name.Name) {
-						continue // wire/boundary struct — strings are correct
-					}
-					for _, fld := range st.Fields.List {
-						if !commentDeclaresClosedSet(fld.Doc) && !commentDeclaresClosedSet(fld.Comment) {
-							continue
-						}
-						if !isBareStringType(fld.Type) {
-							continue // already a named enum type — good
-						}
-						for _, nm := range fld.Names {
-							violations = append(violations, violation{
-								file:  slash,
-								line:  fset.Position(fld.Pos()).Line,
-								field: nm.Name,
-								strct: ts.Name.Name,
-							})
-						}
+					for _, nm := range fld.Names {
+						out = append(out, finding{rel + ":" + ts.Name.Name + "." + nm.Name, "declares a closed set in its comment but is bare string — define a typed enum"})
 					}
 				}
 			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Errorf("%d domain struct field(s) declare a closed set in their comment but are typed as bare string/[]string — define a typed enum (TDL Safer Enums): type X string + consts + Parse/String/IsValid, and make the field that type:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — %s.%s declares `\"a\" | \"b\"` but is bare string", v.file, v.line, v.strct, v.field)
 		}
-	}
+	})
+
+	return append(out, vacuous(examined, "domain file")...)
 }
 
 // isEmptyIface reports whether the AST expression is `interface{}`

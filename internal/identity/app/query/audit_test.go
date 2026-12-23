@@ -130,16 +130,6 @@ const auditUserUUID = "22222222-2222-2222-2222-222222222222"
 
 // ----- ListAuditEventsByTenantHandler --------------------------------------
 
-func TestNewListAuditEventsByTenantHandler_PanicsOnNilReader(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListAuditEventsByTenantHandler(nil) // arch-test:ignore-err - test fixture setup
-}
-
 func TestListAuditByTenant_RejectsZeroTenant(t *testing.T) {
 	t.Parallel()
 	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{})
@@ -353,16 +343,6 @@ func TestListAuditByTenant_MalformedCursorIDFallsBackToSentinel(t *testing.T) {
 }
 
 // ----- ListAuditEventsByUserHandler ----------------------------------------
-
-func TestNewListAuditEventsByUserHandler_PanicsOnNilReader(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic")
-		}
-	}()
-	_ = query.NewListAuditEventsByUserHandler(nil) // arch-test:ignore-err - test fixture setup
-}
 
 func TestListAuditByUser_RejectsZeroUser(t *testing.T) {
 	t.Parallel()
@@ -645,4 +625,12 @@ func TestListPlatformAccess_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) 
 		t.Fatalf("Handle: %v", err)
 	}
 	bindtest.Opens(t, page.NextCursor, pagination.BindPlatform(pagination.ListIdentityPlatformAccess))
+}
+
+func TestNewListAuditEventsHandlers_PanicOnNilDependencies(t *testing.T) {
+	t.Parallel()
+	requirePanics(t, map[string]func(){
+		"ByTenant": func() { query.NewListAuditEventsByTenantHandler(nil) },
+		"ByUser":   func() { query.NewListAuditEventsByUserHandler(nil) },
+	})
 }

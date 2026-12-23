@@ -42,10 +42,12 @@ func TestE2E_Distribution_PurchasedLeadIsRouted(t *testing.T) {
 		a, ok := f.CrmLead(t, b, id)
 		return ok && a == rep.MembershipID
 	})
+	hosttest.WaitFor(t, "the first-call reminder", func() bool {
+		return f.FirstCalls(t, b, rep.MembershipID) == 1
+	})
+	// a late duplicate (redelivered assignment) would push it past one
 	if n := f.FirstCalls(t, b, rep.MembershipID); n != 1 {
-		hosttest.WaitFor(t, "the first-call reminder", func() bool {
-			return f.FirstCalls(t, b, rep.MembershipID) == 1
-		})
+		t.Fatalf("%d first-call reminders after settling, want exactly 1", n)
 	}
 }
 

@@ -1,0 +1,2 @@
+internal/demo/app/command/h.go:BadHandler
+internal/demo/app/command/h.go:NoHandleHandler

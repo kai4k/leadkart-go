@@ -26,14 +26,6 @@
 //     monotonic-id requirement explicitly.
 //   - AWS Kinesis Data Streams — SequenceNumber per shard.
 //
-// arch-test:no-negative-fixture — the assertion target is the SQL
-// shape inside the canonical production outbox query files. A negative
-// fixture would mean creating a sibling SQL file with the forbidden
-// `ORDER BY created_at` (no tiebreaker) — but that file would still
-// be picked up by the heuristic + would itself violate the rule the
-// test prevents. The path-anchored walk + the single-line ORDER BY
-// matcher are the fitness function.
-//
 // arch-test:no-synctest — purely-static analysis test; no goroutines,
 // no time-bound, no DB.
 
@@ -84,31 +76,19 @@ var outboxTableRE = regexp.MustCompile(`(?i)\b\w+\.outbox\b`)
 // testing) there are NO test helpers that read the outbox table — tests
 // observe emissions on the Watermill bus via the production forwarder.
 // So this gate now scopes to PRODUCTION SQL only.
-//
-// arch-test:no-negative-fixture — the assertion target is the SQL
-// shape inside the canonical production outbox query files. A negative
-// fixture would mean creating a sibling SQL file with the forbidden
-// `ORDER BY created_at` (no tiebreaker) under
-// `testdata/negative/<test>/`. But the path-anchored walk
-// (collectOutboxQueryFiles) only inspects the production paths
-// `internal/<module>/adapters/sql/*outbox*.sql` and
-// `*/adapters/db/outbox.sql.go` — a fixture outside those paths
-// wouldn't trigger the rule. The fitness function IS the path-anchored
-// matcher; the existing 14-violation RED→GREEN transition recorded in
-// the commit body is the negative-case proof.
 func TestArch_OutboxSelectsOrderByMonotonicTiebreaker(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OutboxSelectsOrderByMonotonicTiebreaker", checkOutboxSelectsOrderBy)
+}
 
-	type violation struct {
-		file   string
-		line   int
-		clause string
-	}
-	var violations []violation
+func checkOutboxSelectsOrderBy(t *testing.T, root, ext string) []finding {
+	t.Helper()
+
+	var out []finding
 
 	// Walk all .sql files under internal/<module>/adapters/sql/ and
 	// the test-helper outboxtest.go which builds queries inline.
-	candidates := collectOutboxQueryFiles(t)
+	candidates := collectOutboxQueryFiles(t, root, ext)
 
 	for _, path := range candidates {
 		src, err := os.ReadFile(path) //nolint:gosec // arch-test fixture path under internal/
@@ -142,39 +122,29 @@ func TestArch_OutboxSelectsOrderByMonotonicTiebreaker(t *testing.T) {
 			}
 
 			if !clauseHasIDTiebreaker(clause) {
-				violations = append(violations, violation{
-					file:   path,
-					line:   lineNumber(body, start),
-					clause: clause,
-				})
+				out = append(out, finding{outboxRel(root, path) + ":" + clause, "ORDER BY " + clause + " — missing `id` tiebreaker (ties produce undefined order)"})
 			}
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Logf("OUTBOX ORDER-BY VIOLATIONS — %d (no `id` tiebreaker; ties on created_at/occurred_at produce undefined order)", len(violations))
-		t.Logf("Canon — every outbox SELECT must `ORDER BY <ts>, id` (or `<ts> DESC, id DESC`):")
-		t.Logf("  - Brandur Leach 'Transactionally Staged Job Drains in Postgres'")
-		t.Logf("  - Kafka per-partition offset / Kinesis SequenceNumber / Stripe event id")
-		t.Logf("  - Watermill SQL outbox dispatch loop")
-		t.Logf("  - Chris Richardson *Microservices Patterns* ch.3 (Transactional Outbox)")
-		for _, v := range violations {
-			t.Errorf("%s:%d — ORDER BY %s — missing `id` tiebreaker", v.file, v.line, v.clause)
-		}
-	}
+	// No vacuous() check: the outbox is Watermill-owned (common.outbox), so the live tree has no
+	// module-local outbox SQL today; the negative fixture proves the scan, and a module-local
+	// outbox query reappearing is caught.
+	_ = candidates
+	return out
 }
 
 // collectOutboxQueryFiles returns the .sql + Go helper files this gate
 // inspects. Centralised so a future module's outbox.sql lands here
 // automatically when the path glob picks it up.
-func collectOutboxQueryFiles(t *testing.T) []string {
+func collectOutboxQueryFiles(t *testing.T, root, ext string) []string {
 	t.Helper()
 
-	root := internalDir(t)
+	internal := filepath.Join(root, "internal")
 	var paths []string
 
 	// Production outbox SQL files: internal/<module>/adapters/sql/outbox.sql
-	matches, err := filepath.Glob(filepath.Join(root, "*", "adapters", "sql", "*outbox*.sql"))
+	matches, err := filepath.Glob(filepath.Join(internal, "*", "adapters", "sql", "*outbox*.sql"))
 	if err != nil {
 		t.Fatalf("glob outbox.sql: %v", err)
 	}
@@ -182,15 +152,21 @@ func collectOutboxQueryFiles(t *testing.T) []string {
 
 	// The sqlc-generated `*.sql.go` files mirror the .sql sources — a
 	// fix to the .sql regenerates the .go. Including them ensures the
-	// gate catches drift if the generated file is hand-edited (a known
-	// anti-pattern). Per-module: internal/<module>/adapters/db/outbox.sql.go
-	genMatches, err := filepath.Glob(filepath.Join(root, "*", "adapters", "db", "outbox.sql.go"))
+	// gate catches drift if the generated file is hand-edited.
+	genMatches, err := filepath.Glob(filepath.Join(internal, "*", "adapters", "db", "outbox.sql"+ext))
 	if err != nil {
 		t.Fatalf("glob outbox.sql.go: %v", err)
 	}
-	paths = append(paths, genMatches...)
+	return append(paths, genMatches...)
+}
 
-	return paths
+// outboxRel is path as the stable repo-relative slash key.
+func outboxRel(root, path string) string {
+	r, err := filepath.Rel(root, path)
+	if err != nil {
+		return pathToSlash(path)
+	}
+	return pathToSlash(r)
 }
 
 // clauseHasIDTiebreaker reports whether the supplied ORDER BY column
@@ -243,13 +219,13 @@ func lineNumber(body string, pos int) int {
 // are not checked.
 //
 // arch-test:no-synctest — purely-static analysis test.
-//
-// arch-test:no-negative-fixture — the CRM drain that shipped WITHOUT
-// SKIP LOCKED (commit history on fix/outbox-monotonic-ordering) is the
-// recorded RED→GREEN proof; a sibling fixture SQL file would itself be
-// the banned shape under the path-anchored walk.
 func TestArch_OutboxDrainUsesSkipLocked(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OutboxDrainUsesSkipLocked", checkOutboxDrainUsesSkipLocked)
+}
+
+func checkOutboxDrainUsesSkipLocked(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// A drain SELECT: references <schema>.outbox AND filters unforwarded
 	// rows. Match the query body between a `-- name:` header and the next
@@ -258,8 +234,9 @@ func TestArch_OutboxDrainUsesSkipLocked(t *testing.T) {
 	skipLockedRE := regexp.MustCompile(`(?i)for\s+update\s+skip\s+locked`)
 	nameSplitRE := regexp.MustCompile(`(?m)^--\s*name:`)
 
-	var violations []string
-	for _, path := range collectOutboxQueryFiles(t) {
+	var out []finding
+	candidates := collectOutboxQueryFiles(t, root, ext)
+	for _, path := range candidates {
 		src, err := os.ReadFile(path) //nolint:gosec // arch-test fixture path under internal/
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
@@ -276,17 +253,16 @@ func TestArch_OutboxDrainUsesSkipLocked(t *testing.T) {
 			}
 			// This block is a drain SELECT. It must lock-and-skip.
 			if !skipLockedRE.MatchString(block) {
-				violations = append(violations, pathToSlash(path))
+				out = append(out, finding{outboxRel(root, path), "outbox drain query lacks FOR UPDATE SKIP LOCKED — concurrent forwarders double-publish"})
 			}
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Errorf("%d outbox drain query(ies) missing FOR UPDATE SKIP LOCKED — concurrent forwarder replicas will double-publish (Brandur 'Transactionally Staged Job Drains' + Watermill SQL outbox):", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s", v)
-		}
-	}
+	// No vacuous() check: the outbox is Watermill-owned (common.outbox), so the live tree has no
+	// module-local outbox SQL today; the negative fixture proves the scan, and a module-local
+	// outbox query reappearing is caught.
+	_ = candidates
+	return out
 }
 
 // sqlReadsOutboxRE matches a SQL string literal that READS the outbox
@@ -317,68 +293,52 @@ var sqlReadsOutboxRE = regexp.MustCompile(`(?i)\b(?:from|join|into|update)\s+\w+
 // legitimately read the outbox; the forwarder is the production drain).
 //
 // arch-test:no-synctest — purely-static analysis test.
-//
-// arch-test:no-negative-fixture — adding a sibling test file that reads
-// `FROM x.outbox` to prove the RED state would itself be the banned
-// anti-pattern this gate exists to prevent; the deleted outboxtest.go
-// (whose removal commit recorded the 5-site RED→GREEN transition) is the
-// negative-case proof. The AST string-literal matcher IS the fitness
-// function.
 func TestArch_NoDirectOutboxStateAssertions(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoDirectOutboxStateAssertions", checkNoDirectOutboxStateAssertions)
+}
 
-	type violation struct {
-		file string
-		line int
-		lit  string
-	}
-	var violations []violation
+func checkNoDirectOutboxStateAssertions(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		// Only test files + test-helper package source files are in scope.
-		isHelperPkg := strings.Contains(slash, "/audittest/") ||
-			strings.Contains(slash, "/messagingtest/") ||
-			strings.Contains(slash, "/rlstest/") ||
-			strings.Contains(slash, "/seedtest/") ||
-			strings.Contains(slash, "/identitytest/")
-		if !isTestFile(slash) && !isHelperPkg {
-			return
-		}
-		// The arch package's own files (this very test) mention the regex
-		// pattern + table name in source — skip to avoid self-matching the
-		// raw pattern. The matcher scans STRING literals; this file's
-		// pattern is a regexp literal, not a SQL read, but skip anyway for
-		// clarity.
-		if archTestFile(slash) {
-			return
-		}
+	var out []finding
+	examined := 0
 
-		fset, f := parseFile(t, path, src)
-		ast.Inspect(f, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
+	for _, top := range []string{"internal", "cmd"} {
+		walkSources(t, root, top, ext, true, func(rel string, src []byte) {
+			slash := rel
+			// Only test files + test-helper package source files are in scope.
+			isHelperPkg := strings.Contains(slash, "/audittest/") ||
+				strings.Contains(slash, "/messagingtest/") ||
+				strings.Contains(slash, "/rlstest/") ||
+				strings.Contains(slash, "/seedtest/") ||
+				strings.Contains(slash, "/identitytest/")
+			if !isTestFile(slash) && !isHelperPkg {
+				return
+			}
+			// The arch package's own files (this very test) mention the regex
+			// pattern + table name in source — skip to avoid self-matching the
+			// raw pattern. The matcher scans STRING literals; this file's
+			// pattern is a regexp literal, not a SQL read, but skip anyway for
+			// clarity.
+			if archTestFile(slash) {
+				return
+			}
+
+			examined++
+			_, f := parseFile(t, rel, src)
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				if sqlReadsOutboxRE.MatchString(lit.Value) {
+					out = append(out, finding{slash + ":" + strings.TrimSpace(lit.Value), "outbox-table read in test/helper code — observe emissions via the forwarder + subscriber (ADR 0062 Amendment 1)"})
+				}
 				return true
-			}
-			if sqlReadsOutboxRE.MatchString(lit.Value) {
-				violations = append(violations, violation{
-					file: slash,
-					line: fset.Position(lit.Pos()).Line,
-					lit:  strings.TrimSpace(lit.Value),
-				})
-			}
-			return true
+			})
 		})
-	})
-
-	if len(violations) > 0 {
-		t.Errorf("%d outbox-table read(s) in test/helper code — strict-TDL canon (ADR 0062 Amendment 1) requires observing outbox emissions via the production forwarder + an in-process Watermill subscriber, NEVER by SELECTing the outbox table. Use the per-package outboxFixture (see internal/identity/adapters/outbox_subscriber_test.go):", len(violations))
-		for _, v := range violations {
-			lit := v.lit
-			if len(lit) > 100 {
-				lit = lit[:100]
-			}
-			t.Errorf("  %s:%d — %s", v.file, v.line, lit)
-		}
 	}
+
+	return append(out, vacuous(examined, "test or helper file")...)
 }

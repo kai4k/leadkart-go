@@ -8,7 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
-// One event per fact: every mutator records exactly its own event type.
+// One event per fact: every mutator records exactly its own event type (deactivate has its own full-payload test below).
 func TestSupplier_MutatorsRecordTheirFact(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -17,7 +17,6 @@ func TestSupplier_MutatorsRecordTheirFact(t *testing.T) {
 		want   supplier.Event
 	}{
 		{"update", func(s *supplier.Supplier) error { return s.Update(manufacturer(), now) }, supplier.Updated{}},
-		{"deactivate", func(s *supplier.Supplier) error { return s.Deactivate(now) }, supplier.Deactivated{}},
 		{"reactivate", func(s *supplier.Supplier) error {
 			if err := s.Deactivate(now); err != nil {
 				return err
