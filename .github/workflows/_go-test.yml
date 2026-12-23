@@ -79,6 +79,10 @@ on:
         description: 'Go race flag for the task ("-race" or empty). The race detector roughly triples test time, so ci.yml sets it on the push to main only.'
         type: string
         default: ''
+      base:
+        description: 'BASE for ci:test: test only what changed since this revision (empty = everything). ci.yml sets it on pull requests.'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -92,6 +96,9 @@ jobs:
     steps:
       # Caller does checkout-then-composite — composites can't self-bootstrap.
       - uses: actions/checkout@v7
+        with:
+          # A pull request checks out its merge commit; depth 2 brings HEAD^1, the base it is diffed against.
+          fetch-depth: ${{ inputs.base != '' && 2 || 1 }}
 
       - uses: ./.github/actions/go-setup
 
@@ -121,6 +128,7 @@ jobs:
           SLICE: ${{ inputs.env-slice }}
           SLICES: ${{ inputs.env-slices }}
           RACE: ${{ inputs.race }}
+          BASE: ${{ inputs.base }}
           # The server the step above starts, named as the Taskfile names it.
           # Empty for the jobs that never touch Postgres.
           LK_TEST_DATABASE_URL: ${{ inputs.needs-postgres && 'postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable' || '' }}
