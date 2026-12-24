@@ -32,8 +32,7 @@ machine before you need it):
 ```sh
 dc up -d postgres        # first boot of an empty volume runs docker/postgres/init.sql
 docker exec -i leadkart-postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --exit-on-error' < <file>.dump
-# init.sql gives leadkart_app a placeholder password: set the real one (POSTGRES_APP_PASSWORD)
-echo "ALTER ROLE leadkart_app WITH PASSWORD '<POSTGRES_APP_PASSWORD>';" | db
+# init.sql gives leadkart_app the POSTGRES_APP_PASSWORD from the env file
 dc up -d
 ```
 

@@ -27,13 +27,11 @@
 --     TestAppRoleHasPrivilegesOnEveryApplicationTable fails CI if it does not.
 --     leadkart_test is not granted anything by migrations (dev/test-runner role).
 --
--- Password hygiene:
---   The passwords below are PLACEHOLDERS for first-boot. Production MUST
---   rotate via:
---     ALTER ROLE leadkart_app WITH PASSWORD '<from secrets store>';
---     ALTER ROLE leadkart_test WITH PASSWORD '<dev-only or test-runner>';
---   Document the rotation in docs/runbooks/postgres-bootstrap.md once it
---   ships. Until then, treat the placeholders as throwaway dev creds.
+-- Passwords:
+--   The literals below are dev values. Where the container has
+--   POSTGRES_APP_PASSWORD set (compose.prod.yml), leadkart_app gets that
+--   password instead, so the api and worker can connect on first boot.
+--   leadkart_test keeps its literal: change it by hand in production.
 -- =========================================================================
 
 -- Extension prerequisites
@@ -58,3 +56,8 @@ BEGIN
     END IF;
 END
 $$;
+
+\getenv app_password POSTGRES_APP_PASSWORD
+\if :{?app_password}
+ALTER ROLE leadkart_app WITH PASSWORD :'app_password';
+\endif
