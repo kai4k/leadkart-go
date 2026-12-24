@@ -193,6 +193,18 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		{"a receipt to bill by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
 		{"bills", "sql/bills.sql", "ListBillsPage", page(nil), reads{"idx_purchase_bills_tenant_created": {byTenant, keyset}}, walk},
 		{"a bill by its number", "sql/bills.sql", "ListBillsPage", page(map[string]any{"number_seq": 4240}), reads{"bills_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		// PBI-16: a date range is read as a bound of its date index (orders: of the page's own walk), and a search by
+		// the supplier's number names its documents by their key, then reads them
+		{"orders of a date range", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"created_from": today.AddDate(0, 0, -5), "created_before": today.AddDate(0, 0, -4)}),
+			reads{"idx_purchase_po_tenant_created": {byTenant, "created_at >= "}}, walk},
+		{"receipts of an old date range", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(map[string]any{"date_from": today.AddDate(-2, 0, 0), "date_to": today.AddDate(-1, 0, 0)}),
+			reads{"idx_purchase_grn_tenant_received_on": {byTenant, "received_on >= ", "received_on <= "}}, bounded},
+		{"bills of an old date range", "sql/bills.sql", "ListBillsPage", page(map[string]any{"bill_from": today.AddDate(-2, 0, 0), "bill_to": today.AddDate(-1, 0, 0)}),
+			reads{"idx_purchase_bills_tenant_bill_date": {byTenant, "bill_date >= ", "bill_date <= "}}, bounded},
+		{"bill ids by invoice number", "sql/bills.sql", "SearchBillIDsByInvoice", map[string]any{"tenant_id": tid, "ref_key": "INV4240", "number_seq": 4240, "row_limit": 201},
+			reads{"idx_purchase_bills_tenant_invoice_key": {byTenant, ">= "}, "bills_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"receipt ids by supplier number", "sql/goods_receipts.sql", "SearchGoodsReceiptIDsByRef", map[string]any{"tenant_id": tid, "ref_key": "CH4240", "number_seq": 4240, "row_limit": 201},
+			reads{"idx_purchase_grn_tenant_supplier_ref_key": {byTenant, "supplier_ref_key >= "}, "goods_receipts_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
 		{"debit notes", "sql/payments.sql", "ListDebitNotesPage", page(nil), reads{"idx_purchase_dn_tenant_created": {byTenant, keyset}}, walk},
 		{"a debit note by its number", "sql/payments.sql", "ListDebitNotesPage", page(map[string]any{"number_seq": 4240}), reads{"debit_notes_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
 		{"challans", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": false}), reads{"idx_purchase_jw_tenant_created": {byTenant, keyset}}, walk},
@@ -446,15 +458,15 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 			return err
 		},
 		"orders": func(ctx context.Context) error {
-			_, err := adapters.OrderReader{Reader: base}.ListPage(ctx, tid, []string{"received"}, "", page)
+			_, err := adapters.OrderReader{Reader: base}.ListPage(ctx, tid, []string{"received"}, query.OrderFilter{}, page)
 			return err
 		},
 		"orders awaiting goods": func(ctx context.Context) error {
-			_, err := adapters.OrderReader{Reader: base}.ListPage(ctx, tid, []string{"placed", "part_received"}, "", page)
+			_, err := adapters.OrderReader{Reader: base}.ListPage(ctx, tid, []string{"placed", "part_received"}, query.OrderFilter{}, page)
 			return err
 		},
 		"orders of a search": func(ctx context.Context) error {
-			_, err := adapters.OrderReader{Reader: base}.ListPage(ctx, tid, nil, "", searched)
+			_, err := adapters.OrderReader{Reader: base}.ListPage(ctx, tid, nil, query.OrderFilter{}, searched)
 			return err
 		},
 		"receipts to bill": func(ctx context.Context) error {
@@ -699,8 +711,8 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		}, func(x query.ReceiptRow) string { return x.ID })
 	}
 	orders := func(states []string, supplier string) []string {
-		return collectPages(t, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, supplier, ""), func(p query.Page) (pagination.Page[query.OrderRow], error) {
-			return adapters.OrderReader{Reader: base}.ListPage(ctx, tid, states, supplier, p)
+		return collectPages(t, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, query.OrderFilter{Supplier: supplier}, ""), func(p query.Page) (pagination.Page[query.OrderRow], error) {
+			return adapters.OrderReader{Reader: base}.ListPage(ctx, tid, states, query.OrderFilter{Supplier: supplier}, p)
 		}, func(x query.OrderRow) string { return x.ID })
 	}
 	const ofEither = ` AND ($2::uuid IS NULL OR supplier_id = $2)`

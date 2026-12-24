@@ -76,6 +76,33 @@ func TestHTTP_PurchaseListFilters(t *testing.T) {
 		}
 	}
 
+	// PBI-16: a date range is inclusive, and the search finds a document by the supplier's own number
+	today, before := hosttest.PurchaseDay().Format(time.DateOnly), hosttest.PurchaseDay().AddDate(0, 0, -1).Format(time.DateOnly)
+	order := ids("/orders")
+	for path, want := range map[string][]string{
+		"/orders?date_from=" + today + "&date_to=" + today:                 order,
+		"/orders?date_to=" + before:                                        {},
+		"/goods-receipts?date_from=" + today + "&date_to=" + today:         {grn},
+		"/goods-receipts?date_to=" + before:                                {},
+		"/goods-receipts?q=ch-1":                                           {grn},
+		"/goods-receipts?q=ch-1&date_to=" + before:                         {},
+		"/bills?bill_from=" + today + "&bill_to=" + today:                  {bills[1], bills[0]},
+		"/bills?bill_to=" + before:                                         {},
+		"/bills?q=cr%2F2":                                                  {bills[1]},
+		"/bills?q=CR2&status=live":                                         {},
+		"/bills?q=CR1&supplier_id=" + r.SupplierID + "&bill_from=" + today: {bills[0]},
+	} {
+		if got := ids(path); !slices.Equal(got, want) {
+			t.Errorf("GET %s: %v, want %v", path, got, want)
+		}
+	}
+	if len(order) != 1 {
+		t.Errorf("GET /orders: %v, want the one order", order)
+	}
+	if st, out := r.Send(t, http.MethodGet, "/bills?bill_from="+today+"&bill_to="+before, nil); st != http.StatusBadRequest || hosttest.CodeOf(out) != "invalid_bill_range" {
+		t.Errorf("an inverted range: %d %v", st, out)
+	}
+
 	for _, path := range []string{"/goods-receipts?status=billed", "/bills?status=paid", "/job-work-challans?return_due=later"} {
 		st, out := r.Send(t, http.MethodGet, path, nil)
 		if st != http.StatusBadRequest || hosttest.CodeOf(out) != "invalid_filter" {

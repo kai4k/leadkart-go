@@ -67,11 +67,15 @@ JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('status')::text IS NULL OR b.status = sqlc.narg('status')::text)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR b.number_seq = sqlc.narg('number_seq')::bigint)
+AND    (sqlc.narg('bill_from')::date IS NULL OR b.bill_date >= sqlc.narg('bill_from')::date)
+AND    (sqlc.narg('bill_to')::date IS NULL OR b.bill_date <= sqlc.narg('bill_to')::date)
 AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListBillsPageOfSuppliers :many
+-- shortcut: here the date range is a Filter on the supplier walk, bounded by those suppliers' history; index
+-- (supplier_id, date) if one supplier's history makes it slow.
 -- ListBillsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
 -- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_bills_tenant_supplier_created,
 -- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
@@ -94,6 +98,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
              AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
+             AND    (sqlc.narg('bill_from')::date IS NULL OR y.bill_date >= sqlc.narg('bill_from')::date)
+             AND    (sqlc.narg('bill_to')::date IS NULL OR y.bill_date <= sqlc.narg('bill_to')::date)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -106,6 +112,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
              AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
+             AND    (sqlc.narg('bill_from')::date IS NULL OR y.bill_date >= sqlc.narg('bill_from')::date)
+             AND    (sqlc.narg('bill_to')::date IS NULL OR y.bill_date <= sqlc.narg('bill_to')::date)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -117,6 +125,38 @@ FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id D
 JOIN   purchase.bills t ON t.id = p.id
 JOIN   purchase.suppliers s ON s.id = t.supplier_id
 ORDER  BY p.created_at DESC, p.id DESC;
+
+-- name: SearchBillIDsByInvoice :many
+-- The bills the list's search names: the supplier's invoice number starts with ref_key (validate.DocKey's
+-- form, a range of idx_purchase_bills_tenant_invoice_key in byte order, which row-level security lets an
+-- index serve, unlike LIKE), or number_seq is the bill's own.
+SELECT b.id
+FROM   purchase.bills b
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.invoice_key COLLATE "C" >= sqlc.arg('ref_key')::text
+AND    b.invoice_key COLLATE "C" < sqlc.arg('ref_key')::text || chr(1114111)
+UNION
+SELECT b.id
+FROM   purchase.bills b
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.number_seq = sqlc.narg('number_seq')::bigint
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListBillsPageByIDs :many
+-- ListBillsPage of the bills a search by invoice number named (at most query.MaxSearchDocuments).
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
+       b.total_paise, b.outstanding_paise, b.created_at, b.status
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    b.id = ANY(sqlc.arg('ids')::uuid[])
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (sqlc.narg('status')::text IS NULL OR b.status = sqlc.narg('status')::text)
+AND    (sqlc.narg('bill_from')::date IS NULL OR b.bill_date >= sqlc.narg('bill_from')::date)
+AND    (sqlc.narg('bill_to')::date IS NULL OR b.bill_date <= sqlc.narg('bill_to')::date)
+AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY b.created_at DESC, b.id DESC
+LIMIT  sqlc.arg('row_limit');
 
 -- name: ListPayablesPage :many
 -- What is owed, by due date then id (keyset): the open bills and the open opening payables, what the

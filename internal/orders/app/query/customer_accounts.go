@@ -65,11 +65,17 @@ type CustomerAccountRow struct {
 	SortDueOn time.Time
 }
 
-// CustomerAccountSort is the customers list's one order (ADR 0089): the oldest open due date first.
-var CustomerAccountSort = listquery.Sort{Key: "oldest_due", Dir: listquery.Asc}
+// The customers list's orders (ADR 0089): the oldest open due date first (the default), or the largest
+// net outstanding first.
+var (
+	CustomerAccountSort     = listquery.Sort{Key: "oldest_due", Dir: listquery.Asc}
+	CustomerOutstandingSort = listquery.Sort{Key: "outstanding", Dir: listquery.Desc}
+)
 
 // CustomerAccountFilter narrows the list to a lead scope.
 type CustomerAccountFilter struct {
+	// ByOutstanding orders by net outstanding, largest first, instead of by oldest open due date.
+	ByOutstanding   bool
 	RestrictToLeads bool
 	LeadIDs         []string
 	// OverdueBefore is the first due date that is not overdue (today less the company's grace days).
@@ -101,6 +107,8 @@ type ListCustomerAccountsQuery struct {
 	Hold       string
 	OverLimit  bool
 	HasOverdue bool
+	// Sort is the list's order; zero is CustomerAccountSort.
+	Sort listquery.Sort
 }
 
 // ListCustomerAccountsHandler reads one page of the customers list.
@@ -153,7 +161,8 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListAccounts(ctx, q.TenantID, CustomerAccountFilter{
 		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: cutoff,
-		Hold: q.Hold, OverLimit: q.OverLimit, DefaultLimitPaise: c.DefaultLimitPaise, HasOverdue: q.HasOverdue,
+		ByOutstanding: q.Sort == CustomerOutstandingSort,
+		Hold:          q.Hold, OverLimit: q.OverLimit, DefaultLimitPaise: c.DefaultLimitPaise, HasOverdue: q.HasOverdue,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
@@ -173,6 +182,9 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, q.TenantID), func(v CustomerAccountRow) pagination.Cursor {
+		if q.Sort == CustomerOutstandingSort {
+			return pagination.Cursor{Key: CustomerOutstandingSort.String(), Num: &v.OutstandingPaise, ID: v.CustomerLeadID}
+		}
 		return pagination.Cursor{Key: CustomerAccountSort.String(), SortValue: v.SortDueOn, ID: v.CustomerLeadID}
 	})
 	if err != nil {

@@ -35,8 +35,9 @@ func MovementsFiltered(base pagination.Binding, materialID string) pagination.Bi
 }
 
 // OrdersFiltered binds the order list's cursors to the states its view names ([OrderFilter.States]).
-func OrdersFiltered(base pagination.Binding, states []string, supplierID, q string) pagination.Binding {
-	return base.With("states", strings.Join(states, ","), "supplier_id", supplierID, "q", q)
+func OrdersFiltered(base pagination.Binding, states []string, f OrderFilter, q string) pagination.Binding {
+	return base.With("states", strings.Join(states, ","), "supplier_id", f.Supplier,
+		"date_from", day(f.Dates.From), "date_to", day(f.Dates.To), "q", q)
 }
 
 // Filtered binds the receipt list's cursors. To bill holds received receipts only, so asking it for them is no other list.
@@ -48,12 +49,14 @@ func (f ReceiptFilter) Filtered(base pagination.Binding, q string) pagination.Bi
 			status = ""
 		}
 	}
-	return base.With("to_bill", toBill, "supplier_id", f.Supplier, "status", status, "q", q)
+	return base.With("to_bill", toBill, "supplier_id", f.Supplier, "status", status,
+		"date_from", day(f.Dates.From), "date_to", day(f.Dates.To), "q", q)
 }
 
 // Filtered binds the bill list's cursors.
 func (f BillFilter) Filtered(base pagination.Binding, q string) pagination.Binding {
-	return base.With("supplier_id", f.Supplier, "status", f.Status, "q", q)
+	return base.With("supplier_id", f.Supplier, "status", f.Status,
+		"bill_from", day(f.Dates.From), "bill_to", day(f.Dates.To), "q", q)
 }
 
 // Filtered binds the payables' cursors. A bucket is days past due on Today, so with one the day is bound too.

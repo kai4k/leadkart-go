@@ -261,11 +261,16 @@ func (h ListMaterialMovementsHandler) Handle(ctx context.Context, q ListMaterial
 
 // ----- purchase orders -----------------------------------------------------------
 
+// DateRange keeps the documents dated From to To, both inclusive; a zero end is open.
+type DateRange struct{ From, To time.Time }
+
 // OrderFilter narrows the order list. View is "", "open" (draft excluded: placed and part received),
 // "awaiting" (placed and part received) or a single state; Supplier is a supplier id or "".
 type OrderFilter struct {
 	View     string
 	Supplier string
+	// Dates are the business days the order was made on.
+	Dates DateRange
 }
 
 // States turns the view into the states the reader filters on (empty = all); ok is false for an unknown view.
@@ -285,7 +290,7 @@ func (f OrderFilter) States() (states []string, ok bool) {
 // OrderReader is the read port behind the purchase-order queries.
 type OrderReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenancy.ID, states []string, supplierID string, p Page) (pagination.Page[OrderRow], error)
+	ListPage(ctx context.Context, tenantID tenancy.ID, states []string, f OrderFilter, p Page) (pagination.Page[OrderRow], error)
 	ReceiptsOf(ctx context.Context, tenantID tenancy.ID, orderID string) ([]LinkedDoc, error)
 }
 
@@ -312,7 +317,7 @@ func (h ListOrdersHandler) Handle(ctx context.Context, q ListOrdersQuery) (pagin
 	if err != nil {
 		return pagination.Page[OrderRow]{}, err
 	}
-	return h.r.ListPage(ctx, q.TenantID, states, q.Filter.Supplier, p)
+	return h.r.ListPage(ctx, q.TenantID, states, q.Filter, p)
 }
 
 // GetOrderQuery is the input of GET /purchase/orders/{id}.
@@ -358,11 +363,13 @@ type ReceiptFilter struct {
 	ToBill   bool
 	Supplier string
 	Status   string
+	// Dates are the days the goods were received on.
+	Dates DateRange
 }
 
 // ReceiptReader is the read port behind the goods-receipt queries.
 type ReceiptReader interface {
-	SupplierSearcher
+	RefSearcher
 	ListPage(ctx context.Context, tenantID tenancy.ID, f ReceiptFilter, p Page) (pagination.Page[ReceiptRow], error)
 	BillsOf(ctx context.Context, tenantID tenancy.ID, receiptID string) ([]LinkedDoc, error)
 }
@@ -396,7 +403,7 @@ func (h ListReceiptsHandler) Handle(ctx context.Context, q ListReceiptsQuery) (p
 	default:
 		return pagination.Page[ReceiptRow]{}, fmt.Errorf("%w: status", ErrInvalidFilter)
 	}
-	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindGoodsReceipt)
+	p, err := resolveRefSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindGoodsReceipt)
 	if err != nil {
 		return pagination.Page[ReceiptRow]{}, err
 	}
@@ -440,15 +447,16 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 
 // ----- bills and payables -----------------------------------------------------------
 
-// BillFilter narrows the bill list to one supplier and one bill status.
+// BillFilter narrows the bill list to one supplier, one bill status and a range of bill dates.
 type BillFilter struct {
 	Supplier string
 	Status   string
+	Dates    DateRange
 }
 
 // BillReader is the read port behind the bill and payables queries.
 type BillReader interface {
-	SupplierSearcher
+	RefSearcher
 	ListPage(ctx context.Context, tenantID tenancy.ID, f BillFilter, p Page) (pagination.Page[BillRow], error)
 	Payables(ctx context.Context, tenantID tenancy.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
 	Ageing(ctx context.Context, tenantID tenancy.ID, today time.Time) (Ageing, error)
@@ -459,6 +467,7 @@ type ListBillsQuery struct {
 	TenantID tenancy.ID
 	Supplier string
 	Status   string
+	Dates    DateRange
 	Page     Page
 }
 
@@ -475,11 +484,11 @@ func (h ListBillsHandler) Handle(ctx context.Context, q ListBillsQuery) (paginat
 	default:
 		return pagination.Page[BillRow]{}, fmt.Errorf("%w: status", ErrInvalidFilter)
 	}
-	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindBill)
+	p, err := resolveRefSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindBill)
 	if err != nil {
 		return pagination.Page[BillRow]{}, err
 	}
-	return h.r.ListPage(ctx, q.TenantID, BillFilter{Supplier: q.Supplier, Status: q.Status}, p)
+	return h.r.ListPage(ctx, q.TenantID, BillFilter{Supplier: q.Supplier, Status: q.Status, Dates: q.Dates}, p)
 }
 
 // GetBillQuery is the input of GET /purchase/bills/{id}.

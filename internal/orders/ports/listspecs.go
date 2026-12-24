@@ -178,12 +178,15 @@ var depositSlipsSpec = &listquery.ListSpec{
 	},
 }
 
-// customersSpec is GET /orders/customer-accounts (ADR 0089): one order (oldest open due date first), filtered by hold,
+// customersSpec is GET /orders/customer-accounts (ADR 0089): oldest open due date first (or most outstanding), filtered by hold,
 // over limit and overdue, the owner or team of the customer, and the customer's name, phone or GSTIN.
 var customersSpec = &listquery.ListSpec{
-	Key:      pagination.ListOrdersCustomerAccounts,
-	Route:    "GET /api/v1/orders/customer-accounts",
-	Sorts:    []listquery.SortOption{{Sort: query.CustomerAccountSort, Kind: pagination.ValueTime}},
+	Key:   pagination.ListOrdersCustomerAccounts,
+	Route: "GET /api/v1/orders/customer-accounts",
+	Sorts: []listquery.SortOption{
+		{Sort: query.CustomerAccountSort, Kind: pagination.ValueTime},
+		{Sort: query.CustomerOutstandingSort, Kind: pagination.ValueNum},
+	},
 	Filters:  []string{"hold", "over_limit", "has_overdue", "owner", "team", "customer", "phone", "gstin"},
 	PageKeys: []string{"owner", "team"},
 	URLValues: map[string]listquery.Param{

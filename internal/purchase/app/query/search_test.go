@@ -63,3 +63,63 @@ func TestResolveSearch(t *testing.T) {
 	_, err = resolveSearch(ctx, &fakeSearcher{err: boom}, tid, Page{Q: "su"}, docnumber.KindPurchaseOrder)
 	require.ErrorIs(t, err, boom)
 }
+
+type fakeRefs struct {
+	fakeSearcher
+	docs   []string
+	key    string
+	number int64
+}
+
+func (f *fakeRefs) DocumentIDsByRef(_ context.Context, _ tenancy.ID, key string, number int64, limit int) ([]string, error) {
+	f.key, f.number = key, number
+	if len(f.docs) > limit {
+		return f.docs[:limit], nil
+	}
+	return f.docs, nil
+}
+
+// The bill and receipt lists' `q` is also the start of the supplier's own number; what matches none is
+// searched as before (document number, else supplier name).
+func TestResolveRefSearch(t *testing.T) {
+	t.Parallel()
+	ctx, tid := t.Context(), tenancy.ID("t")
+	run := func(f *fakeRefs, q string) (Search, error) {
+		p, err := resolveRefSearch(ctx, f, tid, Page{Q: q}, docnumber.KindBill)
+		return p.Search, err
+	}
+
+	f := &fakeRefs{docs: []string{"d"}}
+	s, err := run(f, "inv/00-4")
+	require.NoError(t, err)
+	require.Equal(t, Search{DocumentIDs: []string{"d"}}, s)
+	require.Equal(t, "INV004", f.key, "compared as the duplicate guard compares it")
+	require.Zero(t, f.number)
+
+	_, err = run(f, "42")
+	require.NoError(t, err)
+	require.Equal(t, int64(42), f.number, "digits are a document number too")
+
+	for q, want := range map[string]Search{
+		"PB-0042": {Number: 42},
+		"Sun Re":  {Restricted: true},
+		"--":      {Restricted: true},
+	} {
+		f = &fakeRefs{docs: []string{"d"}}
+		s, err = run(f, q)
+		require.NoError(t, err)
+		require.Equal(t, want, s, q)
+		require.Empty(t, f.key, q)
+	}
+
+	s, err = run(&fakeRefs{}, "42")
+	require.NoError(t, err)
+	require.Equal(t, Search{Number: 42}, s, "no such invoice: the number alone")
+
+	many := make([]string, MaxSearchDocuments+5)
+	_, err = run(&fakeRefs{docs: many}, "inv1")
+	require.ErrorIs(t, err, ErrSearchTooBroad)
+	s, err = run(&fakeRefs{docs: many}, "42")
+	require.NoError(t, err)
+	require.Equal(t, Search{Number: 42}, s, "a number stays searchable however many invoices start with it")
+}

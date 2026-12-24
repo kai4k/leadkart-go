@@ -38,6 +38,7 @@ func parseCustomerAccountList(w http.ResponseWriter, r *http.Request, log *slog.
 	if refused(err) {
 		return p, false
 	}
+	p.Sort = opt.Sort
 	p.Cursor, err = pagination.DecodeFor(q.Get("cursor"), bind, opt.Sort.String(), opt.Kind)
 	if refused(err) {
 		return p, false

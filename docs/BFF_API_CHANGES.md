@@ -2296,3 +2296,13 @@ The activity and audit `module` filter also takes `exports`. No route asks for a
 | Caller may see no kind of record; operator without a company scope | 403 `forbidden` / `company_scope_required` | Show no records section. |
 | A kind failed or was slow | 200, `has_partial: true` | Say some results may be missing. |
 | `parent_id` | set for an invoice (its order) and a batch (its product); a customer's `id` is its lead id | Open the parent where the record has no page of its own. |
+
+## 5dd. List filters and sorts (branch `feat/pbi-16-list-filters`; PBI-16)
+
+All additive: new optional parameters.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `GET /orders/customer-accounts?sort=outstanding:desc` | 200, `sort` names it; a cursor belongs to its sort | Offer it as a sort; default stays `oldest_due:asc`. |
+| `date_from` / `date_to` on `GET /purchase/orders` (day raised) and `/purchase/goods-receipts` (day received); `bill_from` / `bill_to` on `/purchase/bills` | 400 `invalid_<date\|bill>_from` / `_to` / `_range` | Date-range filter; both ends inclusive, either may be left out. |
+| `q` on `/purchase/bills` and `/purchase/goods-receipts` also matches the start of the supplier's invoice or challan number | 400 `search_too_broad` over 200 documents | Say so in the search box's label. |

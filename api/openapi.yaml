@@ -9263,7 +9263,8 @@ paths:
         set (terms, limit or hold), or who holds credit to apply (a receipt on account, an opening credit, an
         overpaid invoice). Ordered longest overdue first: by the oldest open due date, then the
         customers who owe nothing, then by lead id (keyset; pass `next_cursor` back as `cursor`).
-        That is the one `sort` (ADR 0089), `oldest_due:asc`, and the answer names it.
+        That is `sort=oldest_due:asc` (the default, ADR 0089); `sort=outstanding:desc` orders by the net
+        `outstanding_paise`, largest first, then lead id. The answer names the sort.
 
         Filters (all optional): `owner` (member ids, repeatable) and `team` narrow to those members'
         customers inside the caller's scope; `hold` is the stored hold (`auto`, `on` or `off`);
@@ -9288,7 +9289,7 @@ paths:
           schema:
             allOf:
               - $ref: '#/components/schemas/ListSort'
-              - enum: ['oldest_due:asc']
+              - enum: ['oldest_due:asc', 'outstanding:desc']
             default: 'oldest_due:asc'
         - { name: owner, in: query, required: false, schema: { type: array, items: { type: string, format: uuid } } }
         - { name: team, in: query, required: false, schema: { type: string, format: uuid } }
@@ -13478,6 +13479,16 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: date_from
+          in: query
+          required: false
+          description: The first business day the order was raised to keep (inclusive).
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          required: false
+          description: The last business day the order was raised to keep (inclusive); before `date_from` is 400 `invalid_date_range`.
+          schema: { type: string, format: date }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -13643,7 +13654,7 @@ paths:
     get:
       tags: [purchase]
       summary: List goods receipts
-      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. `status` narrows to one status (400 `invalid_filter` otherwise); with `to_bill=true` any status but `received` is an empty page. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
+      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. `status` narrows to one status (400 `invalid_filter` otherwise); with `to_bill=true` any status but `received` is an empty page. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`), the start of the supplier's invoice or challan number, or the start of the supplier's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: status
@@ -13658,6 +13669,16 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: date_from
+          in: query
+          required: false
+          description: The first received day to keep (inclusive).
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          required: false
+          description: The last received day to keep (inclusive); before `date_from` is 400 `invalid_date_range`.
+          schema: { type: string, format: date }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -13739,7 +13760,7 @@ paths:
     get:
       tags: [purchase]
       summary: List bills
-      description: Newest first (keyset). `status` narrows to `live` or `cancelled` bills (400 `invalid_filter` otherwise). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
+      description: Newest first (keyset). `status` narrows to `live` or `cancelled` bills (400 `invalid_filter` otherwise). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`), the start of the supplier's invoice number, or the start of the supplier's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
         - name: status
@@ -13750,6 +13771,16 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: bill_from
+          in: query
+          required: false
+          description: The first bill date to keep (inclusive).
+          schema: { type: string, format: date }
+        - name: bill_to
+          in: query
+          required: false
+          description: The last bill date to keep (inclusive); before `bill_from` is 400 `invalid_bill_range`.
+          schema: { type: string, format: date }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -15231,7 +15262,9 @@ components:
       description: |
         PUR-I24: the list's search box, trimmed. A document number of the list's kind (the printed form, without its dash or
         leading zeros, any case, or the bare number) keeps that one document; any other text keeps the documents of the
-        suppliers whose name STARTS with it, any case (the customer search's rule). A name no supplier starts with is an
+        suppliers whose name STARTS with it, any case (the customer search's rule). Bills and goods receipts first try
+        the supplier's own invoice number: text holding a digit that STARTS some documents' numbers keeps those
+        documents (over 200 is 400 `search_too_broad`). A name no supplier starts with is an
         empty page. Shorter than 2 or longer than 100 characters: 400 `search_query_too_short` / `search_query_too_long`;
         a prefix that starts more than 50 supplier names: 400 `search_too_broad` (type more of it; GOR-M9: the bound keeps a
         page's cost to those suppliers' documents). Combines with the

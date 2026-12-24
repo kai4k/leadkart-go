@@ -230,6 +230,34 @@ func TestCustomerAccountsList_NetBalanceAndCreditToApply(t *testing.T) {
 
 // The list's filters (ADR 0089): the stored hold, a bill past due, and a net balance over the limit that applies (the
 // customer's own, else the company default; 0 is none). An advance comes off the balance before the limit is judged.
+func TestCustomerAccountsList_ByOutstandingPagesLargestNetFirst(t *testing.T) {
+	t.Parallel()
+	b := newMoneyBooks(t)
+	small, tied, large, credit := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	openings := adapters.NewOpeningReceivableRepository(b.pool, b.tx)
+	postOpenings(t, openings, b.tid, small, openingAt{"2026-01-10", 10_000})
+	postOpenings(t, openings, b.tid, tied, openingAt{"2026-03-10", 10_000})
+	postOpenings(t, openings, b.tid, large, openingAt{"2026-05-10", 90_000})
+	b.addReceipt(b.newReceipt(credit, func(in *receipt.NewInput) { in.AmountPaise = 5_000 }))
+	if small < tied { // equal balances fall by lead id, descending
+		small, tied = tied, small
+	}
+
+	f := query.CustomerAccountFilter{ByOutstanding: true, OverdueBefore: date(t, "2026-06-20")}
+	var got []string
+	cursor := pagination.Cursor{}
+	for range 5 {
+		rows, err := b.accounts().ListAccounts(b.ctx, b.tid, f, cursor, 1)
+		require.NoError(t, err)
+		if len(rows) == 0 {
+			break
+		}
+		got = append(got, rows[0].CustomerLeadID)
+		cursor = pagination.Cursor{Num: &rows[0].OutstandingPaise, ID: rows[0].CustomerLeadID}
+	}
+	require.Equal(t, []string{large, small, tied, credit}, got)
+}
+
 func TestCustomerAccounts_FiltersReturnExactlyTheirRows(t *testing.T) {
 	t.Parallel()
 	b := newMoneyBooks(t)
@@ -324,7 +352,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 				leads = append(leads, pgtest.Company("cal", 1+5*k))
 			}
 		}
-		args := st.Args(t, nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": restricted, "lead_ids": leads,
+		args := st.Args(t, nil, map[string]any{"by_outstanding": false, "cursor_paise": 0, "tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": restricted, "lead_ids": leads,
 			"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51})
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
@@ -349,7 +377,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		"has overdue": {"has_overdue": true},
 		"over limit":  {"over_limit": true, "default_limit_paise": int64(500)},
 	} {
-		named := map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
+		named := map[string]any{"by_outstanding": false, "cursor_paise": 0, "tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
 			"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51}
 		maps.Copy(named, filter)
 		args := st.Args(t, nil, named)

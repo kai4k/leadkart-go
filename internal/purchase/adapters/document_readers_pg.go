@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -16,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -30,8 +32,8 @@ type OrderReader struct{ *Reader }
 var _ query.OrderReader = OrderReader{}
 
 // ListPage lists purchase orders, newest first.
-func (r OrderReader) ListPage(ctx context.Context, tenantID tenancy.ID, states []string, supplierID string, p query.Page) (pagination.Page[query.OrderRow], error) {
-	sc, err := scopeOf(supplierID, p.Search)
+func (r OrderReader) ListPage(ctx context.Context, tenantID tenancy.ID, states []string, f query.OrderFilter, p query.Page) (pagination.Page[query.OrderRow], error) {
+	sc, err := scopeOf(f.Supplier, p.Search)
 	if err != nil {
 		return pagination.Page[query.OrderRow]{}, err
 	}
@@ -48,8 +50,8 @@ func (r OrderReader) ListPage(ctx context.Context, tenantID tenancy.ID, states [
 	default:
 		return pagination.Page[query.OrderRow]{}, fmt.Errorf("purchase order list: states %v are not a view", states)
 	}
-	return readKeyset(ctx, r.Reader, tenantID, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tenantID), states, supplierID, p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.OrderRow, error) {
-		rows, qerr := orderRows(ctx, q, sc, awaiting, state, tid, at, id, limit(p))
+	return readKeyset(ctx, r.Reader, tenantID, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tenantID), states, f, p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.OrderRow, error) {
+		rows, qerr := orderRows(ctx, q, sc, awaiting, state, createdWithin(f.Dates), tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListPurchaseOrdersPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.OrderRow, 0, len(rows))
 		for _, x := range rows {
@@ -60,34 +62,52 @@ func (r OrderReader) ListPage(ctx context.Context, tenantID tenancy.ID, states [
 	}, func(x query.OrderRow) pagination.Cursor { return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID} })
 }
 
+// createdBounds are the instants of a range of business days: from the start of the first to before the
+// start of the one after the last; an open end is NULL.
+type createdBounds struct{ from, before pgtype.Timestamptz }
+
+func createdWithin(d query.DateRange) createdBounds {
+	var b createdBounds
+	start := func(day time.Time) pgtype.Timestamptz {
+		return pgconv.PgTimestamp(expiry.DayStart(day, company.BusinessDayOffsetMinutes()))
+	}
+	if !d.From.IsZero() {
+		b.from = start(d.From)
+	}
+	if !d.To.IsZero() {
+		b.before = start(d.To.AddDate(0, 0, 1))
+	}
+	return b
+}
+
 // orderRows reads one page of orders through the statement of its scope: the open orders have their own
 // partial indexes (bounded by them, not by the history); one supplier, or the suppliers a search named, are
 // walked a seek at a time (the OfSuppliers statements).
-func orderRows(ctx context.Context, q *db.Queries, sc listScope, awaiting bool, state *string,
+func orderRows(ctx context.Context, q *db.Queries, sc listScope, awaiting bool, state *string, made createdBounds,
 	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListPurchaseOrdersPageRow, error) {
 	switch {
 	case sc.empty:
 		return nil, nil
 	case awaiting && sc.suppliers != nil:
-		got, err := q.ListAwaitingOrdersPageOfSuppliers(ctx, db.ListAwaitingOrdersPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
+		got, err := q.ListAwaitingOrdersPageOfSuppliers(ctx, db.ListAwaitingOrdersPageOfSuppliersParams{CreatedFrom: made.from, CreatedBefore: made.before, SupplierIds: sc.suppliers, TenantID: tid,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListAwaitingOrdersPageOfSuppliersRow) db.ListPurchaseOrdersPageRow {
 			return db.ListPurchaseOrdersPageRow(x)
 		}), err
 	case awaiting:
-		got, err := q.ListAwaitingOrdersPage(ctx, db.ListAwaitingOrdersPageParams{TenantID: tid, NumberSeq: sc.number,
+		got, err := q.ListAwaitingOrdersPage(ctx, db.ListAwaitingOrdersPageParams{CreatedFrom: made.from, CreatedBefore: made.before, TenantID: tid, NumberSeq: sc.number,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListAwaitingOrdersPageRow) db.ListPurchaseOrdersPageRow {
 			return db.ListPurchaseOrdersPageRow(x)
 		}), err
 	case sc.suppliers != nil:
-		got, err := q.ListPurchaseOrdersPageOfSuppliers(ctx, db.ListPurchaseOrdersPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
+		got, err := q.ListPurchaseOrdersPageOfSuppliers(ctx, db.ListPurchaseOrdersPageOfSuppliersParams{CreatedFrom: made.from, CreatedBefore: made.before, SupplierIds: sc.suppliers, TenantID: tid,
 			State: state, CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListPurchaseOrdersPageOfSuppliersRow) db.ListPurchaseOrdersPageRow {
 			return db.ListPurchaseOrdersPageRow(x)
 		}), err
 	default:
-		return q.ListPurchaseOrdersPage(ctx, db.ListPurchaseOrdersPageParams{TenantID: tid, State: state, NumberSeq: sc.number,
+		return q.ListPurchaseOrdersPage(ctx, db.ListPurchaseOrdersPageParams{CreatedFrom: made.from, CreatedBefore: made.before, TenantID: tid, State: state, NumberSeq: sc.number,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 	}
 }
@@ -127,7 +147,7 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenancy.ID, f quer
 		return pagination.Page[query.ReceiptRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, f.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tenantID), p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ReceiptRow, error) {
-		rows, qerr := receiptRows(ctx, q, sc, f.ToBill, textOrNil(f.Status), tid, at, id, limit(p))
+		rows, qerr := receiptRows(ctx, q, sc, f.ToBill, textOrNil(f.Status), f.Dates, tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListGoodsReceiptsPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.ReceiptRow, 0, len(rows))
 		for _, x := range rows {
@@ -147,31 +167,38 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenancy.ID, f quer
 // receiptRows reads one page of receipts through the statement of its scope: the receipts pending for a
 // bill have their own partial indexes (bounded by them, not by the history); one supplier, or the suppliers a
 // search named, are walked a seek at a time (the OfSuppliers statements).
-func receiptRows(ctx context.Context, q *db.Queries, sc listScope, toBill bool, status *string,
+func receiptRows(ctx context.Context, q *db.Queries, sc listScope, toBill bool, status *string, dates query.DateRange,
 	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListGoodsReceiptsPageRow, error) {
+	from, to := pgconv.PgDate(dates.From), pgconv.PgDate(dates.To)
 	switch {
 	case sc.empty:
 		return nil, nil
+	case sc.documents != nil:
+		got, err := q.ListGoodsReceiptsPageByIDs(ctx, db.ListGoodsReceiptsPageByIDsParams{Ids: sc.documents, TenantID: tid, ToBill: toBill,
+			SupplierID: sc.supplier, Status: status, DateFrom: from, DateTo: to, CursorCreatedAt: at, CursorID: id, RowLimit: n})
+		return convertRows(got, func(x db.ListGoodsReceiptsPageByIDsRow) db.ListGoodsReceiptsPageRow {
+			return db.ListGoodsReceiptsPageRow(x)
+		}), err
 	case toBill && sc.suppliers != nil:
-		got, err := q.ListGoodsReceiptsToBillPageOfSuppliers(ctx, db.ListGoodsReceiptsToBillPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
+		got, err := q.ListGoodsReceiptsToBillPageOfSuppliers(ctx, db.ListGoodsReceiptsToBillPageOfSuppliersParams{DateFrom: from, DateTo: to, SupplierIds: sc.suppliers, TenantID: tid,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListGoodsReceiptsToBillPageOfSuppliersRow) db.ListGoodsReceiptsPageRow {
 			return db.ListGoodsReceiptsPageRow(x)
 		}), err
 	case toBill:
-		got, err := q.ListGoodsReceiptsToBillPage(ctx, db.ListGoodsReceiptsToBillPageParams{TenantID: tid, NumberSeq: sc.number,
+		got, err := q.ListGoodsReceiptsToBillPage(ctx, db.ListGoodsReceiptsToBillPageParams{DateFrom: from, DateTo: to, TenantID: tid, NumberSeq: sc.number,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListGoodsReceiptsToBillPageRow) db.ListGoodsReceiptsPageRow {
 			return db.ListGoodsReceiptsPageRow(x)
 		}), err
 	case sc.suppliers != nil:
-		got, err := q.ListGoodsReceiptsPageOfSuppliers(ctx, db.ListGoodsReceiptsPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid, Status: status,
+		got, err := q.ListGoodsReceiptsPageOfSuppliers(ctx, db.ListGoodsReceiptsPageOfSuppliersParams{DateFrom: from, DateTo: to, SupplierIds: sc.suppliers, TenantID: tid, Status: status,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListGoodsReceiptsPageOfSuppliersRow) db.ListGoodsReceiptsPageRow {
 			return db.ListGoodsReceiptsPageRow(x)
 		}), err
 	default:
-		return q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, Status: status, NumberSeq: sc.number,
+		return q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{DateFrom: from, DateTo: to, TenantID: tid, Status: status, NumberSeq: sc.number,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 	}
 }
@@ -197,6 +224,13 @@ func (r ReceiptReader) BillsOf(ctx context.Context, tenantID tenancy.ID, receipt
 	return out, err
 }
 
+// DocumentIDsByRef satisfies [query.RefSearcher] for the receipt list.
+func (r ReceiptReader) DocumentIDsByRef(ctx context.Context, tenantID tenancy.ID, refKey string, number int64, limit int) ([]string, error) {
+	return r.idsByRef(ctx, tenantID, number, func(q *db.Queries, tid pgtype.UUID, own *int64) ([]pgtype.UUID, error) {
+		return q.SearchGoodsReceiptIDsByRef(ctx, db.SearchGoodsReceiptIDsByRefParams{TenantID: tid, RefKey: refKey, NumberSeq: own, RowLimit: int32(min(limit, 10_000))}) //nolint:gosec // bounded above
+	})
+}
+
 // ----- bills and payables --------------------------------------------------------------
 
 // BillReader is the [query.BillReader] of the module.
@@ -211,7 +245,7 @@ func (r BillReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.B
 		return pagination.Page[query.BillRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, f.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tenantID), p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.BillRow, error) {
-		rows, qerr := billRows(ctx, q, sc, textOrNil(f.Status), tid, at, id, limit(p))
+		rows, qerr := billRows(ctx, q, sc, textOrNil(f.Status), f.Dates, tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListBillsPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.BillRow, 0, len(rows))
 		for _, x := range rows {
@@ -223,19 +257,31 @@ func (r BillReader) ListPage(ctx context.Context, tenantID tenancy.ID, f query.B
 	}, func(x query.BillRow) pagination.Cursor { return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID} })
 }
 
+// DocumentIDsByRef satisfies [query.RefSearcher] for the bill list.
+func (r BillReader) DocumentIDsByRef(ctx context.Context, tenantID tenancy.ID, refKey string, number int64, limit int) ([]string, error) {
+	return r.idsByRef(ctx, tenantID, number, func(q *db.Queries, tid pgtype.UUID, own *int64) ([]pgtype.UUID, error) {
+		return q.SearchBillIDsByInvoice(ctx, db.SearchBillIDsByInvoiceParams{TenantID: tid, RefKey: refKey, NumberSeq: own, RowLimit: int32(min(limit, 10_000))}) //nolint:gosec // bounded above
+	})
+}
+
 // billRows reads one page of bills through the statement of its scope: one supplier, or the suppliers a
 // search named, are walked a seek at a time (ListBillsPageOfSuppliers).
-func billRows(ctx context.Context, q *db.Queries, sc listScope, status *string,
+func billRows(ctx context.Context, q *db.Queries, sc listScope, status *string, dates query.DateRange,
 	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListBillsPageRow, error) {
+	from, to := pgconv.PgDate(dates.From), pgconv.PgDate(dates.To)
 	switch {
 	case sc.empty:
 		return nil, nil
+	case sc.documents != nil:
+		got, err := q.ListBillsPageByIDs(ctx, db.ListBillsPageByIDsParams{Ids: sc.documents, TenantID: tid, SupplierID: sc.supplier, Status: status,
+			BillFrom: from, BillTo: to, CursorCreatedAt: at, CursorID: id, RowLimit: n})
+		return convertRows(got, func(x db.ListBillsPageByIDsRow) db.ListBillsPageRow { return db.ListBillsPageRow(x) }), err
 	case sc.suppliers != nil:
-		got, err := q.ListBillsPageOfSuppliers(ctx, db.ListBillsPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid, Status: status,
+		got, err := q.ListBillsPageOfSuppliers(ctx, db.ListBillsPageOfSuppliersParams{BillFrom: from, BillTo: to, SupplierIds: sc.suppliers, TenantID: tid, Status: status,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListBillsPageOfSuppliersRow) db.ListBillsPageRow { return db.ListBillsPageRow(x) }), err
 	default:
-		return q.ListBillsPage(ctx, db.ListBillsPageParams{TenantID: tid, Status: status, NumberSeq: sc.number, CursorCreatedAt: at, CursorID: id, RowLimit: n})
+		return q.ListBillsPage(ctx, db.ListBillsPageParams{BillFrom: from, BillTo: to, TenantID: tid, Status: status, NumberSeq: sc.number, CursorCreatedAt: at, CursorID: id, RowLimit: n})
 	}
 }
 
