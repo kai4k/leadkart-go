@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockcount"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
@@ -41,6 +42,7 @@ func WireInventory(deps Deps) inventoryapp.Application {
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
 	changes := inventoryadapters.NewStockChangeRepository(pool, tx)
+	counts := inventoryadapters.NewStockCountRepository(pool, tx)
 	// The company expiry rule (business day, cut-off, the one SQL bound) is read
 	// from the Inventory replica of the policy; it joins the caller transaction.
 	policyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
@@ -65,6 +67,9 @@ func WireInventory(deps Deps) inventoryapp.Application {
 			LogStockMovement:   inventorycommand.NewLogStockMovementHandler(tx, batches, movements, policyReplica, time.Now, newMovementID),
 			RequestStockChange: inventorycommand.NewRequestStockChangeHandler(batches, changes, time.Now, newChangeID),
 			DecideStockChange:  inventorycommand.NewDecideStockChangeHandler(tx, changes, batches, movements, policyReplica, time.Now, newMovementID),
+			StartStockCount:    inventorycommand.NewStartStockCountHandler(counts, counts, time.Now, func() stockcount.ID { return stockcount.ID(ids.NewV7().String()) }),
+			EnterStockCount:    inventorycommand.NewEnterStockCountHandler(tx, counts, batches),
+			DecideStockCount:   inventorycommand.NewDecideStockCountHandler(tx, counts, batches, movements, policyReplica, time.Now, newMovementID),
 			CorrectBatch:       inventorycommand.NewCorrectBatchHandler(batches, policyReplica, time.Now),
 			FillBatch:          inventorycommand.NewFillBatchHandler(batches, policyReplica, time.Now),
 		},
@@ -83,6 +88,8 @@ func WireInventory(deps Deps) inventoryapp.Application {
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
 			GetStockChange:           inventoryquery.NewGetStockChangeHandler(inventoryadapters.NewStockChangeReader(pool, tx), bridges.NewMemberNames(tx)),
 			ListStockChanges:         inventoryquery.NewListStockChangesHandler(inventoryadapters.NewStockChangeReader(pool, tx), bridges.NewMemberNames(tx)),
+			GetStockCount:            inventoryquery.NewGetStockCountHandler(inventoryadapters.NewStockCountReader(pool, tx), bridges.NewMemberNames(tx)),
+			ListStockCounts:          inventoryquery.NewListStockCountsHandler(inventoryadapters.NewStockCountReader(pool, tx), bridges.NewMemberNames(tx)),
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 			// JudgeReceipt answers, before a goods receipt is posted, which lines Inventory would refuse (X4E).
 			JudgeReceipt: inventoryquery.NewJudgeReceiptHandler(inventoryadapters.NewReceiptFactsReader(tx, products, batches), policyReplica, time.Now),

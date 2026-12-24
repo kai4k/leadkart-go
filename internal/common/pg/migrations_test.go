@@ -614,6 +614,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// Inventory's saga decision ledger: a request is decided once, never rewritten or deleted (design X4E §1)
 		"inventory.stock_requests":        {"SELECT", "INSERT"},
 		"inventory.stock_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		"inventory.stock_counts":          {"SELECT", "INSERT", "UPDATE"},
+		"inventory.stock_count_lines":     {"SELECT", "INSERT", "UPDATE"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
 		// An impersonation session is ended, never deleted (production lane Task 12).

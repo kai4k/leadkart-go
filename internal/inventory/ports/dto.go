@@ -410,6 +410,10 @@ const (
 	ErrCodeOwnRequest = "own_request"
 	// ErrCodeRequestNotPending: the request is already decided.
 	ErrCodeRequestNotPending = "request_not_pending"
+	// ErrCodeCountWrongState: the stock count's state does not allow the action.
+	ErrCodeCountWrongState = "count_wrong_state"
+	// ErrCodeCountInProgress: another stock count is open or submitted.
+	ErrCodeCountInProgress = "count_in_progress"
 	// ErrCodeInsufficientQuarantined: a release or write-off asked for more
 	// quarantined units than the batch holds.
 	ErrCodeInsufficientQuarantined = "insufficient_quarantined"

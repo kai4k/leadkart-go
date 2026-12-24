@@ -36,6 +36,7 @@ const (
 	ListInventoryProductBatches = "inventory.product_batches"
 	ListInventoryBatchMoves     = "inventory.batch_movements"
 	ListInventoryStockChanges   = "inventory.stock_changes"
+	ListInventoryStockCounts    = "inventory.stock_counts"
 	ListInventoryMovements      = "inventory.movements"
 	// crm
 	ListCrmLeads               = "crm.leads"

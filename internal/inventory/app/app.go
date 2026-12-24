@@ -31,6 +31,10 @@ type Commands struct {
 	// RequestStockChange and DecideStockChange are the two-person write-off and adjustment.
 	RequestStockChange command.RequestStockChangeHandler
 	DecideStockChange  command.DecideStockChangeHandler
+	// The physical stock count: started, entered, then submitted, returned, posted or cancelled.
+	StartStockCount  command.StartStockCountHandler
+	EnterStockCount  command.EnterStockCountHandler
+	DecideStockCount command.DecideStockCountHandler
 	// CorrectBatch changes printed details typed wrong on a batch not yet committed.
 	CorrectBatch command.CorrectBatchHandler
 	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
@@ -66,6 +70,8 @@ type Queries struct {
 	GetPolicy        query.GetPolicyHandler
 	GetStockChange   query.GetStockChangeHandler
 	ListStockChanges query.ListStockChangesHandler
+	GetStockCount    query.GetStockCountHandler
+	ListStockCounts  query.ListStockCountsHandler
 	// JudgeReceipt answers which lines of a goods receipt Inventory would refuse, by the rule the receipt
 	// step runs (design X4E §3). Purchase asks it before it posts.
 	JudgeReceipt query.JudgeReceiptHandler

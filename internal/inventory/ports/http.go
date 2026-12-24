@@ -113,6 +113,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/inventory/adjustment-requests/{requestId}/approve", authn.RejectTenantScope(stockApprove(handleDecideStockChange(log, a, approveStockChange))))
 	mux.Handle("POST /api/v1/inventory/adjustment-requests/{requestId}/reject", authn.RejectTenantScope(stockApprove(handleDecideStockChange(log, a, rejectStockChange))))
 	mux.Handle("POST /api/v1/inventory/adjustment-requests/{requestId}/cancel", authn.RejectTenantScope(stockManage(handleDecideStockChange(log, a, withdrawStockChange))))
+	mux.Handle("POST /api/v1/inventory/stock-counts", authn.RejectTenantScope(stockManage(handleStartStockCount(log, a))))
+	mux.Handle("GET /api/v1/inventory/stock-counts", authn.RejectTenantScope(stockChangeRead(handleListStockCounts(log, a))))
+	mux.Handle("GET /api/v1/inventory/stock-counts/{countId}", authn.RejectTenantScope(stockChangeRead(handleGetStockCount(log, a))))
+	mux.Handle("PUT /api/v1/inventory/stock-counts/{countId}/lines", authn.RejectTenantScope(stockManage(handleEnterStockCount(log, a))))
+	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/submissions", authn.RejectTenantScope(stockManage(handleDecideStockCount(log, a, command.SubmitStockCount))))
+	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/reject", authn.RejectTenantScope(stockApprove(handleDecideStockCount(log, a, command.ReturnStockCount))))
+	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/approve", authn.RejectTenantScope(stockApprove(handleDecideStockCount(log, a, command.PostStockCount))))
+	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/cancel", authn.RejectTenantScope(stockManage(handleDecideStockCount(log, a, command.CancelStockCount))))
 
 	// ----- Stock movements ---------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/corrections",

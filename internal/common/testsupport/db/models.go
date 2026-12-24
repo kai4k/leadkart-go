@@ -1110,6 +1110,32 @@ type InventoryStockChangeRequest struct {
 	MovementID              *uuid.UUID
 }
 
+// Physical stock counts. Never deleted; tenant-scoped, FORCE RLS.
+type InventoryStockCount struct {
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	State                   string
+	StartedByMembershipID   uuid.UUID
+	StartedAt               pgtype.Timestamptz
+	SubmittedByMembershipID *uuid.UUID
+	SubmittedAt             pgtype.Timestamptz
+	PostedByMembershipID    *uuid.UUID
+	PostedAt                pgtype.Timestamptz
+	CancelledByMembershipID *uuid.UUID
+	CancelledAt             pgtype.Timestamptz
+	ReturnReason            string
+}
+
+// One batch of a stock count: what was found and what the books held then. Tenant-scoped, FORCE RLS.
+type InventoryStockCountLine struct {
+	CountID               uuid.UUID
+	BatchID               uuid.UUID
+	TenantID              uuid.UUID
+	SystemQty             *int64
+	CountedQty            *int64
+	CountedByMembershipID *uuid.UUID
+}
+
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).
 type InventoryStockMovement struct {
 	ID                  uuid.UUID

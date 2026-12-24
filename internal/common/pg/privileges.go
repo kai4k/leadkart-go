@@ -44,6 +44,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900006_dispatch_order_invoices.sql",
 	"20261231900007_orders_schemes.sql",
 	"20261231900009_inventory_stock_change_requests_grants.sql",
+	"20261231900031_inventory_stock_counts_grants.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -127,6 +128,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"inventory.stock_requests": {"SELECT", "INSERT"},
 		// A write-off or adjustment request is decided once and never deleted.
 		"inventory.stock_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		"inventory.stock_counts":          {"SELECT", "INSERT", "UPDATE"},
+		"inventory.stock_count_lines":     {"SELECT", "INSERT", "UPDATE"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
 		// An impersonation session is ended, never deleted (production lane Task 12).
