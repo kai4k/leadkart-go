@@ -24,6 +24,8 @@ type ListExport[T, Q any] struct { // arch-test:bare-any-generic — T is a list
 	// Spec and TextParams say what the audit keeps of the query.
 	Spec       *listquery.ListSpec
 	TextParams []string
+	// Totals closes the XLSX sheet with a Total row.
+	Totals bool
 	// Note records each ask, refusals too.
 	Note Note
 	// Request is the list's own parser; it writes the problem itself when it refuses.
@@ -71,7 +73,7 @@ func (x ListExport[T, Q]) Builder(ex *Exporter) Builder {
 				return Built{}, fmt.Errorf("%s export: %w", x.Stem, err)
 			}
 			rows, err := WriteList(ctx, w, format, Export[T]{
-				Stem: x.Stem, Sheet: x.Name, List: x.Spec, Columns: x.Columns(offset), TextParams: x.TextParams,
+				Stem: x.Stem, Sheet: x.Name, List: x.Spec, Columns: x.Columns(offset), TextParams: x.TextParams, Totals: x.Totals,
 			}, x.walk(q))
 			if err != nil {
 				return Built{}, fmt.Errorf("%s export: %w", x.Stem, err)

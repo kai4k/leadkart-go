@@ -64,6 +64,10 @@ func (r *fakeProductReader) ListProducts(_ context.Context, _ tenancy.ID, f quer
 	return r.views[:min(limit, len(r.views))], nil
 }
 
+func (r *fakeProductReader) CountProducts(_ context.Context, _ tenancy.ID, _ query.ProductListFilter, _ batch.SaleWindow, limit int) (int, error) {
+	return min(limit, len(r.views)), r.err
+}
+
 func (r *fakeProductReader) CountByStatus(context.Context, tenancy.ID) (lifecycle.Counts, error) {
 	if r.err != nil {
 		return lifecycle.Counts{}, r.err

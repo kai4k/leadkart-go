@@ -106,7 +106,7 @@ func NewServer(
 	if cfg.exports != nil {
 		asks.Handler = cfg.exports.Commands.RequestExport
 	}
-	inventoryports.AddRoutes(mux, log, inventoryAppInstance, verifier, validator)
+	inventoryports.AddRoutes(mux, log, inventoryAppInstance, verifier, validator, exporter, asks)
 	crmports.AddRoutes(mux, log, crmApp, verifier, validator, exporter, asks)
 	tasksports.AddRoutes(mux, log, tasksApp, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchApp, verifier, validator)

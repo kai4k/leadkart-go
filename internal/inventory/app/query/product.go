@@ -126,6 +126,8 @@ type ProductReader interface {
 	// ListProducts returns at most limit products after cursor, ordered
 	// (created_at DESC, id DESC) per ADR 0038.
 	ListProducts(ctx context.Context, tenantID tenancy.ID, filter ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]ProductView, error)
+	// CountProducts is how many products match the filter, counted up to limit.
+	CountProducts(ctx context.Context, tenantID tenancy.ID, filter ProductListFilter, w batch.SaleWindow, limit int) (int, error)
 	// CountByStatus is how many products the company has per status, whatever the filter is.
 	CountByStatus(ctx context.Context, tenantID tenancy.ID) (lifecycle.Counts, error)
 }
@@ -252,6 +254,31 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 		page.Items = []ProductView{}
 	}
 	return page, nil
+}
+
+// Count is how many products the list would return, counted up to limit.
+func (h ListProductsPageHandler) Count(ctx context.Context, q ListProductsPageQuery, limit int) (int, error) {
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return 0, fmt.Errorf("count products: %w", err)
+	}
+	if q.Filter.Missing == product.FieldDrugSchedule && !scheduleRequired(w) {
+		return 0, nil // as Handle
+	}
+	n, err := h.products.CountProducts(ctx, q.TenantID, q.Filter, w, limit)
+	if err != nil {
+		return 0, fmt.Errorf("count products: %w", err)
+	}
+	return n, nil
+}
+
+// CompanyOffsetMinutes is the company's clock, for the list's file.
+func (h ListProductsPageHandler) CompanyOffsetMinutes(ctx context.Context, tenantID tenancy.ID) (int, error) {
+	w, err := saleWindow(ctx, h.policy, tenantID, h.now())
+	if err != nil {
+		return 0, fmt.Errorf("list products: %w", err)
+	}
+	return w.OffsetMinutes, nil
 }
 
 // labelled fills the labels of the company lists the product ids point into, and the product's

@@ -5863,6 +5863,128 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v1/inventory/products/export:
+    post:
+      tags: [inventory]
+      summary: Export the medicine list
+      x-required-permissions: [inventory.catalog.read, inventory.catalog.export]
+      description: |
+        Asks for every medicine `GET /inventory/products` would show for these filters, as a CSV or XLSX file
+        built by a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then `GET /api/v1/exports/{id}/file`.
+        Columns: name, SKU, category, HSN, GST rate, pack, dosage form, schedule, sale rate, on hand,
+        reorder level, status. `sort=stock_value:desc` also needs `purchase.bills.read`.
+        Takes the list's own query parameters (not `cursor` or `page_size`) with the same errors. The caller's
+        own company only (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation
+        session (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
+        The same ask while it is pending answers the pending id.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc', 'name:asc', 'on_hand:desc', 'on_hand:asc', 'nearest_expiry:asc', 'stock_value:desc']
+            default: 'created:desc'
+        - { $ref: '#/components/parameters/StatusFilter' }
+        - name: dosage_form
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, maxLength: 50 } }
+          style: form
+          explode: true
+          description: 'Exact match on `dosage_form`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`). Too long: 400 `invalid_query` naming it `too_long`.'
+        - name: manufacturer
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, maxLength: 200 } }
+          style: form
+          explode: true
+          description: 'Exact match on `manufacturer`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`). Too long: 400 `invalid_query` naming it `too_long`.'
+        - name: search
+          in: query
+          required: false
+          schema: { type: string }
+          description: Case-insensitive substring of "sku name", trimmed.
+        - name: category
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, maxLength: 64 } }
+          style: form
+          explode: true
+          description: 'Exact match on `product_category`, case-insensitive, trimmed. Repeat the parameter for several categories (at most 25, `too_many_values`). 400 `invalid_query`, `errors.category`: `too_long` (over 64 characters), `invalid_characters` (holds the NUL character).'
+        - name: low_stock
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+          description: "`true`: only products with `reorder_level` above 0 whose `stock_on_hand` is below it (the rule of the daily reorder alert; a product with `reorder_level` 0 is never low on stock). `false` or absent: no filter. Any other value: 400 `invalid_query`, `errors.low_stock: [invalid_type]`."
+        - name: quarantined
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+          description: "C-7, the \"Held back\" view: `true` keeps only products with units set apart in quarantine (`stock_quarantined` above 0), filtered in SQL before the keyset page is cut and found through a partial index over the few batches that hold quarantined units. `false` or absent: no filter. Any other value: 400 `invalid_query`, `errors.quarantined: [invalid_type]`."
+        - name: expiring_within_days
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 36500 }
+          description: 'Only products with a SELLABLE batch holding stock whose LAST SELLABLE DAY (not the printed expiry) is on or before the business day plus this many days; the bound is inclusive. 400 `invalid_query`, `errors.expiring_within_days`: `invalid_type` (not an integer), `too_small` (below 0), `too_large` (above 36500).'
+        - name: schedule
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }
+          style: form
+          explode: true
+          description: 'Only the products on one of these entries of the company drug schedule list; repeat for several. A value that is not an id: 400 `invalid_filter`.'
+        - name: gst_rate
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }
+          style: form
+          explode: true
+          description: 'Only the products on one of these entries of the company GST rate list; repeat for several. A value that is not an id: 400 `invalid_filter`.'
+        - name: hsn
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[0-9]{1,8}$' }
+          description: 'Only the products whose `hsn_code` starts with these digits. Anything else, or a repeated parameter: 400 `invalid_filter`.'
+        - name: out_of_stock
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: '`true`: only products with no sellable unit. Any value but `true` or `false`: 400 `invalid_filter`.'
+        - name: own_brand
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: '`true`: only the company''s own brands. Any value but `true` or `false`: 400 `invalid_filter`.'
+        - name: missing
+          in: query
+          required: false
+          schema: { type: string, enum: [dosage_form, pack_size, hsn_code, gst_rate, drug_schedule, batch.batch_number, batch.expiry_date, batch.mrp, batch.purchase_price, batch.manufacturer_name, batch.manufacturing_licence_number, batch.opening_stock] }
+          description: 'Only the products with that gap (workbook importer): a product field the product misses, or `batch.<field>`: the product has a batch that misses it. `drug_schedule` answers no product unless the company requires a schedule. Any other value: 400 `invalid_missing_filter`.'
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/products/bulk:
     post:
       tags: [inventory]
@@ -6010,6 +6132,61 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/inventory/batches/export:
+    post:
+      tags: [inventory]
+      summary: Export the batch register
+      x-required-permissions: [inventory.stock.read, inventory.stock.export]
+      description: |
+        Asks for every batch `GET /inventory/batches` would show for these filters, as a CSV or XLSX file
+        built by a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then `GET /api/v1/exports/{id}/file`.
+        Columns: medicine, batch number, manufactured, expiry, last sellable day, manufacturer, licence, on
+        hand, reserved, not for sale, available, unsellable, MRP, purchase price, value at MRP, value at
+        cost, received. Purchase price and value at cost are blank without `purchase.bills.read`.
+        Takes the list's own query parameters (not `cursor` or `page_size`) with the same errors. The caller's
+        own company only (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation
+        session (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
+        The same ask while it is pending answers the pending id.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['expiry:asc', 'quantity:desc', 'received:desc']
+            default: 'expiry:asc'
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [sellable, quarantined, expired, all] } }
+        - { name: has_stock, in: query, required: false, schema: { type: boolean } }
+        - { name: expiring_within_days, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 36500 } }
+        - { name: expiry_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: expiry_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: maker, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/batches/bulk:
     post:
       tags: [inventory]

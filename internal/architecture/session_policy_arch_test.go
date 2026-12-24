@@ -124,7 +124,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	// Inventory serves its workbook imports only when wired (cmd/api): mounted wired, as in production
 	inventory := inventoryapp.Application{Commands: inventoryapp.Commands{
 		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}
-	inventoryports.AddRoutes(mux, log, inventory, verifier, validator)
+	inventoryports.AddRoutes(mux, log, inventory, verifier, validator, nil, nil)
 	// CRM serves its customers import only when wired (cmd/api): mounted wired, as in production
 	crm := crmapp.Application{Commands: crmapp.Commands{ImportCustomers: &crmcommand.ImportCustomersHandler{}, ImportLeads: &crmcommand.ImportLeadsHandler{}, ImportFollowUps: &crmcommand.ImportFollowUpsHandler{}}}
 	crmports.AddRoutes(mux, log, crm, verifier, validator, nil, nil)

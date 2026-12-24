@@ -28,6 +28,11 @@ func (r *registerReader) ListRegister(_ context.Context, _ tenancy.ID, f query.R
 	return query.BatchRegisterScan{Resume: r.resume}, nil
 }
 
+func (r *registerReader) CountRegister(_ context.Context, _ tenancy.ID, f query.RegisterFilter, _ int) (int, error) {
+	r.filter = f
+	return 0, nil
+}
+
 // The business day of the tests is 2026-12-19; the default policy stops a sale one month before the printed month.
 func registerNow() time.Time { return time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC) }
 

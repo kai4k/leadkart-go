@@ -258,6 +258,82 @@ AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.
 ORDER  BY p.created_at DESC, p.id DESC
 LIMIT  sqlc.arg('limit');
 
+-- name: CountProductsCapped :one
+-- The matches of the product list's filters (ListProductStockPage's), counted up to row_cap for its export (ADR 0094).
+SELECT count(*) FROM (
+SELECT 1
+FROM   inventory.products p
+LEFT   JOIN LATERAL (
+           SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
+                  SUM(b.quantity_reserved)   AS stock_reserved,
+                  SUM(b.quantity_quarantined) AS stock_quarantined,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                           THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
+                           ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                           THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
+                  MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
+                                              AND  b.mrp_paise IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL
+                                              AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
+           FROM   inventory.batches b
+           WHERE  b.product_id = p.id
+           AND    b.tenant_id  = p.tenant_id
+       ) s ON true
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    (
+        (sqlc.arg('include_active')::boolean AND p.is_active)
+        OR (sqlc.arg('include_inactive')::boolean AND NOT p.is_active)
+       )
+AND    (
+        sqlc.arg('search')::text = ''
+        OR (lower(p.sku) || ' ' || lower(p.name)) ILIKE '%' || lower(sqlc.arg('search')) || '%'
+       )
+AND    (sqlc.narg('categories')::text[] IS NULL OR lower(p.product_category) = ANY(sqlc.narg('categories')::text[]))
+AND    (sqlc.narg('dosage_forms')::text[] IS NULL OR lower(p.dosage_form) = ANY(sqlc.narg('dosage_forms')::text[]))
+AND    (sqlc.narg('manufacturers')::text[] IS NULL OR lower(p.manufacturer) = ANY(sqlc.narg('manufacturers')::text[]))
+AND    (sqlc.narg('schedule_ids')::uuid[] IS NULL OR p.drug_schedule_class_id = ANY(sqlc.narg('schedule_ids')::uuid[]))
+AND    (sqlc.narg('gst_rate_ids')::uuid[] IS NULL OR p.gst_rate_id = ANY(sqlc.narg('gst_rate_ids')::uuid[]))
+AND    (sqlc.arg('hsn_prefix')::text = '' OR p.hsn_code LIKE sqlc.arg('hsn_prefix')::text || '%')
+AND    (NOT sqlc.arg('out_of_stock')::boolean OR COALESCE(s.stock_sellable, 0) = 0)
+AND    (NOT sqlc.arg('own_brand')::boolean OR p.own_brand IS TRUE)
+AND    (
+        NOT sqlc.arg('low_stock')::boolean
+        OR (p.reorder_level > 0 AND COALESCE(s.stock_sellable, 0) < p.reorder_level)
+       )
+AND    (
+        NOT sqlc.arg('expiring_filter')::boolean
+        OR s.earliest_expiry <= sqlc.arg('expiring_upper')::date
+       )
+AND    (
+        NOT sqlc.arg('quarantined')::boolean
+        OR EXISTS (SELECT 1 FROM inventory.batches qb
+                   WHERE  qb.tenant_id = p.tenant_id AND qb.product_id = p.id AND qb.quantity_quarantined > 0)
+       )
+AND    CASE sqlc.arg('missing')::text
+           WHEN ''              THEN true
+           WHEN 'dosage_form'   THEN p.dosage_form IS NULL
+           WHEN 'pack_size'     THEN p.pack_size IS NULL
+           WHEN 'hsn_code'      THEN p.hsn_code IS NULL
+           WHEN 'gst_rate'      THEN p.gst_rate_bps IS NULL
+           WHEN 'drug_schedule' THEN p.drug_schedule_class_id IS NULL
+           ELSE EXISTS (
+               SELECT 1 FROM inventory.batches mb
+               WHERE  mb.tenant_id = p.tenant_id AND mb.product_id = p.id
+               AND    CASE sqlc.arg('missing')::text
+                          WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
+                          WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
+                          WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
+                          WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
+                          WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
+                          WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
+                          WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
+                          ELSE false
+                      END)
+       END
+LIMIT  sqlc.arg('row_cap')::int) capped;
+
 -- name: ListProductPrices :many
 -- What the product master says each product sells for, for Orders' quotation pricing (price
 -- integrity: a quotation line's prices come from here, never from the caller). One statement for

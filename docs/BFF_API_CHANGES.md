@@ -2478,3 +2478,14 @@ A new route, nothing else changes. It takes the lead list's own query (no `curso
 | `POST /crm/leads/export` | `crm.leads.read` and `crm.leads.export` | Offer Export on Leads to those who hold both; send the list's filters and sort. |
 
 Refusals are those of 5hh. The file follows the list's lead scope and names each owner. An Indian mobile is written as ten digits; a lead with no phone has a blank one.
+
+## 5jj. Medicines and Batches export (branch `feat/gst-exports-wave-a`)
+
+Two new routes, nothing else changes. Each takes its list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `POST /inventory/products/export` | `inventory.catalog.read` and `inventory.catalog.export` | Offer Export on Medicines to those who hold both; send the list's filters and sort. |
+| `POST /inventory/batches/export` | `inventory.stock.read` and `inventory.stock.export` | Same on Batches. |
+
+Refusals are those of 5hh. The Medicines file has no MRP and the Batches file no supplier: the lists do not carry them. Purchase price and value at cost are blank without `purchase.bills.read`.
