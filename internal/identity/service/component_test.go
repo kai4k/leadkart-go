@@ -63,7 +63,9 @@ var sharedPG *pgtest.Container
 func TestMain(m *testing.M) {
 	// The host's registry seals the list specs before it serves (ADR 0089).
 	for _, s := range ports.ListSpecs() {
-		listquery.Seal(s)
+		if err := listquery.Seal(s); err != nil {
+			panic(err)
+		}
 	}
 	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) { sharedPG = c })
 	if code == 0 {
@@ -212,6 +214,9 @@ func TestComponent_StaffEnrolASecondFactorAtSignInAndStepUp(t *testing.T) {
 		ports.MfaCodeRequest{MfaToken: challenge.MfaToken, Code: totpCode(t, secret.Secret, time.Now().Add(30*time.Second))}, http.StatusOK, &in)
 
 	var stepped ports.StepUpResponse
+	if len(enrolled.RecoveryCodes) == 0 {
+		t.Fatal("enrolment returned no recovery codes")
+	}
 	s.call(t, in.AccessToken, http.MethodPost, "/api/v1/auth/step-up", ports.MfaCodeOnlyRequest{Code: enrolled.RecoveryCodes[0]}, http.StatusOK, &stepped)
 	var codes ports.RecoveryCodesResponse
 	h = s.call(t, stepped.AccessToken, http.MethodPost, "/api/v1/auth/me/mfa/recovery-codes", nil, http.StatusOK, &codes)
@@ -255,6 +260,24 @@ func TestComponent_StaffActInACompanyThenSuspendIt(t *testing.T) {
 	})
 }
 
+// The captcha setting is wiring: with `off`, the default, every journey above signs in without one.
+func TestComponent_ARequiredCaptchaGuardsSignIn(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, func(d *service.Deps) {
+		d.Config.Identity.SignInCaptcha = config.CaptchaRequired
+		d.Config.Identity.CaptchaKey = "captcha-component-key-0123456789-abcdef"
+	})
+	c := s.company(t, "acme")
+	var refused struct {
+		Code string `json:"error"`
+	}
+	s.call(t, "", http.MethodPost, "/api/v1/auth/login", ports.LoginRequest{Email: c.email, Password: c.password},
+		http.StatusUnprocessableEntity, &refused)
+	if refused.Code != ports.ErrCodeCaptchaRequired {
+		t.Fatalf("code = %q, want %q", refused.Code, ports.ErrCodeCaptchaRequired)
+	}
+}
+
 // stack is the module as the host runs it, minus the host.
 type stack struct {
 	url  string
@@ -281,7 +304,7 @@ func newStack(t *testing.T, opts ...func(*service.Deps)) stack {
 		t.Fatalf("mfa box: %v", err)
 	}
 	deps := service.Deps{
-		Pool: pool, Tx: pg.NewTransactor(pool), Now: time.Now, Cache: hybrid,
+		Log: log, Pool: pool, Tx: pg.NewTransactor(pool), Now: time.Now, Cache: hybrid,
 		Config: config.AppConfig{
 			Env:     config.EnvTest,
 			JWT:     config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"},

@@ -64,7 +64,7 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 	// The attempt's slot, before anything is written (see acquireSlot). The gate bounds
 	// password work per person, never per address (owner decision 2026-11-29): the key is
 	// the canonical email, the same derivation for every address, known or not.
-	release, err := h.acquireSlot(argon2.WithPerson(ctx, SignInPersonKey(cmd.Email)))
+	release, err := h.acquireSlot(argon2.WithPerson(ctx, signInPersonKey(cmd.Email)))
 	if err != nil {
 		return verifiedLogin{}, verifyRefusalOrWrap(ctx, err)
 	}
@@ -256,11 +256,11 @@ func (h LoginHandler) switchedOff(ctx context.Context, v verifiedLogin, matched 
 	return ErrMembershipSwitchedOff
 }
 
-// SignInPersonKey is the password-work gate's key of a sign-in ([argon2.WithPerson]): a
+// signInPersonKey is the password-work gate's key of a sign-in ([argon2.WithPerson]): a
 // SHA-256 of the canonical email, so the gate's in-memory map (held only while the
 // attempt is in flight, never logged) never holds an address. Spellings of one address
 // are one key; an unknown address gets one the same way.
-func SignInPersonKey(e email.Address) string {
+func signInPersonKey(e email.Address) string {
 	sum := sha256.Sum256([]byte(e.String()))
 	return "signin:" + hex.EncodeToString(sum[:])
 }

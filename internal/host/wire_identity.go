@@ -37,6 +37,7 @@ func WireIdentity(deps Deps, cfg config.AppConfig) (IdentityWiring, error) {
 		return IdentityWiring{}, err
 	}
 	w, err := service.New(service.Deps{
+		Log:  slog.Default(),
 		Pool: deps.Pool, Tx: deps.Tx, Now: deps.Now, Cache: deps.Cache, Config: cfg,
 		SavedViewLists: savedViewLists, LockoutKey: lockoutKey, MfaBox: mfaBox, MfaRequired: StaffMfaRequired(cfg),
 	})

@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
@@ -44,6 +43,7 @@ import (
 // Deps is what the module is built from. SavedViewLists, the key and the MFA settings come from
 // outside the module; the rest is infrastructure.
 type Deps struct {
+	Log    *slog.Logger
 	Pool   *pgxpool.Pool
 	Tx     *pg.Transactor
 	Now    func() time.Time
@@ -71,7 +71,7 @@ type Wiring struct {
 	Persons        *adapters.PersonRepository
 	// BulkImport is the per-company bulk import budget every bulk route spends at the port (one instance,
 	// shared by every kind; newServer hands it to each module's AddBulkRoutes).
-	BulkImport bulkimporthttp.Limiter
+	BulkImport *httpmw.KeyedLimiter
 	// Impersonation and ImpersonationEnder are what the host's janitor ends expired sessions with.
 	Impersonation      *adapters.ImpersonationStorePG
 	ImpersonationEnder command.ImpersonationEnder
@@ -91,7 +91,7 @@ func New(deps Deps) (Wiring, error) {
 	// The one construction of the tree reader: it passes through inactive members and is cycle- and
 	// depth-guarded (ADR 0076).
 	reportingReader := func() *adapters.ReportingTreePG {
-		return adapters.NewReportingTreePG(tx, slog.Default(), otel.Meter(adapters.ReportingTreeMeterName))
+		return adapters.NewReportingTreePG(tx, deps.Log, otel.Meter(adapters.ReportingTreeMeterName))
 	}
 	tenants := adapters.NewTenantRepository(pool, tx)
 	licences := adapters.NewCompanyLicenceRepository(tx)
@@ -148,7 +148,7 @@ func New(deps Deps) (Wiring, error) {
 	logins.WithStampEvictor(stampCache)
 	// A stamp eviction that fails after the commit is counted and logged (rate-limited),
 	// not swallowed: until the cache expires the old access token still works.
-	persons.WithEvictionTelemetry(slog.Default(), otel.Meter("leadkart/identity"))
+	persons.WithEvictionTelemetry(deps.Log, otel.Meter("leadkart/identity"))
 	// One impersonation session store serves the session commands AND the request
 	// gate (ADR 0069 D2): an impersonation token is live only while its session is.
 	// It lives in Postgres (identity.impersonation_sessions): a session survives a
@@ -245,13 +245,13 @@ func New(deps Deps) (Wiring, error) {
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
 		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Codes: mfaCodes, Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
-		Log: slog.Default(), RequestID: httpmw.CorrelationIDFromContext,
+		Log: deps.Log, RequestID: httpmw.CorrelationIDFromContext,
 	})
 	// The sign-in captcha (ADR 0093): the challenge is served whenever a key is set, and a
 	// sign-in must solve one only in `required` mode.
 	var signInCaptcha *command.SignInCaptcha
 	if cfg.Identity.CaptchaKey != "" {
-		signInCaptcha = command.NewSignInCaptcha(cfg.Identity.CaptchaKey, adapters.NewUsedCaptchas(hybridCache, slog.Default(), now), now)
+		signInCaptcha = command.NewSignInCaptcha(cfg.Identity.CaptchaKey, adapters.NewUsedCaptchas(hybridCache, deps.Log, now), now)
 	}
 	if cfg.Identity.SignInCaptcha == config.CaptchaRequired {
 		if signInCaptcha == nil {
