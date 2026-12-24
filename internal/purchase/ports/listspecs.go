@@ -37,3 +37,10 @@ var paymentsSpec = &listquery.ListSpec{
 		"supplier_id": listquery.ID(),
 	},
 }
+
+// payablesSpec only tells the payables export's audit which filters the list takes. The list has one order (due date)
+// and no `sort`, so it is not in [ListSpecs].
+var payablesSpec = &listquery.ListSpec{
+	Key:     pagination.ListPurchasePayables,
+	Filters: []string{"bucket", "supplier_id", "missing", "as_of"},
+}

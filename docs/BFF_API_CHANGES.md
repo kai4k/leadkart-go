@@ -2489,3 +2489,13 @@ Two new routes, nothing else changes. Each takes its list's own query (no `curso
 | `POST /inventory/batches/export` | `inventory.stock.read` and `inventory.stock.export` | Same on Batches. |
 
 Refusals are those of 5hh. The Medicines file has no MRP and the Batches file no supplier: the lists do not carry them. Purchase price and value at cost are blank without `purchase.bills.read`.
+
+## 5kk. Payables export (branch `feat/gst-exports-wave-a`)
+
+One new route, nothing else changes. It takes the list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `POST /purchase/payables/export` | `purchase.payments.read` and `purchase.payments.export` | Offer Export on Payables to those who hold both; send the list's filters. |
+
+Refusals are those of 5hh. The file has no supplier GSTIN, paid amount or debited amount: the list does not carry them.

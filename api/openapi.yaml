@@ -15838,6 +15838,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/payables/export:
+    post:
+      tags: [purchase]
+      summary: Export what the company owes
+      x-required-permissions: [purchase.payments.read, purchase.payments.export]
+      description: |
+        Asks for every row `GET /purchase/payables` would show for these filters, as a CSV or XLSX file
+        built by a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then `GET /api/v1/exports/{id}/file`.
+        Columns: kind, supplier, bill number, supplier invoice, bill date, due on, days overdue, ageing
+        bucket, total, outstanding, supplier credit. Takes the list's own query parameters (not `cursor` or
+        `page_size`) with the same errors. The caller's own company only (`403 tenant_scope_not_supported`
+        inside an operator scope), never an impersonation session (`403 impersonation_not_allowed`). Every
+        call leaves one `api.export` audit row (ADR 0092). The same ask while it is pending answers the
+        pending id.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: missing, in: query, required: false, schema: { type: string, enum: [bill_number] } }
+        - { name: bucket, in: query, required: false, schema: { type: string, enum: [not_due, '1_15', '16_30', '31_60', over_60] } }
+        - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: as_of, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/payables/ageing-buckets:
     get:
       tags: [purchase]

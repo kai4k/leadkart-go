@@ -468,6 +468,8 @@ type BillReader interface {
 	RefSearcher
 	ListPage(ctx context.Context, tenantID tenancy.ID, f BillFilter, p Page) (pagination.Page[BillRow], error)
 	Payables(ctx context.Context, tenantID tenancy.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
+	// CountPayables counts what Payables would list, at most limit.
+	CountPayables(ctx context.Context, tenantID tenancy.ID, f PayablesFilter, limit int) (int, error)
 	Ageing(ctx context.Context, tenantID tenancy.ID, today time.Time) (Ageing, error)
 }
 
@@ -608,14 +610,31 @@ func NewListPayablesHandler(r BillReader) ListPayablesHandler { return ListPayab
 
 // Handle returns one page.
 func (h ListPayablesHandler) Handle(ctx context.Context, q ListPayablesQuery) (pagination.Page[PayableRow], error) {
-	f := q.Filter
-	if !f.ResolveBucket() {
-		return pagination.Page[PayableRow]{}, fmt.Errorf("%w: bucket", ErrInvalidFilter)
-	}
-	if f.Missing != "" && f.Missing != openingpayable.FieldBillNumber {
-		return pagination.Page[PayableRow]{}, fmt.Errorf("%w: missing", ErrInvalidMissingFilter)
+	f, err := q.Filter.checked()
+	if err != nil {
+		return pagination.Page[PayableRow]{}, err
 	}
 	return h.r.Payables(ctx, q.TenantID, f, q.Page)
+}
+
+// Count counts what [ListPayablesHandler.Handle] would list, at most limit.
+func (h ListPayablesHandler) Count(ctx context.Context, q ListPayablesQuery, limit int) (int, error) {
+	f, err := q.Filter.checked()
+	if err != nil {
+		return 0, err
+	}
+	return h.r.CountPayables(ctx, q.TenantID, f, limit)
+}
+
+// checked is the filter with its bucket resolved; it refuses a bucket or gap the list does not have.
+func (f PayablesFilter) checked() (PayablesFilter, error) {
+	if !f.ResolveBucket() {
+		return f, fmt.Errorf("%w: bucket", ErrInvalidFilter)
+	}
+	if f.Missing != "" && f.Missing != openingpayable.FieldBillNumber {
+		return f, fmt.Errorf("%w: missing", ErrInvalidMissingFilter)
+	}
+	return f, nil
 }
 
 // PayablesAgeingQuery is the input of GET /purchase/payables/ageing.
