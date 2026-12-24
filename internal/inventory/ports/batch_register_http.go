@@ -122,7 +122,7 @@ func handleListBatchRegister(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := ListBatchRegisterResponse{Items: make([]BatchRegisterRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: lq.Sort.String()}
 		for _, v := range page.Items {
-			out.Items = append(out.Items, BatchRegisterRowDto{BatchDto: batchViewToDto(v.BatchView), ProductName: v.ProductName})
+			out.Items = append(out.Items, BatchRegisterRowDto{BatchDto: batchViewToDto(r.Context(), v.BatchView), ProductName: v.ProductName})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})

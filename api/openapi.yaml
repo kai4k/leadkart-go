@@ -5616,7 +5616,8 @@ paths:
         (no `cursor`) also carries `status_counts`.
         On the shared list grammar (ADR 0089): `sort` (default `created:desc`, newest first), then id. The
         other orders are `name:asc` (case and outer spaces ignored), `on_hand:desc`, `on_hand:asc`,
-        `nearest_expiry:asc` (medicines with nothing to expire last) and `stock_value:desc`. The stock orders
+        `nearest_expiry:asc` (medicines with nothing to expire last) and `stock_value:desc`. `stock_value:desc` orders by
+        what the company paid, so it also needs `purchase.bills.read` (403 `forbidden` without it). The stock orders
         read a projection of the batches that follows a stock change by a moment; the figures on each row are
         live. A read that spends the list scan budget before the page fills answers a short page with
         `has_more` and a `next_cursor`. The
@@ -6383,6 +6384,8 @@ paths:
         (`FillBatchRequest`), the batch number included: fill-only, a value is never changed or cleared.
         Once the batch has its number and an expiry it may be reserved and sold (and, with an MRP, FEFO
         offers it).
+        Without `purchase.bills.read`, sending `purchase_price_paise` for a batch that already has one is
+        `field_already_set` even when equal.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - { $ref: '#/components/parameters/BatchId' }
@@ -8910,6 +8913,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/credit-notes/{creditNoteId}:
+    get:
+      tags: [orders]
+      summary: One credit note
+      description: |
+        A credit or cancellation note with the invoice it is against. The scope is that of the invoice's order: a
+        note outside the caller's lead scope, or that does not exist, is 404 `credit_note_not_found`. A malformed
+        id is 400 `invalid_credit_note_id`. Gate `orders.invoices.read`.
+      x-required-permissions: [orders.invoices.read]
+      parameters:
+        - { name: creditNoteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The credit note
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteDetailDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -19579,7 +19607,7 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit]
       description: |
         A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once. One whose opening stock was a fraction landed with no stock, never rounded: `opening_stock` is its gap (only shown) and `opening_stock_pending` the value as imported, until any stock movement on it counts the stock in.
       properties:
@@ -19593,7 +19621,7 @@ components:
         manufacturer_name:             { type: [string, 'null'], minLength: 1, maxLength: 200 }
         manufacturing_licence_number:  { type: [string, 'null'], minLength: 1, maxLength: 100 }
         mrp_paise:                     { type: [integer, 'null'], format: int64, minimum: 0, description: 'Maximum Retail Price in paise (1 INR = 100 paise; Stripe canon). Null when an import left it missing (0 is a real MRP).' }
-        purchase_price_paise:          { type: [integer, 'null'], format: int64, minimum: 0 }
+        purchase_price_paise:          { type: integer, format: int64, minimum: 0, description: 'What the company paid per unit, in paise. Only for a caller who holds `purchase.bills.read`; absent for anyone else, and when the batch has none.' }
         supplier_id:                   { type: [string, 'null'], format: uuid, description: 'The purchase supplier an import resolved the manufacturer to; null when none.' }
         source_key:                    { type: [string, 'null'], maxLength: 200, description: 'The workbook row an import landed the batch from; null for a batch made by hand. Show it as the batch name while `batch_number` is null.' }
         opening_stock_pending:         { type: [string, 'null'], maxLength: 50, description: 'The opening stock an import could not take in (a fraction, never rounded), as the file had it, while `missing_fields` names `opening_stock`; any stock movement on the batch counts the stock in and clears it. Null otherwise.' }
@@ -21993,6 +22021,22 @@ components:
         amount_paise:        { type: integer, format: int64 }
         lines:               { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreditNoteLineDto' } }
         issued_at:           { type: string, format: date-time }
+
+    CreditNoteDetailDto:
+      allOf:
+        - { $ref: '#/components/schemas/CreditNoteDto' }
+        - type: object
+          required: [against]
+          properties:
+            against:
+              type: object
+              description: The document the note credits.
+              required: [kind, id, number, date]
+              properties:
+                kind:   { type: string, enum: [invoice] }
+                id:     { type: string, format: uuid }
+                number: { type: string }
+                date:   { type: string, format: date-time }
 
     CreditNoteLineDto:
       type: object

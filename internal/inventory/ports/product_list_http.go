@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
@@ -42,6 +43,11 @@ func parseProductListQuery(w http.ResponseWriter, log *slog.Logger, r *http.Requ
 	opt, err := productListSpec.ParseSortQuery(q)
 	if err != nil {
 		return fail(err)
+	}
+	// stock value is quantity times purchase price: its order (and its cursor) would give the price away
+	if opt.Sort.Key == "stock_value" && !authn.Satisfies(r.Context(), permission.IdentityPermissions.Purchase.Bills.Read) {
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "sorting by stock value needs purchase.bills.read")
+		return none, false
 	}
 	cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListInventoryProducts, tid), opt.Sort.String(), opt.Kind)
 	if err != nil {

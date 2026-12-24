@@ -939,6 +939,20 @@ type CreditNoteDto struct {
 	IssuedAt          time.Time           `json:"issued_at"`
 }
 
+// CreditNoteDetailDto is one credit note read by id, with the document it is against.
+type CreditNoteDetailDto struct {
+	CreditNoteDto
+	Against CreditNoteAgainstDto `json:"against"`
+}
+
+// CreditNoteAgainstDto names the document a note credits.
+type CreditNoteAgainstDto struct {
+	Kind   string    `json:"kind"`
+	ID     string    `json:"id"`
+	Number string    `json:"number"`
+	Date   time.Time `json:"date"`
+}
+
 // CreditNoteLineDto is one credited invoice line: its position on the invoice, product, HSN and rate,
 // the taxable value credited and its tax by head (GOR-I6).
 type CreditNoteLineDto struct {

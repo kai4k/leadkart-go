@@ -111,3 +111,31 @@ func TestListCreditNotesByOrder_NoInvoiceIsAnEmptyList(t *testing.T) {
 	require.NotNil(t, got)
 	require.Empty(t, got)
 }
+
+func TestGetCreditNote(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	invoices, notes := invoiceWithNotes(t, orderID, 1000)
+	h := query.NewGetCreditNoteHandler(orders, invoices, notes, leads)
+	q := query.GetCreditNoteQuery{TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})}
+	for k := range notes.Store {
+		q.CreditNoteID = k
+	}
+
+	got, err := h.Handle(t.Context(), q)
+	require.NoError(t, err)
+	require.EqualValues(t, 1000, got.AmountPaise)
+	require.Equal(t, orderID.String(), got.OrderID)
+	require.Equal(t, query.CreditNoteAgainstView{Kind: "invoice", ID: cnInvoiceID, Number: got.Against.Number, Date: time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)}, got.Against)
+	require.NotEmpty(t, got.Against.Number)
+
+	outside := q
+	outside.Scope = scopeOf(t, leadscope.Input{MembershipID: scopePeer})
+	_, err = h.Handle(t.Context(), outside)
+	require.ErrorIs(t, err, query.ErrCreditNoteNotFound, "outside the scope")
+
+	q.CreditNoteID = "0190a000-0000-7000-8000-0000000000ee"
+	_, err = h.Handle(t.Context(), q)
+	require.ErrorIs(t, err, query.ErrCreditNoteNotFound, "unknown")
+}

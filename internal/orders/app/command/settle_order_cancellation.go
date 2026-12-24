@@ -322,7 +322,8 @@ func (s settling) cancellationNote(ctx context.Context, writtenOff int64) error 
 		return err
 	}
 	_, err = issueNoteInTx(ctx, d, MintCreditNoteCommand{TenantID: tid, InvoiceID: inv.ID(), Kind: invoicenumber.KindCancellationNote.String(),
-		Reason: cancellationNoteReason(s.cmd.Reason), IssuedByMembership: s.cmd.By}, inv, existing, credit)
+		Reason: cancellationNoteReason(s.cmd.Reason), IssuedByMembership: s.cmd.By,
+		IssuedByOperatorPersonID: s.cmd.OperatorPersonID}, inv, existing, credit)
 	if err != nil {
 		return fmt.Errorf("issue the cancellation note: %w", err)
 	}
@@ -496,7 +497,7 @@ func earlierOf(a, b time.Time) time.Time {
 // complete reports whether every dependency is set.
 func (d SettleOrderCancellationDeps) complete() bool {
 	for _, dep := range []any{d.Orders, d.Settlements, d.Receipts, d.Payments, d.Refunds, d.Numbers, d.OnOrder, d.Receivables, d.Terms,
-		d.Notes.CreditNotes, d.Notes.Invoices, d.Notes.Allocator} {
+		d.Notes.CreditNotes, d.Notes.Invoices, d.Notes.Allocator, d.Notes.Events} {
 		if dep == nil {
 			return false
 		}

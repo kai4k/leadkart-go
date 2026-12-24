@@ -127,14 +127,14 @@ func TestProductDto_CarriesMissingFields(t *testing.T) {
 
 func TestBatchDto_CarriesMissingFields(t *testing.T) {
 	t.Parallel()
-	raw, err := json.Marshal(batchViewToDto(query.BatchView{MissingFields: []string{"expiry_date"}}))
+	raw, err := json.Marshal(batchViewToDto(t.Context(), query.BatchView{MissingFields: []string{"expiry_date"}}))
 	require.NoError(t, err)
 	var got map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &got))
 	require.JSONEq(t, `[{"field":"expiry_date","blocks":["selling"]}]`, string(got["missing_fields"]))
 	require.JSONEq(t, "true", string(got["incomplete"]))
 	for _, nullable := range []string{"batch_number", "manufacture_date", "expiry_month", "expiry_date", "manufacturer_name", "manufacturing_licence_number",
-		"mrp_paise", "purchase_price_paise", "supplier_id", "last_sellable_day", "source_key", "opening_stock_pending"} {
+		"mrp_paise", "supplier_id", "last_sellable_day", "source_key", "opening_stock_pending"} {
 		require.JSONEq(t, "null", string(got[nullable]), nullable)
 	}
 }
@@ -143,13 +143,27 @@ func TestBatchDto_CarriesMissingFields(t *testing.T) {
 // could not take in (review I-1).
 func TestBatchDto_CarriesItsSourceKeyAndUncountedOpeningStock(t *testing.T) {
 	t.Parallel()
-	raw, err := json.Marshal(batchViewToDto(query.BatchView{SourceKey: "P0001||2027-03|120.5", OpeningStockPending: "196.9", MissingFields: []string{"opening_stock"}}))
+	raw, err := json.Marshal(batchViewToDto(t.Context(), query.BatchView{SourceKey: "P0001||2027-03|120.5", OpeningStockPending: "196.9", MissingFields: []string{"opening_stock"}}))
 	require.NoError(t, err)
 	var got map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &got))
 	require.JSONEq(t, `"P0001||2027-03|120.5"`, string(got["source_key"]))
 	require.JSONEq(t, `"196.9"`, string(got["opening_stock_pending"]))
 	require.JSONEq(t, `[{"field":"opening_stock","blocks":[]}]`, string(got["missing_fields"]))
+}
+
+// What the company paid for a batch reaches only a caller who reads purchase bills: absent otherwise.
+func TestBatchDto_PurchasePriceNeedsPurchaseBillsRead(t *testing.T) {
+	t.Parallel()
+	paid := int64(18000)
+	for perm, want := range map[string]bool{permission.IdentityPermissions.Purchase.Bills.Read: true, permission.IdentityPermissions.Inventory.Stock.Manage: false} {
+		tid := uuid.NewString()
+		ctx := authn.WithClaims(t.Context(), &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid, Permissions: []string{perm}})
+		raw, err := json.Marshal(batchViewToDto(ctx, query.BatchView{PurchasePricePaise: &paid}))
+		require.NoError(t, err)
+		require.Equal(t, want, strings.Contains(string(raw), `"purchase_price_paise":18000`), perm)
+		require.Equal(t, want, strings.Contains(string(raw), "purchase_price_paise"), perm)
+	}
 }
 
 func gapFields(gaps []completeness.Gap) []string {
