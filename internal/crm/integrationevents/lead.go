@@ -160,6 +160,7 @@ type CrmLeadLostV1 struct {
 	TenantIDClaim      uuid.UUID `json:"tenant_id"`
 	LostByMembershipID uuid.UUID `json:"lost_by_membership_id"`
 	Reason             string    `json:"reason"`
+	LostReasonCode     string    `json:"lost_reason_code,omitzero"`
 	// BatchID is the bulk call that lost the lead; zero for a single loss.
 	BatchID       uuid.UUID `json:"batch_id,omitzero"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
@@ -174,6 +175,27 @@ func (e CrmLeadLostV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e CrmLeadLostV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// CrmLeadReopenedV1 — a lost lead was brought back.
+//
+// Wire alias: `crm.lead_reopened.v1`.
+type CrmLeadReopenedV1 struct {
+	LeadID        uuid.UUID `json:"lead_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	FromStage     string    `json:"from_stage"`
+	ToStage       string    `json:"to_stage"`
+	By            uuid.UUID `json:"by"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmLeadReopenedV1) Topic() string { return "crm.lead_reopened.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmLeadReopenedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmLeadReopenedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // Compile-time assertions: each CRM event satisfies TenantScoped +
 // Event. Build fails if a future field-rename or method drop breaks
 // the contract.
@@ -184,6 +206,7 @@ var (
 	_ TenantScoped = CrmCallLoggedV1{}
 	_ TenantScoped = CrmLeadConvertedV1{}
 	_ TenantScoped = CrmLeadLostV1{}
+	_ TenantScoped = CrmLeadReopenedV1{}
 
 	_ = register(CrmLeadAssignedV1{})
 	_ = register(CrmLeadStageChangedV1{})
@@ -191,4 +214,5 @@ var (
 	_ = register(CrmCallLoggedV1{})
 	_ = register(CrmLeadConvertedV1{})
 	_ = register(CrmLeadLostV1{})
+	_ = register(CrmLeadReopenedV1{})
 )

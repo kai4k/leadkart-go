@@ -171,7 +171,7 @@ func TestCallbackReminderCreator_ALostLeadIsAcknowledgedAndGetsNothing(t *testin
 	tid := uuid.New()
 	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
 	if err := leads.UpdateByID(t.Context(), tenancy.ID(tid.String()), leadID, func(l *crmlead.CrmLead) (bool, error) {
-		return true, l.Lose(uuid.NewString(), "gone", pinnedSubNow())
+		return true, l.Lose(uuid.NewString(), crmlead.LostOther, "gone", pinnedSubNow())
 	}); err != nil {
 		t.Fatalf("lose: %v", err)
 	}

@@ -238,7 +238,7 @@ func seedLeadAt(t *testing.T, leads *crmleadtest.FakeRepository, stage crmlead.S
 	if err := leads.UpdateByID(t.Context(), testTenantID, id, func(l *crmlead.CrmLead) (bool, error) {
 		switch stage {
 		case crmlead.StageLost:
-			return true, l.Lose("01923400-0000-7000-8000-cccccccc000a", "gone", fixedSeed)
+			return true, l.Lose("01923400-0000-7000-8000-cccccccc000a", crmlead.LostOther, "gone", fixedSeed)
 		case crmlead.StageConverted:
 			return true, l.Convert("01923400-0000-7000-8000-cccccccc000a", fixedSeed)
 		}

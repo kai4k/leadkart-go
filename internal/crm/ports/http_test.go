@@ -279,7 +279,7 @@ func accessRoutes() []accessRoute {
 			func(*testing.T, *accessWorld) bool { return false }},
 		{"convert", func(w *accessWorld) http.Handler { return handleConvertLead(log, w.app) }, ``, "leadId", http.StatusOK,
 			func(t *testing.T, w *accessWorld) bool { return w.lead(t).Stage() == crmlead.StageConverted }},
-		{"lose", func(w *accessWorld) http.Handler { return handleLoseLead(log, w.app) }, `{"reason":"not interested"}`, "leadId", http.StatusOK,
+		{"lose", func(w *accessWorld) http.Handler { return handleLoseLead(log, w.app) }, `{"reason_code":"competitor","reason":"not interested"}`, "leadId", http.StatusOK,
 			func(t *testing.T, w *accessWorld) bool { return w.lead(t).Stage() == crmlead.StageLost }},
 		{"assign", func(w *accessWorld) http.Handler { return handleAssignLead(log, w.app) }, `{"assignee_membership_id":"__OWNER__","reason":"rebalance"}`, "leadId", http.StatusOK,
 			// an own-scope caller may only hand a lead to someone inside their scope (ADR 0076 W5, tested below), so
@@ -581,7 +581,9 @@ func TestCreateReminder_ALostLeadIsRefused409(t *testing.T) {
 		end  func(l *crmlead.CrmLead, by string, at time.Time) error
 		want int
 	}{
-		"lost":      {func(l *crmlead.CrmLead, by string, at time.Time) error { return l.Lose(by, "gone", at) }, http.StatusConflict},
+		"lost": {func(l *crmlead.CrmLead, by string, at time.Time) error {
+			return l.Lose(by, crmlead.LostOther, "gone", at)
+		}, http.StatusConflict},
 		"converted": {func(l *crmlead.CrmLead, by string, at time.Time) error { return l.Convert(by, at) }, http.StatusCreated},
 	} {
 		t.Run(name, func(t *testing.T) {

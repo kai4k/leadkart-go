@@ -136,6 +136,7 @@ func buildImported(id ID, tenantID tenancy.ID, p Profile, origin bulkimport.Orig
 		l.convertedAt, l.convertedByMembershipID = now, createdByMembershipID
 	case StageLost:
 		l.lostAt, l.lostByMembershipID, l.lostReason = now, createdByMembershipID, st.LostReason
+		l.lostReasonCode = LostOther // a workbook gives words only
 	}
 	return l, nil
 }

@@ -70,6 +70,7 @@ type LeadView struct {
 	LostAt                                                               time.Time
 	LostByMembershipID                                                   string
 	LostReason                                                           string
+	LostReasonCode                                                       string
 	CreatedAt                                                            time.Time
 	CreatedByMembershipID                                                string
 	// ImportID is the workbook import that created the lead (source imported); "" otherwise.
@@ -153,6 +154,7 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		LostAt:                  l.LostAt(),
 		LostByMembershipID:      l.LostByMembershipID(),
 		LostReason:              l.LostReason(),
+		LostReasonCode:          l.LostReasonCode().String(),
 		CreatedAt:               l.CreatedAt(),
 		CreatedByMembershipID:   l.CreatedByMembershipID(),
 		ImportID:                l.ImportID(),

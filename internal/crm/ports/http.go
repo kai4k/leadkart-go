@@ -52,6 +52,7 @@ var pincodeRE = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 //	POST   /api/v1/crm/leads/{leadId}/notes        write a note (append-only)
 //	POST   /api/v1/crm/leads/{leadId}/convert      terminal-convert
 //	POST   /api/v1/crm/leads/{leadId}/lose         terminal-lose
+//	POST   /api/v1/crm/leads/{leadId}/reopen       lost back to contacted
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
 //
@@ -94,6 +95,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/notes", manage(handleAddLeadNote(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/convert", manage(handleConvertLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/lose", manage(handleLoseLead(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/{leadId}/reopen", manage(handleReopenLead(log, a)))
 
 	// Reminder surface — auto-created reminders (callback / mature_lead)
 	// are minted off the bus / scheduler; manual creation + lifecycle
@@ -518,19 +520,56 @@ func handleLoseLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for lose")
+		if req.ReasonCode == "" {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason_code is required for lose")
+			return
+		}
+		code, err := crmlead.ParseLostReasonCode(req.ReasonCode)
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidReasonCode, "")
+			return
+		}
+		if code == crmlead.LostOther && strings.TrimSpace(req.Reason) == "" {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeReasonRequired, "reason is required for reason_code other")
 			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
 		if !ok {
 			return
 		}
-		err := a.Commands.LoseLead.Handle(r.Context(), command.LoseLeadCommand{
-			TenantID: tid, LeadID: id, LostByMembershipID: c.MembershipID, Reason: req.Reason,
+		err = a.Commands.LoseLead.Handle(r.Context(), command.LoseLeadCommand{
+			TenantID: tid, LeadID: id, LostByMembershipID: c.MembershipID, ReasonCode: code, Reason: req.Reason,
 			OnlyAssignedTo: scope,
 		})
 		writeLeadResult(w, log, r, a, tid, id, "lose lead", err)
+	})
+}
+
+func handleReopenLead(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		tid := tenancy.ID(effTenant)
+		id, ok := parseLeadID(w, r)
+		if !ok {
+			return
+		}
+		c, ok := authn.ClaimsFromContext(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
+		err := a.Commands.ReopenLead.Handle(r.Context(), command.ReopenLeadCommand{
+			TenantID: tid, LeadID: id, ReopenedByMembershipID: c.MembershipID, OnlyAssignedTo: scope,
+		})
+		writeLeadResult(w, log, r, a, tid, id, "reopen lead", err)
 	})
 }
 
@@ -559,6 +598,8 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 	case errors.Is(err, command.ErrLeadTerminal):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "")
+	case errors.Is(err, command.ErrLeadNotLost):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadNotLost, "")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case errors.Is(err, crmlead.ErrInvalid):
@@ -625,6 +666,7 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		LostAt:                  v.LostAt,
 		LostByMembershipID:      v.LostByMembershipID,
 		LostReason:              v.LostReason,
+		LostReasonCode:          v.LostReasonCode,
 		CreatedAt:               v.CreatedAt,
 		CreatedByMembershipID:   v.CreatedByMembershipID,
 

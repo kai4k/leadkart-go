@@ -315,6 +315,7 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"transfer":    true, // POST /users/{userId}/reports/transfer: a verb sub-action under a collection (ADR 0076 L8, same canon as /capture)
 		"assign":      true,
 		"lose":        true,
+		"reopen":      true, // CRM lead lost -> contacted, the reverse state transition
 		"stage":       true,
 		"temperature": true,
 		"purchase":    true,

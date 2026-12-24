@@ -264,6 +264,7 @@ type CrmCrmLead struct {
 	// The import kind (customers or leads) that landed the record; NULL for a lead entered by hand or bought. With source_key it is unique per company.
 	ImportKind                   *string
 	ImportedAssigneeMembershipID *uuid.UUID
+	LostReasonCode               string
 }
 
 // no-author: append-only log of what the rules decided for a lead; the rules author is on crm.distribution_rules

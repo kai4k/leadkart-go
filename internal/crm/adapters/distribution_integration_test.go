@@ -91,7 +91,7 @@ func TestDistributionRepository_PicksOpenLeadsAndFacts(t *testing.T) {
 		require.NoError(t, l.Assign(member, member, "test", importedAt))
 	}
 	require.NoError(t, won.Convert(member, importedAt))
-	require.NoError(t, lost.Lose(member, "no interest", importedAt))
+	require.NoError(t, lost.Lose(member, crmlead.LostOther, "no interest", importedAt))
 	for _, l := range []*crmlead.CrmLead{pool1, open, won, lost} {
 		require.NoError(t, leads.Add(t.Context(), l))
 	}

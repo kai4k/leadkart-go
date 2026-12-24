@@ -71,6 +71,7 @@ func WireCrm(deps Deps) crmapp.Application {
 			AddLeadNote:           crmcommand.NewAddLeadNoteHandler(leads, notes, now, newLeadNoteID),
 			ConvertLead:           crmcommand.NewConvertLeadHandler(leads, now),
 			LoseLead:              crmcommand.NewLoseLeadHandler(leads, now),
+			ReopenLead:            crmcommand.NewReopenLeadHandler(leads, now),
 			CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
 			MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, leads, now),
 			CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),

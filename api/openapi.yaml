@@ -11990,9 +11990,9 @@ paths:
   /api/v1/crm/leads/{leadId}/lose:
     post:
       tags: [crm]
-      summary: Terminal-lose a lead (with required reason)
+      summary: Lose a lead for a coded reason
       description: |
-        Sets the lead to `lost`. `reason` is REQUIRED (audit doctrine).
+        Sets the lead to `lost`. `reason_code` is REQUIRED; `reason` too when the code is `other`.
         Emits `crm.lead_lost.v1`.
         Single-lead access follows the list rule: a caller without `crm.leads.read_all`
         (and without operator reach) reaches only a lead assigned to their own
@@ -12025,7 +12025,37 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
-          description: "`reason_required` — reason missing; `reason_too_long` — over 1000 bytes (it used to be reported as `invalid_stage`); `reason_invalid_characters` — the reason holds the NUL character (U+0000)"
+          description: "`reason_required` — `reason_code` missing, or `other` without `reason`; `invalid_reason_code`; `reason_too_long` — over 1000 bytes (it used to be reported as `invalid_stage`); `reason_invalid_characters` — the reason holds the NUL character (U+0000)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/leads/{leadId}/reopen:
+    post:
+      tags: [crm]
+      summary: Bring a lost lead back to contacted
+      description: |
+        `lost` to `contacted` only; the lost reason is cleared (the history of it stays in the event
+        log). Emits `crm.lead_reopened.v1`. Needs `crm.leads.manage`; single-lead access follows
+        the list rule.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated lead, as `GET /crm/leads/{leadId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "The write committed but the caller may not read the lead (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`lead_not_lost`"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -18959,6 +18989,7 @@ components:
         lost_at:                     { type: string, format: date-time }
         lost_by_membership_id:       { type: string, format: uuid }
         lost_reason:                 { type: string }
+        lost_reason_code:            { type: string, description: 'Of a lost lead; absent for one lost before codes existed.', enum: [price, competitor, no_requirement, not_reachable, wrong_contact, credit_terms, product_not_available, duplicate, other] }
         created_at:                  { type: string, format: date-time }
         created_by_membership_id:    { type: string, format: uuid }
         profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
@@ -20513,9 +20544,10 @@ components:
         next_cursor: { type: string }
     LoseLeadRequest:
       type: object
-      required: [reason]
+      required: [reason_code]
       properties:
-        reason: { type: string }
+        reason_code: { type: string, enum: [price, competitor, no_requirement, not_reachable, wrong_contact, credit_terms, product_not_available, duplicate, other] }
+        reason: { type: string, description: 'The words behind the code; required when `reason_code` is `other`.' }
 
     # ===== Tasks ===========================================================
     WorkItemDto:

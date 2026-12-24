@@ -23,6 +23,9 @@ var ErrLeadNotFound = errors.New("crm: lead not found")
 // terminal stage (converted / lost). Assigning is never one of them (W6).
 var ErrLeadTerminal = errors.New("crm: lead is in a terminal stage")
 
+// ErrLeadNotLost surfaces when a reopen targets a lead that is not lost.
+var ErrLeadNotLost = errors.New("crm: lead is not lost")
+
 // ErrLeadMoved surfaces when the lead no longer sits with [AssignLeadCommand.ExpectedAssignee]:
 // a concurrent assignment won.
 var ErrLeadMoved = errors.New("crm: lead moved to another assignee")
