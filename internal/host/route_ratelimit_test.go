@@ -167,3 +167,12 @@ func TestReplayFields_SpecDeclaresTheReplayBody(t *testing.T) {
 		}
 	}
 }
+
+// A share link's token is shown once: a replay of its create names the link and nothing more.
+func TestReplayFields_AShareLinkTokenIsNotStored(t *testing.T) {
+	t.Parallel()
+	got := host.ReplayFields()["POST /api/v1/documents/{kindId}/{sourceId}/share-links"]
+	if !slices.Equal(got, []string{"id"}) {
+		t.Fatalf("stored fields = %v, want [id]", got)
+	}
+}
