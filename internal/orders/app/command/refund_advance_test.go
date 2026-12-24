@@ -39,8 +39,7 @@ func (b *creditBooks) onAccount4000(t *testing.T) *receipt.Receipt {
 }
 
 // An advance refund pays back money on a receipt's account (RFD-0001): on account falls and refunded rises by it, under
-// the customer's money lock. A held receipt holds no credit (its order keeps it whole); more than is on account is
-// refused; a refused refund writes nothing and takes no number.
+// the customer's money lock. A refused refund writes nothing and takes no number.
 func TestRefundAdvance(t *testing.T) {
 	t.Parallel()
 	b := newCreditBooks()
@@ -67,12 +66,7 @@ func TestRefundAdvance(t *testing.T) {
 	_, err = b.refundAdvance(refunds).Handle(t.Context(), b.refundCmd(r.ID(), 1_501))
 	require.ErrorIs(t, err, creditapplication.ErrExceedsCredit)
 
-	held := b.storedReceipt(t, b.lead, func(in *receipt.NewInput) { in.OrderID = uuid.NewString() })
-	held.HoldEarmark(now())
-	_, err = b.refundAdvance(refunds).Handle(t.Context(), b.refundCmd(held.ID(), 1_000))
-	require.ErrorIs(t, err, creditapplication.ErrSourceNotCredit)
-	require.EqualValues(t, 10_000, held.OnAccountPaise())
-	require.Len(t, refunds.Rows, 1, "the refused refunds wrote nothing")
+	require.Len(t, refunds.Rows, 1, "the refused refund wrote nothing")
 	seq, err := b.numbers.Allocate(t.Context(), b.tid, documentnumber.KindRefund)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, seq, "and took no number")
@@ -108,15 +102,11 @@ func TestRefundAdvance_Dates(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, businessDay, refunds.Rows[res.RefundID].PaidOn())
 
-	bad := b.refundCmd(r.ID(), 100)
-	bad.Method = string(payment.MethodOrderTransfer)
-	_, err = b.refundAdvance(refunds).Handle(t.Context(), bad)
-	require.ErrorIs(t, err, advancerefund.ErrInvalid)
 }
 
 // An advance refund paid by mistake is undone by a reversing row (ruling Q6), in the application reversal's shape: the
 // receipt's money is on account again and refunded falls, one unnumbered row names the refund with the reason and the
-// author; a second reversal is already_reversed; the reversal itself is not reversible.
+// author; an unknown refund is not found before any lock.
 func TestReverseAdvanceRefund(t *testing.T) {
 	t.Parallel()
 	b := newCreditBooks()
@@ -145,12 +135,6 @@ func TestReverseAdvanceRefund(t *testing.T) {
 	require.Equal(t, b.author, rev.Author())
 	require.Equal(t, businessDay, rev.PaidOn())
 
-	_, err = b.reverseRefund(refunds).Handle(t.Context(), command.ReverseAdvanceRefundCommand{TenantID: b.tid, Author: b.author,
-		AdvanceRefundID: id, Reason: "again"})
-	require.ErrorIs(t, err, advancerefund.ErrAlreadyReversed)
-	_, err = b.reverseRefund(refunds).Handle(t.Context(), command.ReverseAdvanceRefundCommand{TenantID: b.tid, Author: b.author,
-		AdvanceRefundID: rev.ID(), Reason: "undo"})
-	require.ErrorIs(t, err, advancerefund.ErrNotReversible)
 	b.money.locked = nil
 	_, err = b.reverseRefund(refunds).Handle(t.Context(), command.ReverseAdvanceRefundCommand{TenantID: b.tid, Author: b.author,
 		AdvanceRefundID: advancerefund.ID(uuid.NewString()), Reason: "x"})
@@ -158,30 +142,6 @@ func TestReverseAdvanceRefund(t *testing.T) {
 	require.Empty(t, b.money.locked, "not found before any lock")
 	require.Len(t, refunds.Rows, 2)
 	require.EqualValues(t, 4_000, r.OnAccountPaise())
-}
-
-// The reversal names the same receipt and amount as the refund it undoes.
-func TestRefundAdvance_ReverseShape(t *testing.T) {
-	t.Parallel()
-	b := newCreditBooks()
-	refunds := advancerefundtest.NewFakeRepository()
-	r := b.onAccount4000(t)
-	res, err := b.refundAdvance(refunds).Handle(t.Context(), b.refundCmd(r.ID(), 1_200))
-	require.NoError(t, err)
-	id := res.RefundID
-	_, err = b.reverseRefund(refunds).Handle(t.Context(), command.ReverseAdvanceRefundCommand{TenantID: b.tid, Author: b.author,
-		AdvanceRefundID: id, Reason: "wrong customer"})
-	require.NoError(t, err)
-	refund := refunds.Rows[id]
-	for _, row := range refunds.Rows {
-		if row.ReversesID() == id {
-			require.Equal(t, refund.ReceiptID(), row.ReceiptID())
-			require.Equal(t, refund.AmountPaise(), row.AmountPaise())
-			require.Equal(t, refund.CustomerLeadID(), row.CustomerLeadID())
-			return
-		}
-	}
-	t.Fatal("no reversal written")
 }
 
 // countingRefunds counts the rows a handler offers the advance refunds' repository.

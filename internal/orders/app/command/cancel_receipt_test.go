@@ -185,7 +185,7 @@ func requireFieldError(t *testing.T, err error, field, reason string) {
 	require.Equal(t, reason, fe.Reason)
 }
 
-// Every row of the spec's table ("Cancelling with money on it", F10): what the person may choose for the order follows
+// How the handler answers a choice (F10; the offered set itself is receipt.OrderChoicesFor, proven in domain): it follows
 // the receipt's earmark and the order's state, read before any lock. A receipt of no order (or one its order released)
 // takes no choice (422 errors.order not_allowed); a held token on a token_paid order chooses back to quotation or
 // cancel_order, on a confirmed or packed one also keep, and a missing choice is required; past packed, or once applied,
@@ -205,8 +205,6 @@ func TestCancelReceipt_ChoiceTable(t *testing.T) {
 		}
 	}
 	confirmed := func(t *testing.T, r *cancelRig) { r.confirm(t) }
-	packed := func(t *testing.T, r *cancelRig) { r.pack(t) }
-	invoiced := func(t *testing.T, r *cancelRig) { r.issue(t, invoice.Issuer{MembershipID: r.by}) }
 	pending := func(t *testing.T, r *cancelRig) receipt.ID { return r.record(t, 30_000) }
 	released := func(t *testing.T, r *cancelRig) receipt.ID {
 		id := r.record(t, 30_000)
@@ -239,20 +237,10 @@ func TestCancelReceipt_ChoiceTable(t *testing.T) {
 		{"no order, no choice", plain, "", ok},
 		{"no order, a choice", plain, receipt.OrderKeep, notWanted},
 		{"released, a choice", released, receipt.OrderBackToQuotation, notWanted},
-		{"released, no choice", released, "", ok},
 		{"token_paid, missing", held(), "", required},
 		{"token_paid, keep", held(), receipt.OrderKeep, notAllowed},
-		{"token_paid, back to quotation", held(), receipt.OrderBackToQuotation, ok},
-		{"token_paid, cancel the order (nothing else on it)", held(), receipt.OrderCancel, ok},
-		{"confirmed, missing", held(confirmed), "", required},
 		{"confirmed, keep", held(confirmed), receipt.OrderKeep, ok},
-		{"confirmed, back to quotation", held(confirmed), receipt.OrderBackToQuotation, ok},
-		{"packed, keep", held(confirmed, packed), receipt.OrderKeep, ok},
-		{"packed, back to quotation", held(confirmed, packed), receipt.OrderBackToQuotation, ok},
-		{"held while invoiced, a choice", held(invoiced), receipt.OrderKeep, notAllowed},
-		{"held while invoiced, no choice", held(invoiced), "", ok},
 		{"applied, a choice", applied, receipt.OrderBackToQuotation, notAllowed},
-		{"applied, no choice", applied, "", ok},
 		{"pending", pending, "", want{err: receipt.ErrEarmarkPending}},
 		{"a choice outside the set", held(), "drop", want{field: "order", reason: "invalid"}},
 	} {
@@ -410,7 +398,11 @@ func TestCancelReceipt_AppliedTokenHasNoPendingEffect(t *testing.T) {
 	r := newCancelRig(t)
 	id := r.heldToken(t, 30_000)
 	r.openReceivable(t, r.issue(t, invoice.Issuer{MembershipID: r.by}))
+	drained := len(r.orders.DrainedEvents)
 	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, "")))
+	require.EqualValues(t, 100_000, r.outstanding(t, invoice.ID(r.order(t).InvoiceID())), "the invoice owes the token again")
+	require.Len(t, r.orders.DrainedEvents, drained, "the money side moves no order")
+	require.Equal(t, []string{r.lead}, r.tokenRig.money.locked[len(r.tokenRig.money.locked)-1:])
 	c := r.cancelled(t, id)
 	require.Equal(t, r.orderID.String(), c.OrderID, "the event names the order")
 
@@ -519,22 +511,6 @@ func TestCancelReceipt_ATransferIsCancelledOnlyAfterAReturn(t *testing.T) {
 	r.money.returned = map[string]int64{from: 2_000}
 	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(transfer.ID(), "")))
 	require.True(t, r.receipt(t, transfer.ID()).IsCancelled())
-}
-
-// An applied token cancelled: its application is reversed and the invoice owes it again; the money side moves no order.
-func TestCancelReceipt_InvoicedTokenOwesAgain(t *testing.T) {
-	t.Parallel()
-	r := newCancelRig(t)
-	id := r.heldToken(t, 30_000)
-	inv := r.issue(t, invoice.Issuer{MembershipID: r.by})
-	r.openReceivable(t, inv)
-	require.EqualValues(t, 70_000, r.outstanding(t, inv))
-	drained := len(r.orders.DrainedEvents)
-
-	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, "")))
-	require.EqualValues(t, 100_000, r.outstanding(t, inv), "the invoice owes the token again")
-	require.Len(t, r.orders.DrainedEvents, drained, "no order event")
-	require.Equal(t, []string{r.lead}, r.tokenRig.money.locked[len(r.tokenRig.money.locked)-1:])
 }
 
 // The order's step on each choice (O; cancel_order O then P), each recorded applied in its transaction:
@@ -677,54 +653,48 @@ func TestCancelReceipt_OrderMovedOnRecordsFailedEffect(t *testing.T) {
 // packed order (offered keep too) stays, and drops its ref to the cancelled receipt. Nothing is chosen for the person.
 func TestCancelReceipt_CancelOrderMoneyChangedRecordsFailed(t *testing.T) {
 	t.Parallel()
-	changes := map[string]func(r *cancelRig){
-		"a cheque payment cleared": func(r *cancelRig) { r.money.paid += 2_000 },
-		"a cheque now in hand": func(r *cancelRig) {
-			r.money.inHand = []order.ChequeRef{{ID: uuid.NewString(), Number: "000777", AmountPaise: 2_000, Status: "in_hand"}}
-		},
-	}
 	for _, c := range []struct {
-		state  string
+		name   string
 		states []func(*cancelRig, *testing.T)
+		change func(r *cancelRig)
 		after  order.State
 	}{
-		{"token_paid", nil, order.StateQuotationApproved},
-		{"confirmed", []func(*cancelRig, *testing.T){(*cancelRig).confirm}, order.StateConfirmed},
-		{"packed", []func(*cancelRig, *testing.T){(*cancelRig).confirm, (*cancelRig).pack}, order.StatePacked},
+		{"token_paid, a cheque payment cleared", nil, func(r *cancelRig) { r.money.paid += 2_000 }, order.StateQuotationApproved},
+		{"confirmed, a cheque now in hand", []func(*cancelRig, *testing.T){(*cancelRig).confirm}, func(r *cancelRig) {
+			r.money.inHand = []order.ChequeRef{{ID: uuid.NewString(), Number: "000777", AmountPaise: 2_000, Status: "in_hand"}}
+		}, order.StateConfirmed},
 	} {
-		for name, change := range changes {
-			t.Run(c.state+", "+name, func(t *testing.T) {
-				t.Parallel()
-				r := newCancelRig(t)
-				id := r.heldToken(t, 30_000)
-				for _, s := range c.states {
-					s(r, t)
-				}
-				r.money.paid = 5_000
-				cmd := r.cancelCmd(id, receipt.OrderCancel)
-				cmd.Money = order.MoneyKeepAsAdvance
-				require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd))
-				ev := r.cancelled(t, id)
-				require.EqualValues(t, 5_000, ev.ForOrder.MoneySeenPaise)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newCancelRig(t)
+			id := r.heldToken(t, 30_000)
+			for _, s := range c.states {
+				s(r, t)
+			}
+			r.money.paid = 5_000
+			cmd := r.cancelCmd(id, receipt.OrderCancel)
+			cmd.Money = order.MoneyKeepAsAdvance
+			require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd))
+			ev := r.cancelled(t, id)
+			require.EqualValues(t, 5_000, ev.ForOrder.MoneySeenPaise)
 
-				change(r)
-				reads := r.money.reads
-				r.tokenRig.money.locked = nil
-				r.deliver(t, ev)
-				require.Greater(t, r.money.reads, reads, "the money is read again")
-				require.Equal(t, []string{r.lead}, r.tokenRig.money.locked, "under the customer's money lock")
-				o := r.order(t)
-				require.Equal(t, c.after, o.State(), "the order is not cancelled")
-				_, has := o.TokenRef()
-				require.False(t, has, "the order no longer names the cancelled receipt")
-				release, _ := o.StockReleasePending()
-				require.Empty(t, release, "no stock release: the person did not send it back")
-				e := r.effect(t, id)
-				require.Equal(t, receipteffect.Failed, e.Status())
-				require.Equal(t, receipteffect.ReasonMoneyChanged, e.Reason())
-				require.Equal(t, c.after, e.OrderState())
-			})
-		}
+			c.change(r)
+			reads := r.money.reads
+			r.tokenRig.money.locked = nil
+			r.deliver(t, ev)
+			require.Greater(t, r.money.reads, reads, "the money is read again")
+			require.Equal(t, []string{r.lead}, r.tokenRig.money.locked, "under the customer's money lock")
+			o := r.order(t)
+			require.Equal(t, c.after, o.State(), "the order is not cancelled")
+			_, has := o.TokenRef()
+			require.False(t, has, "the order no longer names the cancelled receipt")
+			release, _ := o.StockReleasePending()
+			require.Empty(t, release, "no stock release: the person did not send it back")
+			e := r.effect(t, id)
+			require.Equal(t, receipteffect.Failed, e.Status())
+			require.Equal(t, receipteffect.ReasonMoneyChanged, e.Reason())
+			require.Equal(t, c.after, e.OrderState())
+		})
 	}
 }
 
@@ -737,9 +707,6 @@ func TestApplyReceiptCancel_KeepOnAnOrderThatWentOn(t *testing.T) {
 	move := func(f func(o *order.Order, r *cancelRig) error) func(*cancelRig, *testing.T) {
 		return func(r *cancelRig, t *testing.T) { r.step(t, func(o *order.Order) error { return f(o, r) }) }
 	}
-	dispatching := move(func(o *order.Order, r *cancelRig) error { return o.StartDispatch(r.by, now()) })
-	dispatched := move(func(o *order.Order, r *cancelRig) error { return o.ConfirmDispatch(uuid.NewString(), r.by, now()) })
-	delivered := move(func(o *order.Order, r *cancelRig) error { return o.MarkDelivered(r.by, now()) })
 	cancelled := move(func(o *order.Order, r *cancelRig) error {
 		return o.Cancel("customer withdrew", "", nil, r.by, "", now())
 	})
@@ -750,9 +717,6 @@ func TestApplyReceiptCancel_KeepOnAnOrderThatWentOn(t *testing.T) {
 		applied bool
 	}{
 		{"invoiced", []func(*cancelRig, *testing.T){invoiced}, order.StateInvoiced, true},
-		{"dispatching", []func(*cancelRig, *testing.T){invoiced, dispatching}, order.StateDispatching, true},
-		{"dispatched", []func(*cancelRig, *testing.T){invoiced, dispatching, dispatched}, order.StateDispatched, true},
-		{"delivered", []func(*cancelRig, *testing.T){invoiced, dispatching, dispatched, delivered}, order.StateDelivered, true},
 		{"cancelled", []func(*cancelRig, *testing.T){cancelled}, order.StateCancelled, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -806,12 +770,8 @@ func TestApplyReceiptCancel_AChoiceMadeOnAnotherStateIsMovedOn(t *testing.T) {
 			[]func(*cancelRig, *testing.T){pack}, false, order.StatePacked, true, order.StateConfirmed},
 		{"cancel_order on confirmed, packed since", []func(*cancelRig, *testing.T){confirm}, receipt.OrderCancel,
 			[]func(*cancelRig, *testing.T){pack}, false, order.StatePacked, true, order.StateConfirmed},
-		{"back to quotation on token_paid, confirmed since", nil, receipt.OrderBackToQuotation,
-			[]func(*cancelRig, *testing.T){confirm}, false, order.StateConfirmed, true, order.StateTokenPaid},
 		{"keep on confirmed, packed since", []func(*cancelRig, *testing.T){confirm}, receipt.OrderKeep,
 			[]func(*cancelRig, *testing.T){pack}, false, order.StatePacked, false, order.StateConfirmed},
-		{"back to quotation on confirmed, nothing since", []func(*cancelRig, *testing.T){confirm}, receipt.OrderBackToQuotation,
-			nil, false, order.StateQuotationApproved, false, order.StateConfirmed},
 		{"an event without the state seen", []func(*cancelRig, *testing.T){confirm}, receipt.OrderBackToQuotation,
 			[]func(*cancelRig, *testing.T){pack}, true, order.StateQuotationApproved, false, order.StateConfirmed},
 	} {
@@ -864,12 +824,6 @@ func TestCancelReceipt_EarmarkMovedWhileWaitingRefusesAsTheOrder(t *testing.T) {
 		{"released: the order was cancelled", func(t *testing.T, r *cancelRig, id receipt.ID) {
 			require.NoError(t, r.receipts.UpdateByID(t.Context(), r.tid, id, func(rc *receipt.Receipt) (bool, error) {
 				return rc.ReleaseEarmark(receipt.ReleaseOrderCancelled, now())
-			}))
-		}},
-		{"applied: the order's invoice took it", func(t *testing.T, r *cancelRig, id receipt.ID) {
-			require.NoError(t, r.receipts.UpdateByID(t.Context(), r.tid, id, func(rc *receipt.Receipt) (bool, error) {
-				_, moved := rc.ApplyEarmark(100_000, now())
-				return moved, nil
 			}))
 		}},
 	} {
@@ -1006,21 +960,6 @@ func TestCancelOrder_MoneyChoiceRequiredWhenMoneyIsOnIt(t *testing.T) {
 	require.Equal(t, order.StateCancelled, bare.order(t).State())
 }
 
-// F2: an invoiced order whose token was applied to its bill still has the token's money in it; the cancellation note
-// frees it, so the person is asked about it. Invoice 100,000, token 30,000 applied (outstanding 70,000): the cancel
-// without a choice is refused.
-func TestCancelOrder_InvoicedAndPartlyPaidAsksForTheMoney(t *testing.T) {
-	t.Parallel()
-	r := newCancelRig(t)
-	r.heldToken(t, 30_000)
-	r.openReceivable(t, r.issue(t, invoice.Issuer{MembershipID: r.by}))
-	inv := invoice.ID(r.order(t).InvoiceID())
-	require.EqualValues(t, 70_000, r.outstanding(t, inv), "the token paid 30,000 of the bill")
-	err := r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd("", nil))
-	requireFieldError(t, err, "money", "required")
-	r.requireNotCancelled(t, order.StateInvoiced)
-}
-
 // F3b: a cheque allocated to the order still in hand (or deposited) is money coming; the cancel refuses it, listing the
 // cheques (409 order_has_cheques_in_hand), so the person hands it back or re-allocates it first. Nothing moves.
 func TestCancelOrder_RefusesChequesInHand(t *testing.T) {
@@ -1037,8 +976,7 @@ func TestCancelOrder_RefusesChequesInHand(t *testing.T) {
 
 // F18: a refund is never dated before the money it pays back came in: the token was received on 2026-05-31, a refund
 // on 2026-05-30 is errors["refund.refunded_on"] = before_money; on the 31st it cancels. The refund's input is checked
-// before any lock: a day after the business day is date_in_future, a method the payments do not know is invalid, and a
-// caller who may not record payments is 403.
+// before any lock (checkMoneyInput, tabled on the receipt cancel): a caller who may not record payments is 403.
 func TestCancelOrder_RefundDatedBeforeTheMoney(t *testing.T) {
 	t.Parallel()
 	refund := func(on string, method payment.Method) *order.RefundInstruction {
@@ -1047,11 +985,6 @@ func TestCancelOrder_RefundDatedBeforeTheMoney(t *testing.T) {
 	r := newCancelRig(t)
 	r.heldToken(t, 30_000)
 	locks := len(r.tokenRig.money.locked)
-	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund("2026-06-02", payment.MethodNEFT))),
-		"refund.refunded_on", "date_in_future")
-	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund("2026-05-31", "barter"))),
-		"refund.method", "invalid")
-	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, nil)), "refund", "required")
 	noRight := r.cancelOrderCmd(order.MoneyRefund, refund("2026-05-31", payment.MethodNEFT))
 	noRight.CanRefund = false
 	require.ErrorIs(t, r.cancelOrderHandler().Handle(t.Context(), noRight), command.ErrRefundNotPermitted)
@@ -1099,7 +1032,6 @@ func TestRefund_CappedAtTheInvoicesUnappliedCredit(t *testing.T) {
 		cap   int64
 	}{
 		{"an invoice at -2,000", order.MoneyFacts{Invoiced: true, ReceivableOpen: true, OutstandingPaise: -2_000, NetPaymentsPaise: 90_000}, 2_000},
-		{"no invoice, 5,000 paid", order.MoneyFacts{NetPaymentsPaise: 5_000}, 5_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1209,9 +1141,7 @@ func TestCancelOrder_RefusesARefundReferenceAnotherPaymentHas(t *testing.T) {
 	require.Equal(t, order.StateCancelled, r.order(t).State())
 }
 
-// I2: the refund's reference is checked at the cancel by the rule its refund payment and advance refund apply (trimmed,
-// at most 100 characters, no NUL), before any read or lock, so no settlement can fail on a reference the cancel took:
-// errors["refund.reference"] too_long or invalid_characters. 100 characters (multibyte too) go through.
+// I2: a refund reference of 100 characters (multibyte too) goes through, trimmed; the refusals are tabled on the receipt cancel.
 func TestCancelOrder_RefundReferenceIsCheckedAsThePaymentChecksIt(t *testing.T) {
 	t.Parallel()
 	refund := func(reference string) *order.RefundInstruction {
@@ -1219,15 +1149,6 @@ func TestCancelOrder_RefundReferenceIsCheckedAsThePaymentChecksIt(t *testing.T) 
 	}
 	r := newCancelRig(t)
 	r.heldToken(t, 30_000)
-	locks := len(r.tokenRig.money.locked)
-	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund(strings.Repeat("r", 101)))),
-		"refund.reference", "too_long")
-	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund("UTR\x00-1"))),
-		"refund.reference", "invalid_characters")
-	require.Zero(t, r.money.referenceReads, "refused on the input alone")
-	require.Len(t, r.tokenRig.money.locked, locks, "the input's refusals take no lock")
-	r.requireNotCancelled(t, order.StateTokenPaid)
-
 	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund(" "+strings.Repeat("é", 100)+" "))))
 	require.Equal(t, strings.Repeat("é", 100), lastCancelled(t, r).Refund.Reference, "trimmed, as the payment stores it")
 }

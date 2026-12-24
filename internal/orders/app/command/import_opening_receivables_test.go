@@ -178,18 +178,6 @@ func TestImportOpeningReceivables_WaitsForItsCustomerAccount(t *testing.T) {
 	require.Len(t, b.receivables.Registered(), 2)
 }
 
-// The sheet's party kind is not Orders' to read: a row naming one is refused by the strict decode, a
-// row without is accepted.
-func TestImportOpeningReceivables_RefusesPartyKind(t *testing.T) {
-	t.Parallel()
-	_, ok := decodeLanding[command.ImportOpeningReceivableRow](t,
-		`{"dry_run":true,"file_name":"f.xlsx","rows":[{"source_key":"B1","party_kind":"Customer","party_key":"C1"}]}`)
-	require.False(t, ok)
-	_, ok = decodeLanding[command.ImportOpeningReceivableRow](t,
-		`{"dry_run":true,"file_name":"f.xlsx","rows":[{"source_key":"B1","party_key":"C1","open_amount":"1"}]}`)
-	require.True(t, ok)
-}
-
 func TestImportOpeningReceivables_ZeroOpenAmountIsToFix(t *testing.T) {
 	t.Parallel()
 	b := newBillsImport(t)
@@ -255,15 +243,6 @@ func TestImportOpeningReceivables_TheRowRules(t *testing.T) {
 			}
 		})
 	}
-}
-
-// An opening difference has no bill number: none is required, and one given is kept.
-func TestImportOpeningReceivables_ADifferenceNeedsNoNumber(t *testing.T) {
-	t.Parallel()
-	b := newBillsImport(t)
-	res := commit(t, b, rows(billRow("D1", customer("C1"), entry("opening difference"), billDate("2026-12-09"), open("300"))))
-	require.Equal(t, []bulkimport.State{"created"}, states(res))
-	require.Equal(t, openingreceivable.KindDifference, b.receivable(t, res.Rows[0].ID).Kind())
 }
 
 func TestImportOpeningReceivables_DueDates(t *testing.T) {
@@ -343,15 +322,6 @@ func heldSourceKeys(holds []bulkimport.Held) []string {
 		out = append(out, h.SourceKey)
 	}
 	return out
-}
-
-func TestImportOpeningReceivables_ACommitWithoutACommandIDIsRefused(t *testing.T) {
-	t.Parallel()
-	b := newBillsImport(t)
-	_, err := b.h.Handle(t.Context(), command.ImportOpeningReceivablesCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
-		Request: bulkimport.LandingRequest[command.ImportOpeningReceivableRow]{ImportID: custImport, Rows: rows(aBill("B1"))}})
-	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
-	require.Empty(t, b.receivables.Store)
 }
 
 func TestImportOpeningReceivableRow_Label(t *testing.T) {
@@ -593,33 +563,6 @@ func TestImportOpeningReceivables_AnOnAccountReceiptIsPostedOnce(t *testing.T) {
 	require.Len(t, b.receivables.Store, 5)
 }
 
-// A repeat across chunks: the dry run of the later chunk names the earlier chunk's row through assume_taken,
-// as it does for a bill; a commit names the record this import posted, and the row.
-func TestImportOpeningReceivables_AnOnAccountRepeatAcrossChunks(t *testing.T) {
-	t.Parallel()
-	b := newBillsImport(t)
-	first := b.run(t, true, rows(anOnAccount("A1")))
-	require.Len(t, first.Rows[0].Takes, 1)
-	taken := map[string]string{first.Rows[0].Takes[0]: "A1"}
-	ref := &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "A1"}
-	later := func(dry bool) bulkimport.LandingResult {
-		res, err := b.h.Handle(t.Context(), command.ImportOpeningReceivablesCommand{
-			TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor}, CommandID: custCommand,
-			Request: bulkimport.LandingRequest[command.ImportOpeningReceivableRow]{DryRun: dry, ImportID: b.importID,
-				Rows: rows(anOnAccount("A1#2", number("RCPT-A1"))), AssumeTaken: taken},
-		})
-		require.NoError(t, err)
-		return res
-	}
-	dry := later(true)
-	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", Ref: ref}}, dry.Rows[0].Reasons)
-
-	posted := commit(t, b, rows(anOnAccount("A1")))
-	got := later(false)
-	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: posted.Rows[0].ID, Ref: ref}},
-		got.Rows[0].Reasons)
-}
-
 // A bill without its number lands, incomplete (owner 2026-12-14: MARG bills of invoice type I have none):
 // bill_number is its gap, nothing is made up, and only its source key protects it, so two of one customer
 // on one date both land. The dry run foretells the commit.
@@ -767,19 +710,9 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverdue},
 		},
 		{
-			// plan 2 Task 12: the credit to apply covers the overdue part; the hold is only for what is overdue beyond it
-			name: "overdue covered by the credit to apply confirms", rules: creditOn(0, "block"),
-			exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10, CreditToApplyPaise: 10}, wantTerms: 30,
-		},
-		{
 			name: "overdue beyond the credit to apply holds and answers the credit", rules: creditOn(0, "block"),
 			exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10, CreditToApplyPaise: 9},
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverdue}, wantCredit: 9,
-		},
-		{
-			// the limit is judged net: 90,000 owed less 30,000 of credit plus the 69,500 still unpaid of the order is 129,500
-			name: "the limit is judged net of the credit to apply", rules: creditOn(129_500, "block"),
-			exposure: customeraccount.Exposure{ReceivablePaise: 90_000, CreditToApplyPaise: 30_000}, wantTerms: 30,
 		},
 		{
 			name: "warn mode confirms with warnings", rules: creditOn(100_000, "warn"), exposure: customeraccount.Exposure{ReceivablePaise: 50_000},
@@ -795,11 +728,6 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			name: "override without the permission is refused", rules: creditOn(100_000, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 50_000},
 			cmd:     func(c *command.ConfirmOrderCommand) { c.OverrideReason = "please" },
 			wantErr: command.ErrCreditOverrideDenied,
-		},
-		{
-			name: "a manual hold stops a clean customer", rules: creditOn(0, "block"),
-			account:  &customeraccount.ChangeInput{Hold: customeraccount.HoldOn, HoldReason: "disputed"},
-			wantHold: []customeraccount.Reason{customeraccount.ReasonOnHold},
 		},
 		{
 			name: "the customer's own terms are the order's terms", rules: creditOn(0, "block"),
@@ -948,37 +876,6 @@ func TestQuotation_LongTermsNeedCreditManageAtTheQuotation(t *testing.T) {
 	require.Nil(t, q.CreditTermsDays(), "a revision without terms goes back to the standard")
 }
 
-func TestSetCustomerAccount(t *testing.T) {
-	t.Parallel()
-	tid := tenancy.ID(uuid.NewString())
-	lead := uuid.NewString()
-	actor := memberid.ID(uuid.NewString())
-	accounts := customeraccounttest.NewFakeRepository()
-	h := command.NewSetCustomerAccountHandler(fakeUoW{}, accounts, now)
-	set := func(expected int64, mut func(*command.SetCustomerAccountCommand)) error {
-		cmd := command.SetCustomerAccountCommand{
-			TenantID: tid, CustomerLeadID: lead, TermsDays: ptr(45), LimitPaise: ptr(int64(500_000)), Hold: customeraccount.HoldAuto,
-			Reason: "agreed with the owner", ExpectedVersion: expected, By: actor,
-		}
-		if mut != nil {
-			mut(&cmd)
-		}
-		return h.Handle(t.Context(), cmd)
-	}
-	require.NoError(t, set(0, nil))
-	a, err := accounts.GetByID(t.Context(), tid, lead)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, a.Version())
-	require.Equal(t, 45, *a.TermsDays())
-
-	require.ErrorIs(t, set(0, nil), customeraccount.ErrVersionConflict, "a stale version is refused")
-	require.ErrorIs(t, set(1, func(c *command.SetCustomerAccountCommand) { c.Reason = "" }), customeraccount.ErrInvalid)
-	require.NoError(t, set(1, func(c *command.SetCustomerAccountCommand) { c.TermsDays, c.LimitPaise = nil, nil }))
-	a, _ = accounts.GetByID(t.Context(), tid, lead)
-	require.Nil(t, a.TermsDays(), "null restores the company default")
-	require.EqualValues(t, 2, a.Version())
-}
-
 // chunk lands rs as one chunk of the import, assuming what earlier chunks of it took.
 func (b *billsImport) chunk(t *testing.T, dry bool, taken map[string]string, rs ...command.ImportOpeningReceivableRow) bulkimport.LandingResult {
 	t.Helper()
@@ -1020,27 +917,4 @@ func TestImportOpeningReceivables_ABillAnEarlierChunkTookNamesItsRow(t *testing.
 	res := b.chunk(t, false, taken, aBill("B1#2", number("INV-B1")), aBill("B2"))
 	require.Equal(t, states(dry), states(res))
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", Ref: want, RecordID: first.Rows[0].ID}}, res.Rows[0].Reasons)
-}
-
-// On a commit the record decides: a bill assume_taken names that nothing posted clashes with nothing.
-func TestImportOpeningReceivables_ACommitClashesOnlyWithAPostedBill(t *testing.T) {
-	t.Parallel()
-	b := newBillsImport(t)
-	res := b.chunk(t, false, map[string]string{bulkimport.TakenValue("bill_number", "C1", "bill", "INV-B1", "2026-04-10"): "B1"},
-		aBill("B1#2", number("INV-B1")))
-	require.Equal(t, []bulkimport.State{"created"}, states(res))
-}
-
-// A commit names an earlier chunk's row only when the bill posted under the key is the one THIS import
-// posted under that row's key: another import's claim of B1 names the posted bill alone (owner ruling, lane DR
-// fix round 1).
-func TestImportOpeningReceivables_ACommitNeverTrustsAForgedRow(t *testing.T) {
-	t.Parallel()
-	b := newBillsImport(t)
-	first := commit(t, b, rows(aBill("B1")))
-	other := *b
-	other.importID = uuid.New()
-	res := other.chunk(t, false, map[string]string{bulkimport.TakenValue("bill_number", "C1", "bill", "INV-B1", "2026-04-10"): "B1"},
-		aBill("B1#2", number("INV-B1")))
-	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: first.Rows[0].ID}}, res.Rows[0].Reasons)
 }

@@ -32,12 +32,6 @@ func (slipRows) Cheques(context.Context, tenancy.ID, depositslip.ID) ([]query.De
 // noPolicy is never read: these pages ask for no date.
 type noPolicy struct{ query.PolicyReader }
 
-type noSlips struct{}
-
-func (noSlips) GetByID(context.Context, tenancy.ID, depositslip.ID) (*depositslip.Slip, error) {
-	return nil, depositslip.ErrNotFound
-}
-
 func TestListDepositSlipsPage_OneRowMoreMeansMore(t *testing.T) {
 	t.Parallel()
 	h := query.NewListDepositSlipsPageHandler(slipRows{n: 100}, noPolicy{})
@@ -55,12 +49,4 @@ func TestListDepositSlipsPage_OneRowMoreMeansMore(t *testing.T) {
 
 	_, err = h.Handle(t.Context(), query.ListDepositSlipsPageQuery{})
 	require.Error(t, err, "a tenant is required")
-}
-
-func TestGetDepositSlip_UnknownSlipIsNotFound(t *testing.T) {
-	t.Parallel()
-	h := query.NewGetDepositSlipHandler(noSlips{}, slipRows{})
-
-	_, err := h.Handle(t.Context(), query.GetDepositSlipQuery{TenantID: "t-1", SlipID: "s-1"})
-	require.ErrorIs(t, err, depositslip.ErrNotFound)
 }

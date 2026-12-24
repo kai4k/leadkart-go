@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -184,6 +183,7 @@ func TestGetReceipt_OrderEffect(t *testing.T) {
 	require.Nil(t, v.OrderEffect, "not cancelled: no order step")
 	require.Equal(t, "held", v.Earmark)
 	require.Equal(t, "RCT-0007", v.Number)
+	require.Equal(t, "SO-0042", v.OrderNumber, "names the order the money is held for")
 
 	b.cancel(t, r, receiptsClock.Add(-messaging.SagaStallAfter-time.Minute))
 	v, err = b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
@@ -245,27 +245,6 @@ func TestGetReceipt_RefundsAndScope(t *testing.T) {
 	require.ErrorIs(t, scope.Handle(t.Context(), query.CreditRecordScopeQuery{TenantID: b.tid, ApplicationID: creditapplication.ID(uuid.NewString()),
 		Scope: leadscope.All()}), creditapplication.ErrNotFound)
 	require.Error(t, scope.Handle(t.Context(), query.CreditRecordScopeQuery{TenantID: b.tid, Scope: leadscope.All()}), "name one record")
-}
-
-// fixedEffects answers the order's failed effects, or nothing.
-type fixedEffects struct {
-	rows []query.ReceiptEffectView
-	err  error
-}
-
-func (f fixedEffects) ListFailedByOrder(context.Context, tenancy.ID, string) ([]query.ReceiptEffectView, error) {
-	return f.rows, f.err
-}
-
-// The order read's receipt effects are never nil, and a read failure is the read's.
-func TestOrderReceiptEffects_NeverNil(t *testing.T) {
-	t.Parallel()
-	got, err := query.NewOrderReceiptEffectsHandler(fixedEffects{}).Handle(t.Context(), query.OrderReceiptEffectsQuery{TenantID: "t", OrderID: "o"})
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Empty(t, got)
-	_, err = query.NewOrderReceiptEffectsHandler(fixedEffects{err: errors.New("down")}).Handle(t.Context(), query.OrderReceiptEffectsQuery{TenantID: "t"})
-	require.Error(t, err)
 }
 
 // Review M8: the customers' names are asked for the page's rows only, never for the extra row read to know a next page
@@ -356,18 +335,6 @@ func TestGetReceipt_CancelOffer(t *testing.T) {
 	require.NoError(t, read(plain).Refusal)
 	b.settling[invoice] = true
 	require.ErrorIs(t, read(plain).Refusal, creditapplication.ErrOrderSettling)
-}
-
-// AC3b item 4: a receipt held for an order names the order's number (the order the money is held for); one for no order
-// has none.
-func TestGetReceipt_NamesItsOrder(t *testing.T) {
-	t.Parallel()
-	b := newReceiptBooks()
-	o := b.order(t)
-	token := b.tokenFor(t, o)
-	v, err := b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: token.ID(), Scope: leadscope.All()})
-	require.NoError(t, err)
-	require.Equal(t, "SO-0042", v.OrderNumber)
 }
 
 // AC3b part 3: the single read stalls a receipt from the moment its request to the order was last sent, as the list does: a

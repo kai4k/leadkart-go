@@ -98,6 +98,7 @@ func TestListOrders_NamesCustomersInOneRead(t *testing.T) {
 	page, err := h.Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 10, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, 1, dir.contactsCalls, "one batched read, not one per row")
+	require.Zero(t, dir.searchCalls, "no customer filter, no search")
 	require.Equal(t, []string{"lead-a", "lead-b", "lead-gone"}, dir.askedIDs, "each distinct lead asked once")
 	require.Equal(t, "Gupta Medical", page.Items[0].CustomerName)
 	require.Equal(t, "+919800000002", page.Items[1].CustomerPhoneE164)
@@ -224,15 +225,6 @@ func TestCustomerSearch_RestrictedScopeCountsOnlyItsOwnMatches(t *testing.T) {
 			require.Zero(t, dir.scopedCalls)
 		})
 	}
-}
-
-func TestListOrders_NoCustomerSearchNeverTouchesTheDirectorySearch(t *testing.T) {
-	t.Parallel()
-	dir := &directoryFake{}
-	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{rows: orderViews(1)}, noLeads, query.WithCustomers(dir)).
-		Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Scope: leadscope.All()})
-	require.NoError(t, err)
-	require.Zero(t, dir.searchCalls)
 }
 
 type noTeam struct{}

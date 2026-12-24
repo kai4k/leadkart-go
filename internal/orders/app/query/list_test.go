@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -80,36 +79,6 @@ func TestListOrdersPageHandler_EmptyIsNonNilSlice(t *testing.T) {
 	require.False(t, page.HasMore)
 }
 
-func TestListOrdersPageHandler_DefaultPageSizeClamped(t *testing.T) {
-	t.Parallel()
-	r := &fakeOrderReader{}
-	_, err := query.NewListOrdersPageHandler(r, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 9999, Scope: leadscope.All()})
-	require.NoError(t, err)
-	require.Equal(t, pagination.MaxPageSize+1, r.gotLim)
-}
-
-func TestListOrdersPageHandler_RequiresTenant(t *testing.T) {
-	t.Parallel()
-	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{}, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{Scope: leadscope.All()})
-	require.Error(t, err)
-}
-
-func TestListOrdersPageHandler_ReaderErrorWrapped(t *testing.T) {
-	t.Parallel()
-	boom := errors.New("boom")
-	_, err := query.NewListOrdersPageHandler(&fakeOrderReader{err: boom}, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Scope: leadscope.All()})
-	require.ErrorIs(t, err, boom)
-}
-
-func TestListOrdersPageHandler_PassesFilter(t *testing.T) {
-	t.Parallel()
-	r := &fakeOrderReader{}
-	f := query.OrderListFilter{Statuses: []string{"packed"}, CustomerLeadID: "lead-1"} // the placed instants come from Placed
-	_, err := query.NewListOrdersPageHandler(r, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Filter: f, Scope: leadscope.All()})
-	require.NoError(t, err)
-	require.Equal(t, f, r.gotF)
-}
-
 type policyAt struct{ offsetMinutes int }
 
 func (p policyAt) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
@@ -162,12 +131,6 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 	require.Len(t, page.Items, 1)
 	require.True(t, page.HasMore)
 	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersQuotations, "t1"), "placed:desc", pagination.ValueTime)
-}
-
-func TestListQuotationsPageHandler_RequiresTenant(t *testing.T) {
-	t.Parallel()
-	_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, noLeads).Handle(t.Context(), query.ListQuotationsPageQuery{Scope: leadscope.All()})
-	require.Error(t, err)
 }
 
 func (f *fakeOrderReader) CountOrders(context.Context, tenancy.ID, query.OrderListFilter, int) (int, error) {

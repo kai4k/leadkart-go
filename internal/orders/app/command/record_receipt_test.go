@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -225,26 +224,6 @@ func TestRecordReceipt_RefusedLineWritesNothing(t *testing.T) {
 	}
 }
 
-// A cheque is logged in the cheque register, never recorded as a receipt; an order transfer is the cancel settlement's
-// alone. Neither writes anything, takes the money lock or a number.
-func TestRecordReceipt_ChequeGoesToTheRegister(t *testing.T) {
-	t.Parallel()
-	for method, want := range map[payment.Method]error{
-		payment.MethodCheque:        receipt.ErrChequeUseRegister,
-		payment.MethodOrderTransfer: receipt.ErrTransferBySettlementOnly,
-	} {
-		t.Run(string(method), func(t *testing.T) {
-			t.Parallel()
-			b := newCreditBooks()
-			cmd := b.receiptCmd(invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000))
-			cmd.Method = string(method)
-			_, err := b.recordReceipt().Handle(t.Context(), cmd)
-			require.ErrorIs(t, err, want)
-			b.requireNothingTouched(t)
-		})
-	}
-}
-
 // requireNothingTouched is a refusal decided by the command alone: no receipt, no batch, no balance read, no money lock
 // and no receipt number.
 func (b *creditBooks) requireNothingTouched(t *testing.T) {
@@ -256,45 +235,15 @@ func (b *creditBooks) requireNothingTouched(t *testing.T) {
 	b.requireNoNumberTaken(t)
 }
 
-// The receipt's own refusals are decided by the command alone, so they come before the money lock and the number
-// (receipt.CheckNew): no amount, a malformed customer, a reference or notes too long, applications above the amount.
+// The receipt's own refusals (receipt.CheckNew, its cases in domain/receipt) come before the money lock and the number,
+// judged on the batch's total as what is applied.
 func TestRecordReceipt_OwnRefusalsTakeNoLockAndNoNumber(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		mutate func(b *creditBooks, cmd *command.RecordReceiptCommand)
-		want   error
-	}{
-		"no amount": {func(_ *creditBooks, cmd *command.RecordReceiptCommand) { cmd.AmountPaise = 0 }, receipt.ErrInvalid},
-		"a malformed customer": {
-			func(_ *creditBooks, cmd *command.RecordReceiptCommand) { cmd.CustomerLeadID = "lead-7" }, receipt.ErrInvalid,
-		},
-		"a reference too long": {
-			func(_ *creditBooks, cmd *command.RecordReceiptCommand) {
-				cmd.Reference = strings.Repeat("r", receipt.MaxReferenceChars+1)
-			}, receipt.ErrInvalid,
-		},
-		"notes too long": {
-			func(_ *creditBooks, cmd *command.RecordReceiptCommand) {
-				cmd.Notes = strings.Repeat("n", receipt.MaxNotesChars+1)
-			},
-			receipt.ErrInvalid,
-		},
-		"applications above the amount": {
-			func(b *creditBooks, cmd *command.RecordReceiptCommand) {
-				cmd.Applications = []creditapplication.Line{invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 90_000), 10_001)}
-			}, receipt.ErrInvalid,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			b := newCreditBooks()
-			cmd := b.receiptCmd()
-			tc.mutate(b, &cmd)
-			_, err := b.recordReceipt().Handle(t.Context(), cmd)
-			require.ErrorIs(t, err, tc.want)
-			b.requireNothingTouched(t)
-		})
-	}
+	b := newCreditBooks()
+	cmd := b.receiptCmd(invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 90_000), 10_001))
+	_, err := b.recordReceipt().Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, receipt.ErrInvalid)
+	b.requireNothingTouched(t)
 }
 
 // Money is never received after the business day: ErrFutureDate (422 date_in_future on received_on), before any lock.

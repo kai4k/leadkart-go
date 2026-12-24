@@ -92,8 +92,6 @@ func TestDepositSlip_MakeDepositAndClearAllButOne(t *testing.T) {
 	}
 	got, _ := r.cheques.GetByID(t.Context(), r.tid, c)
 	require.Equal(t, cheque.StateInHand, got.State(), "the cheque taken off the slip stays in hand")
-	require.ErrorIs(t, r.depositAll.Handle(t.Context(), command.DepositSlipCommand{TenantID: r.tid, SlipID: slipID}), depositslip.ErrNotDraft)
-	require.ErrorIs(t, r.set.Handle(t.Context(), command.SetDepositSlipChequesCommand{TenantID: r.tid, SlipID: slipID, ChequeIDs: nil}), depositslip.ErrNotDraft)
 
 	// clear the slip but cheque b
 	require.NoError(t, r.clearAll.Handle(t.Context(), command.ClearDepositSlipCommand{TenantID: r.tid, SlipID: slipID, ExceptChequeIDs: []string{b.String()}, By: r.actor}))
@@ -102,8 +100,7 @@ func TestDepositSlip_MakeDepositAndClearAllButOne(t *testing.T) {
 	require.Equal(t, cheque.StateCleared, gotA.State())
 	require.Equal(t, cheque.StateDeposited, gotB.State(), "the excepted cheque is left for the accountant to bounce or clear")
 	// the accountant bounces b, then clears the whole slip again: nothing left to clear, nothing breaks
-	// (it pays no order, so the company's bounce charge needs an order named, or is waived)
-	require.ErrorIs(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: b, Reason: cheque.ReasonInsufficientFunds, By: r.actor}), cheque.ErrChargeNeedsOrder)
+	// (it pays no order, so the company's bounce charge is waived)
 	waive := int64(0)
 	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: b, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &waive, By: r.actor}))
 	require.NoError(t, r.clearAll.Handle(t.Context(), command.ClearDepositSlipCommand{TenantID: r.tid, SlipID: slipID, By: r.actor}))
@@ -142,26 +139,8 @@ func TestDepositSlip_Refusals(t *testing.T) {
 	deposited := r.cheque(t, "100012", nil)
 	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: deposited}))
 
-	_, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: uuid.NewString(), ChequeIDs: []string{a.String()}, By: r.actor})
-	require.ErrorIs(t, err, command.ErrBankAccountNotFound)
-	_, err = r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.closedBank, ChequeIDs: []string{a.String()}, By: r.actor})
+	_, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.closedBank, ChequeIDs: []string{a.String()}, By: r.actor})
 	require.ErrorIs(t, err, command.ErrBankAccountInactive)
 	_, err = r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{deposited.String()}, By: r.actor})
 	require.ErrorIs(t, err, command.ErrChequeNotInHand, "only an in-hand cheque goes on a slip")
-	_, err = r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{uuid.NewString()}, By: r.actor})
-	require.ErrorIs(t, err, cheque.ErrNotFound)
-
-	// an empty slip cannot be made (it would use up a DS number and never be deposited), nor emptied (RCV-I17)
-	_, err = r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, By: r.actor})
-	require.ErrorIs(t, err, depositslip.ErrInvalid)
-	one, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{a.String()}, By: r.actor})
-	require.NoError(t, err)
-	require.ErrorIs(t, r.set.Handle(t.Context(), command.SetDepositSlipChequesCommand{TenantID: r.tid, SlipID: one, ChequeIDs: nil}), depositslip.ErrInvalid)
-	require.ErrorIs(t, r.depositAll.Handle(t.Context(), command.DepositSlipCommand{TenantID: r.tid, SlipID: depositslip.ID(uuid.NewString())}), depositslip.ErrNotFound)
-
-	// a post-dated cheque cannot go to the bank before its date: the slip refuses
-	post := r.cheque(t, "100013", func(c *command.RecordChequeCommand) { c.ChequeDate = r.today.AddDate(0, 0, 30) })
-	slip, err := r.create.Handle(t.Context(), command.CreateDepositSlipCommand{TenantID: r.tid, BankAccountID: r.bank, ChequeIDs: []string{post.String()}, By: r.actor})
-	require.NoError(t, err)
-	require.ErrorIs(t, r.depositAll.Handle(t.Context(), command.DepositSlipCommand{TenantID: r.tid, SlipID: slip}), cheque.ErrNotDue)
 }

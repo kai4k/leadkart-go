@@ -71,6 +71,19 @@ func TestOrdersHTTP_OpeningReceivablesBulkNeedsCustomersImport(t *testing.T) {
 	}
 }
 
+// Both retry routes carry the same orders.customers.import gate as their chunk routes.
+func TestOrdersHTTP_RetryRoutesNeedCustomersImport(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"/api/v1/orders/customer-accounts/bulk/retry", "/api/v1/orders/opening-receivables/bulk/retry"} {
+		if rec := serveImport(t, importClaims(), path, `{}`); rec.Code != http.StatusForbidden {
+			t.Errorf("%s without orders.customers.import = %d %s, want 403", path, rec.Code, rec.Body.String())
+		}
+		if rec := serveImport(t, importClaims(permission.IdentityPermissions.Orders.Customers.Import), path, `{}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s with orders.customers.import = %d %s, want 400", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // The sheet's one Open bills route is gone: customers' rows are opening_receivables, suppliers' are
 // Purchase's. Nothing answers the old path, and the kind's declared route is the new one.
 func TestOrdersHTTP_NoOpeningBillsRoute(t *testing.T) {

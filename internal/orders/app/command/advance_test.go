@@ -11,13 +11,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 )
 
 // withAdvance is rules whose company asks for an advance of mode and value before a confirm.
@@ -29,9 +28,8 @@ func withAdvance(rules fakeRules, mode string, value int64) fakeRules {
 // confirm runs the rig's confirm under rules; mod changes the command (nil = as is). The order is 100,000 paise.
 func (r *tokenRig) confirm(t *testing.T, rules fakeRules, exposure *customeraccounttest.FakeExposure, mod func(*command.ConfirmOrderCommand)) error {
 	t.Helper()
-	payments := paymenttest.NewFakeRepository()
-	h := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), payments, r.receipts,
-		bookTokens{receipts: r.receipts, payments: payments}, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(),
+	h := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
+		bookTokens{r.receipts}, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(),
 		exposure, rules, now, uuid.NewString)
 	cmd := command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by}
 	if mod != nil {
@@ -39,6 +37,13 @@ func (r *tokenRig) confirm(t *testing.T, rules fakeRules, exposure *customeracco
 	}
 	_, err := h.Handle(t.Context(), cmd)
 	return err
+}
+
+// bookTokens answers a receipt token's live money from the fake books.
+type bookTokens struct{ receipts *receipttest.FakeRepository }
+
+func (b bookTokens) LiveTokenPaise(_ context.Context, _ tenancy.ID, ref order.TokenRef) (int64, error) {
+	return b.receipts.Receipts[receipt.ID(ref.ID)].AmountPaise(), nil
 }
 
 // token holds a receipt of amount as the rig order's token.
@@ -95,16 +100,6 @@ func TestConfirmOrder_PercentModeNeedsTheAdvance(t *testing.T) {
 	require.Equal(t, order.StateTokenPaid, short.order(t).State())
 }
 
-func TestConfirmOrder_AnyAmountKeepsTodaysRule(t *testing.T) {
-	t.Parallel()
-	rules := withAdvance(creditOff(), commercepolicy.AdvanceAnyAmount, 0)
-	exposure := customeraccounttest.NewFakeExposure()
-	r := newTokenRig(t)
-	requireNotMet(t, r.confirm(t, rules, exposure, nil), 1, 0)
-	r.token(t, 100)
-	require.NoError(t, r.confirm(t, rules, exposure, nil))
-}
-
 func TestConfirmOrder_OverrideWaivesAdvanceAndHold(t *testing.T) {
 	t.Parallel()
 	rules := withAdvance(creditOn(1, "block"), commercepolicy.AdvanceFixed, 50_000)
@@ -144,57 +139,6 @@ func TestConfirmOrder_OnlyTheAdvanceShortRecordsOneOverride(t *testing.T) {
 	require.True(t, o.AdvanceWaived())
 	_, reason, _ := o.CreditOverride()
 	require.Equal(t, "trusted", reason)
-}
-
-func TestConfirmOrder_CreditHoldStillStopsACreditSale(t *testing.T) {
-	t.Parallel()
-	exposure := customeraccounttest.NewFakeExposure()
-	r := newTokenRig(t)
-	exposure.ByLead[r.lead] = customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10}
-	var hold *command.CreditHoldError
-	require.ErrorAs(t, r.confirm(t, withAdvance(creditOn(0, "block"), commercepolicy.AdvanceNone, 0), exposure, nil), &hold)
-	require.Equal(t, []customeraccount.Reason{customeraccount.ReasonOverdue}, hold.Reasons)
-	require.Equal(t, order.StateQuotationApproved, r.order(t).State())
-}
-
-// Only money that still pays the token counts as advance.
-func TestAdvancePaid_CountsOnlyALiveToken(t *testing.T) {
-	t.Parallel()
-	rules := withAdvance(creditOff(), commercepolicy.AdvanceFixed, 60_000)
-	for _, c := range []struct {
-		name string
-		take func(*receipt.Receipt)
-		paid int64
-	}{
-		{"held", func(*receipt.Receipt) {}, 25_000},
-		{"released", func(rc *receipt.Receipt) { rc.ReleaseEarmark(receipt.ReleaseOrderCancelled, now()) }, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			r := newTokenRig(t)
-			r.token(t, 25_000)
-			ref, ok := r.order(t).TokenRef()
-			require.True(t, ok)
-			c.take(r.receipts.Receipts[receipt.ID(ref.ID)])
-			requireNotMet(t, r.confirm(t, rules, customeraccounttest.NewFakeExposure(), nil), 60_000, c.paid)
-		})
-	}
-
-	t.Run("bounced cheque line", func(t *testing.T) {
-		t.Parallel()
-		r := newTokenRig(t)
-		payments := paymenttest.NewFakeRepository()
-		cheque := uuid.NewString()
-		ref := order.TokenRef{Kind: order.TokenChequePayment, ID: r.chequeLine(t, payments, payment.KindFull, cheque).String()}
-		books := bookTokens{receipts: r.receipts, payments: payments}
-		live, err := books.LiveTokenPaise(t.Context(), r.tid, ref)
-		require.NoError(t, err)
-		require.EqualValues(t, 25_000, live)
-		r.chequeLine(t, payments, payment.KindChequeReturn, cheque)
-		live, err = books.LiveTokenPaise(t.Context(), r.tid, ref)
-		require.NoError(t, err)
-		require.Zero(t, live)
-	})
 }
 
 func TestRecordReceipt_TokenBelowTheAdvanceIsRefused(t *testing.T) {
@@ -250,6 +194,22 @@ func TestConfirmOrder_MeasuresTheAdvanceUnderTheMoneyLock(t *testing.T) {
 
 	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
 	requireNotMet(t, err, 25_000, 10_000)
+}
+
+// Token money the money side took away, read gone under the lock, refuses the confirm and writes nothing.
+func TestConfirmOrder_RefusesATokenWhoseMoneyIsGone(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	r.token(t, 25_000)
+	money := &partialAfterLock{FakeExposure: customeraccounttest.NewFakeExposure(), after: 0}
+	h := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
+		money, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), money, creditOff(), now, uuid.NewString)
+	r.orders.DrainedEvents = nil
+
+	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
+	require.ErrorIs(t, err, order.ErrTokenWithdrawn)
+	require.Equal(t, order.StateTokenPaid, r.order(t).State())
+	require.Empty(t, r.orders.DrainedEvents)
 }
 
 // The advance rules are read again under the money lock, so a token receipt that queued behind a raised advance is

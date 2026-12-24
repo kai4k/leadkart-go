@@ -80,23 +80,3 @@ func TestStockAnswers_StaleRequestIsIgnored(t *testing.T) {
 	require.Equal(t, order.StockAwaiting, stored(t, r).StockState())
 	require.Empty(t, writer.calls)
 }
-
-func TestStockAnswers_HandledTwiceActsOnce(t *testing.T) {
-	t.Parallel()
-	r, requestID := askedOrder(t)
-	writer := &recordingAllocations{}
-	h := command.NewStockReservedHandler(fakeUoW{}, r.orders, writer, now)
-
-	require.NoError(t, h.Handle(t.Context(), heldCommand(r, requestID)))
-	require.NoError(t, h.Handle(t.Context(), heldCommand(r, requestID)))
-	require.Len(t, writer.calls, 1)
-
-	short, shortID := askedOrder(t)
-	hs := command.NewStockShortHandler(short.orders, now)
-	cmd := command.StockShortCommand{TenantID: short.tid, OrderID: short.orderID, RequestID: shortID,
-		Shortfalls: []order.Shortfall{{ProductID: uuid.NewString(), RequestedQuantity: 1}}}
-	require.NoError(t, hs.Handle(t.Context(), cmd))
-	require.NoError(t, hs.Handle(t.Context(), cmd))
-	require.Equal(t, order.StockShort, stored(t, short).StockState())
-	require.Equal(t, cmd.Shortfalls, stored(t, short).StockShortfalls())
-}

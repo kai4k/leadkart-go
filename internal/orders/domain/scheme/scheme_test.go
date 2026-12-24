@@ -2,6 +2,8 @@ package scheme_test
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,5 +77,57 @@ func TestChange(t *testing.T) {
 	before := day(1)
 	if err := s.Change(scheme.Change{ValidTo: &before}, 2, "m", day(2)); !errors.Is(err, scheme.ErrInvalid) {
 		t.Fatalf("end before start: %v", err)
+	}
+}
+
+func TestNew_Refusals(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]func(*scheme.Terms){
+		"no product":          func(x *scheme.Terms) { x.ProductID = "" },
+		"no sku":              func(x *scheme.Terms) { x.SKU = "" },
+		"no buy quantity":     func(x *scheme.Terms) { x.BuyQuantity = 0 },
+		"free over the cap":   func(x *scheme.Terms) { x.FreeQuantity = scheme.MaxQuantity + 1 },
+		"no start":            func(x *scheme.Terms) { x.ValidFrom = time.Time{} },
+		"ends before start":   func(x *scheme.Terms) { x.ValidTo = day(9) },
+		"blank name":          func(x *scheme.Terms) { x.Name = " " },
+		"long name":           func(x *scheme.Terms) { x.Name = strings.Repeat("x", scheme.MaxNameRunes+1) },
+		"NUL in name":         func(x *scheme.Terms) { x.Name = "a\x00" },
+		"all with customers":  func(x *scheme.Terms) { x.CustomerIDs = []string{"c"} },
+		"customers with none": func(x *scheme.Terms) { x.AppliesTo = scheme.AppliesCustomers },
+		"too many customers": func(x *scheme.Terms) {
+			x.AppliesTo = scheme.AppliesCustomers
+			for i := range scheme.MaxCustomers + 1 {
+				x.CustomerIDs = append(x.CustomerIDs, strconv.Itoa(i))
+			}
+		},
+	} {
+		x := terms()
+		edit(&x)
+		if _, err := scheme.New("s", "t", x, "m", day(1)); !errors.Is(err, scheme.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := scheme.New("s", "t", terms(), "", day(1)); !errors.Is(err, scheme.ErrInvalid) {
+		t.Errorf("no author: %v", err)
+	}
+}
+
+func TestTurnOffAndOn(t *testing.T) {
+	t.Parallel()
+	s, err := scheme.New("s", "t", terms(), "m", day(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.DisplayStatus(day(9)) != scheme.StatusUpcoming || s.DisplayStatus(day(21)) != scheme.StatusExpired {
+		t.Fatal("the dates decide upcoming and expired")
+	}
+	if s.Activate("m", day(2)) || !s.Deactivate("m", day(2)) || s.Deactivate("m", day(2)) {
+		t.Fatal("only a real turn counts")
+	}
+	if s.DisplayStatus(day(15)) != scheme.StatusInactive || s.Version() != 2 {
+		t.Fatalf("status %s version %d", s.DisplayStatus(day(15)), s.Version())
+	}
+	if !s.Activate("m", day(3)) || s.Version() != 3 {
+		t.Fatal("activate offers it again")
 	}
 }

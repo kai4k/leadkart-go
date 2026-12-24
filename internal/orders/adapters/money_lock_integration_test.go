@@ -862,6 +862,7 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled, net of its held token")
 	require.Zero(t, ex.ReceivablePaise)
+	require.Zero(t, ex.CreditToApplyPaise, "the held token is the order's money, never the customer's credit to apply")
 
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	ex, err = b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
@@ -1192,20 +1193,6 @@ func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T)
 			require.Equal(t, order.StateQuotationApproved, b.reload(o).State(), "not cancelled")
 		})
 	}
-}
-
-// An invoiced order awaiting its receivable is counted net of the token held for it: the token is the order's money
-// (F22), so the exposure does not jump by the token between the invoice's issue and its money step.
-func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
-	t.Parallel()
-	b := newMoneyBooks(t)
-	lead := uuid.NewString()
-	o, _ := b.invoiced(lead) // its token held, as the token saga leaves it ([storedToken])
-
-	ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
-	require.NoError(t, err)
-	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "the held token is the order's money")
-	require.Zero(t, ex.CreditToApplyPaise, "and never the customer's credit to apply")
 }
 
 // tokenPaise is the token a customer pays on an order in these fixtures (the http payToken pays the same).

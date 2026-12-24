@@ -17,14 +17,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // settleRig is the cancel rig with the settlement's own books: its ledger, the payments, the advance refunds and the
@@ -172,107 +171,28 @@ func (liveTokens) LiveTokenPaise(context.Context, tenancy.ID, order.TokenRef) (i
 	return math.MaxInt64, nil
 }
 
-// bookTokens answers a token's liveness from fake books, the rule IsOrderTokenLive reads on real ones: a receipt not
-// cancelled and still earmarked to its order (pending, held or applied); a cheque line's full payment that no
-// cheque_return of the same cheque and presentation reverses.
-type bookTokens struct {
-	receipts *receipttest.FakeRepository
-	payments *paymenttest.FakeRepository
-}
-
-func (b bookTokens) LiveTokenPaise(_ context.Context, _ tenancy.ID, ref order.TokenRef) (int64, error) {
-	if ref.Kind == order.TokenReceipt {
-		r, ok := b.receipts.Receipts[receipt.ID(ref.ID)]
-		if !ok || r.IsCancelled() || r.Earmark() == receipt.EarmarkReleased || r.Earmark() == receipt.EarmarkNone {
-			return 0, nil
-		}
-		return r.AmountPaise(), nil
-	}
-	line, ok := b.payments.Store[payment.ID(ref.ID)]
-	if !ok || line.Kind() != payment.KindFull || line.ChequeID() == "" {
-		return 0, nil
-	}
-	for _, p := range b.payments.Store {
-		if p.Kind() == payment.KindChequeReturn && p.OrderID() == line.OrderID() && p.ChequeID() == line.ChequeID() &&
-			p.ChequePresentation() == line.ChequePresentation() {
-			return 0, nil
-		}
-	}
-	return line.AmountPaise(), nil
-}
-
-// confirmOn is the rig's confirm over its books and payments (no credit limit to speak of), its tokens read from them.
-func (r *tokenRig) confirmOn(payments *paymenttest.FakeRepository) command.ConfirmOrderHandler {
-	return command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), payments, r.receipts,
-		bookTokens{receipts: r.receipts, payments: payments}, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(),
-		customeraccounttest.NewFakeExposure(), creditOn(10_000_000, "block"), now, uuid.NewString)
-}
-
-// chequeLine is a cheque line's payment on the rig's order: kind full (a clearance) or cheque_return (its bounce after
-// clearance), of presentation 1 of cheque.
-func (r *tokenRig) chequeLine(t *testing.T, payments *paymenttest.FakeRepository, kind payment.Kind, cheque string) payment.ID {
-	t.Helper()
-	p, err := payment.New(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: r.tid, OrderID: r.orderID, Kind: kind,
-		Method: payment.MethodCheque, AmountPaise: 25_000, ReceivedAt: now(), RecordedAt: now(), RecordedByMembership: r.by,
-		ChequeID: cheque, ChequePresentation: 1})
-	require.NoError(t, err)
-	require.NoError(t, payments.Add(t.Context(), p))
-	return p.ID()
-}
-
-// A confirm checks, under the customer's money lock, that a token_paid order's token money still stands. The money side
-// may have taken it away while the order's own step is still on its way: a token receipt cancelled (the receipt-cancel
-// step not run yet), or a cheque line that paid the token returned after clearance (the return step not run yet). The
-// confirm then refuses order_token_withdrawn (409) under the lock, writes nothing and enqueues nothing; the order stays
-// token_paid until its step runs. A live held token confirms as before.
-func TestConfirmOrder_RefusesATokenWhoseMoneyIsGone(t *testing.T) {
+// An order cancelled once invoiced gets one cancellation note for the invoice's total; a redelivery issues no second one.
+func TestSettleOrderCancellation_AnInvoicedOrderGetsOneCancellationNote(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name  string
-		setup func(t *testing.T, r *cancelRig, payments *paymenttest.FakeRepository)
-		gone  bool
-	}{
-		{"a token receipt cancelled, its order's step not run", func(t *testing.T, r *cancelRig, _ *paymenttest.FakeRepository) {
-			id := r.heldToken(t, 30_000)
-			require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, receipt.OrderBackToQuotation)))
-		}, true},
-		{"a cheque token returned, its return step not run", func(t *testing.T, r *cancelRig, payments *paymenttest.FakeRepository) {
-			cheque := uuid.NewString()
-			line := r.chequeLine(t, payments, payment.KindFull, cheque)
-			r.step(t, func(o *order.Order) error {
-				return o.RecordToken(order.TokenRef{Kind: order.TokenChequePayment, ID: line.String()}, r.by, now())
-			})
-			r.chequeLine(t, payments, payment.KindChequeReturn, cheque)
-		}, true},
-		{"a live held token", func(t *testing.T, r *cancelRig, _ *paymenttest.FakeRepository) { r.heldToken(t, 30_000) }, false},
-		{"a live cheque token (another cheque returned)", func(t *testing.T, r *cancelRig, payments *paymenttest.FakeRepository) {
-			line := r.chequeLine(t, payments, payment.KindFull, uuid.NewString())
-			r.step(t, func(o *order.Order) error {
-				return o.RecordToken(order.TokenRef{Kind: order.TokenChequePayment, ID: line.String()}, r.by, now())
-			})
-			r.chequeLine(t, payments, payment.KindChequeReturn, uuid.NewString())
-		}, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			r := newCancelRig(t)
-			payments := paymenttest.NewFakeRepository()
-			c.setup(t, r, payments)
-			require.Equal(t, order.StateTokenPaid, r.order(t).State())
-			r.tokenRig.money.locked, r.orders.DrainedEvents = nil, nil
+	r := newSettleRig(t)
+	r.confirm(t)
+	r.pack(t)
+	_, err := command.NewInvoiceOrderHandler(fakeUoW{}, r.orders, r.invoices, invoicenumbertest.NewFakeAllocator(),
+		invoiceDeps(stockFresh(), r.orders), now, invID).Handle(t.Context(), command.InvoiceOrderCommand{TenantID: r.tid, OrderID: r.orderID, IssuedByMembership: r.by, Author: invoice.Issuer{MembershipID: r.by}})
+	require.NoError(t, err)
+	inv, err := r.invoices.GetByID(t.Context(), r.tid, invoice.ID(r.order(t).InvoiceID()))
+	require.NoError(t, err)
+	require.NoError(t, r.ledger.RefreshReceivable(t.Context(), r.tid, r.orderID)) // the invoice's event has run
+	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd("", nil)))
+	step := r.stepOf(t)
 
-			_, err := r.confirmOn(payments).Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
-			if !c.gone {
-				require.NoError(t, err)
-				require.Equal(t, order.StateConfirmed, r.order(t).State())
-				return
-			}
-			require.ErrorIs(t, err, order.ErrTokenWithdrawn)
-			o := r.order(t)
-			require.Equal(t, order.StateTokenPaid, o.State(), "the order is unchanged")
-			require.Nil(t, o.ConfirmedAt())
-			require.Empty(t, o.ReservationRequestID())
-			require.Empty(t, r.orders.DrainedEvents, "nothing written")
-		})
-	}
+	require.NoError(t, r.settler().Handle(t.Context(), step))
+	require.NoError(t, r.settler().Handle(t.Context(), step), "redelivered")
+
+	require.Len(t, r.noteEvents.events, 1)
+	note, ok := r.noteEvents.events[0].(integrationevents.CreditNoteIssuedV1)
+	require.True(t, ok)
+	require.Equal(t, "cancellation_note", note.Kind)
+	require.Equal(t, inv.GrandTotalPaise(), note.AmountPaise)
+	require.Equal(t, 1, r.settlements.Len())
 }

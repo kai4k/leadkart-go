@@ -109,3 +109,20 @@ func TestOrder_RetryReservation(t *testing.T) {
 	}}, o.PullEvents())
 	require.False(t, o.StockReserved(request, later), "the first request's late answer")
 }
+
+func TestOrder_PacksOnlyWithItsStockHeld(t *testing.T) {
+	t.Parallel()
+	request, actor := ids.NewV7().String(), memberid.ID(ids.NewV7().String())
+	o := confirmedUnder(t, request)
+
+	require.ErrorIs(t, o.MarkPacked(actor, fixedNow()), order.ErrStockNotHeld, "awaiting")
+	require.True(t, o.StockShort(request, shortLine(), nil, fixedNow()))
+	require.ErrorIs(t, o.MarkPacked(actor, fixedNow()), order.ErrStockNotHeld, "short")
+	require.Equal(t, order.StateConfirmed, o.State())
+
+	held := confirmedUnder(t, request)
+	require.True(t, held.StockReserved(request, fixedNow()))
+	require.NoError(t, held.MarkPacked(actor, fixedNow()))
+	require.Equal(t, order.StatePacked, held.State())
+	require.NoError(t, held.MarkPacked(actor, fixedNow()), "a pack again stays a no-op")
+}

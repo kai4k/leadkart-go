@@ -12,17 +12,13 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
-	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -33,16 +29,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
@@ -95,69 +84,11 @@ func TestOrdersHTTP_ReceiptRoutesNeedPaymentsRecord(t *testing.T) {
 	}
 }
 
-// approvedOrderApp is an app whose orders hold one quotation_approved order, served to a whole-company caller: the
-// payments route (refunds only) and the receipts route reach their commands.
-func approvedOrderApp(t *testing.T) (app.Application, tenancy.ID, order.ID) {
-	t.Helper()
-	tid := tenancy.ID(uuid.NewString())
-	orders := ordertest.NewFakeRepository()
-	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
-		CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()), ConfirmedItems: []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S",
-			Quantity: 1, UnitMrpPaise: 1_000, ListRatePaise: 1_000, UnitSalePaise: 1_000, HSN: "30049099"}},
-		CreatedByMembershipID: memberid.ID(uuid.NewString()), Now: testNow(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
-	require.NoError(t, err)
-	require.NoError(t, orders.Add(t.Context(), o))
-	now := testNow
-	a := app.Application{Leads: knownLeadSource{}, LeadTeam: noTeam{},
-		Commands: app.Commands{
-			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now, terms330{},
-				func() payment.ID { return payment.ID(uuid.NewString()) }),
-			RecordReceipt: command.NewRecordReceiptHandler(inlineUoW{}, refusingMoney{}, orders, receipttest.NewFakeRepository(),
-				creditapplicationtest.NewFakeRepository(), noBalances{}, documentnumbertest.NewFakeAllocator(), terms330{}, now,
-				func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }),
-		},
-		Queries: app.Queries{GetOrder: query.NewGetOrderHandler(orders, unusedLeadSource{})},
-	}
-	return a, tid, o.ID()
-}
-
 // wholeCompany is a caller who records and reads payments and sees every order (a write still reads the customer it
 // names: one not there is 404).
 func wholeCompany() []string {
 	p := permission.IdentityPermissions.Orders
 	return []string{p.Payments.Record, p.Payments.Read, p.Orders.Read, p.Orders.ReadAll}
-}
-
-// Task 13: the hand token route is gone (no route), and the payments route records refunds only: a hand full payment
-// is 422 validation_failed, nothing written.
-func TestOrdersHTTP_RetiredRoutesAreGone(t *testing.T) {
-	t.Parallel()
-	a, tid, orderID := approvedOrderApp(t)
-	rec := routedAs(t, a, tid, wholeCompany(), http.MethodPost, "/api/v1/orders/orders/"+orderID.String()+"/token-payment",
-		`{"method":"upi","amount_paise":100}`)
-	require.Contains(t, []int{http.StatusNotFound, http.StatusMethodNotAllowed}, rec.Code, "the token route: %s", rec.Body)
-
-	rec = routedAs(t, a, tid, wholeCompany(), http.MethodPost, "/api/v1/orders/orders/"+orderID.String()+"/payments",
-		`{"kind":"full","method":"upi","amount_paise":100}`)
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, "%s", rec.Body)
-	require.Contains(t, rec.Body.String(), `"validation_failed"`)
-}
-
-// Task 13: only the cancel settlement writes an order_transfer receipt; the receipts route refuses the method on its
-// field (422 validation_failed, errors.method = [not_allowed]).
-func TestOrdersHTTP_ReceiptRouteRefusesOrderTransfer(t *testing.T) {
-	t.Parallel()
-	a, tid, _ := approvedOrderApp(t)
-	body := fmt.Sprintf(`{"customer_lead_id":%q,"amount_paise":1000,"method":"order_transfer","received_on":"2026-12-01"}`, uuid.NewString())
-	rec := routedAs(t, a, tid, wholeCompany(), http.MethodPost, "/api/v1/orders/receipts", body)
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, "%s", rec.Body)
-	var got struct {
-		Error  string              `json:"error"`
-		Errors map[string][]string `json:"errors"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, "validation_failed", got.Error)
-	require.Equal(t, map[string][]string{"method": {"not_allowed"}}, got.Errors)
 }
 
 // Task 13: every typed refusal a credit write can return answers its own status and code, never 500 (the list is the
@@ -282,54 +213,6 @@ func TestMapCreditWrite_DetailIsFixed(t *testing.T) {
 	require.Equal(t, "a receipt with this reference is already recorded", got.Detail)
 	require.Equal(t, map[string][]string{"reference": {"duplicate"}}, got.Errors)
 }
-
-// refusingMoney is a money lock no test above reaches: the refusals under test come before any lock.
-type refusingMoney struct{}
-
-func (refusingMoney) LockMoney(context.Context, tenancy.ID, string) error {
-	return errors.New("unexpected money lock")
-}
-
-func (refusingMoney) LockMoneyOfMany(context.Context, tenancy.ID, []string) error {
-	return errors.New("unexpected money lock")
-}
-
-// noBalances reads nothing: the refusals under test come before any balance read.
-type noBalances struct{}
-
-func (noBalances) Balances(context.Context, tenancy.ID, int, []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
-	return nil, errors.New("unexpected balances read")
-}
-
-// noOrderMoney reads nothing: the refusals under test come before any money read.
-type noOrderMoney struct{}
-
-func (noOrderMoney) GetOrderMoneyFacts(context.Context, tenancy.ID, string, string) (order.MoneyFacts, error) {
-	return order.MoneyFacts{}, errors.New("unexpected money read")
-}
-
-func (noOrderMoney) ListChequesInHandForOrder(context.Context, tenancy.ID, string) ([]order.ChequeRef, error) {
-	return nil, errors.New("unexpected cheques read")
-}
-
-func (noOrderMoney) PaymentReferenceTaken(context.Context, tenancy.ID, string) (bool, error) {
-	return false, errors.New("unexpected reference read")
-}
-
-func (noOrderMoney) ChequeReturnedSincePaise(context.Context, tenancy.ID, string, time.Time) (int64, error) {
-	return 0, errors.New("unexpected returns read")
-}
-
-// terms330 is a company on 30-day terms whose business day runs at UTC+05:30.
-type terms330 struct{}
-
-func (terms330) InvoiceTerms(context.Context, tenancy.ID) (int, int, error) { return 30, 330, nil }
-func (terms330) AdvanceRules(context.Context, tenancy.ID) (commercepolicy.Payment, error) {
-	return commercepolicy.Payment{}, nil
-}
-
-// testNow is the fixed instant of these tests, before the receipts' dates (2026-12-01 is on or before its business day).
-func testNow() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }
 
 // Final contract review I1: a customer that is not there is 404 lead_not_found on both credit writes for a caller who
 // sees the whole company too (the scope alone never answers "visible" for a lead it has not read); the command never

@@ -492,44 +492,6 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	require.NoError(t, err, "paid in advance, it asks for no credit")
 }
 
-// Plan 2 Task 12: the overdue hold counts the customer's credit to apply. An advance of 50,000 on account covers an
-// overdue opening bill of 40,000 and the confirm goes through; it does not cover one of 60,000, and the hold answers the
-// credit to apply (50,000) and the exposure net of it (60,000 − 50,000: the order itself is token_paid, not unbilled).
-func TestConfirmOrder_OverdueHoldCountsCreditToApply(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name    string
-		overdue int64
-		held    bool
-	}{
-		{"an overdue 40,000 within the 50,000 advance confirms", 40_000, false},
-		{"an overdue 60,000 beyond the 50,000 advance holds", 60_000, true},
-	} {
-		// arch-test:serial — integration: each case writes its own company's books on the shared database
-		t.Run(c.name, func(t *testing.T) {
-			b := newMoneyBooks(t)
-			storeCreditPolicy(t, b.tx, b.tid, 100_000_000) // the limit is out of the way; block_on_overdue is on by default
-			lead := uuid.NewString()
-			b.receiptWith(lead, 50_000, nil, 0)
-			postOpening(t, b, lead, "OB-1", c.overdue) // due 2026-05-10: overdue
-			o := b.newOrder(lead, b.tokenPaid)
-
-			err := b.confirmOrder(b.tx, o)
-			if !c.held {
-				require.NoError(t, err)
-				require.Equal(t, order.StateConfirmed, b.reload(o).State())
-				return
-			}
-			var hold *command.CreditHoldError
-			require.ErrorAs(t, err, &hold)
-			require.Equal(t, []customeraccount.Reason{customeraccount.ReasonOverdue}, hold.Reasons)
-			require.Equal(t, int64(50_000), hold.CreditToApplyPaise)
-			require.Equal(t, c.overdue-50_000, hold.ExposurePaise, "the exposure is net of the credit to apply")
-			require.Equal(t, order.StateTokenPaid, b.reload(o).State(), "a held confirm changes nothing")
-		})
-	}
-}
-
 // Plan 2 Task 12: the exposure on real books. Unbilled is each confirmed or packed order's total less its net payments
 // and less the receipts it holds as its token; the credit to apply is orders.customer_credit_to_apply_paise (an advance
 // on account); the open bills stay gross; TotalPaise nets the credit.

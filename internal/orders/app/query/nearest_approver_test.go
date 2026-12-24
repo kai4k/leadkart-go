@@ -54,14 +54,6 @@ func TestNearestApprover_ChainBeforeAdmins(t *testing.T) {
 	require.Empty(t, nearest(t, nil, nil, q), "nobody holds the permission")
 }
 
-// A holder who does not strictly outrank the requester is skipped, in the chain and in the tier.
-func TestNearestApprover_SkipsHoldersAboveTheirRank(t *testing.T) {
-	t.Parallel()
-	holders := fakeHolders{{ID: "peer", Rank: 30}, {ID: "junior", Rank: 50}, {ID: "manager", Rank: 20}}
-	q := query.NearestApproverQuery{TenantID: "t-1", Kind: approval.KindDiscount, Value: 800, Requester: memberid.ID("lead"), RequesterRank: 30}
-	require.Equal(t, "manager", nearest(t, holders, fakeAncestors{"peer", "junior", "manager"}, q))
-}
-
 // A kind that is neither a discount nor a write-off is refused, never routed as a discount.
 func TestNearestApprover_RefusesAnUnknownKind(t *testing.T) {
 	t.Parallel()

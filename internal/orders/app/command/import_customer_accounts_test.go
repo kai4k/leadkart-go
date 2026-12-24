@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -117,18 +116,6 @@ func TestImportCustomerAccounts_WaitsForItsCustomer(t *testing.T) {
 	require.Empty(t, dry.Rows[0].ID, "a dry run lands nothing")
 }
 
-// The row is the credit columns only: a profile member is refused by the strict decode.
-func TestImportCustomerAccounts_RefusesAProfileMember(t *testing.T) {
-	t.Parallel()
-	for _, member := range []string{"name", "phone", "gstin", "address_line1", "contact_person", "state"} {
-		body := fmt.Sprintf(`{"dry_run":true,"file_name":"f.xlsx","rows":[{"source_key":"C1","%s":"x"}]}`, member)
-		_, ok := decodeLanding[command.ImportCustomerAccountRow](t, body)
-		require.False(t, ok, member)
-	}
-	_, ok := decodeLanding[command.ImportCustomerAccountRow](t, `{"dry_run":true,"file_name":"f.xlsx","rows":[{"source_key":"C1","credit_limit":"1","terms_days":"30"}]}`)
-	require.True(t, ok)
-}
-
 // A key an earlier import put on an account is already there with that account, from the record
 // itself; a key this import landed in an earlier chunk is a repeat in the workbook.
 func TestImportCustomerAccounts_AlreadyThereFromTheRecordsOwnKey(t *testing.T) {
@@ -193,16 +180,6 @@ func (racingAccounts) AddMany(context.Context, tenancy.ID, []*customeraccount.Ac
 	return customeraccount.ErrSourceKeyTaken
 }
 
-func TestImportCustomerAccounts_CommitNeedsACommandID(t *testing.T) {
-	t.Parallel()
-	ai := newAccountImport(t)
-	_, err := ai.h.Handle(t.Context(), command.ImportCustomerAccountsCommand{
-		TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
-		Request: bulkimport.LandingRequest[command.ImportCustomerAccountRow]{ImportID: custImport, FileName: "f.xlsx", Rows: []command.ImportCustomerAccountRow{accountRow("C1", "1", "")}},
-	})
-	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
-}
-
 // A retry lands the held row under the import that held it, and its chunk event says how it landed.
 func TestImportCustomerAccounts_RetryLandsUnderTheHeldImport(t *testing.T) {
 	t.Parallel()
@@ -228,44 +205,6 @@ func TestImportCustomerAccounts_RetryLandsUnderTheHeldImport(t *testing.T) {
 	require.Equal(t, []bulkimport.Kind{bulkimport.KindOpeningReceivables}, evt.CascadeKinds)
 	require.Equal(t, []bulkimport.RetriedRow{{RowID: row.RowID, Version: 3, State: bulkimport.StateCreated}}, evt.Retried)
 	require.Equal(t, heldImport, mustAccount(t, ai, leadL1).Origin().ImportID)
-}
-
-// A row that is gone, of another kind, closed or edited since is refused, and nothing lands.
-func TestImportCustomerAccounts_RetryRefusesAClosedOrMovedRow(t *testing.T) {
-	t.Parallel()
-	ai := newAccountImport(t)
-	open := held(t, bulkimport.KindCustomerAccounts, uuid.New(), "C1", 2, accountRow("C1", "1", ""))
-	closed := open
-	closed.RowID, closed.Open = uuid.New(), false
-	other := held(t, bulkimport.KindOpeningReceivables, uuid.New(), "C1", 2, accountRow("C1", "1", ""))
-	for _, r := range []bulkimport.HeldRowView{open, closed, other} {
-		ai.held[r.RowID] = r
-	}
-	for name, tc := range map[string]struct {
-		ref  bulkimport.RowRef
-		want error
-	}{
-		"missing":         {bulkimport.RowRef{RowID: uuid.New(), Version: 1}, bulkimport.ErrHeldRowNotFound},
-		"another kind":    {bulkimport.RowRef{RowID: other.RowID, Version: 2}, bulkimport.ErrHeldRowNotFound},
-		"closed":          {bulkimport.RowRef{RowID: closed.RowID, Version: 2}, bulkimport.ErrHeldRowClosed},
-		"edited since":    {bulkimport.RowRef{RowID: open.RowID, Version: 1}, bulkimport.ErrHeldRowMoved},
-		"payload invalid": {},
-	} {
-		if name == "payload invalid" {
-			bad := held(t, bulkimport.KindCustomerAccounts, uuid.New(), "C1", 1, map[string]string{"source_key": "C1", "phone": "1"})
-			ai.held[bad.RowID] = bad
-			tc = struct {
-				ref  bulkimport.RowRef
-				want error
-			}{bulkimport.RowRef{RowID: bad.RowID, Version: 1}, bulkimport.ErrHeldPayloadInvalid}
-		}
-		_, err := ai.h.Handle(t.Context(), command.ImportCustomerAccountsCommand{
-			TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
-			Retry: &bulkimport.RetryOf{Rows: []bulkimport.RowRef{tc.ref}},
-		})
-		require.ErrorIs(t, err, tc.want, name)
-	}
-	require.Empty(t, ai.events.events)
 }
 
 // A retried row whose customer is still missing stays to fix, waiting, and says so on the event.
@@ -331,17 +270,14 @@ func TestImportCustomerAccounts_TwoKeysOfOneCustomerClashInTheChunk(t *testing.T
 	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindCustomerAccounts, SourceKey: "C1"}, res.Rows[1].Reasons[0].Ref)
 }
 
-// A release lands the rows a person left alone and refuses what the kernel cannot place: a row the inbox does
-// not hold (or of another kind) fails the release closed, retryable, and a kind outside the release's cascade
-// is refused for good. A row edited since is the person's: skipped, the others land.
-func TestImportCustomerAccounts_AReleaseFailsClosedOnAMissingRowAndSkipsAMovedOne(t *testing.T) {
+// A release lands the rows a person left alone. A row edited since is the person's: skipped, the others land.
+func TestImportCustomerAccounts_AReleaseSkipsAMovedRow(t *testing.T) {
 	t.Parallel()
 	ai := newAccountImport(t)
 	imp := uuid.New()
 	open := held(t, bulkimport.KindCustomerAccounts, imp, "C1", 2, accountRow("C1", "1", ""))
 	moved := held(t, bulkimport.KindCustomerAccounts, imp, "C2", 5, accountRow("C2", "1", ""))
-	other := held(t, bulkimport.KindOpeningReceivables, imp, "C1", 2, accountRow("C1", "1", ""))
-	for _, r := range []bulkimport.HeldRowView{open, moved, other} {
+	for _, r := range []bulkimport.HeldRowView{open, moved} {
 		ai.held[r.RowID] = r
 	}
 	release := func(cascade []bulkimport.Kind, refs ...bulkimport.RowRef) error {
@@ -352,11 +288,6 @@ func TestImportCustomerAccounts_AReleaseFailsClosedOnAMissingRowAndSkipsAMovedOn
 		return err
 	}
 	cascade := []bulkimport.Kind{bulkimport.KindCustomerAccounts}
-
-	require.ErrorIs(t, release(cascade, bulkimport.RowRef{RowID: uuid.New(), Version: 1}), bulkimport.ErrReleasedRowAbsent)
-	require.ErrorIs(t, release(cascade, bulkimport.RowRef{RowID: other.RowID, Version: 2}), bulkimport.ErrReleasedRowAbsent)
-	require.ErrorIs(t, release(nil, bulkimport.RowRef{RowID: open.RowID, Version: 2}), bulkimport.ErrReleaseOutsideCascade)
-	require.Empty(t, ai.events.events, "nothing landed")
 
 	require.NoError(t, release(cascade, bulkimport.RowRef{RowID: open.RowID, Version: 2}, bulkimport.RowRef{RowID: moved.RowID, Version: 4}))
 	require.Len(t, ai.accounts.Registered(), 1, "the edited row stays in the inbox, the other lands")

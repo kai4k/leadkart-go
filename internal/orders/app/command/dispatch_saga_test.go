@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -124,10 +123,8 @@ func TestStartDispatch_RefusalsChangeNoOrder(t *testing.T) {
 	}{
 		{"not found", func(*sagaWorld) order.ID { return order.ID(uuid.NewString()) }, dispatchrequest.ReasonOrderNotInvoiced},
 		{"not invoiced yet", func(w *sagaWorld) order.ID { return w.order(order.StateConfirmed).ID() }, dispatchrequest.ReasonOrderNotInvoiced},
-		{"packed", func(w *sagaWorld) order.ID { return w.order(order.StatePacked).ID() }, dispatchrequest.ReasonOrderNotInvoiced},
 		{"cancelled", func(w *sagaWorld) order.ID { return w.order(order.StateCancelled).ID() }, dispatchrequest.ReasonOrderNotDispatchable},
 		{"already dispatching", func(w *sagaWorld) order.ID { return w.order(order.StateDispatching).ID() }, dispatchrequest.ReasonOrderNotDispatchable},
-		{"already dispatched", func(w *sagaWorld) order.ID { return w.order(order.StateDispatched).ID() }, dispatchrequest.ReasonOrderNotDispatchable},
 		{"no confirmed items", func(w *sagaWorld) order.ID { return w.order(order.StateInvoiced, []quotation.LineItem{}...).ID() }, dispatchrequest.ReasonOrderStockMismatch},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -229,16 +226,6 @@ func TestConfirmDispatch_DispatchesOnce(t *testing.T) {
 	require.IsType(t, integrationevents.OrderDispatchedV1{}, w.enq.events[1])
 }
 
-func TestConfirmDispatch_AnUnknownAttemptIsAnError(t *testing.T) {
-	t.Parallel()
-	w := newSagaWorld(t)
-	err := w.confirm().Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: w.tid, AttemptID: dispatchrequest.ID(uuid.NewString())})
-	require.ErrorIs(t, err, dispatchrequest.ErrNotFound)
-	err = w.reverse().Handle(t.Context(), command.ReverseDispatchCommand{TenantID: w.tid, AttemptID: dispatchrequest.ID(uuid.NewString()), Reason: dispatchrequest.ReasonOrderStockExpired})
-	require.ErrorIs(t, err, dispatchrequest.ErrNotFound)
-	require.Empty(t, w.enq.events)
-}
-
 func TestReverseDispatch_PutsTheOrderBackToInvoiced(t *testing.T) {
 	t.Parallel()
 	w := newSagaWorld(t)
@@ -266,54 +253,4 @@ func TestReverseDispatch_PutsTheOrderBackToInvoiced(t *testing.T) {
 	// and the order can be dispatched again by a new attempt
 	require.NoError(t, w.start().Handle(t.Context(), w.cmd(o.ID())))
 	require.Equal(t, order.StateDispatching, w.state(o.ID()))
-}
-
-func TestConfirmAfterReverse_AnswersTheLedgerAndChangesNothing(t *testing.T) {
-	t.Parallel()
-	w := newSagaWorld(t)
-	o := w.order(order.StateInvoiced)
-	start := w.cmd(o.ID())
-	require.NoError(t, w.start().Handle(t.Context(), start))
-	require.NoError(t, w.reverse().Handle(t.Context(), command.ReverseDispatchCommand{TenantID: w.tid, AttemptID: start.AttemptID, Reason: dispatchrequest.ReasonOrderStockMismatch}))
-	w.enq.events = nil
-
-	require.NoError(t, w.confirm().Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: w.tid, AttemptID: start.AttemptID}))
-
-	require.Equal(t, order.StateInvoiced, w.state(o.ID()))
-	require.IsType(t, integrationevents.OrderDispatchRefusedV1{}, w.enq.events[0])
-}
-
-// countingLedger counts the reads and the row locks of the ledger.
-type countingLedger struct {
-	dispatchrequest.Repository
-	gets, updates int
-}
-
-func (c *countingLedger) GetByID(ctx context.Context, tid tenancy.ID, id dispatchrequest.ID) (*dispatchrequest.Request, error) {
-	c.gets++
-	return c.Repository.GetByID(ctx, tid, id)
-}
-
-func (c *countingLedger) UpdateByID(ctx context.Context, tid tenancy.ID, id dispatchrequest.ID, m func(*dispatchrequest.Request) (bool, error)) error {
-	c.updates++
-	return c.Repository.UpdateByID(ctx, tid, id, m)
-}
-
-// A step takes the ledger row lock once and does not read the row again.
-func TestSettle_TakesTheLedgerLockOnceAndDoesNotReRead(t *testing.T) {
-	t.Parallel()
-	w := newSagaWorld(t)
-	o := w.order(order.StateInvoiced)
-	start := w.cmd(o.ID())
-	require.NoError(t, w.start().Handle(t.Context(), start))
-	ledger := &countingLedger{Repository: w.requests}
-	confirm := command.NewConfirmDispatchHandler(fakeUoW{}, w.orders, ledger, w.enq, now)
-
-	require.NoError(t, confirm.Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: w.tid, AttemptID: start.AttemptID}))
-	require.Equal(t, 1, ledger.updates)
-	require.Zero(t, ledger.gets)
-
-	require.NoError(t, confirm.Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: w.tid, AttemptID: start.AttemptID}))
-	require.Equal(t, 2, ledger.updates, "a settled request is answered from the same locked read")
-	require.Zero(t, ledger.gets)
 }

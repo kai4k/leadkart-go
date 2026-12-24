@@ -46,3 +46,9 @@ func TestNumberSeries_ReadsTheFinancialYearOfTheBusinessDay(t *testing.T) {
 	_, err = query.NewNumberSeriesHandler(fakeIssued{asked: &asked}, failingPolicy{err: boom}, at).Handle(t.Context(), query.NumberSeriesQuery{TenantID: "t-1"})
 	require.ErrorIs(t, err, boom)
 }
+
+type failingPolicy struct{ err error }
+
+func (f failingPolicy) ReadPolicy(context.Context, tenancy.ID) (commercepolicy.Versioned, error) {
+	return commercepolicy.Versioned{}, f.err
+}

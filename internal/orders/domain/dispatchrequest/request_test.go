@@ -97,3 +97,22 @@ func TestReason_IsAClosedList(t *testing.T) {
 	require.ErrorIs(t, r.MarkRefused("made_up", now), dispatchrequest.ErrInvalid)
 	require.Equal(t, dispatchrequest.StatusStarted, r.Status(), "an unknown reason changes nothing")
 }
+
+func TestNew_RequiresItsFacts(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]func(*dispatchrequest.Input){
+		"attempt id":       func(in *dispatchrequest.Input) { in.ID = "" },
+		"tenant":           func(in *dispatchrequest.Input) { in.TenantID = "" },
+		"order":            func(in *dispatchrequest.Input) { in.OrderID = "" },
+		"consignment note": func(in *dispatchrequest.Input) { in.ConsignmentNoteID = " " },
+		"requester":        func(in *dispatchrequest.Input) { in.RequestedBy = "" },
+		"time":             func(in *dispatchrequest.Input) { in.Now = time.Time{} },
+	} {
+		in := input()
+		edit(&in)
+		_, err := dispatchrequest.NewStarted(in)
+		require.ErrorIs(t, err, dispatchrequest.ErrInvalid, name)
+		_, err = dispatchrequest.NewRefused(in, dispatchrequest.ReasonOrderNotInvoiced)
+		require.ErrorIs(t, err, dispatchrequest.ErrInvalid, name)
+	}
+}

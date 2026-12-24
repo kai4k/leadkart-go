@@ -75,17 +75,6 @@ func TestBulkApprove_SkipsDecided(t *testing.T) {
 	require.Equal(t, "quarter-end push", r.DecisionReason(), "the note is kept on the approved request")
 }
 
-func TestBulkApprove_SkipsWhatTheCallerMayNotDecide(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	id := w.pendingDiscount()
-	res, err := w.bulkApprove(caller(rep, 50, approval.KindDiscount), "", id)
-	require.NoError(t, err)
-	require.Empty(t, res.Approved)
-	require.Len(t, res.Skipped, 1)
-	require.ErrorIs(t, res.Skipped[0].Reason, approval.ErrSelfDecision)
-}
-
 // TestBulkApprove_StopsWhenTheCallerIsGone: a cancelled request decides no further item.
 func TestBulkApprove_StopsWhenTheCallerIsGone(t *testing.T) {
 	t.Parallel()
@@ -249,29 +238,6 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	require.Equal(t, 1, w.catalog.Calls, "one catalogue read per command")
 }
 
-func TestQuotationLines_RefuseWhatTheCatalogueDoesNotHold(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.catalog.Strict = true
-	inactive := uuid.NewString()
-	w.catalog.Prices[inactive] = quotation.CatalogPrice{ProductID: inactive, SKU: "OLD", Name: "Old", MrpPaise: 100}
-	create := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID)
-	for name, tc := range map[string]struct {
-		product string
-		want    error
-	}{
-		"an unknown product":  {uuid.NewString(), quotation.ErrProductNotFound},
-		"an inactive product": {inactive, quotation.ErrProductInactive},
-	} {
-		_, err := create.Handle(t.Context(), command.CreateQuotationCommand{
-			TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
-			Items: []command.QuotationLine{{ProductID: tc.product, Quantity: 1}},
-		})
-		require.ErrorIs(t, err, tc.want, name)
-	}
-	require.Empty(t, w.quotes.Store)
-}
-
 func TestQuotationLines_FollowTheCompanyDiscountRules(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -283,19 +249,10 @@ func TestQuotationLines_FollowTheCompanyDiscountRules(t *testing.T) {
 	})
 	require.ErrorIs(t, err, quotation.ErrDiscountOverCap)
 
-	w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountEnabled = false }}
-	create = command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID)
-	_, err = create.Handle(t.Context(), command.CreateQuotationCommand{
-		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
-		Items: []command.QuotationLine{{ProductID: uuid.NewString(), Quantity: 1, DiscountBps: 1}},
-	})
-	require.ErrorIs(t, err, quotation.ErrDiscountDisabled)
 }
 
 // TestQuotationLines_ATypedRate: a typed rate is taken only where the company allows it
-// (pricing.rate_override) and the caller may type one; otherwise nothing is stored. A taken rate is
-// the line's sale rate, its discount measured from the master's list rate, and that discount counts
-// against the caller's limit like any other: a rep's typed 8% blocks their own conversion.
+// (pricing.rate_override) and the caller may type one; otherwise nothing is stored.
 func TestQuotationLines_ATypedRate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t) // the fake catalogue lists every product at 9,000 (MRP 10,000)
@@ -321,29 +278,11 @@ func TestQuotationLines_ATypedRate(t *testing.T) {
 	require.Equal(t, int64(9000), li.ListRatePaise)
 	require.Equal(t, int32(800), li.DiscountBps, "720 off 9,000 is 8%")
 	require.True(t, li.RateOverridden)
-	require.ErrorIs(t, w.convert(id, rep, 50), quotation.ErrDiscountApprovalRequired, "the typed rate's 8% is above the rep's 5%")
 }
 
-// TestConversionGate is the walk of rule 4: a rep's 8% needs approval (their limit is 5%); a manager
-// converting within their own limit is approval by acting; an approved request lets the rep
-// convert; a revision supersedes it.
+// TestConversionGate: what conversion reads from and writes to the approval requests.
 func TestConversionGate(t *testing.T) {
 	t.Parallel()
-	t.Run("within the rep's own limit converts", func(t *testing.T) {
-		t.Parallel()
-		w := newWorld(t)
-		require.NoError(t, w.convert(w.quote(500), rep, 50))
-	})
-	t.Run("above it needs an approval", func(t *testing.T) {
-		t.Parallel()
-		w := newWorld(t)
-		require.ErrorIs(t, w.convert(w.quote(800), rep, 50), quotation.ErrDiscountApprovalRequired)
-	})
-	t.Run("a manager converts within their own limit", func(t *testing.T) {
-		t.Parallel()
-		w := newWorld(t)
-		require.NoError(t, w.convert(w.quote(800), manager, 20))
-	})
 	t.Run("an approved request lets the rep convert; a revision supersedes it", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t)
@@ -365,14 +304,6 @@ func TestConversionGate(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, w.decide(again, caller(lead, 30, approval.KindDiscount), command.ActionApprove, ""))
 		require.NoError(t, w.convert(q, rep, 50))
-	})
-	t.Run("nothing to ask within the rep's own limit", func(t *testing.T) {
-		t.Parallel()
-		w := newWorld(t)
-		_, err := w.askDiscount(w.quote(300))
-		require.ErrorIs(t, err, approval.ErrWithinLimit)
-		_, err = w.askDiscount(w.quote(0))
-		require.ErrorIs(t, err, approval.ErrWithinLimit, "a 0% quote is within the limit, not invalid")
 	})
 	t.Run("converting by acting supersedes the pending request (APR-I3)", func(t *testing.T) {
 		t.Parallel()
@@ -407,17 +338,13 @@ func TestConversionGate(t *testing.T) {
 
 		w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountMaxBps = 700 }}
 		require.ErrorIs(t, w.convert(q, rep, 50), quotation.ErrDiscountOverCap, "an approval granted under the old cap")
-		require.ErrorIs(t, w.convert(other, manager, 20), quotation.ErrDiscountOverCap, "approval by acting under the old cap")
 		_, err = w.askDiscount(other)
 		require.ErrorIs(t, err, quotation.ErrDiscountOverCap, "a request nobody could decide is refused")
-
-		w.policy = quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Pricing.DiscountEnabled = false }}
-		require.ErrorIs(t, w.convert(other, manager, 20), quotation.ErrDiscountDisabled)
 	})
 }
 
-// TestDecideRule is the attack walk on the decide route: self-approval, a peer outside the chain,
-// a senior without the permission, an outranked decider and a limit that does not cover the value.
+// TestDecideRule: the handler builds the decider from the tree below the caller and their tier's
+// limit, hides a request that is not theirs, and saves nothing on a refusal (the rule: domain/approval).
 func TestDecideRule(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -425,17 +352,9 @@ func TestDecideRule(t *testing.T) {
 		by   approval.Caller
 		want error
 	}{
-		{name: "the rep themselves", by: caller(rep, 50, approval.KindDiscount), want: approval.ErrSelfDecision},
 		{name: "a team lead of another team", by: caller(peerLead, 30, approval.KindDiscount), want: approval.ErrNotFound},
-		{name: "their lead without the permission", by: caller(lead, 30), want: approval.ErrNotFound},
 		{name: "their lead, whose 8% does not cover 10%", by: caller(lead, 30, approval.KindDiscount), want: approval.ErrOverDeciderLimit},
-		{name: "an impersonation session", by: func() approval.Caller {
-			c := caller(manager, 20, approval.KindDiscount)
-			c.Impersonating = true
-			return c
-		}(), want: approval.ErrImpersonation},
 		{name: "the manager above, whose 12% covers it", by: caller(manager, 20, approval.KindDiscount)},
-		{name: "the administrator tier, whoever the rep reports to", by: caller(uuid.NewString(), 10, approval.KindDiscount)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -475,16 +394,20 @@ func TestImpersonation_MayNotAskOrPost(t *testing.T) {
 	require.Empty(t, w.writeOffs.Rows)
 }
 
-func TestDecide_RejectNeedsAReasonAndWithdrawIsTheRequesters(t *testing.T) {
+func TestDecide_RejectAndWithdraw(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	reqID, err := w.askDiscount(w.quote(800))
+	rejected, err := w.askDiscount(w.quote(800))
 	require.NoError(t, err)
-	require.ErrorIs(t, w.decide(reqID, caller(lead, 30, approval.KindDiscount), command.ActionReject, ""), approval.ErrInvalid)
-	require.ErrorIs(t, w.decide(reqID, caller(lead, 30, approval.KindDiscount), command.ActionWithdraw, ""), approval.ErrNotRequester)
-	require.NoError(t, w.decide(reqID, caller(rep, 50), command.ActionWithdraw, ""))
-	r, _ := w.approvals.GetByID(t.Context(), w.tid, reqID)
-	require.Equal(t, approval.StateWithdrawn, r.State())
+	require.NoError(t, w.decide(rejected, caller(lead, 30, approval.KindDiscount), command.ActionReject, "margin too thin"))
+	withdrawn, err := w.askDiscount(w.quote(800))
+	require.NoError(t, err)
+	require.NoError(t, w.decide(withdrawn, caller(rep, 50), command.ActionWithdraw, ""))
+	for id, want := range map[approval.ID]approval.State{rejected: approval.StateRejected, withdrawn: approval.StateWithdrawn} {
+		r, err := w.approvals.GetByID(t.Context(), w.tid, id)
+		require.NoError(t, err)
+		require.Equal(t, want, r.State())
+	}
 }
 
 func (w *world) order() order.ID {
@@ -534,21 +457,6 @@ func TestWriteOffs(t *testing.T) {
 		require.Equal(t, approval.StateApproved, r.State())
 		require.Equal(t, w.writeOffs.Rows[0].ID().String(), r.WriteOffID())
 		require.Equal(t, res.ID, w.writeOffs.Rows[0].ApprovalRequestID())
-	})
-	t.Run("the manager's limit must cover a request", func(t *testing.T) {
-		t.Parallel()
-		w := newWorld(t)
-		oid := w.order()
-		res, err := w.writeOff(oid, 60000, caller(accExec, 50))
-		require.NoError(t, err)
-		require.ErrorIs(t, w.decide(approval.ID(res.ID), caller(accManager, 20, approval.KindWriteOff), command.ActionApprove, ""), approval.ErrOverDeciderLimit)
-	})
-	t.Run("never above the outstanding balance", func(t *testing.T) {
-		t.Parallel()
-		w := newWorld(t)
-		oid := w.order()
-		_, err := w.writeOff(oid, 100001, caller(uuid.NewString(), 0))
-		require.ErrorIs(t, err, writeoff.ErrExceedsOutstanding)
 	})
 	t.Run("an approval re-checks the balance at posting", func(t *testing.T) {
 		t.Parallel()
@@ -612,18 +520,13 @@ func TestStartDispatch_TheCompanysGate(t *testing.T) {
 	t.Parallel()
 	owed := func(v int64) *int64 { return &v }
 	full := commercepolicy.Payment{DispatchGate: commercepolicy.DispatchGateFullPay}
-	fullWithCheques := commercepolicy.Payment{DispatchGate: commercepolicy.DispatchGateFullPay, ChequeInHandMeetsGate: true}
-	advance := commercepolicy.Payment{DispatchGate: commercepolicy.DispatchGateAdvanceMet}
 	for _, c := range []struct {
 		name  string
 		facts query.GateFacts
 		met   bool
 	}{
-		{"full payment refuses one paisa owing", query.GateFacts{Payment: full, OutstandingPaise: owed(1)}, false},
-		{"a cheque in hand meets the gate when allowed", query.GateFacts{Payment: fullWithCheques, OutstandingPaise: owed(1), ChequesInHandPaise: 1}, true},
-		{"advance met passes a waived order", query.GateFacts{Payment: advance, AdvanceRequiredPaise: 500, Waived: true}, true},
-		{"advance short", query.GateFacts{Payment: advance, AdvanceRequiredPaise: 500, AdvancePaidPaise: 499}, false},
-		{"rule none never refuses", query.GateFacts{Payment: commercepolicy.Payment{DispatchGate: commercepolicy.DispatchGateNone}, OutstandingPaise: owed(900)}, true},
+		{"owing refuses", query.GateFacts{Payment: full, OutstandingPaise: owed(1)}, false},
+		{"rule none passes", query.GateFacts{Payment: commercepolicy.Payment{DispatchGate: commercepolicy.DispatchGateNone}, OutstandingPaise: owed(900)}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

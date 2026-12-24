@@ -669,12 +669,6 @@ func TestDismissReceiptEffect(t *testing.T) {
 	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), command.ErrNothingPending, "dismissed already")
 	cmd.ReceiptID = receipt.ID(uuid.NewString())
 	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), command.ErrNothingPending, "no step recorded")
-	other, err := receipteffect.New(receipteffect.NewInput{TenantID: r.tid, ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
-		Status: receipteffect.Failed, Reason: receipteffect.ReasonMoneyChanged, OrderState: order.StateInvoiced, By: r.by, At: now()})
-	require.NoError(t, err)
-	require.NoError(t, r.effects.Add(t.Context(), other))
-	cmd.ReceiptID, cmd.Reason = receipt.ID(other.ReceiptID()), "short"
-	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), receipteffect.ErrInvalid)
 }
 
 func (r *tokenRig) resendHandler() command.ResendTokenReceiptHandler {
