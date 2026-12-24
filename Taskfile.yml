@@ -59,10 +59,6 @@ vars:
     ./internal/crm/ports/...
     ./internal/architecture/...
 
-  PROMTOOL_IMAGE: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
-  # The same pin as compose.prod.yml (ops_compose_arch_test.go).
-  OTELCOL_IMAGE: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
-
 tasks:
   default:
     desc: Show task list
@@ -361,16 +357,6 @@ tasks:
     desc: 'OpenAPI spec lint via Spectral (requires npx / node). Spectral pinned via SPECTRAL_VERSION (top of file). Mirrors the openapi-lint job in .github/workflows/ci.yml — per ADR 0050.'
     cmds:
       - npx --yes @stoplight/spectral-cli@{{.SPECTRAL_VERSION}} lint api/openapi.yaml --ruleset .spectral.yaml --fail-severity=error
-
-  ci:ops:
-    desc: 'Alert rules (promtool check + unit tests) and the collector config (otelcol validate), in pinned images. Requires Docker.'
-    cmds:
-      - >-
-        docker run --rm -v "{{.ROOT_DIR}}/docker/observability/alerts:/a:ro" --entrypoint sh {{.PROMTOOL_IMAGE}}
-        -c 'promtool check rules /a/*.rules.yaml && promtool test rules /a/tests/*.test.yaml'
-      - >-
-        docker run --rm -e GRAFANA_OTLP_ENDPOINT=https://example.invalid/otlp -e GRAFANA_OTLP_AUTH=x -e POSTGRES_MONITOR_PASSWORD=x
-        -v "{{.ROOT_DIR}}/docker/otel/collector.yaml:/c.yaml:ro" -v /:/hostfs:ro {{.OTELCOL_IMAGE}} validate --config=/c.yaml
 
   ci:migrations:
     desc: 'Apply all migrations to ephemeral Postgres + tear down. Catches schema errors (GIN opclass, FK shape, RLS policy syntax, etc.) before push. Requires Docker.'

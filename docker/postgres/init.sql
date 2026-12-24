@@ -9,9 +9,7 @@
 -- says MigrationRunner owns ALL schema):
 --   1. Enable pg_stat_statements extension (compose `command:` preloads
 --      the .so but the EXTENSION must be installed once).
---   2. Create leadkart_monitor, the telemetry collector's role: pg_monitor (server statistics),
---      no table privileges.
---   3. Create the leadkart_app + leadkart_test runtime roles, EMPTY of
+--   2. Create the leadkart_app + leadkart_test runtime roles, EMPTY of
 --      privileges. They MUST exist when the migrate container runs: migration
 --      20260606000001_application_role_grants.sql grants leadkart_app its
 --      privileges (and is a no-op if the role is missing).
@@ -33,7 +31,6 @@
 --   The passwords below are PLACEHOLDERS for first-boot. Production MUST
 --   rotate via:
 --     ALTER ROLE leadkart_app WITH PASSWORD '<from secrets store>';
---     ALTER ROLE leadkart_monitor WITH PASSWORD '<POSTGRES_MONITOR_PASSWORD>';
 --     ALTER ROLE leadkart_test WITH PASSWORD '<dev-only or test-runner>';
 --   Document the rotation in docs/runbooks/postgres-bootstrap.md once it
 --   ships. Until then, treat the placeholders as throwaway dev creds.
@@ -58,14 +55,6 @@ BEGIN
             WITH LOGIN
                  NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB
                  PASSWORD 'leadkart_test_dev_placeholder_rotate_in_prod';
-    END IF;
-
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'leadkart_monitor') THEN
-        CREATE ROLE leadkart_monitor
-            WITH LOGIN
-                 NOSUPERUSER NOCREATEROLE NOCREATEDB
-                 PASSWORD 'leadkart_monitor_dev_placeholder_rotate_in_prod';
-        GRANT pg_monitor TO leadkart_monitor;
     END IF;
 END
 $$;
