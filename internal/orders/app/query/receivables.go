@@ -117,6 +117,8 @@ type ReceivableReader interface {
 	// ListOpen returns open receivables (stored outstanding > 0: net of the credit applied), invoices and
 	// opening receivables, in filter.Sort's order (ties by document_id) after cursor, at most limit.
 	ListOpen(ctx context.Context, tenantID tenancy.ID, filter ReceivableFilter, cursor pagination.Cursor, limit int) ([]ReceivableView, error)
+	// CountOpen counts the rows ListOpen's filter holds, no further than limit.
+	CountOpen(ctx context.Context, tenantID tenancy.ID, filter ReceivableFilter, limit int) (int, error)
 	// Get returns one receivable, paid or open, or [ErrReceivableNotFound].
 	Get(ctx context.Context, tenantID tenancy.ID, invoiceID string) (ReceivableView, error)
 	// Reminders returns the invoice's reminder log, newest first.
@@ -209,18 +211,8 @@ func NewListReceivablesPageHandler(rows ReceivableReader, leads LeadSource, opts
 	return ListReceivablesPageHandler{rows: rows, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, now: st.now, team: st.team}
 }
 
-// Handle reads one page (one row more than the page holds, for HasMore).
-func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivablesPageQuery) (pagination.Page[ReceivableView], error) {
-	if q.TenantID.IsZero() {
-		return pagination.Page[ReceivableView]{}, errors.New("orders list_receivables: tenant id required")
-	}
-	if q.Missing != "" && q.Missing != openingreceivable.FieldBillNumber {
-		return pagination.Page[ReceivableView]{}, fmt.Errorf("%w: %q", ErrInvalidMissingFilter, q.Missing)
-	}
-	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
-	if err != nil {
-		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
-	}
+// filterOf is the filter the list reads under (unsorted); empty means no row can match it.
+func (h ListReceivablesPageHandler) filterOf(ctx context.Context, q ListReceivablesPageQuery, today time.Time, soon int) (ReceivableFilter, bool, error) {
 	var from, to *time.Time
 	if q.Status != "" {
 		from, to = receivable.DueRangeOfStatus(q.Status, today, soon)
@@ -230,19 +222,77 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		from, to = intersect(from, to, bf, bt)
 	}
 	if from != nil && to != nil && from.After(*to) {
-		return pagination.Page[ReceivableView]{Items: []ReceivableView{}}, nil
+		return ReceivableFilter{}, true, nil
 	}
-	started := h.measure.start()
 	issuedFrom, issuedTo, err := placedRange(ctx, h.policy, q.TenantID, PlacedDays{From: q.Issued.From, To: q.Issued.To})
 	if err != nil {
-		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
+		return ReceivableFilter{}, false, err
 	}
 	leadIDs, restricted, err := h.customers.ownedLeads(ctx, q.TenantID, q.Customer, q.Owners, q.Scope, h.team, h.leads)
 	if err != nil {
+		return ReceivableFilter{}, false, err
+	}
+	return ReceivableFilter{
+		CustomerLeadID: q.CustomerLeadID, DueFrom: from, DueTo: to, RestrictToLeads: restricted, LeadIDs: leadIDs,
+		MissingBillNumber: q.Missing == openingreceivable.FieldBillNumber,
+		IssuedFrom:        issuedFrom, IssuedTo: issuedTo,
+		OutstandingMin: q.Outstanding.Min, OutstandingMax: q.Outstanding.Max,
+		ChequeInHand: q.ChequeInHand, NumberPrefix: q.Number,
+	}, restricted && len(leadIDs) == 0, nil
+}
+
+// validate refuses a query the list refuses before it reads anything.
+func (q ListReceivablesPageQuery) validate() error {
+	if q.TenantID.IsZero() {
+		return errors.New("orders list_receivables: tenant id required")
+	}
+	if q.Missing != "" && q.Missing != openingreceivable.FieldBillNumber {
+		return fmt.Errorf("%w: %q", ErrInvalidMissingFilter, q.Missing)
+	}
+	return nil
+}
+
+// Count is how many receivables q's list holds, counting no further than limit (the export's size check).
+func (h ListReceivablesPageHandler) Count(ctx context.Context, q ListReceivablesPageQuery, limit int) (int, error) {
+	if err := q.validate(); err != nil {
+		return 0, err
+	}
+	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return 0, fmt.Errorf("orders count_receivables: %w", err)
+	}
+	f, empty, err := h.filterOf(ctx, q, today, soon)
+	if err != nil || empty {
+		if err != nil {
+			err = fmt.Errorf("orders count_receivables: %w", err)
+		}
+		return 0, err
+	}
+	n, err := h.rows.CountOpen(ctx, q.TenantID, f, limit)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_receivables: %w", err)
+	}
+	return n, nil
+}
+
+// Handle reads one page (one row more than the page holds, for HasMore).
+func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivablesPageQuery) (pagination.Page[ReceivableView], error) {
+	if err := q.validate(); err != nil {
+		return pagination.Page[ReceivableView]{}, err
+	}
+	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
-	if restricted && len(leadIDs) == 0 {
-		h.measure.record(ctx, "receivables", q.TenantID, q.Scope, restricted, 0, started)
+	started := h.measure.start()
+	filter, empty, err := h.filterOf(ctx, q, today, soon)
+	if err != nil {
+		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
+	}
+	if empty {
+		if filter.RestrictToLeads {
+			h.measure.record(ctx, "receivables", q.TenantID, q.Scope, true, 0, started)
+		}
 		return pagination.Page[ReceivableView]{Items: []ReceivableView{}}, nil
 	}
 	size := pagination.ClampPageSize(q.PageSize)
@@ -250,17 +300,12 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 	if sort == (listquery.Sort{}) {
 		sort = defaultReceivableSort
 	}
-	rows, err := h.rows.ListOpen(ctx, q.TenantID, ReceivableFilter{
-		CustomerLeadID: q.CustomerLeadID, DueFrom: from, DueTo: to, RestrictToLeads: restricted, LeadIDs: leadIDs,
-		MissingBillNumber: q.Missing == openingreceivable.FieldBillNumber,
-		IssuedFrom:        issuedFrom, IssuedTo: issuedTo,
-		OutstandingMin: q.Outstanding.Min, OutstandingMax: q.Outstanding.Max,
-		ChequeInHand: q.ChequeInHand, NumberPrefix: q.Number, Sort: sort,
-	}, q.Cursor, size+1)
+	filter.Sort = sort
+	rows, err := h.rows.ListOpen(ctx, q.TenantID, filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
-	h.measure.record(ctx, "receivables", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	h.measure.record(ctx, "receivables", q.TenantID, q.Scope, filter.RestrictToLeads, len(filter.LeadIDs), started)
 	for i := range rows {
 		rows[i].derive(today, soon)
 	}

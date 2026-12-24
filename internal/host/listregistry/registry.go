@@ -8,7 +8,7 @@
 // TestListSpecs_MatchOpenAPISortEnums each routed spec to its OpenAPI operation;
 // TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file. cmd/api, the
 // binary that serves lists, [Seal]s every registered spec while it wires, before it serves (ADR 0089 §4);
-// cmd/worker reads no list and links none of this (TestArch_WorkerLinksNoPortsPackage).
+// cmd/worker seals too, for the lists' export files (TestArch_WorkerLinksNoPortsPackage).
 package listregistry
 
 import (

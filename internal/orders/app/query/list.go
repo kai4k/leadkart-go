@@ -74,6 +74,8 @@ type QuotationListFilter struct {
 // the implementation lives in orders/adapters. Rows come ordered
 // (created_at DESC, id DESC) per ADR 0038, after cursor, at most limit.
 type OrderReader interface {
+	// CountOrders counts the rows ListOrders' filter holds, no further than limit.
+	CountOrders(ctx context.Context, tenantID tenancy.ID, filter OrderListFilter, limit int) (int, error)
 	ListOrders(ctx context.Context, tenantID tenancy.ID, filter OrderListFilter, cursor pagination.Cursor, limit int) ([]OrderView, error)
 }
 
@@ -112,6 +114,18 @@ func placedRange(ctx context.Context, policy PolicyReader, tid tenancy.ID, days 
 		to = &v
 	}
 	return from, to, nil
+}
+
+// CompanyOffsetMinutes is the company's business-day offset, which an export's dates and file name use.
+func (h ListOrdersPageHandler) CompanyOffsetMinutes(ctx context.Context, tid tenancy.ID) (int, error) {
+	if h.policy == nil {
+		return 0, errors.New("an export needs the commerce policy wired")
+	}
+	p, err := h.policy.ReadPolicy(ctx, tid)
+	if err != nil {
+		return 0, fmt.Errorf("read the business day: %w", err)
+	}
+	return p.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
 }
 
 // ListOrdersPageQuery is the cursor-paginated order list under tenant scope.
@@ -234,26 +248,22 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if q.TenantID.IsZero() {
 		return pagination.Page[OrderView]{}, errors.New("orders list_orders: tenant id required")
 	}
-	var err error
-	if q.Filter.PlacedFrom, q.Filter.PlacedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Placed); err != nil {
-		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
-	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.ownedLeads(ctx, q.TenantID, q.Filter.Customer, q.Owners, q.Scope, h.team, h.leads)
+	filter, err := h.filterOf(ctx, q)
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
-	if restricted && len(leadIDs) == 0 {
-		h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, 0, started)
+	if filter.seesNobody() {
+		h.measure.record(ctx, "orders", q.TenantID, q.Scope, true, 0, started)
 		return pagination.Page[OrderView]{Items: []OrderView{}}, nil
 	}
-	q.Filter.RestrictToLeads, q.Filter.LeadIDs = restricted, leadIDs
+	q.Filter = filter
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.orders.ListOrders(ctx, q.TenantID, q.Filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
-	h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	h.measure.record(ctx, "orders", q.TenantID, q.Scope, q.Filter.RestrictToLeads, len(q.Filter.LeadIDs), started)
 	markStalledReleases(rows, h.measure.now())
 	if err := h.customers.nameOrders(ctx, q.TenantID, rows); err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
@@ -271,6 +281,38 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		page.Items = []OrderView{}
 	}
 	return page, nil
+}
+
+// filterOf is the filter the list reads under: the placed days as instants and the lead scope.
+func (h ListOrdersPageHandler) filterOf(ctx context.Context, q ListOrdersPageQuery) (OrderListFilter, error) {
+	f := q.Filter
+	var err error
+	if f.PlacedFrom, f.PlacedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Placed); err != nil {
+		return OrderListFilter{}, err
+	}
+	f.LeadIDs, f.RestrictToLeads, err = h.customers.ownedLeads(ctx, q.TenantID, f.Customer, q.Owners, q.Scope, h.team, h.leads)
+	if err != nil {
+		return OrderListFilter{}, err
+	}
+	return f, nil
+}
+
+func (f OrderListFilter) seesNobody() bool { return f.RestrictToLeads && len(f.LeadIDs) == 0 }
+
+// Count is how many orders q's list holds, counting no further than limit (the export's size check).
+func (h ListOrdersPageHandler) Count(ctx context.Context, q ListOrdersPageQuery, limit int) (int, error) {
+	f, err := h.filterOf(ctx, q)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_orders: %w", err)
+	}
+	if f.seesNobody() {
+		return 0, nil
+	}
+	n, err := h.orders.CountOrders(ctx, q.TenantID, f, limit)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_orders: %w", err)
+	}
+	return n, nil
 }
 
 // ListQuotationsPageQuery is the cursor-paginated quotation list under tenant scope.

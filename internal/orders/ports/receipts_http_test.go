@@ -63,7 +63,7 @@ func routedAs(t *testing.T, a app.Application, tid tenancy.ID, perms []string, m
 	t.Helper()
 	mux := http.NewServeMux()
 	AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, claimsVerifier{&jwt.Claims{RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()}, SecurityStamp: "s", FamilyID: uuid.NewString(),
-		MembershipID: uuid.NewString(), TenantID: tid.String(), TenantSlug: "acme", Permissions: perms}}, freshStamps{})
+		MembershipID: uuid.NewString(), TenantID: tid.String(), TenantSlug: "acme", Permissions: perms}}, freshStamps{}, nil, nil)
 	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer x")
 	rec := httptest.NewRecorder()

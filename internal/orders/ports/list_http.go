@@ -30,35 +30,11 @@ const (
 
 func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		p, ok := parseSalesList(w, r, log, ordersSpec, documentnumber.KindSalesOrder, pagination.BindTenant(ordersSpec.Key, effTenant), func(s string) bool { return order.State(s).IsValid() })
+		list, ok := ordersListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		filter, ok := parseOrderFlags(w, r, log)
-		if !ok {
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list orders: resolve scope", err)
-			return
-		}
-		filter.Statuses, filter.Sort, filter.CustomerLeadID, filter.Customer = p.statuses, p.sort, p.customerLeadID, p.customer
-		filter.AmountMin, filter.AmountMax, filter.NumberSeq = p.amount.Min, p.amount.Max, p.numberSeq
-		page, err := a.Queries.ListOrdersPage.Handle(r.Context(), query.ListOrdersPageQuery{
-			TenantID: tenancy.ID(effTenant),
-			Cursor:   p.cursor,
-			PageSize: p.pageSize,
-			Scope:    scope,
-			Filter:   filter,
-			Owners:   p.owners,
-			Placed:   query.PlacedDays{From: p.placed.From, To: p.placed.To},
-		})
+		page, err := a.Queries.ListOrdersPage.Handle(r.Context(), list)
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 			return
@@ -67,12 +43,47 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list orders", err)
 			return
 		}
-		out := ListOrdersResponse{Items: make([]OrderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
+		out := ListOrdersResponse{Items: make([]OrderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: list.Filter.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, orderToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// ordersListRequest reads one request of the order list as its caller, scope applied: the list's and its
+// export's. It answers the problem and reports false on a bad one.
+func ordersListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListOrdersPageQuery, bool) {
+	var none query.ListOrdersPageQuery
+	effTenant, ok := authn.EffectiveTenantID(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return none, false
+	}
+	p, ok := parseSalesList(w, r, log, ordersSpec, documentnumber.KindSalesOrder, pagination.BindTenant(ordersSpec.Key, effTenant), func(s string) bool { return order.State(s).IsValid() })
+	if !ok {
+		return none, false
+	}
+	filter, ok := parseOrderFlags(w, r, log)
+	if !ok {
+		return none, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list orders: resolve scope", err)
+		return none, false
+	}
+	filter.Statuses, filter.Sort, filter.CustomerLeadID, filter.Customer = p.statuses, p.sort, p.customerLeadID, p.customer
+	filter.AmountMin, filter.AmountMax, filter.NumberSeq = p.amount.Min, p.amount.Max, p.numberSeq
+	return query.ListOrdersPageQuery{
+		TenantID: tenancy.ID(effTenant),
+		Cursor:   p.cursor,
+		PageSize: p.pageSize,
+		Scope:    scope,
+		Filter:   filter,
+		Owners:   p.owners,
+		Placed:   query.PlacedDays{From: p.placed.From, To: p.placed.To},
+	}, true
 }
 
 // parseOrderFlags reads the order list's own parameters (stock, invoiced, dispatched) into its filter.

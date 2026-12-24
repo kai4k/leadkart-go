@@ -137,6 +137,7 @@ func TestAccept_Refusals(t *testing.T) {
 		"no format":      {target: "/x/export", req: &asks{}, status: 400, code: "invalid_format"},
 		"wrong format":   {target: "/x/export?format=pdf", req: &asks{}, status: 400, code: "invalid_format"},
 		"failed probe":   {target: exportTarget, req: &asks{}, status: 500, code: "internal_error", probe: func(context.Context, int) (int, error) { return 0, errors.New("db down") }},
+		"probe refusal":  {target: exportTarget, req: &asks{}, status: 400, code: "bad_filter", probe: func(context.Context, int) (int, error) { return 0, &tablehttp.Refusal{Status: 400, Code: "bad_filter"} }},
 		"pending limit":  {target: exportTarget, req: &asks{err: tablehttp.ErrPendingLimit}, status: 429, code: "export_pending_limit"},
 		"failed request": {target: exportTarget, req: &asks{err: errors.New("db down")}, status: 500, code: "internal_error"},
 	} {

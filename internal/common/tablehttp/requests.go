@@ -83,7 +83,12 @@ func (ex *Exporter) Accept(w http.ResponseWriter, r *http.Request, req Requester
 	o.Format = format
 	if a.Probe != nil {
 		n, err := a.Probe(r.Context(), maxRows(format)+1)
-		if err != nil {
+		var ref *Refusal
+		switch {
+		case errors.As(err, &ref):
+			refuse(ref)
+			return
+		case err != nil:
 			fail(err)
 			return
 		}

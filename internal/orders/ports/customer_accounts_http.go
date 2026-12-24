@@ -108,20 +108,10 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 // customers in the caller's lead scope who owe something or whose account was set), longest overdue first.
 func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
+		list, ok := customerAccountsListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		list, ok := parseCustomerAccountList(w, r, log, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, tid))
-		if !ok {
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list customer accounts: resolve scope", err)
-			return
-		}
-		list.TenantID, list.Scope = tid, scope
 		page, err := a.Queries.ListCustomerAccounts.Handle(r.Context(), list)
 		if err != nil {
 			if errors.Is(err, query.ErrCustomerSearchTooBroad) {
@@ -142,6 +132,26 @@ func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handle
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// customerAccountsListRequest reads one request of the customers list as its caller, scope applied: the
+// list's and its export's.
+func customerAccountsListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListCustomerAccountsQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListCustomerAccountsQuery{}, false
+	}
+	list, ok := parseCustomerAccountList(w, r, log, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, tid))
+	if !ok {
+		return list, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list customer accounts: resolve scope", err)
+		return list, false
+	}
+	list.TenantID, list.Scope = tid, scope
+	return list, true
 }
 
 func parseLeadID(w http.ResponseWriter, r *http.Request) (string, bool) {

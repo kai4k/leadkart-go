@@ -84,3 +84,7 @@ func (f memberNamesFake) MemberNames(_ context.Context, _ tenancy.ID, ids []stri
 	}
 	return out, nil
 }
+
+func (f *accountsListFake) CountAccounts(context.Context, tenancy.ID, query.CustomerAccountFilter, int) (int, error) {
+	return 0, nil
+}

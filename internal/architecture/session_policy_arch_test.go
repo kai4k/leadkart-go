@@ -134,7 +134,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	orders := ordersapp.Application{Commands: ordersapp.Commands{
 		ImportCustomerAccounts:   &orderscommand.ImportCustomerAccountsHandler{},
 		ImportOpeningReceivables: &orderscommand.ImportOpeningReceivablesHandler{}}}
-	ordersports.AddRoutes(mux, log, orders, verifier, validator)
+	ordersports.AddRoutes(mux, log, orders, verifier, validator, nil, nil)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	peopleports.AddRoutes(mux, log, peopleapp.Application{}, verifier, validator)

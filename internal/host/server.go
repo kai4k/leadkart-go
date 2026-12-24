@@ -104,10 +104,15 @@ func NewServer(
 	crmports.AddRoutes(mux, log, crmApp, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksApp, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchApp, verifier, validator)
-	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	exporter := tablehttp.NewExporter(log, time.Now)
+	// production always serves exports; a test tree without them registers the asks and never calls them
+	var asks exportsports.Requests
+	if cfg.exports != nil {
+		asks.Handler = cfg.exports.Commands.RequestExport
+	}
+	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator, exporter, asks)
 	if cfg.documents != nil {
 		documentsports.AddRoutes(mux, log, *cfg.documents, verifier, validator)
 	}
@@ -115,11 +120,6 @@ func NewServer(
 		exportsports.AddRoutes(mux, log, *cfg.exports, verifier, validator)
 	}
 	if cfg.purchase != nil {
-		// production always serves exports; a test tree without them registers the ask and never calls it
-		var asks exportsports.Requests
-		if cfg.exports != nil {
-			asks.Handler = cfg.exports.Commands.RequestExport
-		}
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter, asks)
 	}
 	if cfg.people != nil {

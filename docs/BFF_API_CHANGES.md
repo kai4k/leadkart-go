@@ -2456,3 +2456,15 @@ All new. Readers hold any `people.attendance.*` permission or `people.configure`
 | `POST /v1/orders/opening-receivables/{openingReceivableId}/credit-notes` `{reason, lines:[{product_id, batch_id, qty, condition, unit_taxable_paise}]}` (`orders.orders.manage`) | 201 `{credit_note_id, number_display}`; 409 `opening_not_bill`, `opening_number_missing`; 422 `credit_note_invalid` (`lines[i].<field>`), `credit_note_exceeds_invoice`, `missing_field` | "Goods returned" action on an opening bill of kind `bill` with a number. |
 | `OpeningReceivableDto` gains `credit_notes` | 200 | List them on the bill. They have no printed document; `GET /orders/credit-notes/{id}` is 404 for them. |
 | Stock movement types `customer_return`, `customer_return_quarantine` | 200 | Label both in the movement list and its filter. |
+## 5qq. Orders, Due and Customers export (branch `feat/gst-orders-list-exports`)
+
+New routes, nothing else changes. Each takes its list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `POST /orders/orders/export` | `orders.orders.read` and `orders.orders.export` | Offer Export on Orders to those who hold both; send the list's filters and sort. |
+| `POST /orders/receivables/export` | `orders.payments.read` and `orders.payments.export` | Same on Due. |
+| `POST /orders/customer-accounts/export` | `orders.payments.read` and `orders.payments.export` | Same on Customers. |
+
+Refusals: the list's own 400s, `400 invalid_format`, `422 export_too_large` (`max_rows`), `429 export_pending_limit`, `403 tenant_scope_not_supported` / `impersonation_not_allowed`. The Orders file has no seller, paid or outstanding column and the Customers file has no GSTIN: the lists do not carry them.
+
