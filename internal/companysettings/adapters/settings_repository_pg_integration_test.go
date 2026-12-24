@@ -150,8 +150,21 @@ func TestSettingsRepository_ChangePersistsAndStaleSaveConflicts(t *testing.T) {
 
 func TestSettingsRepository_ConcurrentSavesOnTheSameVersionOneWins(t *testing.T) {
 	t.Parallel()
+	for name, version := range map[string]int64{"unsaved": 0, "seeded row": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			concurrentSavesOneWins(t, version)
+		})
+	}
+}
+
+func concurrentSavesOneWins(t *testing.T, version int64) {
+	t.Helper()
 	repo := newRepo(t)
 	tid := seedTenant(t, pool(t))
+	if version == 1 {
+		seed(t, repo, tid)
+	}
 	actor := commercesettings.Actor{MembershipID: memberid.ID(ids.NewV7().String())}
 
 	const n = 8
@@ -163,7 +176,7 @@ func TestSettingsRepository_ConcurrentSavesOnTheSameVersionOneWins(t *testing.T)
 			defer wg.Done()
 			errs[i] = repo.UpdateByID(t.Context(), tid, func(s *commercesettings.Settings) (bool, error) {
 				res, err := s.Change(commercesettings.ChangeInput{
-					ExpectedVersion: 0, Actor: actor, MayManage: true, Now: fixedNow,
+					ExpectedVersion: version, Actor: actor, MayManage: true, Now: fixedNow,
 					Changes: jsonPatch(t, map[string]any{"expiry.stop_months_before": 2 + i}),
 				})
 				return res.Changed, err

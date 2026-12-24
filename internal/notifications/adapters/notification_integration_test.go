@@ -360,3 +360,36 @@ func TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow
 		}
 	}
 }
+
+// Another company reads, counts, changes and marks nothing of this one's inbox, and a notice that
+// is not there is ErrNotFound.
+func TestNotificationRepository_AnotherCompanyAndAMissingRowFindNothing(t *testing.T) {
+	t.Parallel()
+	repo := newNotificationRepo(t)
+	pool := repoFixture(t)
+	tid, other := seedTenant(t, pool), seedTenant(t, pool)
+	ctx, otherCtx := tenantCtx(t, tid), tenantCtx(t, other)
+	recipient := memberid.ID(uuid.NewString())
+	n := sourcedNotification(t, tid, recipient, memberid.ID(""), fixedNow)
+	require.NoError(t, repo.Add(ctx, n))
+	read := func(n *notification.Notification) (bool, error) { return true, n.MarkRead(fixedNow.Add(time.Minute)) }
+
+	_, err := repo.GetByID(otherCtx, other, n.ID())
+	require.ErrorIs(t, err, notification.ErrNotFound)
+	require.ErrorIs(t, repo.UpdateByID(otherCtx, other, n.ID(), read), notification.ErrNotFound)
+	page, err := repo.ListPageForRecipient(otherCtx, other, recipient, notification.ListFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, page.Items)
+	count, err := repo.CountUnreadForRecipient(otherCtx, other, recipient)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	affected, err := repo.UpdateAllUnreadForRecipient(otherCtx, other, recipient, fixedNow.Add(time.Minute).UnixNano())
+	require.NoError(t, err)
+	require.Zero(t, affected)
+
+	_, err = repo.GetByID(ctx, tid, notification.ID(uuid.NewString()))
+	require.ErrorIs(t, err, notification.ErrNotFound)
+	got, err := repo.GetByID(ctx, tid, n.ID())
+	require.NoError(t, err)
+	require.Equal(t, notification.StateUnread, got.State())
+}

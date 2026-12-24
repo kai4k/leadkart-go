@@ -66,11 +66,6 @@ func largestHold(i, rowBytes int) bulkimport.Held {
 	}
 }
 
-// handlerTimeout is the router's per-attempt bound for a handler (messaging.Deps.HandlerTimeout default).
-// The measured apply is wall-clock, so the full suite's parallel load gets 2x headroom: the proof is
-// "one attempt, not many", and a real regression (N+1 inserts) overshoots by an order of magnitude.
-const handlerTimeout = 2 * 5 * time.Second
-
 // TestImports_LargestChunkEventFitsTheOutbox commits the largest chunk the contract allows (500 held
 // rows at the longest row the body limit leaves) as one event through the production marshaler into the
 // outbox, drains it through the real forwarder, and applies what arrives: 500 open inbox rows, the
@@ -78,8 +73,7 @@ const handlerTimeout = 2 * 5 * time.Second
 func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
 	t.Parallel()
 	// arch-test:no-parallel — the forwarder drains the whole shared outbox, so it runs before the parallel tests resume.
-	r := newProjectionRig(t)
-	pool := importsPool(t)
+	r, pool, counter := countedRig(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 
@@ -134,10 +128,10 @@ func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
 			require.JSONEq(t, string(holds[i].Payload), string(h.Payload), "row %d", i)
 			require.Len(t, h.Reasons, 15)
 		}
-		applyStart := time.Now()
+		counter.Reset()
 		subscriber := subscribers.NewInventoryChunksSubscriber(newIngest(t, r.tx, adapters.NewImportLogRepository(pool, r.tx)))
 		require.NoError(t, subscriber.HandleProductsImported(tenancy.WithID(ctx, tenancy.ID(r.tid.String())), &got))
-		require.Less(t, time.Since(applyStart), handlerTimeout, "the apply of the largest chunk fits one handler attempt")
+		require.Less(t, counter.Total(), 40, "%d held rows are applied set-wise: %v", len(holds), counter.Counts())
 		msg.Ack()
 	case <-time.After(60 * time.Second):
 		t.Fatal("the forwarder never delivered the largest chunk event")
@@ -151,7 +145,7 @@ func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, open, bulkimport.MaxRows, "every held row is an open inbox row")
 
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	// arch-test:wait-justified — bounded poll for the forwarder to delete the acknowledged row
 	for len(messagingtest.RowsForTopic(messagingtest.DrainOutbox(ctx, t, pool), inventoryevents.Topic)) != 0 {
 		require.True(t, time.Now().Before(deadline), "the acknowledged event never left the outbox")
@@ -197,7 +191,7 @@ func TestImportInbox_ProjectionRedeliveryKeepsOneOpenRow(t *testing.T) {
 // attempt: the listing, the grouping and the release events (500 rows each) fit the router's bound.
 func TestImportInbox_CascadeOfThousandsOfRowsFitsOneAttempt(t *testing.T) {
 	t.Parallel()
-	r := newProjectionRig(t)
+	r, pool, counter := countedRig(t)
 	imp := uuid.New()
 	const children = 3000
 	parent := &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"}
@@ -210,13 +204,13 @@ func TestImportInbox_CascadeOfThousandsOfRowsFitsOneAttempt(t *testing.T) {
 	}
 	require.NoError(t, r.deliver(t, bulkimport.KindProducts, imp, bulkimport.ChunkFacts{Holds: holds}))
 
-	start := time.Now()
+	counter.Reset()
 	require.NoError(t, r.deliver(t, bulkimport.KindSuppliers, imp, bulkimport.ChunkFacts{Retry: true, Created: 1,
 		CascadeKinds: []bulkimport.Kind{bulkimport.KindProducts}, Claims: claim("S1", uuid.NewString())}))
-	require.Less(t, time.Since(start), handlerTimeout, "the cascade of %d rows fits one handler attempt", children)
+	require.Less(t, counter.Total(), 40, "%d rows are released set-wise: %v", children, counter.Counts())
 
 	released := 0
-	for _, row := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, importsPool(t)), "imports.events") {
+	for _, row := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, pool), "imports.events") {
 		if row.Message.Metadata.Get(messaging.HeaderTenantID) == r.tid.String() {
 			released++
 		}

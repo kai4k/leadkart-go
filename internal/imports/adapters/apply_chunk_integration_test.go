@@ -31,6 +31,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
@@ -53,7 +54,10 @@ type projectionRig struct {
 
 func newProjectionRig(t *testing.T) *projectionRig {
 	t.Helper()
-	p := importsPool(t)
+	return newProjectionRigOver(importsPool(t))
+}
+
+func newProjectionRigOver(p *pgxpool.Pool) *projectionRig {
 	tx := pg.NewTransactor(p)
 	log := adapters.NewImportLogRepository(p, tx)
 	rows := adapters.NewInboxRepository(p, tx)
@@ -62,6 +66,20 @@ func newProjectionRig(t *testing.T) *projectionRig {
 		tid: tenancy.ID(uuid.NewString()), tx: tx, rows: rows, claimed: claimed, actor: uuid.New(),
 		apply: newApplyHandler(p, tx, log), record: command.NewRecordChunkHandler(log.Chunks(), log),
 	}
+}
+
+// countedRig is the rig over a pool that counts its statements. A large apply is held to a statement
+// budget, not a clock: a statement per row is what would outlast a handler attempt.
+func countedRig(t *testing.T) (*projectionRig, *pgxpool.Pool, *pgtest.QueryCounter) {
+	t.Helper()
+	counter := pgtest.NewQueryCounter()
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
+	require.NoError(t, err)
+	cfg.ConnConfig.Tracer = counter
+	p, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	return newProjectionRigOver(p), p, counter
 }
 
 // newApplyHandler is the shipped inbox apply over the pool, as cmd/worker wires it.

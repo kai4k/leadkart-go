@@ -7,9 +7,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
-	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
 	exportsapp "github.com/leadkart/leadkart-go/internal/exports/app"
 	exportsquery "github.com/leadkart/leadkart-go/internal/exports/app/query"
+	exportsservice "github.com/leadkart/leadkart-go/internal/exports/service"
 )
 
 // wireExportStore is the object store over the exports bucket. A development run with no store
@@ -38,5 +38,5 @@ func wireStoredFiles(ctx context.Context, cfg config.AppConfig, deps Deps, build
 
 // WireExports composes the exports module over store.
 func WireExports(deps Deps, store exportsquery.ObjectReader, builders []exportsapp.Builder) exportsapp.Application {
-	return exportsapp.New(exportsadapters.NewExportRequestRepository(deps.Tx), store, builders, deps.Now)
+	return exportsservice.NewApplication(deps.Tx, store, builders, deps.Now)
 }
