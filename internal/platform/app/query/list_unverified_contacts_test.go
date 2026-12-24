@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"context"
-	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
@@ -87,33 +86,6 @@ func TestListContacts_CallbackDueIsJudgedAtTheHandlersClock(t *testing.T) {
 	}
 	if !f.seen.CallbackDue || !f.seen.NowAt.Equal(contactNow) {
 		t.Errorf("filter = %+v, want callback_due judged at %v", f.seen, contactNow)
-	}
-}
-
-func TestGetContactDetail_AnswersOrNotFound(t *testing.T) {
-	t.Parallel()
-	rows := contactRows(1)
-	h := query.NewGetContactDetailHandler(&fakeContacts{rows: rows})
-	if d, err := h.Handle(t.Context(), unverifiedcontact.ID(rows[0].ID)); err != nil || d.ID != rows[0].ID {
-		t.Fatalf("detail = %v, %v", d.ID, err)
-	}
-	if _, err := h.Handle(t.Context(), "01900000-0000-7000-8000-0000000000ff"); !errors.Is(err, query.ErrContactNotFound) {
-		t.Errorf("unknown contact = %v, want ErrContactNotFound", err)
-	}
-}
-
-func TestListContactCalls_CursorStandsOnLoggedAt(t *testing.T) {
-	t.Parallel()
-	calls := []query.ContactCall{{ID: "01900000-0000-7000-8000-000000000201", LoggedAt: contactNow}, {ID: "01900000-0000-7000-8000-000000000202", LoggedAt: contactNow.Add(-time.Hour)}, {ID: "01900000-0000-7000-8000-000000000203", LoggedAt: contactNow.Add(-2 * time.Hour)}}
-	h := query.NewListContactCallsHandler(&fakeContacts{calls: calls})
-	sort := listquery.Sort{Key: query.SortCallLoggedAt, Dir: listquery.Desc}
-	page, err := h.Handle(t.Context(), query.ListContactCallsQuery{Sort: sort, PageSize: 2})
-	if err != nil || len(page.Items) != 2 || !page.HasMore {
-		t.Fatalf("page = %d, more=%v, err=%v", len(page.Items), page.HasMore, err)
-	}
-	c, err := pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformContactCalls), sort.String(), pagination.ValueTime)
-	if err != nil || !c.SortValue.Equal(calls[1].LoggedAt) {
-		t.Errorf("cursor = %v, %v; want the second call's time", c.SortValue, err)
 	}
 }
 

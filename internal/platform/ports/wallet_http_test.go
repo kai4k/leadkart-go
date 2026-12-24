@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
@@ -56,5 +57,21 @@ func TestGetLeadWallet_NeedsWalletRead(t *testing.T) {
 	rec := doRequest(t, wireMux(t, claims, a), "GET", "/api/v1/lead-wallet", nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status=%d, want 403", rec.Code)
+	}
+}
+
+// A declined request is never part of the statement, so it cannot be asked for.
+func TestGetLeadWalletEntries_RefusesTheDeclinedKind(t *testing.T) {
+	t.Parallel()
+	claims := tenantClaims([]string{permission.IdentityPermissions.Marketplace.Wallet.Read})
+	for _, s := range ports.ListSpecs() {
+		if err := listquery.Seal(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _, _ := buildApp(t)
+	rec := doRequest(t, wireMux(t, claims, a), "GET", "/api/v1/lead-wallet/entries?kind=declined", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d %s, want 400", rec.Code, rec.Body.String())
 	}
 }

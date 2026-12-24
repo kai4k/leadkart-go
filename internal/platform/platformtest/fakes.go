@@ -7,6 +7,8 @@
 package platformtest
 
 import (
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"context"
 	"sync"
 
@@ -333,3 +335,6 @@ type FakeContactUploadRepository = contactuploadtest.FakeRepository
 func NewFakeContactUploadRepository() *FakeContactUploadRepository {
 	return contactuploadtest.NewFakeRepository()
 }
+
+// DBError is the driver's error for a SQLSTATE, for app tests, which may not import the driver.
+func DBError(code string) error { return &pgconn.PgError{Code: code} }

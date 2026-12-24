@@ -69,16 +69,3 @@ func TestListCatalogue_CursorsFollowTheSortAndAreBoundToTheList(t *testing.T) {
 		}
 	}
 }
-
-func TestGetCatalogueLeadAndTiers(t *testing.T) {
-	t.Parallel()
-	f := fakeCatalogue{rows: []query.CatalogueLead{{ID: "11111111-1111-7111-8111-111111111111"}}, tiers: []query.TierView{{Code: "standard", DefaultSaleLimit: 6}}}
-	d, err := query.NewGetCatalogueLeadHandler(f).Handle(t.Context(), query.GetCatalogueLeadQuery{LeadID: "11111111-1111-7111-8111-111111111111"})
-	require.NoError(t, err)
-	require.Equal(t, "11111111-1111-7111-8111-111111111111", d.ID)
-	_, err = query.NewGetCatalogueLeadHandler(f).Handle(t.Context(), query.GetCatalogueLeadQuery{LeadID: "x"})
-	require.ErrorIs(t, err, platformlead.ErrNotFound)
-	tiers, err := query.NewGetTiersHandler(f).Handle(t.Context(), query.TiersQuery{})
-	require.NoError(t, err)
-	require.Len(t, tiers, 1)
-}

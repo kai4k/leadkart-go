@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
-	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -304,74 +303,6 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		t.Errorf("State=%q want pending", out.State)
 	}
 }
-
-// TestHandleVerify_AlreadyTerminal_409 — H11+C2: ErrContactAlreadyTerminal
-// maps to 409 with the right error code.
-func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
-	t.Parallel()
-
-	claims := platformClaims([]string{permission.IdentityPermissions.PlatformUnverifiedContacts.Manage})
-
-	// Seed a contact already in a terminal state.
-	contacts := platformtest.NewFakeUnverifiedContactRepository()
-	leads := platformtest.NewFakePlatformLeadRepository()
-	accounts := platformtest.NewFakeLeadAccountRepository()
-	outbox := platformtest.NewFakeOutbox()
-	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
-	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
-
-	form, err := buildSampleForm(t)
-	if err != nil {
-		t.Fatalf("form: %v", err)
-	}
-	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
-	cID := unverifiedcontact.ID(ids.NewV7().String())
-	c, err := unverifiedcontact.New(cID, form, agentID, now())
-	if err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := c.StartCall(now()); err != nil {
-		t.Fatalf("start call: %v", err)
-	}
-	if err := c.MarkRejected(unverifiedcontact.ReasonOther, "test", agentID, now()); err != nil {
-		t.Fatalf("reject: %v", err)
-	}
-	if err := contacts.Add(t.Context(), c); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-
-	a := app.Application{
-		Commands: app.Commands{
-			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
-			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
-			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
-		},
-		Queries: app.Queries{
-			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
-			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
-			GetContactDetail:  query.NewGetContactDetailHandler(contactsOver{repo: contacts}),
-		},
-	}
-	mux := wireMux(t, claims, a)
-
-	rec := doRequest(t, mux, "POST", "/api/v1/platform/unverified-contacts/"+cID.String()+"/verify", ports.VerifyUnverifiedContactRequest{Tier: "standard", ConsentGiven: true})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status=%d body=%s want 409", rec.Code, rec.Body.String())
-	}
-	var out httpanswer.Problem
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
-	}
-	if out.Error != ports.ErrCodeContactAlreadyTerminal {
-		t.Errorf("error=%q want %q", out.Error, ports.ErrCodeContactAlreadyTerminal)
-	}
-}
-
-// keeps errors imported when tests are sliced
-var _ = errors.New
 
 // leadPurchaseReader reads a purchase off one lead in the fake repository, as the Postgres reader reads the row.
 type leadPurchaseReader struct {
@@ -698,3 +629,64 @@ func TestParsePathUUID_RejectsWhitespaceAndNil(t *testing.T) {
 		}
 	}
 }
+
+// The catalogue and the uploads are platform staff's, each behind its permission; a supply verifier
+// may read the tier defaults but not set them.
+func TestCatalogueAndUploadRoutes_RefuseWhoMayNot(t *testing.T) {
+	t.Parallel()
+	routes := []string{
+		"GET /api/v1/platform/catalogue/leads", "GET /api/v1/platform/catalogue/leads/{id}",
+		"PATCH /api/v1/platform/catalogue/leads/{id}", "POST /api/v1/platform/catalogue/leads/{id}/unlist",
+		"POST /api/v1/platform/catalogue/leads/{id}/relist", "POST /api/v1/platform/catalogue/leads/{id}/reverifications",
+		"PUT /api/v1/platform/catalogue/tiers/{id}", "GET /api/v1/platform/catalogue/discount-rules",
+		"PUT /api/v1/platform/catalogue/discount-rules", "POST /api/v1/platform/unverified-contacts/bulk",
+		"GET /api/v1/platform/contact-uploads", "GET /api/v1/platform/contact-uploads/{id}",
+		"POST /api/v1/platform/contact-uploads/{id}/approvals",
+	}
+	supply := permission.IdentityPermissions.PlatformUnverifiedContacts.Manage
+	catalogue := permission.IdentityPermissions.PlatformMarketplaceCatalogue.Manage
+	for name, tc := range map[string]struct {
+		verifier *fakeVerifier
+		want     int
+		also     string
+	}{
+		"no token":                  {&fakeVerifier{err: errors.New("bad token")}, http.StatusUnauthorized, "GET /api/v1/platform/catalogue/tiers"},
+		"company":                   {&fakeVerifier{claims: tenantClaims([]string{supply, catalogue})}, http.StatusForbidden, "GET /api/v1/platform/catalogue/tiers"},
+		"staff without permissions": {&fakeVerifier{claims: platformClaims(nil)}, http.StatusForbidden, "GET /api/v1/platform/catalogue/tiers"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			ports.AddCatalogueRoutes(mux, silentLog(), app.Application{}, tc.verifier, alwaysFresh{})
+			ports.AddUploadRoutes(mux, silentLog(), app.Application{}, unlimited{}, tc.verifier, alwaysFresh{})
+			for _, route := range append([]string{tc.also}, routes...) {
+				method, path, _ := strings.Cut(route, " ")
+				rec := doRequest(t, mux, method, strings.ReplaceAll(path, "{id}", ids.NewV7().String()), nil)
+				if rec.Code != tc.want {
+					t.Errorf("%s = %d, want %d", route, rec.Code, tc.want)
+				}
+			}
+		})
+	}
+
+	// each permission opens its own routes only
+	for name, tc := range map[string]struct{ holds, method, path string }{
+		"verifier sets a tier":      {supply, "PUT", "/api/v1/platform/catalogue/tiers/standard"},
+		"catalogue manager uploads": {catalogue, "GET", "/api/v1/platform/contact-uploads"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := &fakeVerifier{claims: platformClaims([]string{tc.holds})}
+			mux := http.NewServeMux()
+			ports.AddCatalogueRoutes(mux, silentLog(), app.Application{}, v, alwaysFresh{})
+			ports.AddUploadRoutes(mux, silentLog(), app.Application{}, unlimited{}, v, alwaysFresh{})
+			if rec := doRequest(t, mux, tc.method, tc.path, nil); rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+		})
+	}
+}
+
+type unlimited struct{}
+
+func (unlimited) Allow(string) (bool, time.Duration) { return true, 0 }

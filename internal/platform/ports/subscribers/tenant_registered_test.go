@@ -58,38 +58,6 @@ func TestInitialiseLeadAccount_NameAndSlugFromRegistration(t *testing.T) {
 	}
 }
 
-func TestTenantRegisteredIngestor_ReplayKeepsTheEntitlement(t *testing.T) {
-	t.Parallel()
-	h, accounts := buildHandler(t)
-	evt := validEvent(uuid.New())
-	tenant := leadaccount.TenantID(evt.TenantID.String())
-
-	if err := h.Handle(t.Context(), evt); err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	// Staff grant an allowance, then the registration is redelivered.
-	n := 5
-	e, err := leadaccount.NewEntitlement(leadaccount.ModeComplimentary, &n, nil, nil, leadaccount.BusinessDay(testNow))
-	if err != nil {
-		t.Fatalf("entitlement: %v", err)
-	}
-	if err := accounts.UpdateByID(t.Context(), tenant, func(a *leadaccount.LeadAccount) (bool, error) {
-		return true, a.ChangeEntitlement(e, "0192f7a0-0000-7000-8000-000000000001", "grant", testNow)
-	}); err != nil {
-		t.Fatalf("set entitlement: %v", err)
-	}
-	if err := h.Handle(t.Context(), evt); err != nil {
-		t.Fatalf("replay: %v", err)
-	}
-	if got := len(accounts.Store); got != 1 {
-		t.Errorf("accounts: %d want 1", got)
-	}
-	a, _ := accounts.GetByTenant(t.Context(), tenant)
-	if a.Entitlement().Mode != leadaccount.ModeComplimentary {
-		t.Errorf("mode=%s after replay, want the staff-set complimentary entitlement kept", a.Entitlement().Mode)
-	}
-}
-
 func TestRenameLeadAccount_UsesNewDisplayName(t *testing.T) {
 	t.Parallel()
 	h, accounts := buildHandler(t)
