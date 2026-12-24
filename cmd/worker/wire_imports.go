@@ -3,30 +3,9 @@
 // chunk, each chunk applied and counted once (the chunk ledger).
 package main
 
-import (
-	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
-	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
-	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
-)
+import importsservice "github.com/leadkart/leadkart-go/internal/imports/service"
 
-// wireImports wires the chunk subscribers: the inbox's apply (its claimed-keys read model, its rows and
-// the cascade's outbox) and the log's record, one ingest every kind's subscriber hands its chunk to.
+// wireImports wires the imports module's chunk subscribers.
 func wireImports(deps hostDeps) moduleWiring {
-	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
-	importLog := importsadapters.NewImportLogRepository(pool, tx)
-	apply := importscommand.NewApplyChunkHandler(importLog.Chunks(), importsadapters.NewClaimedKeys(pool, tx),
-		importsadapters.NewInboxRepository(pool, tx), importsadapters.NewOutboxEnqueuer(), deps.Now, logger)
-	ingest := importssubscribers.NewChunkIngest(tx, apply, importscommand.NewRecordChunkHandler(importLog.Chunks(), importLog))
-
-	// identity.members_imported.v1 / identity.member_import_refused.v1: the team import's log line.
-	handlers := importssubscribers.Handlers(importssubscribers.NewIdentityChunksSubscriber(ingest))
-	// purchase.suppliers_imported.v1 / purchase.opening_payables_imported.v1
-	handlers = append(handlers, importssubscribers.PurchaseHandlers(importssubscribers.NewPurchaseChunksSubscriber(ingest))...)
-	// inventory.products_imported.v1 / inventory.batches_imported.v1
-	handlers = append(handlers, importssubscribers.InventoryHandlers(importssubscribers.NewInventoryChunksSubscriber(ingest))...)
-	// orders.customer_accounts_imported.v1 / orders.opening_receivables_imported.v1
-	handlers = append(handlers, importssubscribers.OrdersHandlers(importssubscribers.NewOrdersChunksSubscriber(ingest))...)
-	// crm.customers_imported.v1
-	handlers = append(handlers, importssubscribers.CRMHandlers(importssubscribers.NewCRMChunksSubscriber(ingest))...)
-	return moduleWiring{handlers: handlers}
+	return moduleWiring{handlers: importsservice.NewEventHandlers(deps.Pool, deps.Tx, deps.Now, deps.Log)}
 }

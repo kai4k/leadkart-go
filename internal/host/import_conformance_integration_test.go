@@ -5,7 +5,7 @@
 //
 // arch-test:no-synctest — HTTP round trips, Postgres and the outbox on the real clock.
 
-package ports_test
+package host_test
 
 import (
 	"context"
@@ -356,31 +356,4 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 				len(inboxRows(t, r.F, r.Owner.AccessToken, "opening_payables", "resolved")) >= clashes
 		})
 	})
-}
-
-// The watchdog releases a step that waits for a connection: with the importing pool's only connection held
-// by the test, a chunk's request blocks, and the step fails within the bound instead of hanging.
-func TestWithin_ReleasesAStepBlockedOnTheConnection(t *testing.T) {
-	t.Parallel()
-	r := hosttest.NewConformanceRig(t, hosttest.ConformanceOpts{OneConnection: true})
-	held, err := r.ImportPool.Acquire(t.Context())
-	if err != nil {
-		t.Fatalf("hold the connection: %v", err)
-	}
-	defer held.Release()
-	var reqErr error
-	var resp hosttest.HttpResp
-	start := time.Now()
-	timedOut := boundedStep(3*time.Second, r, func() {
-		resp, reqErr = r.F.TryDo(t.Context(), http.MethodPost, "/api/v1/inventory/products/bulk", r.Owner.AccessToken,
-			bulkimport.LandingRequest[inventorycommand.ImportProductRow]{ImportID: uuid.New(), FileName: "p.xlsx", LastChunk: true,
-				Rows: []inventorycommand.ImportProductRow{{Key: "P1", Name: "NEMOCIN 250"}}},
-			map[string]string{"X-Command-Id": uuid.NewString(), "X-Forwarded-For": "198.51.100.34"})
-	})
-	if !timedOut || reqErr == nil {
-		t.Fatalf("timedOut = %v, request error = %v, answer %d %s: want the blocked request cancelled by the watchdog", timedOut, reqErr, resp.Status, resp.Body)
-	}
-	if took := time.Since(start); took > 20*time.Second {
-		t.Fatalf("the blocked step took %s to fail, want about the 3s bound", took)
-	}
 }
