@@ -338,6 +338,12 @@ func invoiceLines(v *ordersquery.InvoiceView) ([]documentsquery.LineFacts, error
 			GSTRateBps: it.GstRateBps, TaxablePaise: taxable, CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst,
 			AmountPaise: taxable + cgst + sgst + igst,
 		}
+		line.FreeQuantity = int64(it.FreeQuantity)
+		if it.SchemeValuation == commercepolicy.SchemeDiscountEquivalent && it.FreeQuantity > 0 {
+			// shown as billed plus free at the line's rate, with the free value taken off again
+			line.Quantity += line.FreeQuantity
+			line.SchemeDiscountPaise = line.FreeQuantity * it.UnitSalePaise
+		}
 		for _, batch := range it.Batches {
 			line.Batches = append(line.Batches, documentsquery.BatchFacts{
 				Number: batch.BatchNumber, ExpiryMonth: batch.ExpiryMonth, ManufacturedOn: batch.ManufacturedOn,

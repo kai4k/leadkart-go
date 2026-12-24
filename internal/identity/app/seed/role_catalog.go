@@ -259,7 +259,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discountApprover, marketplaceRead,
-				reportsSalesFull, exportsSalesChain),
+				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage}),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,

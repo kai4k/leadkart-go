@@ -44,6 +44,10 @@ type LineItemView struct {
 	GstRateBps     int32
 	HSN            string
 	RateOverridden bool
+	// SchemeID, FreeQuantity and SchemeValuation are [quotation.LineItem]'s.
+	SchemeID        string
+	FreeQuantity    int32
+	SchemeValuation string
 	// Batches are the batches the line ships, on invoice lines only.
 	Batches []quotation.LineBatch
 }
@@ -253,6 +257,7 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
+			SchemeID: li.SchemeID, FreeQuantity: li.FreeQuantity, SchemeValuation: li.SchemeValuation,
 			Batches: li.Batches,
 		}
 	}

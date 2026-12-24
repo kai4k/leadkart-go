@@ -110,6 +110,10 @@ type Commands struct {
 	// customers' open bills and opening differences, each carrying the row's source key. Nil until the
 	// composition root wires it with its readers.
 	ImportOpeningReceivables *command.ImportOpeningReceivablesHandler
+	// CreateScheme, UpdateScheme and SetSchemeActive keep the x + y free schemes (PBI-25).
+	CreateScheme    command.CreateSchemeHandler
+	UpdateScheme    command.UpdateSchemeHandler
+	SetSchemeActive command.SetSchemeActiveHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -187,4 +191,9 @@ type Queries struct {
 	// one slip with the cheques a printed slip lists.
 	ListDepositSlips query.ListDepositSlipsPageHandler
 	GetDepositSlip   query.GetDepositSlipHandler
+	// Schemes reads the free schemes: the list, one scheme and those that apply to a quotation.
+	ListSchemes            query.ListSchemesHandler
+	GetScheme              query.GetSchemeHandler
+	UnknownSchemeCustomers query.UnknownSchemeCustomersHandler
+	ApplicableSchemes      query.ApplicableSchemesHandler
 }

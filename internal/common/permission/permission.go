@@ -280,6 +280,9 @@ type ordersChequesPermissions struct{ Reconcile string }
 type ordersCustomersPermissions struct{ Import string }
 
 // ordersPermissions groups the Orders bounded context surface (ADR 0063).
+// ordersSchemesPermissions: Manage creates and changes free schemes; reading them takes Quotations.Read.
+type ordersSchemesPermissions struct{ Manage string }
+
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
 	Orders     ordersOrdersPermissions
@@ -291,6 +294,7 @@ type ordersPermissions struct {
 	Credit     ordersCreditPermissions
 	Cheques    ordersChequesPermissions
 	Customers  ordersCustomersPermissions
+	Schemes    ordersSchemesPermissions
 }
 
 // purchasePermissions group the Purchase bounded context surface (purchase-design.md, owner answers
@@ -578,6 +582,7 @@ var IdentityPermissions = struct {
 
 		// ADR 0081: the workbook importer's customer accounts and opening bills.
 		Customers: ordersCustomersPermissions{Import: "orders.customers.import"},
+		Schemes:   ordersSchemesPermissions{Manage: "orders.schemes.manage"},
 	},
 
 	Notifications: notificationsPermissions{
@@ -710,6 +715,7 @@ func allNames() []string {
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
 		p.Orders.Targets.Manage,
+		p.Orders.Schemes.Manage,
 		p.Orders.Discounts.Approve,
 		p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve,
 		p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile,

@@ -432,6 +432,7 @@ func LineItems(lines []quotation.LineItem) []OrderLineItem {
 	for i, l := range lines {
 		items[i] = OrderLineItem{
 			ProductID: l.ProductID, SKU: l.SKU, Quantity: l.Quantity, UnitSalePaise: l.UnitSalePaise, GstRateBps: l.GstRateBps,
+			FreeQuantity: l.FreeQuantity,
 		}
 	}
 	return items

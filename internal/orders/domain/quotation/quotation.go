@@ -75,9 +75,18 @@ type LineItem struct {
 	// invoice prints it; GSTR-1 summarises by it).
 	HSN            string
 	RateOverridden bool
+	// SchemeID is the free-quantity scheme the line was priced under, "" when none. FreeQuantity are
+	// the units it gives: reserved and shipped with Quantity, worth nothing. SchemeValuation is how the
+	// company presented schemes when the line was priced (pricing.scheme_valuation), frozen with it.
+	SchemeID        string
+	FreeQuantity    int32
+	SchemeValuation string
 	// Batches are the batches an invoice line ships; a quotation's or order's line has none.
 	Batches []LineBatch
 }
+
+// Units is what leaves the warehouse for the line: billed and free.
+func (li LineItem) Units() int64 { return int64(li.Quantity) + int64(li.FreeQuantity) }
 
 // LineBatch is the part of an invoice line shipped from one batch.
 type LineBatch struct {
@@ -107,6 +116,12 @@ func (li LineItem) Validate() error {
 	}
 	if err := textlimit.NoNUL("hsn", li.HSN); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := textlimit.NoNUL("scheme_id", li.SchemeID); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if li.FreeQuantity < 0 {
+		return fmt.Errorf("%w: line.free_quantity must not be negative (got %d)", ErrInvalid, li.FreeQuantity)
 	}
 	if li.Quantity <= 0 {
 		return fmt.Errorf("%w: line.quantity must be positive (got %d)", ErrInvalid, li.Quantity)

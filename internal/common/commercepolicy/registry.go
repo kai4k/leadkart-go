@@ -86,8 +86,8 @@ var registry = []Setting{
 	{Key: "pricing.rate_override", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.RateOverride }},
 	{Key: "pricing.discount_enabled", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.DiscountEnabled }},
 	{Key: "pricing.discount_max_bps", InUse: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Pricing.DiscountMaxBps }},
-	{Key: "pricing.scheme_enabled", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.SchemeEnabled }},
-	{Key: "pricing.scheme_valuation", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{SchemeFreeQuantity, SchemeDiscountEquivalent}, ptr: func(p *Policy) any { return &p.Pricing.SchemeValuation }},
+	{Key: "pricing.scheme_enabled", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.SchemeEnabled }},
+	{Key: "pricing.scheme_valuation", InUse: true, TaxManage: true, Kind: KindEnum, Options: []string{SchemeFreeQuantity, SchemeDiscountEquivalent}, ptr: func(p *Policy) any { return &p.Pricing.SchemeValuation }},
 
 	{Key: "invoice.round_off", InUse: true, TaxManage: true, Kind: KindEnum, Options: []string{RoundOffNone, RoundOffNearestRupee}, ptr: func(p *Policy) any { return &p.Invoice.RoundOff }},
 

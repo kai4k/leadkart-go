@@ -42,11 +42,11 @@
 {{range . -}}
 <tr>
 <td>{{.No}}</td>
-<td>{{.Description}}</td>
+<td>{{.Description}}{{with .SchemeDiscountPaise}}<div>Less scheme discount {{money .}}</div>{{end}}</td>
 <td>{{.HSN}}</td>
 <td>{{range .Batches}}<div>{{.Number}}</div>{{with .ManufacturedOn}}<div>Mfg {{date .}}</div>{{end}}{{end}}</td>
 <td>{{range .Batches}}<div>{{month .ExpiryMonth}}</div>{{end}}</td>
-<td class="num">{{.Quantity}} {{.Unit}}</td>
+<td class="num">{{.Quantity}}{{if and .FreeQuantity (not .SchemeDiscountPaise)}} + {{.FreeQuantity}} free{{end}} {{.Unit}}</td>
 <td class="num">{{money .UnitMRPPaise}}</td>
 <td class="num">{{money .RatePaise}}</td>
 <td class="num">{{bps .DiscountBps}}</td>

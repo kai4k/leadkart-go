@@ -1830,6 +1830,7 @@ orders.order_confirmed.v1 customer_lead_id string required
 orders.order_confirmed.v1 grand_total_paise integer required
 orders.order_confirmed.v1 items array required
 orders.order_confirmed.v1 items[] object required
+orders.order_confirmed.v1 items[].free_quantity integer optional
 orders.order_confirmed.v1 items[].gst_rate_bps integer required
 orders.order_confirmed.v1 items[].product_id string required
 orders.order_confirmed.v1 items[].quantity integer required
@@ -1895,6 +1896,7 @@ orders.order_reopened.v1 tenant_id string required
 orders.order_stock_reservation_retried.v1 $ object required
 orders.order_stock_reservation_retried.v1 items array required
 orders.order_stock_reservation_retried.v1 items[] object required
+orders.order_stock_reservation_retried.v1 items[].free_quantity integer optional
 orders.order_stock_reservation_retried.v1 items[].gst_rate_bps integer required
 orders.order_stock_reservation_retried.v1 items[].product_id string required
 orders.order_stock_reservation_retried.v1 items[].quantity integer required

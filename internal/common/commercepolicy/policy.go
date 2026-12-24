@@ -245,7 +245,7 @@ func Default() Policy {
 		},
 		Pricing: Pricing{
 			RateOverride: true, DiscountEnabled: true, DiscountMaxBps: 10000,
-			SchemeEnabled: true, SchemeValuation: SchemeFreeQuantity,
+			SchemeEnabled: false, SchemeValuation: SchemeFreeQuantity,
 		},
 		Invoice: Invoice{RoundOff: RoundOffNone},
 		Tax: Tax{

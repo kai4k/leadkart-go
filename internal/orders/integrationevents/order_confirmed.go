@@ -15,6 +15,8 @@ type OrderLineItem struct {
 	Quantity      int32  `json:"quantity"`
 	UnitSalePaise int64  `json:"unit_sale_paise"`
 	GstRateBps    int32  `json:"gst_rate_bps"`
+	// FreeQuantity are a scheme's free units: reserved with Quantity, worth nothing.
+	FreeQuantity int32 `json:"free_quantity,omitzero"`
 }
 
 // OrderConfirmedV1 signals an Order moved to `confirmed` (token paid, stock to

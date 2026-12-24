@@ -42,6 +42,7 @@ var privilegeRevokingMigrations = []string{
 	"20261230010005_documents_lane_tables_kept.sql",
 	"20261231900004_platform_lead_discount_rule_kept.sql",
 	"20261231900006_dispatch_order_invoices.sql",
+	"20261231900007_orders_schemes.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -145,6 +146,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"orders.receipt_effect_dismissals": {"SELECT", "INSERT"},
 		// An order's batch allocations are superseded, never deleted (sales rules W1).
 		"orders.order_batch_allocations": {"SELECT", "INSERT", "UPDATE"},
+		// A scheme is switched off, never deleted; its customer list is versioned.
+		"orders.schemes":          {"SELECT", "INSERT", "UPDATE"},
+		"orders.scheme_customers": {"SELECT", "INSERT"},
 		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},

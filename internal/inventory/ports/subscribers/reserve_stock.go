@@ -134,7 +134,7 @@ func aggregateLines(items []ordersevents.OrderLineItem) []command.ReserveLine {
 			byProduct[it.ProductID] = l
 			order = append(order, it.ProductID)
 		}
-		l.Quantity += int64(it.Quantity)
+		l.Quantity += int64(it.Quantity) + int64(it.FreeQuantity)
 		l.UnitSalePaise = max(l.UnitSalePaise, it.UnitSalePaise)
 	}
 	lines := make([]command.ReserveLine, 0, len(order))

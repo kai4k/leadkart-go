@@ -31,17 +31,20 @@ type jsonLineBatch struct {
 }
 
 type jsonLineItem struct {
-	ProductID      string `json:"product_id"`
-	SKU            string `json:"sku"`
-	Description    string `json:"description"`
-	Quantity       int32  `json:"quantity"`
-	UnitMrpPaise   int64  `json:"unit_mrp_paise"`
-	ListRatePaise  int64  `json:"list_rate_paise"`
-	DiscountBps    int32  `json:"discount_bps"`
-	UnitSalePaise  int64  `json:"unit_sale_paise"`
-	GstRateBps     int32  `json:"gst_rate_bps"`
-	HSN            string `json:"hsn"`
-	RateOverridden bool   `json:"rate_overridden,omitempty"`
+	ProductID       string `json:"product_id"`
+	SKU             string `json:"sku"`
+	Description     string `json:"description"`
+	Quantity        int32  `json:"quantity"`
+	UnitMrpPaise    int64  `json:"unit_mrp_paise"`
+	ListRatePaise   int64  `json:"list_rate_paise"`
+	DiscountBps     int32  `json:"discount_bps"`
+	UnitSalePaise   int64  `json:"unit_sale_paise"`
+	GstRateBps      int32  `json:"gst_rate_bps"`
+	HSN             string `json:"hsn"`
+	RateOverridden  bool   `json:"rate_overridden,omitempty"`
+	SchemeID        string `json:"scheme_id,omitempty"`
+	FreeQuantity    int32  `json:"free_quantity,omitempty"`
+	SchemeValuation string `json:"scheme_valuation,omitempty"`
 	// Batches are on invoice lines only.
 	Batches []jsonLineBatch `json:"batches,omitzero"`
 }
@@ -127,6 +130,7 @@ func lineItemToJSON(li quotation.LineItem) jsonLineItem {
 		Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 		ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 		UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
+		SchemeID: li.SchemeID, FreeQuantity: li.FreeQuantity, SchemeValuation: li.SchemeValuation,
 	}
 }
 
@@ -141,6 +145,7 @@ func lineItemFromJSON(j jsonLineItem) quotation.LineItem {
 		Quantity: j.Quantity, UnitMrpPaise: j.UnitMrpPaise,
 		ListRatePaise: j.ListRatePaise, DiscountBps: j.DiscountBps,
 		UnitSalePaise: j.UnitSalePaise, GstRateBps: j.GstRateBps, HSN: j.HSN, RateOverridden: j.RateOverridden,
+		SchemeID: j.SchemeID, FreeQuantity: j.FreeQuantity, SchemeValuation: j.SchemeValuation,
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
@@ -436,6 +437,8 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 		code = errCodeDiscountOverCompanyCap
 	case errors.Is(err, quotation.ErrRateOverrideNotAllowed):
 		code = errCodeRateOverrideNotAllowed
+	case errors.Is(err, command.ErrSchemesOff), errors.Is(err, command.ErrSchemeNotApplicable):
+		return writeSchemeRefusal(w, err)
 	default:
 		return false
 	}
@@ -563,7 +566,7 @@ func toCmdItems(w http.ResponseWriter, in []QuotationLineRequest) ([]command.Quo
 		if !ok {
 			return nil, false
 		}
-		out[i] = command.QuotationLine{ProductID: product, Quantity: li.Quantity, DiscountBps: li.DiscountBps, RatePaise: li.UnitRatePaise}
+		out[i] = command.QuotationLine{ProductID: product, Quantity: li.Quantity, DiscountBps: li.DiscountBps, RatePaise: li.UnitRatePaise, SchemeID: li.SchemeID}
 	}
 	return out, true
 }
@@ -576,6 +579,11 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
+		}
+		out[i].SchemeID, out[i].FreeQuantity = li.SchemeID, li.FreeQuantity
+		if li.FreeQuantity > 0 && li.SchemeValuation == commercepolicy.SchemeDiscountEquivalent {
+			out[i].DisplayQuantity = li.Quantity + li.FreeQuantity
+			out[i].SchemeDiscountPaise = int64(li.FreeQuantity) * li.UnitSalePaise
 		}
 		for _, b := range li.Batches {
 			out[i].Batches = append(out[i].Batches, LineBatchDto(b))

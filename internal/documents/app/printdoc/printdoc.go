@@ -81,6 +81,10 @@ type Line struct {
 	SGSTPaise    int64
 	IGSTPaise    int64
 	AmountPaise  int64
+	// FreeQuantity are a scheme's free units. SchemeDiscountPaise is set when they are shown as a
+	// discount: Quantity then includes them. Omitted when zero, so earlier documents keep their version.
+	FreeQuantity        int64 `json:"free_quantity,omitzero"`
+	SchemeDiscountPaise int64 `json:"scheme_discount_paise,omitzero"`
 }
 
 // TaxRow is the tax of one HSN at one rate.

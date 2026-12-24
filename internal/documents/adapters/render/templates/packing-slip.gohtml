@@ -20,7 +20,7 @@
 <td>{{.Description}}</td>
 <td>{{range .Batches}}<div>{{.Number}} ({{.Quantity}})</div>{{end}}</td>
 <td>{{range .Batches}}<div>{{month .ExpiryMonth}}</div>{{end}}</td>
-<td class="num">{{.Quantity}} {{.Unit}}</td>
+<td class="num">{{.Quantity}}{{if and .FreeQuantity (not .SchemeDiscountPaise)}} + {{.FreeQuantity}} free{{end}} {{.Unit}}</td>
 </tr>
 {{end -}}
 </tbody>

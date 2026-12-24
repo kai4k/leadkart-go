@@ -95,7 +95,7 @@ func summarise(items []quotation.LineItem, amounts []quotation.LineAmount) ([]Ta
 			out = append(out, TaxLine{HSNCode: k.hsn, UQC: UQCPacks, GSTRateBps: k.rate})
 		}
 		a := amounts[i]
-		out[j].Quantity += int64(it.Quantity)
+		out[j].Quantity += it.Units()
 		out[j].TaxableValuePaise += a.TaxablePaise
 		out[j].CGSTPaise += a.Tax.CGST
 		out[j].SGSTPaise += a.Tax.SGST
