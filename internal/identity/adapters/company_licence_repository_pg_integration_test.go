@@ -54,6 +54,10 @@ func TestCompanyLicenceRepository_LimitDuplicateAndTenantIsolation(t *testing.T)
 	require.NoError(t, err)
 	require.Empty(t, theirs)
 
+	// An inactive licence still counts toward the limit.
+	require.NoError(t, repo.UpdateByID(ctx, own.ID(), first.ID(), func(l *companylicence.Licence) (bool, error) {
+		return l.Deactivate(at), nil
+	}))
 	for n := 2; n < companylicence.MaxPerCompany; n++ {
 		require.NoError(t, repo.Add(ctx, licence(n)))
 	}

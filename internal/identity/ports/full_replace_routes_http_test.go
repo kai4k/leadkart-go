@@ -34,3 +34,21 @@ func TestFullReplaceRoutes_AnOmittedFieldIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A role write that names nothing, or leaves out what it must carry, is a 400, never a silent default.
+func TestRoleWrites_ABodyThatNamesNothingIsRefused(t *testing.T) {
+	t.Parallel()
+	role := "/api/v1/roles/" + azRole
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPatch, role, `{}`},
+		{http.MethodPatch, role, `null`},
+		{http.MethodPost, "/api/v1/roles", `{"name":"Rep"}`},
+		{http.MethodPut, role + "/permissions", `{}`},
+	} {
+		rec := azServe(t, bodyImpersonating(permission.IdentityPermissions.Roles.Create, permission.IdentityPermissions.Roles.Update), tc.method, tc.path, tc.body)
+		var er ports.ErrorResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &er); err != nil || rec.Code != http.StatusBadRequest || er.Error != ports.ErrCodeInvalidBody {
+			t.Errorf("%s %s %s: %d %s, want 400 %s", tc.method, tc.path, tc.body, rec.Code, rec.Body, ports.ErrCodeInvalidBody)
+		}
+	}
+}

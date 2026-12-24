@@ -95,6 +95,14 @@ func TestPermissionRequestRepository(t *testing.T) {
 		if len(next.Items) != 1 || next.Items[0].ID() != oldest.ID() || next.HasMore {
 			t.Fatalf("second page = %v (has_more %v), want [oldest] and no more", ids3(next), next.HasMore)
 		}
+		// What a departure cancels: this member's pending requests, never a decided one or another company's.
+		mine, err := reqs.GetPendingForMembership(ctx, tn.ID(), requester)
+		if err != nil || len(mine) != 3 || mine[0].ID() != newest.ID() || mine[2].ID() != oldest.ID() {
+			t.Fatalf("pending for the member = %d, %v; want newest, middle, oldest", len(mine), err)
+		}
+		if theirs, err := reqs.GetPendingForMembership(ctx, tn.ID(), otherRequester); err != nil || len(theirs) != 0 {
+			t.Fatalf("another company's member = %d, %v; want none", len(theirs), err)
+		}
 		// RLS: the other tenant's scope sees only its own pending request.
 		otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.ID().String()))
 		theirs, err := reqs.ListPendingInTenant(otherCtx, other.ID(), newestFirst, 10, pagination.Cursor{})

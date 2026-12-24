@@ -139,3 +139,47 @@ func TestSuspendTenant_GuardErrorWrapped(t *testing.T) {
 		t.Fatal("guard driver error must NOT collapse to ErrPlatformTenantUndeletable")
 	}
 }
+
+// C5-1: a form loaded at an older company version is refused by every section,
+// told the current version, and nothing changes.
+func TestUpdateTenantSections_AStaleVersionIsRefused(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := newFakeTenantRepo()
+	tn := newTenant(t)
+	if err := repo.Add(ctx, tn); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	now := func() time.Time { return testNow }
+	stale := tn.Version() + 1
+
+	for name, err := range map[string]error{
+		"profile": command.NewUpdateTenantProfileHandler(repo, now).Handle(ctx, command.UpdateTenantProfileCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale, LegalName: "Other Pharma", DisplayName: "Other",
+		}),
+		"statutory": command.NewUpdateTenantStatutoryHandler(repo, now).Handle(ctx, command.UpdateTenantStatutoryCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale,
+		}),
+		"admin contact": command.NewUpdateTenantAdminContactHandler(repo, now).Handle(ctx, command.UpdateTenantAdminContactCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale,
+		}),
+		"settings": command.NewUpdateTenantSettingsHandler(repo, now).Handle(ctx, command.UpdateTenantSettingsCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale, MinLength: 12, MaxFailedAttempts: 5, LockoutMinutes: 15,
+		}),
+		"display preferences": command.NewUpdateTenantDisplayPreferencesHandler(repo, now).Handle(ctx, command.UpdateTenantDisplayPreferencesCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale, Locale: "en-IN", TimeZone: "Asia/Kolkata", DateFormat: "DD/MM/YYYY", Currency: "INR",
+		}),
+	} {
+		var conflict tenant.VersionConflictError
+		if !errors.As(err, &conflict) || conflict.Current != tn.Version() {
+			t.Errorf("%s: err = %v, want VersionConflictError with the current version", name, err)
+		}
+	}
+	got, err := repo.GetByID(ctx, tn.ID())
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.LegalName() != "Acme Pharma Pvt Ltd" {
+		t.Errorf("a refused edit changed the legal name to %q", got.LegalName())
+	}
+}

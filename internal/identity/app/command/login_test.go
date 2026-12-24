@@ -852,6 +852,9 @@ func TestLogin_HappyPath_PermissionsClaimSorted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("issuer.Verify: %v", err)
 	}
+	if !slices.Contains(claims.Permissions, permission.IdentityPermissions.Users.View) || len(claims.Permissions) < 2 {
+		t.Errorf("permissions claim misses the granted ones: %v", claims.Permissions)
+	}
 	if !slices.IsSorted(claims.Permissions) {
 		t.Errorf("permissions claim not sorted: %v", claims.Permissions)
 	}
@@ -2307,33 +2310,6 @@ func TestLogin_CorrectPasswordWhileConcurrentFailuresLockTheAccount_IsRefusedAnd
 	}
 	if len(fams) != 0 {
 		t.Fatalf("%d sessions exist for a login that was answered locked", len(fams))
-	}
-}
-
-// Nine wrong passwords and then the right one signs in (the threshold-crossing
-// attempt's password is still checked); and ten wrong ones lock. Both are the
-// behaviour before the registration moved ahead of the verify.
-func TestLogin_NineWrongThenTheRightOneSignsIn_AndTheLockItSetItselfIsCleared(t *testing.T) {
-	t.Parallel()
-	rig := newLoginRig(t)
-	const plain = "correct horse battery staple"
-	p := newTestPerson(t)
-	tn := newTenantWithSlug(t, "acme")
-	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m, plain)
-	if err := rig.tenants.Add(t.Context(), tn); err != nil {
-		t.Fatal(err)
-	}
-	for range person.MaxFailedLogins - 1 {
-		if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "wrong"}); !errors.Is(err, command.ErrInvalidCredentials) {
-			t.Fatalf("wrong password = %v", err)
-		}
-	}
-	if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "test"}); err != nil {
-		t.Fatalf("the right password at the threshold-crossing attempt = %v, want success", err)
-	}
-	if l := loginOf(t, rig.logins, m.ID()); l.IsLocked(testNow) || l.FailedLoginCount() != 0 {
-		t.Fatalf("count %d locked=%v after a successful login, want cleared", l.FailedLoginCount(), l.IsLocked(testNow))
 	}
 }
 

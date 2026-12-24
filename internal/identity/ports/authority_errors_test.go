@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 )
 
 // ADR 0079 amendment fix round 1: a change the database rolled back in a deadlock (two email
@@ -43,6 +44,7 @@ func TestAuthorityRefusals_StatusAndCode(t *testing.T) {
 	type answer func(http.ResponseWriter, error)
 	roles := func(w http.ResponseWriter, err error) { writeRoleMutationError(w, log, r, err) }
 	users := func(w http.ResponseWriter, err error) { writeUserMutationError(w, log, r, err) }
+	saved := func(w http.ResponseWriter, err error) { writeSavedViewError(w, r, log, err) }
 	for _, c := range []struct {
 		write  answer
 		err    error
@@ -60,6 +62,8 @@ func TestAuthorityRefusals_StatusAndCode(t *testing.T) {
 		{users, authority.ErrLastOwnerProtected, 409, "last_owner_protected"},
 		{users, authority.ErrOwnerProtected, 409, "owner_protected"},
 		{users, authority.ErrManagerNotEligible, 422, "manager_not_eligible"},
+		{users, command.ErrHandoverAssigneeNotEligible, 422, "assignee_not_eligible"},
+		{users, command.ErrHandoverAssigneeLacksPermission, 422, "assignee_not_eligible"},
 		{roles, authority.ErrRoleLevelBreaksReporting, 422, "role_level_breaks_reporting"},
 		{roles, authority.ErrRoleParentNotEligible, 422, "role_parent_not_eligible"},
 		{roles, role.ErrSystemDefault, 409, "role_system_default"},
@@ -73,6 +77,10 @@ func TestAuthorityRefusals_StatusAndCode(t *testing.T) {
 		{users, membership.ErrNotFound, 404, "user_not_found"},
 		{users, membership.ErrLeft, 409, "user_left"},
 		{users, membership.ErrInvalid, 422, "user_invalid"},
+		{saved, savedview.ErrNotFound, 404, "view_not_found"},
+		{saved, savedview.ErrNameTaken, 409, "view_name_taken"},
+		{saved, savedview.ErrUnknownList, 422, "unknown_list"},
+		{saved, savedview.ErrInvalidPayload, 422, "invalid_payload"},
 	} {
 		rec := httptest.NewRecorder()
 		c.write(rec, fmt.Errorf("command: %w", c.err))

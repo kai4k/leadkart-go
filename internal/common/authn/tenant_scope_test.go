@@ -179,6 +179,11 @@ func TestActorMembershipID(t *testing.T) {
 	if got := authn.ActorMembershipID(t.Context()); got != "" {
 		t.Fatalf("no claims: %q", got)
 	}
+	// an impersonation token's membership id is the session's, no membership row: never a creator
+	imp := &tokenclaims.Claims{TenantID: tenantA, MembershipID: m, Act: &tokenclaims.ActClaim{Sub: "operator"}}
+	if got := authn.ActorMembershipID(tenancy.WithID(authn.WithClaims(t.Context(), imp), tenancy.ID(tenantA))); got != "" {
+		t.Fatalf("impersonation: %q", got)
+	}
 }
 
 func TestEffectiveTenantID(t *testing.T) {

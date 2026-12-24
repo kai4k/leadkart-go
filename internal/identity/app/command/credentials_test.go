@@ -607,6 +607,11 @@ func TestPlatformResetPassword_StaffResetsAnyoneButStaffOnlyBySuperUsers(t *test
 		command.PlatformResetPasswordCommand{PersonID: staffer.PersonID(), Actor: op}); !errors.Is(err, authority.ErrInsufficientRank) || len(limiter.keys) != 0 {
 		t.Fatalf("a refused staff reset: %v, %d attempts spent", err, len(limiter.keys))
 	}
+	var tooMany *signin.TooManyAttemptsError
+	if _, err := w.staffResetterWithin(&budget{allow: 0}).Handle(t.Context(),
+		command.PlatformResetPasswordCommand{PersonID: owner.PersonID(), Actor: op}); !errors.As(err, &tooMany) {
+		t.Fatalf("operator out of budget: %v, want signin.TooManyAttemptsError", err)
+	}
 }
 
 // ADR 0079 amendment, goal 8 (the design's forgot password; ADR 0078 left the reset to staff):
@@ -1332,5 +1337,26 @@ func TestRegisterTenant_ReturningOwnersLoginIsTheNewCompanys(t *testing.T) {
 	wantInitialPassword(t, deps.logins, out.MembershipID, cmd.AdminPassword, 3*time.Hour, nil, "", "")
 	if loginOf(t, deps.logins, inY.ID()).PasswordHash() != yBefore {
 		t.Fatal("the registration changed the owner's login in another company")
+	}
+}
+
+// One person has one pending request across companies; another company's request is named, not leaked.
+func TestEmailChangeRequests_AnotherCompanysPendingRequestIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	exec := w.member(t, w.exec)
+	p := personFor(t, w.persons, exec.PersonID())
+	other, err := emailchange.New(emailchange.ID(ids.NewV7().String()), tenancy.ID(awID(8400)), memberid.ID(awID(8401)), p.ID(), p.Email(),
+		mustAddr(t, "first@example.com"), "r", emailchange.ApproverCompany, authority.RankUser.Int(), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.requests.Add(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.workflow().Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		NewEmail: mustAddr(t, "second@example.com"), Reason: "r", Actor: credActor(t, exec, authority.RankUser)})
+	if !errors.Is(err, command.ErrEmailChangePending) {
+		t.Fatalf("got %v, want ErrEmailChangePending", err)
 	}
 }

@@ -234,15 +234,6 @@ func TestResolveForLoaded_SkipsMembershipFetch(t *testing.T) {
 	}
 }
 
-func TestResolveForLoaded_RejectsNil(t *testing.T) {
-	t.Parallel()
-	res := permissions.NewResolver(membersWith(t), rolesWith(t), time.Now)
-	_, err := res.ResolveForLoaded(t.Context(), nil)
-	if err == nil {
-		t.Fatal("ResolveForLoaded(nil) expected error")
-	}
-}
-
 // ----- ResolveAuth (Task 22 — JWT claim wiring) -----------------------------
 
 // newSuperAdminRole constructs a role with isSuperAdmin=true.
@@ -318,48 +309,7 @@ func TestResolveAuth_AnySuperRoleAssigned_IsSuperUserTrue(t *testing.T) {
 	}
 }
 
-func TestResolveAuth_RejectsNil(t *testing.T) {
-	t.Parallel()
-	res := permissions.NewResolver(membersWith(t), rolesWith(t), time.Now)
-	_, err := res.ResolveAuth(t.Context(), nil)
-	if err == nil {
-		t.Fatal("ResolveAuth(nil) expected error")
-	}
-}
-
-// ----- Hierarchy resolution (ADR 0054 Option A) ------------------------------
-
-// ADR 0054 Option A: hierarchy is ORGANIZATIONAL only (no permission
-// inheritance). Permission resolution remains flat-per-role; the
-// parent_role_id chain is consumed by approval workflows (ADR 0055),
-// NOT by the resolver. The inheritance-semantic tests were removed
-// with the resolver's transitive walk.
-func TestResolve_NoParent_FallsBackToFlatBehavior(t *testing.T) {
-	// Regression check: roles with no parent_role_id MUST behave
-	// identically to the pre-ADR-0054 flat union semantics.
-	t.Parallel()
-	tid := freshTenantID(t)
-
-	view := permission.FromConstant(permission.IdentityPermissions.Roles.View)
-	flat := newRoleWith(t, tid, "Viewer", view) // no parent
-
-	m := newMembership(t, tid)
-	if err := m.AssignRole(flat.ID(), testNow); err != nil {
-		t.Fatalf("AssignRole: %v", err)
-	}
-
-	mems := membersWith(t, m)
-	roles := rolesWith(t, flat)
-	res := permissions.NewResolver(mems, roles, time.Now)
-
-	got, err := res.Resolve(t.Context(), tid, m.ID())
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if !slices.Equal(names(got), []string{permission.IdentityPermissions.Roles.View}) {
-		t.Fatalf("Resolve flat: got %v want [Roles.View]", names(got))
-	}
-}
+// ----- Rank ----------------------------------------------------------------
 
 func TestResolveAuth_Rank_MostSeniorLiveRole(t *testing.T) {
 	t.Parallel()

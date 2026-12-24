@@ -152,46 +152,6 @@ func canonicalJSON(t *testing.T, raw []byte) string {
 	return string(out)
 }
 
-func TestSavedViews_OneLiveNamePerList(t *testing.T) {
-	t.Parallel()
-	views := &savedviewtest.FakeRepository{}
-	commands := savedViewCommands(views, &savedviewtest.FakeDefaultRepository{})
-	create := func(actor, name string) (savedview.ID, error) {
-		c := createSavedView(`{"v":1,"layout":"list"}`)
-		c.Actor, c.Name = memberid.ID(actor), name
-		return commands.Create(t.Context(), c)
-	}
-	rename := func(id savedview.ID, name string) error {
-		return commands.Update(t.Context(), command.UpdateSavedViewCommand{TenantID: "t1", Actor: "m1", ViewID: id, Name: &name})
-	}
-	mine, err := create("m1", "Hot leads")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if _, err := create("m1", "  hot LEADS "); !errors.Is(err, savedview.ErrNameTaken) {
-		t.Errorf("same name again: %v", err)
-	}
-	if _, err := create("m2", "Hot leads"); err != nil {
-		t.Errorf("another member's name: %v", err)
-	}
-	other, err := create("m1", "Other")
-	if err != nil {
-		t.Fatalf("create other: %v", err)
-	}
-	if err := rename(other, "HOT LEADS"); !errors.Is(err, savedview.ErrNameTaken) {
-		t.Errorf("rename onto a live name: %v", err)
-	}
-	if err := rename(mine, "HOT leads"); err != nil {
-		t.Errorf("rename to its own name: %v", err)
-	}
-	if err := commands.Archive(t.Context(), command.ArchiveSavedViewCommand{TenantID: "t1", Actor: "m1", ViewID: mine}); err != nil {
-		t.Fatalf("archive: %v", err)
-	}
-	if err := rename(other, "Hot leads"); err != nil {
-		t.Errorf("an archived view's name is free: %v", err)
-	}
-}
-
 // txSpy records each step of SetDefault that ran outside the transaction, and the steps run.
 type txSpy struct{ steps []string }
 

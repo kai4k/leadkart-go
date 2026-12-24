@@ -46,15 +46,6 @@ func TestGetPreferences_ReturnsStored(t *testing.T) {
 	require.Equal(t, want, got, "a saved look carries when it was saved")
 }
 
-// Nothing saved yet is the one state the web must tell from a saved look: UpdatedAt is nil.
-func TestGetPreferences_NeverSavedHasNoUpdatedAt(t *testing.T) {
-	t.Parallel()
-	got, err := query.NewGetPreferencesHandler(preferencetest.NewFakeRepository()).
-		Handle(t.Context(), query.GetPreferencesQuery{PersonID: "p1"})
-	require.NoError(t, err)
-	require.Nil(t, got.UpdatedAt)
-}
-
 func TestGetPreferences_OnlyOwnPersonsRow(t *testing.T) {
 	t.Parallel()
 	repo := preferencetest.NewFakeRepository()

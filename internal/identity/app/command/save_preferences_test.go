@@ -27,7 +27,6 @@ func TestSavePreferences_FirstSaveAdds(t *testing.T) {
 	got := repo.Store["p1"].Values()
 	require.Equal(t, preference.PaletteCoral, got.Palette)
 	require.True(t, got.AutoHideDock)
-	require.Equal(t, 1, repo.AddCalls)
 	require.Equal(t, prefNow(), repo.Store["p1"].UpdatedAt())
 }
 
@@ -40,8 +39,6 @@ func TestSavePreferences_SecondSaveReplaces(t *testing.T) {
 	r.Palette = "emerald"
 	require.NoError(t, h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r}))
 	require.Equal(t, preference.PaletteEmerald, repo.Store["p1"].Values().Palette)
-	require.Equal(t, 1, repo.AddCalls)
-	require.Equal(t, 2, repo.UpdateCalls, "each save tries the update first; the first one adds")
 }
 
 func TestSavePreferences_LostFirstSaveRaceUpdatesInstead(t *testing.T) {
@@ -78,14 +75,7 @@ func TestSavePreferences_InvalidNamesFieldsAndWritesNothing(t *testing.T) {
 	var ve *preference.ValidationError
 	require.ErrorAs(t, err, &ve)
 	require.Equal(t, map[string][]string{"mode": {"not_in_list"}}, ve.Fields)
-	require.Zero(t, repo.AddCalls+repo.UpdateCalls)
-}
-
-func TestSavePreferences_RequiresPerson(t *testing.T) {
-	t.Parallel()
-	err := command.NewSavePreferencesHandler(preferencetest.NewFakeRepository(), prefNow).
-		Handle(t.Context(), command.SavePreferencesCommand{Raw: prefRaw()})
-	require.Error(t, err)
+	require.Empty(t, repo.Store)
 }
 
 func TestSavePreferences_ShortcutsOffIsStoredNotDefaulted(t *testing.T) {

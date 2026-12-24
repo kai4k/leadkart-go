@@ -28,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
@@ -151,6 +152,47 @@ func TestMembersFiltered(t *testing.T) {
 		w := seedStateWorld(t)
 		require.Equal(t, []memberid.ID{w.underLeaver}, w.ids(t, membership.ListFilter{Manager: membership.ManagerLeft}),
 			"a report of a manager who left is listed; a report of a switched-off manager is not")
+	})
+	// SQL-CONTRACT: q matches name, email, designation or department, any case; a typed % is itself.
+	t.Run("DirectorySearch", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		tx := pg.NewTransactor(pool)
+		persons := adapters.NewPersonRepository(pool, tx)
+		repo := adapters.NewMembershipRepository(pool, tx)
+		tn := seedTenant(t, adapters.NewTenantRepository(pool, tx))
+		ctx := tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
+		add := func(email, first, designation, department string) memberid.ID {
+			t.Helper()
+			p := seedPerson(t, persons, email)
+			require.NoError(t, persons.UpdateByID(t.Context(), p.ID(), func(x *person.Person) (bool, error) {
+				return true, x.UpdateProfile(first, "Member", testNow)
+			}))
+			m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), tn.ID(), memberid.ID(""), testNow)
+			require.NoError(t, err)
+			require.NoError(t, m.UpdateProfile(designation, department, "", testNow))
+			require.NoError(t, repo.Add(ctx, m))
+			return m.ID()
+		}
+		mark := "dq" + ids.NewV7().String()[24:32]
+		priya := add(mark+"-one@example.test", "Priya", "", "")
+		amit := add(mark+"-two@example.test", "Amit", "Regional Sales Head", "Pharma Distribution")
+		for q, want := range map[string][]memberid.ID{
+			"PRIYA":         {priya},
+			mark + "-two":   {amit},
+			"sales head":    {amit},
+			"distribution":  {amit},
+			mark:            {priya, amit},
+			"pri%":          nil,
+			"nothing-there": nil,
+		} {
+			rows, err := repo.ListForTenantPageFiltered(ctx, tn.ID(), membership.ListFilter{Query: q}, "", 50)
+			require.NoError(t, err)
+			got := make([]memberid.ID, 0, len(rows))
+			for _, m := range rows {
+				got = append(got, m.ID())
+			}
+			require.ElementsMatch(t, want, got, q)
+		}
 	})
 }
 

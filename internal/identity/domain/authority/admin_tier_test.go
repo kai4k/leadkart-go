@@ -114,6 +114,8 @@ func TestAdminTierOnly_NoRouteBelowTheTierConfersIt(t *testing.T) {
 		{"re-level a role that contains it to manager", aOwner.MayEditRole(staleAdminLevelR, 20, none), authority.ErrAdminTierOnly},
 		{"re-level a role that contains it within the admin tier", aOwner.MayEditRole(staleAdminLevelR, 8, none), nil},
 		{"assign a stale manager-level role that contains it", aOwner.MayAssignRole(user, staleMgrR), authority.ErrAdminTierOnly},
+		{"grant another name to a stale manager-level role", aOwner.MayGrantRolePermission(staleMgrR, p.Crm.Leads.Read, none), authority.ErrAdminTierOnly},
+		{"revoke it from a stale manager-level role", aOwner.MayRevokeRolePermission(staleMgrR, create, none), nil},
 		// overrides on a member below the tier
 		{"override-grant it to a manager", aOwner.MayChangeOverrides(mgr, authority.Overrides{Granted: grants(create)}), authority.ErrAdminTierOnly},
 		{"override-grant it to an executive", aAdmin.MayChangeOverrides(user, authority.Overrides{Granted: grants(create)}), authority.ErrAdminTierOnly},

@@ -210,14 +210,16 @@ func TestComponent_StaffEnrolASecondFactorAtSignInAndStepUp(t *testing.T) {
 	// The confirming code is spent, so the next sign-in takes the next time step's.
 	s.call(t, "", http.MethodPost, "/api/v1/auth/login", credentials, http.StatusForbidden, &challenge)
 	var in ports.LoginResponse
-	s.call(t, "", http.MethodPost, "/api/v1/auth/login/mfa",
+	h = s.call(t, "", http.MethodPost, "/api/v1/auth/login/mfa",
 		ports.MfaCodeRequest{MfaToken: challenge.MfaToken, Code: totpCode(t, secret.Secret, time.Now().Add(30*time.Second))}, http.StatusOK, &in)
+	wantNoStore(t, "sign-in second step", h)
 
 	var stepped ports.StepUpResponse
 	if len(enrolled.RecoveryCodes) == 0 {
 		t.Fatal("enrolment returned no recovery codes")
 	}
-	s.call(t, in.AccessToken, http.MethodPost, "/api/v1/auth/step-up", ports.MfaCodeOnlyRequest{Code: enrolled.RecoveryCodes[0]}, http.StatusOK, &stepped)
+	h = s.call(t, in.AccessToken, http.MethodPost, "/api/v1/auth/step-up", ports.MfaCodeOnlyRequest{Code: enrolled.RecoveryCodes[0]}, http.StatusOK, &stepped)
+	wantNoStore(t, "step-up", h)
 	var codes ports.RecoveryCodesResponse
 	h = s.call(t, stepped.AccessToken, http.MethodPost, "/api/v1/auth/me/mfa/recovery-codes", nil, http.StatusOK, &codes)
 	wantNoStore(t, "recovery codes", h)

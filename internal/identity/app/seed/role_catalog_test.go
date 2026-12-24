@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
-	"github.com/stretchr/testify/require"
 	"slices"
 	"strings"
 	"testing"
@@ -18,37 +17,6 @@ import (
 // testNow is the deterministic instant test fixtures pass to domain
 // factories + mutators per the clock-injection refactor.
 var testNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
-
-func TestDefaultRoleCatalog_ContainsExpectedNames(t *testing.T) {
-	t.Parallel()
-	specs := seed.DefaultRoleCatalog()
-	if len(specs) != 16 {
-		t.Fatalf("catalog size: got %d want 16 (13 .NET roles + Team Lead ADR 0069 + Accounts Manager and Executive ADR 0076)", len(specs))
-	}
-	want := []string{
-		role.SystemRoles.Tenant.AccountsManager,
-		role.SystemRoles.Tenant.AccountsExecutive,
-		role.SystemRoles.Tenant.CompanyOwner,
-		role.SystemRoles.Tenant.Administrator,
-		role.SystemRoles.Tenant.SeniorManager,
-		role.SystemRoles.Tenant.OfficeAdministrator,
-		role.SystemRoles.Tenant.OfficeExecutive,
-		role.SystemRoles.Tenant.SalesManager,
-		role.SystemRoles.Tenant.SalesExecutive,
-		role.SystemRoles.Tenant.PurchaseManager,
-		role.SystemRoles.Tenant.PurchaseExecutive,
-		role.SystemRoles.Tenant.DispatchManager,
-		role.SystemRoles.Tenant.DispatchExecutive,
-		role.SystemRoles.Tenant.TeamLead,
-		role.SystemRoles.Tenant.HrManager,
-		role.SystemRoles.Tenant.HrExecutive,
-	}
-	for _, w := range want {
-		if !slices.ContainsFunc(specs, func(s seed.RoleSpec) bool { return s.Name == w }) {
-			t.Fatalf("catalog missing %q", w)
-		}
-	}
-}
 
 func TestDefaultRoleCatalog_CompanyOwnerCarriesTenantAdmin(t *testing.T) {
 	t.Parallel()
@@ -534,18 +502,6 @@ func TestDefaultRoleCatalog_NoExecutiveExportsAList(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestDefaultRoleCatalog_PurchaseReportsAccountsAndPurchaseManager(t *testing.T) {
-	t.Parallel()
-	r := role.SystemRoles.Tenant
-	reports := permission.IdentityPermissions.Reports
-	require.ElementsMatch(t, []string{r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
-		heldBy(reports.Purchase.View))
-	require.ElementsMatch(t, []string{r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
-		heldBy(reports.Purchase.Export))
-	require.NotContains(t, heldBy(reports.GST.View), r.PurchaseManager)
-	require.NotContains(t, heldBy(reports.GST.Export), r.PurchaseManager)
 }
 
 // Owner ruling 2026-11-21: only the Company Owner and the Administrator tier hold

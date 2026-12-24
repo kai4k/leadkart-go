@@ -580,3 +580,38 @@ func TestCreateImpersonationSession_StepUpFreshForFiveMinutes(t *testing.T) {
 		}
 	}
 }
+
+// brokenImpersonationStore fails the one call whose error is set.
+type brokenImpersonationStore struct {
+	*identitytest.ImpersonationMemoryStore
+	getErr, removeErr error
+}
+
+func (s brokenImpersonationStore) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
+	if s.getErr != nil {
+		return impersonation.Session{}, s.getErr
+	}
+	return s.ImpersonationMemoryStore.GetByID(ctx, id)
+}
+
+func (s brokenImpersonationStore) Remove(ctx context.Context, id string, why impersonation.EndReason) (impersonation.Session, error) {
+	if s.removeErr != nil {
+		return impersonation.Session{}, s.removeErr
+	}
+	return s.ImpersonationMemoryStore.Remove(ctx, id, why)
+}
+
+// A store that cannot answer fails the end: "ended" or "nothing to end" would leave the session open unnoticed.
+func TestEndImpersonationSession_AStoreErrorIsNeverSuccess(t *testing.T) {
+	t.Parallel()
+	down := errors.New("store down")
+	for name, broken := range map[string]brokenImpersonationStore{"lookup": {getErr: down}, "remove": {removeErr: down}} {
+		broken.ImpersonationMemoryStore = identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+		sessionID := seedSession(t, broken.ImpersonationMemoryStore, eventsOperator)
+		h := command.NewEndImpersonationSessionHandler(broken, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
+		res, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID})
+		if !errors.Is(err, down) || res.Ended {
+			t.Errorf("%s: result = %+v err = %v, want the store error", name, res, err)
+		}
+	}
+}

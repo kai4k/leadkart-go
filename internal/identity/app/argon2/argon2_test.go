@@ -77,26 +77,6 @@ func TestVerify_MalformedPHC_ReturnsErrFormat(t *testing.T) {
 	}
 }
 
-func TestVerify_ConstantTime_DummyHashTakesSimilarTime(t *testing.T) {
-	// Sanity check: Verify against a real hash and a constructed-zero
-	// "dummy" hash should both run the Argon2 KDF (i.e. the unknown-email
-	// dummy-verify pattern in security.md "Login flow" produces flat
-	// timing). We don't measure microseconds — just confirm both paths
-	// reach the constant-time comparison branch (no early exit).
-	t.Parallel()
-	realHash, _ := argon2.Hash("real")
-
-	// dummy hash with the same parameter signature
-	dummy, _ := argon2.Hash("__dummy__")
-
-	if err := argon2.Verify("real", realHash); err != nil {
-		t.Fatalf("real verify: %v", err)
-	}
-	if err := argon2.Verify("real", dummy); !errors.Is(err, argon2.ErrMismatch) {
-		t.Fatalf("dummy verify wrong password: got %v want ErrMismatch", err)
-	}
-}
-
 func TestNeedsRehash_FreshHashDoesNot(t *testing.T) {
 	t.Parallel()
 	stored, err := argon2.Hash("hunter2")

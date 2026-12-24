@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,8 +230,8 @@ func TestRequestPermissionElevation_InputValidation(t *testing.T) {
 				func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) },
 			)
 			_, err := h.Handle(t.Context(), tc.cmd)
-			if err == nil {
-				t.Fatal("expected error, got nil")
+			if err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("err = %v, want %q", err, tc.name)
 			}
 		})
 	}
@@ -264,30 +265,6 @@ func TestRequestPermissionElevation_DefaultDurationApplied(t *testing.T) {
 	if req.DurationDays() != permissionrequest.DefaultDurationDays {
 		t.Errorf("DurationDays = %d, want default %d",
 			req.DurationDays(), permissionrequest.DefaultDurationDays)
-	}
-}
-
-func TestRequestPermissionElevation_AggregateInvariantPropagated(t *testing.T) {
-	// A too-short reason trips permissionrequest.New; the handler propagates
-	// the error unchanged.
-	t.Parallel()
-
-	reqs := newFakePermissionRequestRepo()
-	mems := newFakeMembershipRepoForPermReq()
-	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
-		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
-		Actor:                 submitterActor(t),
-		TenantID:              requester.TenantID(),
-		RequesterMembershipID: requester.ID(),
-		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
-		Reason:                "short", // < MinReasonLength=10
-	})
-	if !errors.Is(err, permissionrequest.ErrInvalidRequest) {
-		t.Fatalf("err = %v, want permissionrequest.ErrInvalidRequest", err)
 	}
 }
 
@@ -340,8 +317,8 @@ func TestCancelPermissionRequest_InputValidation(t *testing.T) {
 				newFakePermissionRequestRepo(),
 				fixedTimeFn(),
 			)
-			if err := h.Handle(t.Context(), tc.cmd); err == nil {
-				t.Fatal("expected error, got nil")
+			if err := h.Handle(t.Context(), tc.cmd); err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("err = %v, want %q", err, tc.name)
 			}
 		})
 	}

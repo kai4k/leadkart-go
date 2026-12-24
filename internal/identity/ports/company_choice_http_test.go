@@ -28,7 +28,7 @@ func TestWriteCompanyChoiceRequired_IsNotStored(t *testing.T) {
 }
 
 // Review sec2: the other credential-bearing sign-in answers (session tokens, second-factor
-// challenge) are not stored either.
+// challenge, a temporary password) are not stored either.
 func TestSignInAnswers_AreNotStored(t *testing.T) {
 	t.Parallel()
 	session, challenge := httptest.NewRecorder(), httptest.NewRecorder()
@@ -36,7 +36,12 @@ func TestSignInAnswers_AreNotStored(t *testing.T) {
 	if !writeMfaRequired(challenge, &command.MfaRequiredError{}) {
 		t.Fatal("the challenge was not answered")
 	}
-	for _, rec := range []*httptest.ResponseRecorder{session, challenge} {
+	temp := httptest.NewRecorder()
+	writeTemporaryPassword(temp, slog.New(slog.DiscardHandler), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), "pw", nil)
+	if temp.Code != http.StatusCreated {
+		t.Fatalf("temporary password status %d, want 201", temp.Code)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{session, challenge, temp} {
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Fatalf("Cache-Control = %q, want no-store", got)
 		}

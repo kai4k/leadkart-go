@@ -162,7 +162,7 @@ internal/identity/app/query/is_current_member_test.go | delete | forwarding quer
 internal/identity/app/query/ranked_holders_test.go | delete | forwarding query; only asserted a zero-input guard | none needed
 internal/identity/app/query/audit_test.go | keep (trimmed) | operator hiding, one-lookup naming, cursor binding, filters; guard/projection/panic tests cut | itself
 internal/identity/app/query/authority_from_test.go | keep | claims to authority security rules | itself
-internal/identity/app/query/capabilities_test.go | keep (trimmed) | active-company switch list and stamp-keyed cache; projection/error/panic tests cut | itself
+internal/identity/app/query/capabilities_test.go | keep (trimmed) | active-company switch list and stamp-keyed cache; assigned role and super-admin flag reach the view; error/panic tests cut | itself
 internal/identity/app/query/company_choices_test.go | keep | sign-in company choice security rules | itself
 internal/identity/app/query/company_gaps_test.go | keep | licence gap follows valid licences | itself
 internal/identity/app/query/company_gst_test.go | keep | GSTIN state code; shared fixture | itself
@@ -174,7 +174,7 @@ internal/identity/app/query/email_change_approvers_test.go | keep | who decides 
 internal/identity/app/query/email_change_request_test.go | keep (trimmed) | unknown approver refused; not-found/zero-input tests cut | itself
 internal/identity/app/query/handover_test.go | keep | handover refusals and 15 minute bound | itself
 internal/identity/app/query/helpers_test.go | delete | helpers only served deleted guard and panic tests | -
-internal/identity/app/query/impersonation_test.go | delete | list projection and guards, no access rule | none needed
+internal/identity/app/query/impersonation_test.go | rewritten | list projection and guards are glue; the company name per session is asserted | itself
 internal/identity/app/query/is_active_member_test.go | keep | only active status counts | itself
 internal/identity/app/query/may_work_test.go | keep | permission rule | itself
 internal/identity/app/query/member_names_test.go | keep | bounds and tenant scope | itself
@@ -189,13 +189,13 @@ internal/identity/app/query/platform_test.go | delete | person reads: guards, pr
 internal/identity/app/query/preferences_test.go | keep | defaults, own row only | itself
 internal/identity/app/query/reporting_history_test.go | keep | support actor stays anonymous | itself
 internal/identity/app/query/role_holders_test.go | delete | forwarding count | none needed
-internal/identity/app/query/roles_test.go | delete | role reads: projection, parent lookup, passthrough | none needed
+internal/identity/app/query/roles_test.go | keep (rewritten) | glue tests deleted; now only the status filter and counts (ADR 0073) | itself
 internal/identity/app/query/saved_views_test.go | keep | visibility rule | itself
 internal/identity/app/query/search_test.go | keep (trimmed) | clamps, partial result, caching; panic test cut | itself
 internal/identity/app/query/sessions_test.go | keep (trimmed) | only own session marked current; the rest was glue | itself
 internal/identity/app/query/signed_in_elsewhere_recipients_test.go | keep | recipient rule | itself
 internal/identity/app/query/target_people_test.go | keep | target rank | itself
-internal/identity/app/query/tenant_test.go | delete | projection of a read | default policy: domain/tenant/settings_test.go TestSettings_EffectivePasswordPolicy_ZeroIsTheDefaultAndAStoredPolicyIsKept
+internal/identity/app/query/tenant_test.go | keep (rewritten) | projection test deleted; now only the default password policy of a company with none stored | itself
 internal/identity/app/query/tenants_page_test.go | keep | platform company on first page only | itself
 internal/identity/app/query/users_test.go | keep (trimmed) | override visibility rule and default-active filter; reads and fake-repo filter tests cut | itself; filter/count SQL: adapters/members_filtered_integration_test.go
 internal/identity/app/arch_test.go | keep | architecture gate | itself
@@ -230,7 +230,7 @@ internal/identity/app/command/refresh_test.go | keep (stale comments removed) | 
 internal/identity/app/command/revoke_session_test.go | keep (1 ctor-nil test deleted) | only your own sessions; nil-dep panic is glue | unit, this file
 internal/identity/app/command/session_end_test.go | keep | what ends a session | unit, this file
 internal/identity/app/command/step_up_test.go | keep | step-up rules | unit, this file
-internal/identity/app/command/flow_integration_test.go | delete | register/login/refresh/logout and permission gate are wiring; three checks moved | owner-address retry: internal/identity/app/command/login_test.go; duplicate address: internal/identity/adapters/person_repository_pg_test.go; session target: internal/identity/adapters/session_locks_integration_test.go; HTTP journey and permission gate: NOT proven until component tests exist
+internal/identity/app/command/flow_integration_test.go | delete | register/login/refresh/logout and permission gate are wiring; three checks moved | owner-address retry: internal/identity/app/command/login_test.go; duplicate address: internal/identity/adapters/person_repository_pg_test.go; session target: internal/identity/adapters/session_locks_integration_test.go; HTTP journey: internal/identity/service/component_test.go; permission gate: internal/common/authn (TestRequirePermission_*)
 internal/identity/app/command/login_concurrency_integration_test.go | delete | counter serialisation is an adapter proof | TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow in internal/identity/adapters/lockout_atomic_integration_test.go; parity in internal/identity/app/command/login_test.go
 internal/identity/app/command/login_race_integration_test.go | delete | orchestration proven with fakes; row lock moved | login_test.go; internal/identity/adapters/session_locks_integration_test.go; lockout_atomic_integration_test.go
 internal/identity/app/command/password_sessions_integration_test.go | delete | revocation rules are unit tests; serialisation moved | company_session_test.go (RevokesEveryFamily, FamilyRevokedAfterThePersonRead); revoke_session_test.go (reason kept); internal/identity/adapters/session_locks_integration_test.go
@@ -246,7 +246,7 @@ path (under internal/identity) | verdict | reason | proven now
 - app/command/import_members_integration_test.go | move | database test | adapters/import_members_chunk_integration_test.go
 - app/command/admin_password_reset_test.go | keep | each command applies the default password policy | same
 - app/command/authority_reads_test.go | delete | compile assertion and constructor nil panic | wiring compiles; adapters/permission_request_decidable_agreement_integration_test.go passes AuthorityReads
-- app/command/drug_licences_test.go | delete | handlers are glue; rules are domain and SQL | domain/companylicence/licence{,_version}_test.go; adapters/company_licence_repository_integration_test.go (limit sabotage-checked); companysettings/ports/drug_licences_integration_test.go
+| app/command/drug_licences_test.go | trimmed | the handlers' own part (version check, activation saved) stays; limit and duplicate are SQL, rules are domain | app/command/drug_licences_test.go TestDrugLicences_EditChecksTheVersionAndActivationIsSaved; domain/companylicence/licence_test.go; adapters/company_licence_repository_pg_integration_test.go (duplicate, limit counting an inactive licence) |
 - app/command/export_test.go | keep | test exports, shared with sibling | -
 - app/command/fakes_test.go, helpers_test.go | keep | shared helpers | -
 - app/command/handover_retry_test.go | keep | orchestration: retry rows, sent events, rank refusal | same
@@ -290,10 +290,10 @@ Paths in internal/identity unless prefixed common/ or architecture.
 | ports/authority_attacks_races_requests_integration_test.go | delete | 4 DB tests: request races | approve/cancel/deactivate take the tenant authority lock: app/command/permission_request_test, permission_request_access_test; adapters authority_lock_pg tests |
 | ports/authority_attacks_requests_integration_test.go | delete | 2 DB tests: request escalation | domain/authority/*_test; app/command/permission_request_test, permission_request_access_test |
 | ports/authority_attacks_roles_integration_test.go | delete | 3 DB tests: role escalation | domain/authority/*_test; app/command/role_management_test |
-| ports/authority_attacks_stale_integration_test.go | delete | 1 DB tests: stale actor | domain/authority/*_test (NarrowedBy); app/command/authority_support_test (fresh actor re-read) |
+| ports/authority_attacks_stale_integration_test.go | delete | 1 DB tests: stale actor | app/command/authority_support_test (TestAuthorityCommands_RotateTheTargetsStampOnlyWhenSomethingChanged, TestApprove_RotatesTheRequestersStamp; fresh actor re-read); app/command/role_management_test TestRoleEdits_RotateEveryActiveHolderOnce*; common/authn stamp check |
 | ports/authz_integration_test.go | delete | 4 DB tests: route permission gates, self/tenant checks | architecture TestArch_BFFRouteGateTable; common/authn authorize_test |
 | ports/hierarchy_round6_integration_test.go | delete | 3 DB tests: unchanged save, admin lifecycle, role edit while held | app/command/authority_support_test; domain/authority/*_test; architecture TestArch_BFFRouteGateTable |
-| ports/leaver_handover_integration_test.go | delete | 1 DB tests: handover settles reports and requests | app/command/handover_test, transfer_reports_test; adapters member_handover_pg test |
+| ports/leaver_handover_integration_test.go | delete | 1 DB tests: handover settles reports and requests | app/command/handover_test, transfer_reports_test; adapters member_handover_pg test; ports/authority_errors_test (assignee_not_eligible) |
 | ports/member_picker_reach_integration_test.go | delete | 2 DB tests: picker reach | app/query/member_search_test; adapters member_search(_within) tests; picker_http_test |
 | ports/membership_rank_integration_test.go | delete | 1 DB tests: commands act only down the ladder | app/command/authority_support_test; domain/authority/*_test (rank) |
 | ports/mutation_dto_roles_integration_test.go | delete | 1 DB tests: write body equals GET | glue: writeRoleResult calls readRoleDto via httpanswer.Answer; common/httpanswer TestMutation |
@@ -303,23 +303,23 @@ Paths in internal/identity unless prefixed common/ or architecture.
 | ports/operator_exemption_integration_test.go | delete | 3 DB tests: operator/ownership exemptions | domain/authority/*_test; common/authn tenant_scope_test, scope_policy_test |
 | ports/overrides_version_integration_test.go | delete | 2 DB tests: stale overrides form | app/command/user_authz_test (stale form, rank before version); domain/authority/*_test (OverridesVersion); errcodes_test |
 | ports/path_tenant_header_integration_test.go | delete | 3 DB tests: path tenant vs X-Tenant-Id | common/authn tenant_scope_test, scope_policy_test; authorize_test |
-| ports/people_directory_integration_test.go | delete | 2 DB tests: leaver filter, member names | app/query/users_test, member_names_test; adapters member_names_integration_test; picker_http_test (id list refusals) |
-| ports/people_lifecycle_integration_test.go | delete | 1 DB tests: deactivate and move reports | app/command/user_activation_test, transfer_reports_test, handover_test |
-| ports/permission_request_authority_integration_test.go | delete | 3 DB tests: who decides a request | domain/authority/*_test; app/command/permission_request_test, permission_request_access_test |
+| ports/people_directory_integration_test.go | delete | 2 DB tests: leaver filter, member names | app/query/users_test, member_names_test; adapters member_names_integration_test; picker_http_test (id list refusals; TestSearchAndNames_AnswerNothingButTheName); mfa_redaction_test TestListUsers_LeaverScreenFilters |
+| ports/people_lifecycle_integration_test.go | delete | 1 DB tests: deactivate and move reports | app/command/user_activation_test, transfer_reports_test, handover_test ; ports/users_http_test (TestHandleTransferReports_RefusesABadBody) |
+| ports/permission_request_authority_integration_test.go | delete | 3 DB tests: who decides a request | app/command/authority_support_test (TestApprove_WhoMay incl. deny under impersonation, TestApprove_ManagerNeedsApproveAndTheHeldPermission, TestApprove_CheckOrderAuthorityBeforeState, TestApprove_UnrevokeNeedsTheAuthorityToChangeOverrides, TestPermissionRequestVisibilityAndQueue); ports/permission_request_answers_http_test |
 | ports/permission_request_cancel_race_integration_test.go | delete | 1 DB tests: cancel vs approve | app/command/permission_request_test (CancelPermissionRequest_TakesTheTenantAuthorityLock); adapters authority_lock_pg tests |
 | ports/permission_request_escalation_integration_test.go | delete | 5 DB tests: request escalation | domain/authority/*_test; app/command/permission_request_test, permission_request_access_test |
 | ports/permission_request_hidden_decider_integration_test.go | delete | 1 DB tests: decider who cannot view | common/httpanswer TestMutation (hidden); app/command/permission_request_access_test |
 | ports/permission_request_history_integration_test.go | delete | 1 DB tests: requester history paging | adapters permission_request_scope_integration_test |
-| ports/permission_request_round5_integration_test.go | delete | 3 DB tests: can_approve truth, expiry cap, concurrent approvals | app/command/permission_request_test, permission_request_access_test; adapters permission_request_decidable_agreement, authority_lock_pg tests |
+| ports/permission_request_round5_integration_test.go | delete | 3 DB tests: can_approve truth, expiry cap, concurrent approvals | app/command/permission_request_test, permission_request_access_test; adapters permission_request_decidable_agreement, authority_lock_pg tests; TestApprove_CheckOrderAuthorityBeforeState (authority lock taken once) |
 | ports/profile_authority_integration_test.go | delete | 1 DB tests: profile edit rank gate | app/command/authority_support_test; domain/authority/*_test; UpdateUserProfile goes through authorityWriter.updateMember |
-| ports/reporting_history_integration_test.go | delete | 1 DB tests: manager changes kept | app/command/reporting_history_test; app/query reporting_history_test; adapters reporting_history_pg test |
-| ports/role_authority_chain_integration_test.go | delete | 1 DB tests: request then role command chain | domain/authority/*_test; app/command/permission_request_test, permission_request_access_test; app/command/role_management_test |
-| ports/role_authority_integration_test.go | delete | 1 DB tests: role command policy | app/command/role_management_test; domain/authority/*_test |
+| ports/reporting_history_integration_test.go | delete | 1 DB tests: manager changes kept | app/command/reporting_history_test; app/query reporting_history_test; adapters reporting_history_pg test; TestCreateUser_Manager*; TestReportingHistory_ClearTransferAndCreateBoundTheReason |
+| ports/role_authority_chain_integration_test.go | delete | 1 DB tests: request then role command chain | domain/authority/*_test; app/command/permission_request_test, permission_request_access_test; app/command/role_management_test; ports/full_replace_routes_http_test TestRoleWrites_ABodyThatNamesNothingIsRefused |
+| ports/role_authority_integration_test.go | delete | 1 DB tests: role command policy | app/command/role_management_test; domain/authority/*_test; ports/full_replace_routes_http_test TestRoleWrites_ABodyThatNamesNothingIsRefused |
 | ports/role_holders_integration_test.go | delete | 2 DB tests: role edits: reporting line, stale tokens | app/command/role_management_test (re-level, holders rotate); adapters role_holders, stamps tests; common/authn authn_test (stale 401) |
-| ports/stale_actor_integration_test.go | delete | 6 DB tests: actor changed since token | domain/authority/*_test (NarrowedBy); app/command/authority_support_test; common/authn RequireFreshStamp tests |
-| ports/tenant_lookup_authority_integration_test.go | delete | 3 DB tests: slug lookup authority | mfa_redaction_test TestSlugLookups_DecideViaSatisfiesInTenant |
+| ports/stale_actor_integration_test.go | delete | 6 DB tests: actor changed since token | domain/authority/*_test (NarrowedBy); app/command/authority_support_test; common/authn RequireFreshStamp tests; service/component_test.go (stale token, refresh, leaver) |
+| ports/tenant_lookup_authority_integration_test.go | delete | 3 DB tests: slug lookup authority | mfa_redaction_test TestSlugLookups_DecideViaSatisfiesInTenant and TestRouteAuthz_IdentityRoutesRequirePermissions (tenants?slug) |
 | ports/tenant_scope_integration_test.go | delete | 3 DB tests: operator tenant scope | common/authn tenant_scope_test, scope_policy_test |
-| ports/tenant_scope_matrix_integration_test.go | delete | 5 DB tests: scope matrix | common/authn tenant_scope_test, scope_policy_test; architecture TestArch_BFFRouteGateTable (scope column) |
+| ports/tenant_scope_matrix_integration_test.go | delete | 5 DB tests: scope matrix | common/authn tenant_scope_test, scope_policy_test; architecture TestArch_BFFRouteGateTable (scope column); ports/search_gate_http_test TestRegisterTenant_IsOperatorOnly |
 | ports/tenant_scope_policy_integration_test.go | delete | 6 DB tests: scope policy | common/authn tenant_scope_test, scope_policy_test |
 | ports/tenant_scope_security_integration_test.go | delete | 5 DB tests: scope refusals | common/authn tenant_scope_test, scope_policy_test |
 | ports/authority_errors_test.go | keep | ports error mapping; gained status+code table | itself |
@@ -329,7 +329,7 @@ Paths in internal/identity unless prefixed common/ or architecture.
 
 ## TDL ledger: identity/ports, part b (sign-in, sessions, recovery, impersonation)
 
-Owed to service/ component tests: password sign-in + refresh, password change ending sessions, one-device, impersonation, admin reset then forced change, MFA sign-in/step-up with `Cache-Control: no-store`, company choice.
+Journeys: service/component_test.go TestComponent_* (sign-in, password change, sign-out, second factor, operator acting in a company). One-device and company choice are proven in app/command unit tests.
 
 | path | verdict | reason | where proven now |
 |---|---|---|---|
@@ -339,43 +339,43 @@ Owed to service/ component tests: password sign-in + refresh, password change en
 | internal/identity/ports/mfa_me_http_test.go | keep | device token and session parsing | itself |
 | internal/identity/ports/mfa_openapi_arch_test.go | keep | MFA OpenAPI contract | itself |
 | internal/identity/ports/mfa_redaction_test.go | keep | secret redaction of ports DTOs | itself |
-| internal/identity/ports/account_recovery_budgets_integration_test.go | delete | database test in ports | app/command budget tests (user create, refresh, email change, admin reset, reactivate) |
+| internal/identity/ports/account_recovery_budgets_integration_test.go | delete | database test in ports | app/command budget tests (user create, refresh, email change, admin reset, reactivate); TestPlatformResetPassword_* (operator budget) |
 | internal/identity/ports/account_recovery_integration_test.go | delete | database test in ports | app/command credentials_test.go, emailchange domain; adapters email_change_race; ports credentials_http_test.go |
-| internal/identity/ports/account_recovery_matrix_integration_test.go | delete | database test in ports | adapters email_change_race + ListPending; notifications subscribers email_change_test.go; app/query email_change_approvers_test; command mfa_server_reset_test/step_up_test; temp password has no event field. Home widget count: owed to component/E2E |
+| internal/identity/ports/account_recovery_matrix_integration_test.go | delete | database test in ports | adapters email_change_race + ListPending + platform_stats_pg_test (Home widget count); notifications subscribers email_change_test.go; app/query email_change_approvers_test; command mfa_server_reset_test/step_up_test, TestEmailChangeRequests_AnotherCompanysPendingRequestIsRefused; temp password has no event field; ports TestSignInAnswers_AreNotStored (temporary password no-store) |
 | internal/identity/ports/account_recovery_reactivation_integration_test.go | delete | database test in ports | app/command user_management_test TestReactivate*, register tenant returning-owner test |
 | internal/identity/ports/account_states_integration_test.go | delete | database test in ports | transfer_reports_test (left refused, switched-off allowed), user_management_test (not left), MarkLeft tests; ports credentials_http_test.go, authority_errors_test.go |
-| internal/identity/ports/audit_actor_filter_integration_test.go | delete | database test in ports | adapters audit filter tests; audit_http_test.go |
+| internal/identity/ports/audit_actor_filter_integration_test.go | delete | database test in ports | adapters audit filter tests; ports/audit_http_test.go (TestTenantAudit_ActorAndTimeFiltersOnTheWire) |
 | internal/identity/ports/audit_actor_integration_test.go | delete | database test in ports | app/query audit tests |
 | internal/identity/ports/audit_actor_names_integration_test.go | delete | database test in ports | app/query audit tests |
-| internal/identity/ports/audit_support_integration_test.go | delete | database test in ports | app/query audit tests; audit_http_test.go |
-| internal/identity/ports/company_choice_integration_test.go | delete | database test in ports | app/command TestChooseCompany_*; adapters TestPersonRepository_UpdateByID_ConcurrentWriters (replay race); switch-off tests |
-| internal/identity/ports/enumeration_integration_test.go | delete | database test in ports | app/command login tests; adapters TestLockoutStorage |
-| internal/identity/ports/impersonation_liveness_integration_test.go | delete | database test in ports | adapters TestSecurityStampValidator_IsSessionLive/EndSession; common/authn |
+| internal/identity/ports/audit_support_integration_test.go | delete | database test in ports | app/query audit_test.go (TestListAuditEventsByTenant_HidesTheOperatorPersonIdOfImpersonatedRows and the other audit query tests) |
+| internal/identity/ports/company_choice_integration_test.go | delete | database test in ports | app/command TestChooseCompany_*; adapters TestPersonRepository_UpdateByID_ConcurrentWriters (replay race); switch-off tests; ports TestCompanyChoiceRefusals (401 company_choice_expired, 422 not_offered); app/command TestChooseCompany_LocksThePersonFirst |
+| internal/identity/ports/enumeration_integration_test.go | delete | database test in ports | app/command login tests; adapters TestLockoutStorage; ports TestSignInRefusals (423), TestLogin_RealAndPhantomLocksStartAtTheSameInstant* |
+| internal/identity/ports/impersonation_liveness_integration_test.go | delete | database test in ports | adapters TestSecurityStampValidator_IsSessionLive/EndSession; common/authn; app/command TestEndImpersonationSession_AStoreErrorIsNeverSuccess |
 | internal/identity/ports/impersonation_platform_tenant_integration_test.go | delete | database test in ports | app TestCreateImpersonationSession_RefusesThePlatformTenant |
 | internal/identity/ports/impersonation_reach_integration_test.go | delete | database test in ports | common/authn impersonation_refusal_test; architecture session_policy_arch_test |
-| internal/identity/ports/impersonation_scoped_token_integration_test.go | delete | database test in ports | common/jwt tests; app impersonation_test |
-| internal/identity/ports/impersonation_tenant_name_integration_test.go | delete | database test in ports | glue; adapters CompanyDirectoryPG |
+| internal/identity/ports/impersonation_scoped_token_integration_test.go | delete | database test in ports | app/command impersonation_test (downgraded token, expiry, family, tenant name); common/authn TestActorMembershipID (no creator stamp) |
+| internal/identity/ports/impersonation_tenant_name_integration_test.go | delete | database test in ports | app/query impersonation_test.go; ports impersonation_wire_http_test.go (capabilities name, unknown company 404) |
 | internal/identity/ports/known_device_header_integration_test.go | delete | database test in ports | ports mfa_me_http_test.go |
 | internal/identity/ports/known_device_integration_test.go | delete | database test in ports | app TestKnownBrowser_*; adapters TestDeviceTrust |
 | internal/identity/ports/login_attempts_left_integration_test.go | delete | database test in ports | app login/mfa tests; ports signin_refusals_http_test.go |
-| internal/identity/ports/login_captcha_integration_test.go | delete | database test in ports | app TestSignInCaptcha_*; adapters TestUsedCaptchas_*; ports signin_refusals_http_test.go |
+| internal/identity/ports/login_captcha_integration_test.go | delete | database test in ports | app TestSignInCaptcha_*; adapters TestUsedCaptchas_*; ports signin_refusals_http_test.go (captcha_required, invalid, challenges 404) |
 | internal/identity/ports/login_limit_integration_test.go | delete | database test in ports | host TestPublicChain_TheProductionSignInLimit..., route_ratelimit_test; app budget tests |
 | internal/identity/ports/login_parity_integration_test.go | delete | database test in ports | app login tests; argon2 gate_test; ports signin_refusals_http_test.go; common/authn idempotency_scope_test (command id ignored) |
-| internal/identity/ports/mfa_hardening_integration_test.go | delete | database test in ports | app mfa tests; common/authn step-up window. NOT PROVEN below component: no-store on MFA enrolment/confirm/me-mfa answers |
-| internal/identity/ports/mfa_login_integration_test.go | delete | database test in ports | app/command mfa_login_test, TestMfaCodes_* |
-| internal/identity/ports/mfa_step_up_integration_test.go | delete | database test in ports | common/authn TestTenantScope_StepUpWindow; app TestStepUpHandler_*, TestMeMfa*, TestMfaResetHandler_* |
+| internal/identity/ports/mfa_hardening_integration_test.go | delete | database test in ports | app mfa tests; common/authn step-up window. no-store on the MFA and step-up answers: service/component_test.go (wantNoStore); staff MFA reset: app/command/mfa_server_reset_test.go TestMfaResetHandler_StaffNeedASuperUserWhoHasSteppedUp |
+| internal/identity/ports/mfa_login_integration_test.go | delete | database test in ports | app/command mfa_login_test, TestMfaCodes_* ; ports/mfa_refusals_http_test.go (wire codes); service/component_test (enrol then sign in) |
+| internal/identity/ports/mfa_step_up_integration_test.go | delete | database test in ports | common/authn TestTenantScope_StepUpWindow; app TestStepUpHandler_*, TestMeMfa*, TestMfaResetHandler_* ; ports/mfa_refusals_http_test.go (signed-in wire codes); gap: 409 mfa_not_enrolled answer of the reset handler not asserted at ports |
 | internal/identity/ports/multi_company_integration_test.go | delete | database test in ports | app TestSwitchCompany_*, TestLogin_*Company*, per-company switch-off/mark-left tests |
 | internal/identity/ports/must_change_password_integration_test.go | delete | database test in ports | common/authn session_policy_test.go |
-| internal/identity/ports/one_device_integration_test.go | delete | database test in ports | app login/choose tests; adapters concurrent person writers, IsSessionLive |
-| internal/identity/ports/owner_relink_integration_test.go | delete | database test in ports | crm subscribers owner_relink_test.go; adapters TestMemberMobile; app TestUpdateUserProfile_Mobile (picker phone not checked) |
-| internal/identity/ports/password_policy_integration_test.go | delete | database test in ports | domain TestPasswordPolicy_*; app create/change password policy tests; query TestGetOwnPasswordPolicy_*; adapters backlog_probe |
-| internal/identity/ports/refresh_absolute_integration_test.go | delete | database test in ports | domain TestRotateWithGrace_AbsoluteLifetime; app TestRefresh_AbsoluteLifetime; ports signin_refusals_http_test.go |
+| internal/identity/ports/one_device_integration_test.go | delete | database test in ports | app TestLogin_ASignInEndsThePersonsOtherSession, TestLogin_LocksThePersonFirst and TestChooseCompany_LocksThePersonFirst (racing sign-ins), session_end_test (sign-out); adapters concurrent person writers, IsSessionLive |
+| internal/identity/ports/owner_relink_integration_test.go | delete | database test in ports | crm subscribers owner_relink_test.go; adapters TestMemberMobile; app TestUpdateUserProfile_Mobile ports TestSearchAndNames_AnswerNothingButTheName (no phone in the picker), TestUserReads_MobileOnlyForTeamManagers |
+| internal/identity/ports/password_policy_integration_test.go | delete | database test in ports | domain TestPasswordPolicy_*; app create/change password policy tests; query TestGetOwnPasswordPolicy_*; adapters backlog_probe; ports/password_wire_http_test TestPasswordRefusals_StatusCodeAndField, preferences_http_test TestCapabilities_CarriesTheCallersCompanyPasswordPolicy |
+| internal/identity/ports/refresh_absolute_integration_test.go | delete | database test in ports | domain TestRotateWithGrace_AbsoluteLifetime; app/command TestRefresh_AbsoluteLifetime_EndsAnOtherwiseHealthySession; ports signin_refusals_http_test.go |
 | internal/identity/ports/refresh_grace_client_integration_test.go | delete | database test in ports | domain family_test; app refresh_test |
-| internal/identity/ports/refresh_grace_integration_test.go | delete | database test in ports | domain family_test; app refresh_test; adapters rotation/revocation serialise |
-| internal/identity/ports/security_stamp_invalidation_integration_test.go | delete | database test in ports | adapters IsFresh; app TestChangePassword_* |
-| internal/identity/ports/session_revoke_integration_test.go | delete | database test in ports | app revoke_session_test, sessions_test |
+| internal/identity/ports/refresh_grace_integration_test.go | delete | database test in ports | domain family_test; app refresh_test; adapters rotation/revocation serialise ; app TestRefresh_CarriesTheSecondFactorIntoTheNewToken; ports/signin_refusals_http_test.go |
+| internal/identity/ports/security_stamp_invalidation_integration_test.go | delete | database test in ports | adapters IsFresh; app TestChangePassword_*; service/component_test.go (stale token, refresh) |
+| internal/identity/ports/session_revoke_integration_test.go | delete | database test in ports | app revoke_session_test, sessions_test ; ports/session_revoke_http_test.go (404 session_not_found); common/authn security_stamp_test |
 | internal/identity/ports/suspended_person_integration_test.go | delete | database test in ports | app login/refresh suspension tests; domain person |
-| internal/identity/ports/user_activation_integration_test.go | delete | database test in ports | app activation tests |
+| internal/identity/ports/user_activation_integration_test.go | delete | database test in ports | app activation tests ; ports/session_revoke_http_test.go (TestWriteActivationError_ABadRequestShapeIs400) |
 
 ## TDL ledger: identity ports (part c)
 
@@ -385,26 +385,26 @@ Path is relative to internal/identity/ports.
 |---|---|---|---|
 | dto_test.go | delete | database proofs despite the name | app/command/joining_credentials_test.go; adapters authority_lock_pg_integration_test, row_lock_integration_test; app/command/login_verify_test.go; domain TestGuardLastOwner; TestPersonChangeGuard_* |
 | full_replace_bodies_integration_test.go | merge | rule is ports decoding | ports/full_body_test.go, ports/full_replace_routes_http_test.go |
-| humantext_integration_test.go | delete | rule lives in domain | domain text tests; ports/errcodes_test.go |
-| identity_contract_gaps_integration_test.go | merge | rules at unit/adapter level | app/query/users_test, member_search_test; app/command revoke_session/session_end/login/refresh tests; domain authority/membership/person/tenant tests; common/httpmw/querytext_test; ports/field_answers_http_test.go; ports/mfa_redaction_test.go |
+| humantext_integration_test.go | delete | rule lives in domain | domain text tests (membership TestMarkLeft_NeedsAReason direction override); ports/errcodes_test.go |
+| identity_contract_gaps_integration_test.go | merge | rules at unit/adapter level | app/query/users_test, member_search_test; app/command revoke_session/session_end/login/refresh tests; domain authority/membership/person/tenant tests; common/httpmw/querytext_test; ports/field_answers_http_test.go; ports/mfa_redaction_test.go; domain/permissionrequest request_test (reason counted in characters); ports credentials_http_test.go (temporary password no-store) |
 | identity_view_sorts_integration_test.go | move | SQL ordering | adapters members_sort_paging, permission_request_scope integration tests; app/command/permission_request_access_test; ports/list_and_slug_answers_http_test.go |
 | inactive_not_deleted_integration_test.go | merge | lifecycle rules | app/query/roles_test.go; app/command/authority_support_test; ports/authority_errors_test; domain role_test; inventory domain/app/adapters product tests |
 | members_registered_notice_integration_test.go | delete | duplicate | internal/notifications/ports/subscribers/members_registered_test.go |
 | name_reuse_integration_test.go | delete | constraint and app rules | inventory adapters flow test; companysettings settings_test; app role management tests |
-| preferences_integration_test.go | delete | duplicate | domain preference; app TestSavePreferences_*; adapters TestPreferenceStorePG |
+| preferences_integration_test.go | delete | duplicate | domain preference; app TestSavePreferences_*; adapters TestPreferenceStorePG; ports/preferences_http_test TestPreferences_OnTheWire |
 | register_tenant_gate_integration_test.go | move | route permission | ports/search_gate_http_test.go (TestRegisterTenant_IsOperatorOnly) |
-| register_tenant_validation_integration_test.go | delete | rule lives in domain | domain text tests; ports/errcodes_test.go |
+| register_tenant_validation_integration_test.go | delete | rule lives in domain | domain text tests; ports/tenant_http_test.go TestWriteRegisterInvalid_NamesTheRequestField |
 | retained_data_integration_test.go | merge | routes, sign-in parity, status set | route gates; app login tests; adapters search_tenants_status_integration_test.go |
-| saved_views_integration_test.go | delete | duplicate | domain TestView_VisibleTo; app TestSavedViews_*; adapters TestSavedViewStorage |
+| saved_views_integration_test.go | delete | duplicate | domain TestView_VisibleTo; app TestSavedViews_*; adapters TestSavedViewStorage; ports TestAuthorityRefusals_StatusAndCode (view codes), TestArchiveSavedView_OnlyTheTenantAdminPermissionMakesAnAdmin |
 | search_categories_integration_test.go | move | gating, cache, SQL | ports/search_gate_http_test.go; app/query/search_test.go; adapters search_tenants_status_integration_test.go |
 | slug_lookup_integration_test.go | move | answers are ports logic | ports/list_and_slug_answers_http_test.go; ports/mfa_redaction_test TestSlugLookups_DecideViaSatisfiesInTenant |
 | subscribers/fixture_integration_test.go | delete | glue | with the next file |
 | subscribers/subscribers_integration_test.go | merge | subscriber logic and SQL | ports/subscribers unit tests (revoke_families_test.go); adapters refresh_family_person_list_integration_test.go |
 | team_import_integration_test.go | delete | app/adapters rules | app TestImportMembers_*; adapters TestImportReads/Writes; common/bulkimporthttp; TestImportLogSubscriber_FromIdentityEvents |
-| tenant_default_policy_integration_test.go | move | read default | app/query/tenant_test.go; password_policy_test; domain policy tests; ports/field_answers_http_test.go |
-| tenant_suspension_integration_test.go | delete | duplicate | app TestLogin_SuspendedTenant_* and lifecycle tests |
-| tenant_version_integration_test.go | delete | duplicate | domain TestTenantVersion_MovesOnlyWithARealSectionChange |
-| users_search_integration_test.go | delete | duplicate | adapters TestMemberSearch*; app/query/member_search_test |
+| tenant_default_policy_integration_test.go | move | read default | app/query/tenant_test.go; password_policy_test; domain policy tests; ports/field_answers_http_test.go TestCapabilities_RequiredArraysAreNeverNull, list_arrays_http_test.go TestLists_AnEmptyListIsAnArray |
+| tenant_suspension_integration_test.go | delete | duplicate | app TestLogin_SuspendedTenant_* and lifecycle tests ; app refresh and family-revocation tests (user_authz_test), subscribers revoke_families_test; common/authn scope policy (inactive tenant) |
+| tenant_version_integration_test.go | delete | duplicate | domain TestTenantVersion_MovesOnlyWithARealSectionChange; app/command TestUpdateTenantSections_AStaleVersionIsRefused; ports/tenant_http_test.go (current_version on the 409) |
+| users_search_integration_test.go | delete | duplicate | adapters TestMembersFiltered/DirectorySearch; ports TestListUsers_LeaverScreenFilters (filter and q bounds) |
 | errcodes_test.go | keep | untagged, ports' own logic or gate | itself |
 | field_codes_source_arch_test.go | keep | untagged, ports' own logic or gate | itself |
 | full_body_test.go | keep | untagged, ports' own logic or gate | itself |
@@ -421,3 +421,29 @@ Path is relative to internal/identity/ports.
 | subscribers/handover_results_test.go | keep | untagged, ports' own logic or gate | itself |
 | subscribers/invalidate_cache_test.go | keep | untagged, ports' own logic or gate | itself |
 | subscribers/revoke_families_test.go | keep | untagged, ports' own logic or gate | itself |
+
+## identity: second pass over app test bodies
+
+Paths are under `app/`.
+
+| path | change | reason | proven |
+|---|---|---|---|
+| command/authority_support_test.go | inactive-role check fixed | the role sat at Administrator rank, so the control was refused by rank and never reached role_inactive | itself |
+| command/user_authz_test.go | 1 deleted | signed in a fresh fake person, not the registered admin | command/register_tenant_test.go (company Active) |
+| command/user_management_test.go | 9 deleted | nil-dependency panics and duplicates | domain/membership TestMarkLeft_*, TestReactivate_OnlyFromLeft, TestUpdateProfile_*; same file |
+| command/joining_credentials_test.go, role_management_test.go | 3 deleted | nil-dependency panics | glue |
+| command/user_create_test.go | 3 deleted, happy path strengthened | input guards that asserted only an error; now asserts the saved person and membership | same file |
+| command/login_test.go | 1 deleted, 1 strengthened | duplicate; sorted check passed on an empty claim | TestLogin_CorrectPasswordAtNineFailuresSucceedsAndResetsTheCounter |
+| command/logout_test.go, refresh_test.go | 2 deleted, 1 strengthened | same lookup-miss branch as unknown hash | TestLogout_UnknownHash_IdempotentNil, TestRefresh_UnknownHash_ReturnsErrRefreshRejected |
+| command/revoke_session_test.go | 1 deleted | zero-id guards asserting only an error | TestRevokeSession_CrossPerson (ownership) |
+| command/mfa_login_test.go | 1 deleted | called no handler | adapters/mfa_code_counts_pg_integration_test.go EvictsTheGuardAndEndsTheCodeLock |
+| command/permission_request_test.go | 2 strengthened, 1 deleted | any error passed; aggregate rule | domain/permissionrequest TestNew_RejectsShortReason |
+| command/handover_test.go | 2 strengthened | any error passed; now ErrInsufficientRank | itself |
+| command/save_preferences_test.go | 1 deleted, call counts replaced by stored state | domain rule | domain/preference TestPreferences_NewRequiresPerson |
+| command/saved_views_test.go | 1 deleted | the uniqueness it checked was the fake's | adapters/saved_views_integration_test.go StorageHoldsOneNamePerListAndTheDefaultInItsCompany |
+| query/decidable_email_change_requests_test.go, oldest_decidable_permission_requests_test.go, member_search_test.go | clock and nil-index panic checks deleted | glue | - |
+| query/search_test.go | clamp tests rewritten, 2 deleted | asserted nothing; now the fake records the limit | TestSearch_LimitDefaultsAndIsCapped, TestSearch_LongQueryClampedTo100 |
+| query/preferences_test.go | 1 deleted | duplicate | TestGetPreferences_NothingStoredReturnsDefaults |
+| permissions/resolver_test.go | 3 deleted | nil guards; removed role inheritance | TestResolve_UnionsRolePermissions |
+| argon2/argon2_test.go | 1 deleted | measured no timing | TestVerify_CorrectPassword, TestVerify_WrongPassword_ReturnsErrMismatch |
+| seed/role_catalog_test.go | 2 deleted | subsets of exact-set tests | TestDefaultRoleCatalog_TierLevels, _ReportAndExportGrants |

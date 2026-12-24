@@ -49,3 +49,13 @@ func TestCredentialRefusals_StatusAndCode(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteTemporaryPassword_IsNeverCached(t *testing.T) {
+	t.Parallel()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	writeTemporaryPassword(w, slog.New(slog.NewTextHandler(io.Discard, nil)), r, "Temp-pass-1", nil)
+	if w.Code != http.StatusCreated || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("got %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+}

@@ -2,8 +2,11 @@ package ports_test
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,11 +18,45 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 )
 
-type pickerIndex struct{ within []query.Within }
+type pickerIndex struct {
+	within []query.Within
+	hits   []query.MemberHit
+}
 
 func (p *pickerIndex) SearchCurrentMembers(_ context.Context, _ tenancy.ID, _ string, _ int, within query.Within) ([]query.MemberHit, error) {
 	p.within = append(p.within, within)
-	return nil, nil
+	return p.hits, nil
+}
+
+// A picker row and a resolved name carry no phone, email or person id.
+func TestSearchAndNames_AnswerNothingButTheName(t *testing.T) {
+	t.Parallel()
+	a := app.Application{Queries: app.Queries{
+		SearchMembers:      query.NewSearchMembersHandler(&pickerIndex{hits: []query.MemberHit{{MembershipID: azOther, DisplayName: "Ra", Designation: "Rep", Status: "active"}}}, nil),
+		ResolveMemberNames: query.NewResolveMemberNamesHandler(oneName{}),
+	}}
+	p := permission.IdentityPermissions
+	for path, want := range map[string][]string{
+		"/api/v1/users/search?q=ra":          {"designation", "display_name", "membership_id", "status"},
+		"/api/v1/users/names?ids=" + azOther: {"display_name", "id", "status"},
+	} {
+		rec := azServeApp(t, a, azClaims(p.Crm.Leads.Assign, p.Crm.Leads.ReadAll, p.Users.View), "GET", path, "")
+		var body map[string][]map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body["members"])+len(body["names"]) != 1 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		for _, row := range append(body["members"], body["names"]...) {
+			if got := slices.Sorted(maps.Keys(row)); !slices.Equal(got, want) {
+				t.Errorf("%s carries %v, want %v", path, got, want)
+			}
+		}
+	}
+}
+
+type oneName struct{}
+
+func (oneName) NamesOf(context.Context, tenancy.ID, []memberid.ID) ([]query.MemberName, error) {
+	return []query.MemberName{{ID: azOther, DisplayName: "Ra", Status: "left"}}, nil
 }
 
 // The picker's ?for= names the kind of work: it needs that kind's assign permission, and the reach

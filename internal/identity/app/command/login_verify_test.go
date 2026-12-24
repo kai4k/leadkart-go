@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 // shareOrder records the order login rows are share-locked in.
@@ -91,4 +92,55 @@ func TestSessionSteps_LockLoginsInMembershipOrder(t *testing.T) {
 		}
 		want(t, w, *locked)
 	})
+}
+
+// personLockMark stands for the person row in the recorded lock order.
+const personLockMark = memberid.ID("person")
+
+type personLockOrder struct {
+	person.Repository
+	locked *[]memberid.ID
+}
+
+func (r personLockOrder) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
+	*r.locked = append(*r.locked, personLockMark)
+	return r.Repository.UpdateByID(ctx, id, fn)
+}
+
+// Review T4-6 M1: two choices racing on one token serialise on the person row, so it is taken
+// before anything the choice reads (the adapters prove the row lock itself).
+func TestChooseCompany_LocksThePersonFirst(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	locked := new([]memberid.ID)
+	w.rig.handler = w.rig.handler.
+		WithLoginsForTest(shareOrder{w.rig.logins, locked}).
+		WithPersonsForTest(personLockOrder{w.rig.persons, locked})
+	choice := w.choice(t)
+	*locked = nil
+
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mA.ID(), DeviceLabel: "unit"}); err != nil {
+		t.Fatalf("choose: %v", err)
+	}
+	if len(*locked) == 0 || (*locked)[0] != personLockMark {
+		t.Fatalf("locked %v, want the person row first", *locked)
+	}
+}
+
+// Racing sign-ins leave one session only because each takes the person row before it reads anything.
+func TestLogin_LocksThePersonFirst(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "Other-Company-Pass-2026!") // one company accepts: the sign-in opens a session
+	locked := new([]memberid.ID)
+	w.rig.handler = w.rig.handler.
+		WithLoginsForTest(shareOrder{w.rig.logins, locked}).
+		WithPersonsForTest(personLockOrder{w.rig.persons, locked})
+
+	if _, err := w.login(t, choicePassword); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if len(*locked) == 0 || (*locked)[0] != personLockMark {
+		t.Fatalf("locked %v, want the person row first", *locked)
+	}
 }

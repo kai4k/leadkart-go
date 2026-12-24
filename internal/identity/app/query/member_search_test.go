@@ -172,12 +172,6 @@ func TestSearchMembers_ZeroTenantAndIndexFailureAreErrors(t *testing.T) {
 	if _, err := query.NewSearchMembersHandler(&recordingSearcher{err: boom}, nil).Handle(t.Context(), query.SearchMembersQuery{TenantID: testTenantID, Q: "ravi"}); !errors.Is(err, boom) {
 		t.Errorf("err = %v, want it to wrap the index error", err)
 	}
-	defer func() {
-		if recover() == nil {
-			t.Error("a nil index did not panic")
-		}
-	}()
-	_ = query.NewSearchMembersHandler(nil, nil) // arch-test:ignore-err - panic check
 }
 
 // fixtures_test.go — shared domain-aggregate builders for query handler

@@ -15,6 +15,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -70,6 +72,7 @@ func TestSignInRefusals(t *testing.T) {
 		code   string
 	}{
 		"captcha":                  {command.ErrCaptchaInvalid, 422, ports.ErrCodeCaptchaInvalid},
+		"captcha needed":           {command.ErrCaptchaRequired, 422, ports.ErrCodeCaptchaRequired},
 		"locked":                   {command.ErrAccountLocked, 423, ports.ErrCodeAccountLocked},
 		"credentials":              {command.ErrInvalidCredentials, 401, ports.ErrCodeInvalidCredentials},
 		"person suspended":         {command.ErrAccountSuspended, 403, ports.ErrCodeAccountSuspended},
@@ -90,6 +93,15 @@ func TestSignInRefusals(t *testing.T) {
 			requireRefusal(t, postRefused(t, a, "/api/v1/auth/login", `{"email":"a@example.test","password":"x"}`), tc.status, tc.code)
 		})
 	}
+}
+
+func TestLoginChallenge_WithoutACaptchaConfiguredIs404(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), app.Application{}, tokenVerifier{}, stubStampValidator{})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/login/challenges", nil))
+	requireRefusal(t, w, http.StatusNotFound, ports.ErrCodeCaptchaNotConfigured)
 }
 
 func TestRefreshRefusals(t *testing.T) {
@@ -121,4 +133,32 @@ func TestRefreshRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+type unreadCompanies struct{ query.SignInCompanyReader }
+
+// ADR 0079: the company choice's own refusals on the wire, both decided before any read.
+func TestCompanyChoiceRefusals(t *testing.T) {
+	t.Parallel()
+	iss, err := jwt.NewIssuer(jwt.SigningKey{KeyID: "k", Secret: []byte("0123456789abcdef0123456789abcdef")}, nil, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "p", SecurityStamp: "s", Offered: []string{"m-offered"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := command.NewLoginHandler(
+		refusingRouter{}, unusedLogins{}, nil, nil, nil, nil, iss, time.Now, time.Hour, time.Hour, "",
+		func() refreshtoken.FamilyID { return "" }, func() refreshtoken.TokenID { return "" }, unusedPhantom{}, inlineUoW{},
+	)
+	a := app.Application{
+		Commands: app.Commands{ChooseCompany: login.NewChooseCompany(everyAttempt{})},
+		Queries:  app.Queries{CompanyChoices: query.NewCompanyChoicesHandler(iss, unreadCompanies{}, everyAttempt{})},
+	}
+	for _, path := range []string{"/api/v1/auth/login/companies", "/api/v1/auth/login/company"} {
+		requireRefusal(t, postRefused(t, a, path, `{"company_choice_token":"garbage","membership_id":"m-offered"}`), 401, ports.ErrCodeCompanyChoiceExpired)
+	}
+	w := postRefused(t, a, "/api/v1/auth/login/company", `{"company_choice_token":"`+token+`","membership_id":"m-other"}`)
+	requireRefusal(t, w, 422, `"membership_id":["`+ports.FieldCodeNotOffered+`"]`)
 }

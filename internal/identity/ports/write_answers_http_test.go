@@ -17,8 +17,9 @@ func TestWriteAnswers_AWriterWithoutViewGetsNoBody(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/", nil)
 	for name, answer := range map[string]func(w http.ResponseWriter){
-		"user": func(w http.ResponseWriter) { writeUserResult(w, log, r, app.Application{}, "tenant", "member", nil) },
-		"role": func(w http.ResponseWriter) { writeRoleResult(w, log, r, app.Application{}, "tenant", "role", nil) },
+		"user":   func(w http.ResponseWriter) { writeUserResult(w, log, r, app.Application{}, "tenant", "member", nil) },
+		"role":   func(w http.ResponseWriter) { writeRoleResult(w, log, r, app.Application{}, "tenant", "role", nil) },
+		"tenant": func(w http.ResponseWriter) { writeTenantResult(w, log, r, app.Application{}, "tenant", nil) },
 	} {
 		rec := httptest.NewRecorder()
 		answer(rec)

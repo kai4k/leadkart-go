@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -449,26 +450,6 @@ func TestRefresh_RankClaim_MintedLikeLogin(t *testing.T) {
 
 // ----- malformed / unknown / lookup-error branches -------------------------
 
-// TestRefresh_MalformedPlaintext_RejectsCleanly covers the
-// refreshtoken.NewTokenHash error branch — refreshmint.HashOf always
-// returns a non-empty hex (SHA-256 of even an empty string is 64
-// chars), so the only way to trigger the hash-construction error
-// branch is via the empty-plaintext case where HashOf still returns
-// a valid hex hash and the lookup misses → ErrRefreshRejected. We
-// exercise this to lock the surface even though hash construction
-// itself never fails on a non-empty plaintext.
-func TestRefresh_MalformedPlaintext_RejectsCleanly(t *testing.T) {
-	t.Parallel()
-	rig := newRefreshRig(t)
-
-	_, err := rig.handler.Handle(t.Context(), command.RefreshCommand{
-		RefreshTokenPlain: "", // empty — hash construction succeeds (HashOf("") is valid hex); lookup misses.
-	})
-	if !errors.Is(err, command.ErrRefreshRejected) {
-		t.Fatalf("got %v, want ErrRefreshRejected", err)
-	}
-}
-
 // TestRefresh_UnknownHash_ReturnsErrRefreshRejected covers the
 // ErrNotFound branch on GetByTokenHash: a forged / stale-from-other-
 // session token surfaces as the single ErrRefreshRejected.
@@ -575,6 +556,13 @@ func TestRefresh_OtherRotateError_NoPersistAndReturnsRejected(t *testing.T) {
 	})
 	if !errors.Is(err, command.ErrRefreshRejected) {
 		t.Fatalf("got %v, want ErrRefreshRejected on revoked-family rotate", err)
+	}
+	after, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, fx.plaintext))
+	if err != nil {
+		t.Fatalf("GetByTokenHash: %v", err)
+	}
+	if got := after.RevokeReason(); got != "admin-out-of-band" {
+		t.Errorf("revoke reason = %q, want the first one kept", got)
 	}
 }
 
@@ -1344,5 +1332,36 @@ func TestRefresh_ASessionInAnotherCompanyLeavesThisOneCurrent(t *testing.T) {
 
 	if _, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext}); err != nil {
 		t.Fatalf("refresh after a sign-in in another company = %v, want success", err)
+	}
+}
+
+// A refresh keeps what the session proved: the rotated token still says a second factor was given
+// and when it was last re-proven.
+func TestRefresh_CarriesTheSecondFactorIntoTheNewToken(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	fams, err := rig.families.ListActiveForPerson(t.Context(), fx.person.ID())
+	if err != nil || len(fams) != 1 {
+		t.Fatalf("families %d (%v), want the seeded one", len(fams), err)
+	}
+	if err := rig.families.UpdateByID(t.Context(), fams[0].ID(), func(f *refreshtoken.Family) (bool, error) {
+		f.RecordSecondFactor(testNow)
+		f.KeepStepUp(testNow)
+		return true, nil
+	}); err != nil {
+		t.Fatalf("UpdateByID: %v", err)
+	}
+
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	claims, err := rig.issuer.Verify(res.AccessToken)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !slices.Equal(claims.Amr, []string{"pwd", "otp"}) || !claims.StepUpTime().Equal(testNow) {
+		t.Fatalf("amr %v step_up_at %v, want [pwd otp] at %v", claims.Amr, claims.StepUpTime(), testNow)
 	}
 }

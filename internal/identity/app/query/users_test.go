@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/google/go-cmp/cmp"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -93,6 +94,39 @@ func TestListUsersPaged_StatusFilter(t *testing.T) {
 			}
 			if diff := cmp.Diff(c.want, got); diff != "" {
 				t.Errorf("listed (-want +got): %s", diff)
+			}
+		})
+	}
+}
+
+// The handler's cursor must resume both the plain listing and a sorted (narrowed) one.
+func TestListUsersPaged_CursorWalksEveryRowOnce(t *testing.T) {
+	t.Parallel()
+	for name, q := range map[string]query.ListUsersPagedQuery{
+		"plain":    {Status: membership.FilterAll},
+		"narrowed": {Status: membership.FilterAll, Ascending: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mems, persons, _ := statusWorld(t)
+			h := query.NewListUsersPagedHandler(mems, persons)
+			q.TenantID, q.PageSize = testTenantID, 1
+			seen := map[string]bool{}
+			for range 3 {
+				page, err := h.Handle(t.Context(), q)
+				if err != nil || len(page.Items) != 1 || seen[page.Items[0].MembershipID] {
+					t.Fatalf("page = %+v, %v; want one unseen member", page, err)
+				}
+				seen[page.Items[0].MembershipID] = true
+				if !page.HasMore {
+					break
+				}
+				if q.Cursor, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListIdentityUsers, testTenantID)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(seen) != 3 {
+				t.Errorf("walked %d members, want 3", len(seen))
 			}
 		})
 	}

@@ -446,38 +446,6 @@ func TestCreateRole_InputAndEdgeErrors(t *testing.T) {
 	}
 }
 
-func TestRoleHandlers_WiringIsRequired(t *testing.T) {
-	t.Parallel()
-	w := newAuthzWorld(t)
-	l := command.AuthorityLocker(w.lock)
-	for name, fn := range map[string]func(){
-		"create without edges": func() {
-			command.NewCreateRoleHandler(fakeUoW{}, l, w.members, w.roles, anyPersons{}, nil, awClock, newRoleID, newEdgeID)
-		},
-		"set parent without edges": func() {
-			command.NewSetRoleParentHandler(fakeUoW{}, l, w.members, w.roles, anyPersons{}, nil, awClock, newEdgeID)
-		},
-		"update without the lock": func() {
-			command.NewUpdateRoleHandler(fakeUoW{}, nil, w.members, w.roles, anyPersons{}, logintest.NewFakeRepository(), testNewStamp, awClock)
-		},
-		"deactivate without memberships": func() {
-			command.NewDeactivateRoleHandler(fakeUoW{}, l, nil, w.roles, anyPersons{}, logintest.NewFakeRepository(), testNewStamp, awClock)
-		},
-		"reactivate without memberships": func() {
-			command.NewReactivateRoleHandler(fakeUoW{}, l, nil, w.roles, anyPersons{}, logintest.NewFakeRepository(), testNewStamp, awClock)
-		},
-	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			fn()
-		}()
-	}
-}
-
 // ----- test doubles ----------------------------------------------------------
 
 // failingEdgesRepo overrides Add to inject rolehierarchy.Err* values.

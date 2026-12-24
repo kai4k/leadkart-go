@@ -3,6 +3,7 @@ package ports
 import (
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"go/ast"
@@ -26,6 +27,9 @@ func TestDeviceToken_EveryRouteThatReadsItPassesTheHeaderThrough(t *testing.T) {
 		path string
 		got  func(r *http.Request) command.DeviceToken
 	}{
+		{"login", "/api/v1/auth/login", func(r *http.Request) command.DeviceToken {
+			return loginCommandOf(r, LoginRequest{}, email.Address{}).DeviceToken
+		}},
 		{"login/company", "/api/v1/auth/login/company", func(r *http.Request) command.DeviceToken {
 			return chooseCompanyCommandOf(r, CompanyChoiceRequest{}).DeviceToken
 		}},

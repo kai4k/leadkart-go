@@ -773,6 +773,13 @@ func TestNew_ReasonIsMeasuredAndStoredAfterTrimming(t *testing.T) {
 	if r.Reason() != "need access for the audit" {
 		t.Errorf("stored reason = %q, want it trimmed", r.Reason())
 	}
+	// the floor counts characters, not bytes: these are 3 bytes each
+	if _, err := mk(strings.Repeat("क", 9)); !errors.Is(err, permissionrequest.ErrInvalidRequest) {
+		t.Errorf("9 characters: err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := mk(strings.Repeat("क", 10)); err != nil {
+		t.Errorf("10 characters: %v", err)
+	}
 }
 
 func newWithReason(reason string) (*permissionrequest.Request, error) {

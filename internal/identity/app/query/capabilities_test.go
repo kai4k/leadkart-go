@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -61,6 +62,15 @@ func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 		t.Fatal(err)
 	}
 	roles := roletest.NewFakeRepository()
+	admin := role.UnmarshalFromDB(role.Snapshot{ID: testRoleID, TenantID: testTenantID, Name: "Super Admin", IsSuperAdmin: true, IsActive: true})
+	if err := roles.Add(t.Context(), admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := mems.UpdateByID(t.Context(), testTenantID, m.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.AssignRole(admin.ID(), testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	inner := query.NewGetCapabilitiesHandler(persons, mems, roles)
 
 	hc := newHybridCacheForTest(t)
@@ -80,7 +90,7 @@ func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 		Email:     testEmail,
 		FirstName: "Alice",
 		LastName:  "Liddell",
-		Roles:     nil,
+		Roles:     []query.CapabilityRoleView{{ID: admin.ID().String(), Name: admin.Name(), IsSuperAdmin: true}},
 	}, got, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("view (-want +got)\n%s", diff)
 	}

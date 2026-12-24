@@ -930,6 +930,7 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 	routes := []struct{ method, path, perm string }{
 		{"GET", "/api/v1/users", p.Users.View},
 		{"GET", "/api/v1/users/search?q=ab", p.Crm.Leads.Assign},
+		{"GET", "/api/v1/tenants?slug=acme", p.Tenants.View},
 		{"GET", u + azOther, p.Users.View},
 		{"GET", u + azOther + "/reporting-history", p.Users.View},
 		{"PATCH", u + azOther + "/profile", p.Users.Update},
@@ -1921,5 +1922,44 @@ func TestListUsers_ImportIDMustBeAUUID(t *testing.T) {
 	rec = azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?import_id=0190a000-0000-7000-8000-0000000000aa", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("a UUID import_id: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListUsers_LeaverScreenFilters(t *testing.T) {
+	t.Parallel()
+	repo := membershiptest.NewFakeRepository()
+	newBodyMembership(t, repo, azOther)
+	m, err := repo.GetByID(t.Context(), tenancy.ID(azTenant), memberid.ID(azOther))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AssignManager(memberid.ID(bodyManager), statusListNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SwitchOff("away", statusListNow); err != nil {
+		t.Fatal(err)
+	}
+	a := statusListApp(t, repo, &handoverProbe{})
+	claims := azClaims(permission.IdentityPermissions.Users.View)
+	for _, q := range []string{"reports_to=nope", "role=nope", "manager=sideways"} {
+		rec := azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?"+q, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_filter") {
+			t.Errorf("?%s: %d %s, want 400 invalid_filter", q, rec.Code, rec.Body)
+		}
+	}
+	// a manager's reports are listed whatever their status unless the caller names one
+	for q, want := range map[string]int{"": 1, "&status=active": 0} {
+		rec := azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?reports_to="+bodyManager+q, "")
+		var page ports.ListUsersResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || len(page.Users) != want {
+			t.Errorf("reports_to%s: %d %s, want %d member(s)", q, rec.Code, rec.Body, want)
+		}
+	}
+	// C3-2: the directory search refuses a needle shorter than 2 or longer than 100 characters.
+	for q, code := range map[string]string{"a": "search_query_too_short", strings.Repeat("a", 101): "search_query_too_long"} {
+		rec := azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?q="+q, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), code) {
+			t.Errorf("q of %d characters: %d %s, want 400 %s", len(q), rec.Code, rec.Body, code)
+		}
 	}
 }

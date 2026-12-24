@@ -619,24 +619,6 @@ func TestRemoveUserManager_JuniorCannotUnlinkSenior(t *testing.T) {
 	}
 }
 
-// seedAdmin adds an Administrator role and an active member holding it to the
-// given repositories (the tenant of awTenant) and returns the actor a login for
-// that member would mint: rank Admin, tenant.admin expanded.
-func seedAdmin(t *testing.T, members *membershiptest.FakeRepository, roles *roletest.FakeRepository) authority.Actor {
-	t.Helper()
-	r := role.UnmarshalFromDB(role.Snapshot{ID: role.ID(awID(8001)), TenantID: awTenant, Name: role.SystemRoles.Tenant.Administrator,
-		HierarchyLevel: role.HierarchyLevelAdmin, Permissions: []*permission.Permission{permission.FromConstant(permission.IdentityPermissions.Meta.TenantAdmin)}, CreatedAt: testNow, IsActive: true})
-	if err := roles.Add(t.Context(), r); err != nil {
-		t.Fatalf("seed admin role: %v", err)
-	}
-	m := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(8002)), PersonID: person.ID(awID(8003)), TenantID: awTenant,
-		Status: membership.StatusActive, JoinedAt: testNow, RoleAssignments: []role.ID{r.ID()}})
-	if err := members.Add(t.Context(), m); err != nil {
-		t.Fatalf("seed admin member: %v", err)
-	}
-	return actorAs(t, m.ID(), authority.RankAdmin, tenantAdminEffective()...)
-}
-
 // A name listed twice must not make a removal look like "no change": granted
 // ["read","read"] for a member holding {read, assign} removes assign.
 func TestReplaceOverrides_DuplicateGrantedNamesStillApplyTheRemoval(t *testing.T) {
@@ -676,15 +658,15 @@ func TestAssignUserRole_AuthorityIsAnsweredBeforeRoleInactive(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
 	h := w.handlers().assign
-	senior := w.addRoleSnap(t, role.Snapshot{ID: role.ID(awID(790)), TenantID: awTenant, Name: "Senior Gone", HierarchyLevel: 10, CreatedAt: testNow})
+	senior := w.addRoleSnap(t, role.Snapshot{ID: role.ID(awID(790)), TenantID: awTenant, Name: "Senior Gone", HierarchyLevel: 15, CreatedAt: testNow})
 	exec := w.member(t)
 	mgr := actorAs(t, w.member(t, w.manager).ID(), authority.RankManager, permission.IdentityPermissions.Crm.Leads.Read)
 	err := h.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: exec.ID(), RoleID: senior.ID(), Actor: mgr})
 	if errors.Is(err, role.ErrInactive) || !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("a manager assigning an inactive role above their rank: %v, want ErrInsufficientRank (not role_inactive)", err)
 	}
-	if err := h.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: exec.ID(), RoleID: senior.ID(), Actor: w.adminActor(t)}); !errors.Is(err, role.ErrInactive) && !errors.Is(err, authority.ErrInsufficientRank) {
-		t.Fatalf("control: %v", err)
+	if err := h.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: exec.ID(), RoleID: senior.ID(), Actor: w.adminActor(t)}); !errors.Is(err, role.ErrInactive) {
+		t.Fatalf("control: an Administrator assigning it: %v, want role.ErrInactive", err)
 	}
 }
 
@@ -1995,6 +1977,9 @@ func TestApprove_WhoMay(t *testing.T) {
 	if err := w.approveAs(imp, r); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
 		t.Errorf("approve during impersonation: %v, want ErrImpersonationNotAllowed (about the session, answered before any read)", err)
 	}
+	if err := w.denyAs(imp, r); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+		t.Errorf("deny during impersonation: %v, want ErrImpersonationNotAllowed", err)
+	}
 	// an Administrator without tenant.admin approves day-to-day work, never the authority-and-money set
 	admin := actorAs(t, c.admin.ID(), authority.RankAdmin, p.Crm.Leads.Read)
 	if err := w.approveAs(admin, r); err != nil {
@@ -2030,8 +2015,12 @@ func TestApprove_CheckOrderAuthorityBeforeState(t *testing.T) {
 		t.Fatalf("deny: %v", err)
 	}
 	// non-pending: the eligible approver learns 409; a stranger learns only 403 (no state oracle)
+	locked := w.lock.calls
 	if err := w.approveAs(tl, r); !errors.Is(err, command.ErrPermissionRequestNotPending) {
 		t.Errorf("eligible approver, decided request: %v, want ErrPermissionRequestNotPending", err)
+	}
+	if w.lock.calls != locked+1 {
+		t.Errorf("approve took the tenant authority lock %d times, want 1", w.lock.calls-locked)
 	}
 	if err := w.approveAs(stranger, r); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("stranger, decided request: %v, want ErrPermissionRequestNotFound", err)

@@ -127,16 +127,6 @@ func TestRevokeSession_NotFound_ReturnsErrSessionNotFound(t *testing.T) {
 	}
 }
 
-func TestRevokeSession_RejectsZeroPersonOrFamily(t *testing.T) {
-	t.Parallel()
-	repo := newFakeFamilyRepo()
-	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
-
-	if err := h.Handle(t.Context(), command.RevokeSessionCommand{}); err == nil {
-		t.Error("expected error on zero person + family")
-	}
-}
-
 // ----- RevokeAllSessions ------------------------------------------------------
 
 func TestRevokeAllSessions_RevokesAll(t *testing.T) {

@@ -12,15 +12,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
 
@@ -99,33 +95,6 @@ func TestCreateUser_NewPersonsInitialPasswordLivesTheLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantInitialPassword(t, w.logins, res.MembershipID, cmd.Password, 3*time.Hour, nil, "", w.adminPerson)
-}
-
-// RR2-M3, ADR 0079 amendment: the refresh families and the logins are constructor dependencies:
-// a handler without them is never built (it could not end a returning person's sessions in the
-// company, or give the membership its login).
-func TestNewCreateUserHandler_RequiresTheFamiliesAndTheLogins(t *testing.T) {
-	t.Parallel()
-	for name, build := range map[string]func(){
-		"no families": func() {
-			_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), nil, logintest.NewFakeRepository(), testNewStamp, // arch-test:ignore-err - constructor panics, return unused
-				unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-		},
-		"no logins": func() {
-			_ = command.NewCreateUserHandler(fakeUoW{}, persontest.NewFakeRepository(), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), nil, testNewStamp, // arch-test:ignore-err - constructor panics, return unused
-				unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if recover() == nil {
-					t.Fatal("a create-user handler was built without it")
-				}
-			}()
-			build()
-		})
-	}
 }
 
 // ADR 0079 amendment (supersedes re-review 2 RR2-M1): an impersonation session adding a person
@@ -405,31 +374,6 @@ func TestRegisterTenant_NewOwnersInitialPasswordLivesTheLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantInitialPassword(t, deps.logins, out.MembershipID, cmd.AdminPassword, 5*time.Hour, nil, "", "")
-}
-
-// RR2-M3, ADR 0079 amendment: the registration handler is never built without the refresh
-// families or the logins.
-func TestNewRegisterTenantHandler_RequiresTheFamiliesAndTheLogins(t *testing.T) {
-	t.Parallel()
-	d := b2NewRegisterDeps()
-	for name, deps := range map[string]struct {
-		families refreshtoken.Repository
-		logins   login.Repository
-	}{
-		"no families": {logins: d.logins},
-		"no logins":   {families: d.families},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if recover() == nil {
-					t.Fatal("a registration handler was built without it")
-				}
-			}()
-			_ = command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, deps.families, deps.logins, testNewStamp, func() time.Time { return testNow }, // arch-test:ignore-err - constructor panics, return unused
-				func() tenancy.ID { return tenancy.ID(awID(9501)) }, func() person.ID { return person.ID(awID(9502)) }, func() memberid.ID { return memberid.ID(awID(9503)) })
-		})
-	}
 }
 
 // RR2-M2: the operator who registers a company whose owner is a returning person is named on
