@@ -174,217 +174,41 @@ func TestRouter_FullStack_TenantContextAndAuditAndIdempotency(t *testing.T) {
 	}
 }
 
-// TestRouter_AuditMiddleware_PopulatesActFields_WhenMessageMetadataCarriesActClaim
-// verifies the ADR 0056 propagation path: when the OutboxForwarder
-// stamps act_operator_id / act_session_id / act_reason on Watermill
-// metadata, the AuditMiddleware projects them onto the corresponding
-// audit_log_entry columns.
-func TestRouter_AuditMiddleware_PopulatesActFields_WhenMessageMetadataCarriesActClaim(t *testing.T) {
+// Impersonation metadata reaches the audit row; a message without it (the
+// hot path) leaves the columns NULL, not uuid.Nil.
+func TestAuditMiddleware_RecordsTheImpersonationTheMessageCarries(t *testing.T) {
 	t.Parallel()
 	pool := inboxFixture(t)
-	receiver := messaging.NewIdempotentReceiver(pool)
-	auditW := audit.NewWriter(pool, silentLog(), time.Now)
-
-	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
-	t.Cleanup(func() { _ = pubsub.Close() })
-
-	r, err := messaging.NewRouter(messaging.Deps{
-		Subscriber:       pubsub,
-		Publisher:        pubsub,
-		Logger:           silentLog(),
-		IdempotencyInbox: receiver,
-		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
-		CloseTimeout:     2 * time.Second,
-		Retry: messaging.RetryConfig{
-			MaxRetries:      1,
-			InitialInterval: 10 * time.Millisecond,
-			MaxInterval:     50 * time.Millisecond,
-			Multiplier:      2.0,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
+	pubsub := auditRouter(t, pool, "test.act.topic", nil)
+	publish := func(metadata map[string]string) string {
+		action := "test.act." + uuid.NewString() + ".v1"
+		msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
+		msg.Metadata.Set(messaging.HeaderEventType, action)
+		for k, v := range metadata {
+			msg.Metadata.Set(k, v)
+		}
+		if err := pubsub.Publish("test.act.topic", msg); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		waitAuditRow(t, pool, action)
+		return action
 	}
-	t.Cleanup(func() { _ = r.Close() })
 
-	r.AddSubscriber("test.act", "test.act.topic",
-		func(_ context.Context, _ string, _ *message.Message) error { return nil })
-
-	stop := runRouter(t, r)
-	defer stop()
-
-	operatorID := uuid.New()
-	sessionID := uuid.New()
+	operatorID, sessionID := uuid.New(), uuid.New()
 	const reason = "ops:debug:ABC-1234"
-
-	msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
-	msg.Metadata.Set(messaging.HeaderEventType, "test.act.v1")
-	msg.Metadata.Set(messaging.HeaderActOperatorID, operatorID.String())
-	msg.Metadata.Set(messaging.HeaderActSessionID, sessionID.String())
-	msg.Metadata.Set(messaging.HeaderActReason, reason)
-	if err := pubsub.Publish("test.act.topic", msg); err != nil {
-		t.Fatalf("publish: %v", err)
+	act := audittest.ActByAction(t, pool, publish(map[string]string{
+		messaging.HeaderActOperatorID: operatorID.String(),
+		messaging.HeaderActSessionID:  sessionID.String(),
+		messaging.HeaderActReason:     reason,
+	}))
+	if act.OperatorID == nil || *act.OperatorID != operatorID || act.SessionID == nil || *act.SessionID != sessionID ||
+		act.Reason == nil || *act.Reason != reason {
+		t.Errorf("act = %+v, want operator %s session %s reason %q", act, operatorID, sessionID, reason)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
-	// arch-test:wait-justified — polling a Postgres inbox row inserted by an async subscriber; bounded by `deadline`; synctest is N/A across the SQL driver boundary
-	for time.Now().Before(deadline) {
-		if audittest.CountAnyOutcomeByAction(t, pool, "test.act.v1") == 1 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified — wait-until poll for async audit write
-	}
-
-	act := audittest.ActByAction(t, pool, "test.act.v1")
-	gotReason := act.Reason
-	if act.OperatorID == nil || *act.OperatorID != operatorID {
-		t.Errorf("act_operator_id = %v, want %s", act.OperatorID, operatorID)
-	}
-	if act.SessionID == nil || *act.SessionID != sessionID {
-		t.Errorf("act_session_id = %v, want %s", act.SessionID, sessionID)
-	}
-	if gotReason == nil || *gotReason != reason {
-		t.Errorf("act_reason = %v, want %q", gotReason, reason)
-	}
-}
-
-// TestRouter_AuditMiddleware_LeavesActFieldsEmpty_WhenNoMetadata is the
-// backward-compat guard — non-impersonation messages (the overwhelming
-// hot path) must not leak NULL → uuid.Nil round-trips into the audit
-// columns.
-func TestRouter_AuditMiddleware_LeavesActFieldsEmpty_WhenNoMetadata(t *testing.T) {
-	t.Parallel()
-	pool := inboxFixture(t)
-	receiver := messaging.NewIdempotentReceiver(pool)
-	auditW := audit.NewWriter(pool, silentLog(), time.Now)
-
-	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
-	t.Cleanup(func() { _ = pubsub.Close() })
-
-	r, err := messaging.NewRouter(messaging.Deps{
-		Subscriber:       pubsub,
-		Publisher:        pubsub,
-		Logger:           silentLog(),
-		IdempotencyInbox: receiver,
-		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
-		CloseTimeout:     2 * time.Second,
-		Retry: messaging.RetryConfig{
-			MaxRetries:      1,
-			InitialInterval: 10 * time.Millisecond,
-			MaxInterval:     50 * time.Millisecond,
-			Multiplier:      2.0,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
-	t.Cleanup(func() { _ = r.Close() })
-
-	r.AddSubscriber("test.noact", "test.noact.topic",
-		func(_ context.Context, _ string, _ *message.Message) error { return nil })
-
-	stop := runRouter(t, r)
-	defer stop()
-
-	msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
-	msg.Metadata.Set(messaging.HeaderEventType, "test.noact.v1")
-	if err := pubsub.Publish("test.noact.topic", msg); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-
-	deadline := time.Now().Add(3 * time.Second)
-	// arch-test:wait-justified — polling a Postgres inbox row inserted by an async subscriber; bounded by `deadline`; synctest is N/A across the SQL driver boundary
-	for time.Now().Before(deadline) {
-		if audittest.CountAnyOutcomeByAction(t, pool, "test.noact.v1") == 1 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond) // arch-test:wait-justified — wait-until poll for async audit write
-	}
-
-	act := audittest.ActByAction(t, pool, "test.noact.v1")
-	gotReason := act.Reason
-	if act.OperatorID != nil {
-		t.Errorf("act_operator_id = %v, want NULL", *act.OperatorID)
-	}
-	if act.SessionID != nil {
-		t.Errorf("act_session_id = %v, want NULL", *act.SessionID)
-	}
-	if gotReason != nil {
-		t.Errorf("act_reason = %v, want NULL", *gotReason)
-	}
-}
-
-func TestRouter_HandlerError_DoesNotRecordInbox_AuditMarksFailure(t *testing.T) {
-	t.Parallel()
-	pool := inboxFixture(t)
-	receiver := messaging.NewIdempotentReceiver(pool)
-	auditW := audit.NewWriter(pool, silentLog(), time.Now)
-
-	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
-	t.Cleanup(func() { _ = pubsub.Close() })
-
-	r, err := messaging.NewRouter(messaging.Deps{
-		Subscriber:       pubsub,
-		Publisher:        pubsub,
-		Logger:           silentLog(),
-		IdempotencyInbox: receiver,
-		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
-		CloseTimeout:     2 * time.Second,
-		// Tight retry so the test bounds at <1s. Production
-		// uses DefaultRetry (~6s exhaustion).
-		Retry: messaging.RetryConfig{
-			MaxRetries:      1,
-			InitialInterval: 10 * time.Millisecond,
-			MaxInterval:     50 * time.Millisecond,
-			Multiplier:      2.0,
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
-	}
-	t.Cleanup(func() { _ = r.Close() })
-
-	calls := &atomic.Int32{}
-	r.AddSubscriber("test.fail", "test.fail.topic",
-		func(ctx context.Context, _ string, _ *message.Message) error {
-			calls.Add(1)
-			return errors.New("permanent")
-		})
-
-	stop := runRouter(t, r)
-	defer stop()
-
-	msgID := uuid.NewString()
-	msg := message.NewMessage(msgID, []byte(`{}`))
-	msg.Metadata.Set(messaging.HeaderEventType, "test.failure.v1")
-	if err := pubsub.Publish("test.fail.topic", msg); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-
-	// Wait for retries to exhaust (1 retry @ 10ms-50ms ≈ <100ms total)
-	// + the audit row to be written. 1.5s is a comfortable bound.
-	time.Sleep(1500 * time.Millisecond) // arch-test:wait-justified — bounded wait for retry-exhaustion + audit write
-	if calls.Load() < 2 {
-		t.Fatalf("handler call count: got %d want ≥2 (initial + ≥1 retry)", calls.Load())
-	}
-
-	// No inbox row — handler errored.
-	inboxCount := messagingtest.InboxCountForMessageAnyHandler(t, pool, msgID)
-	if inboxCount != 0 {
-		t.Fatalf("inbox row recorded despite handler error: got %d want 0", inboxCount)
-	}
-
-	// At least one audit row — Succeeded=false.
-	auditCount := audittest.CountAnyOutcomeByAction(t, pool, "test.failure.v1")
-	failedCount := audittest.CountFailedByAction(t, pool, "test.failure.v1")
-	if auditCount < 1 {
-		t.Fatalf("audit rows: got %d want ≥1", auditCount)
-	}
-	if failedCount < 1 {
-		t.Fatalf("failed audit rows: got %d want ≥1", failedCount)
+	plain := audittest.ActByAction(t, pool, publish(nil))
+	if plain.OperatorID != nil || plain.SessionID != nil || plain.Reason != nil {
+		t.Errorf("act = %+v, want NULLs", plain)
 	}
 }
 

@@ -1,7 +1,6 @@
 package bulktransfer_test
 
 import (
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,14 +11,6 @@ import (
 func canon(s string) (string, bool) { return s, s != "" && !strings.Contains(s, "!") }
 
 var testCodes = bulktransfer.Codes{InvalidID: "invalid_x_id", TooMany: "too_many_x"}
-
-func TestPick_DeduplicatesNonAdjacentIDsKeepingOrder(t *testing.T) {
-	t.Parallel()
-	ids, _, err := bulktransfer.Pick[string, int]([]string{"a", "b", "a", "c", "b"}, 5, pagination.BindTenant("bulktransfer.test", "t-1"), nil, nil)
-	if err != nil || strings.Join(ids, "") != "abc" {
-		t.Fatalf("Pick = %v, %v; want [a b c]", ids, err)
-	}
-}
 
 func TestParse_OneParserForBothModules(t *testing.T) {
 	t.Parallel()

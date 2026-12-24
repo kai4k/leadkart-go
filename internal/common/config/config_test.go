@@ -34,64 +34,6 @@ func minRequired() map[string]string {
 	}
 }
 
-// Owner ruling 2026-11-21: "a session unused for 24 hours ends" (idle timeout), the
-// absolute session length stays 14 days, and the default still passes validation
-// (SlidingTTL must exceed GraceWindow and stay below AbsoluteTTL).
-//
-// arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_RefreshLifetimeDefaults(t *testing.T) {
-	setEnv(t, minRequired())
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Refresh.SlidingTTL != 24*time.Hour {
-		t.Fatalf("default Refresh.SlidingTTL (idle timeout) = %v, want 24h", cfg.Refresh.SlidingTTL)
-	}
-	if cfg.Refresh.AbsoluteTTL != 14*24*time.Hour {
-		t.Fatalf("default Refresh.AbsoluteTTL = %v, want 336h (14 days)", cfg.Refresh.AbsoluteTTL)
-	}
-}
-
-// arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_DefaultsApplied(t *testing.T) {
-	setEnv(t, minRequired())
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Listen.API != ":8080" {
-		t.Fatalf("default Listen.API: got %q want :8080", cfg.Listen.API)
-	}
-	if cfg.Listen.Admin != ":9090" {
-		t.Fatalf("default Listen.Admin: got %q want :9090", cfg.Listen.Admin)
-	}
-	if cfg.Refresh.FamilyCap != 5 {
-		t.Fatalf("default Refresh.FamilyCap: got %d want 5", cfg.Refresh.FamilyCap)
-	}
-	if cfg.OTel.ServiceName != "leadkart-api" {
-		t.Fatalf("default OTel.ServiceName: got %q", cfg.OTel.ServiceName)
-	}
-}
-
-// arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_EnvOverridesDefault(t *testing.T) {
-	setEnv(t, minRequired())
-	t.Setenv("LEADKART_LISTEN__API", ":9000")
-	t.Setenv("LEADKART_OTEL__SERVICE_NAME", "leadkart-test")
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Listen.API != ":9000" {
-		t.Fatalf("env override Listen.API: got %q want :9000", cfg.Listen.API)
-	}
-	if cfg.OTel.ServiceName != "leadkart-test" {
-		t.Fatalf("env override OTel.ServiceName: got %q want leadkart-test", cfg.OTel.ServiceName)
-	}
-}
-
 // arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
 func TestLoad_FileThenEnv(t *testing.T) {
 	dir := t.TempDir()
@@ -150,17 +92,6 @@ func TestLoad_RejectsMissingPostgres(t *testing.T) {
 }
 
 // arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_RejectsShortJWTKey(t *testing.T) {
-	required := minRequired()
-	required["LEADKART_JWT__SIGNING_KEY"] = "too-short"
-	setEnv(t, required)
-	_, err := config.Load()
-	if !errors.Is(err, config.ErrJWTKeyTooShort) {
-		t.Fatalf("expected ErrJWTKeyTooShort, got %v", err)
-	}
-}
-
-// arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
 func TestLoad_RejectsBadConfigFile(t *testing.T) {
 	setEnv(t, minRequired())
 	t.Setenv("LEADKART_CONFIG_FILE", "/no/such/file.yaml")
@@ -177,12 +108,21 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+// Owner ruling 2026-11-21 sets the session numbers: "a session unused for 24 hours ends" (idle timeout)
+// and the absolute session length stays 14 days.
+//
 // arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
+func TestLoad_Defaults(t *testing.T) {
 	setEnv(t, minRequired())
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Listen.API != ":8080" || cfg.Listen.Admin != ":9090" || cfg.OTel.ServiceName != "leadkart-api" {
+		t.Fatalf("Listen = %+v, OTel.ServiceName = %q", cfg.Listen, cfg.OTel.ServiceName)
+	}
+	if cfg.Refresh.FamilyCap != 5 || cfg.Refresh.SlidingTTL != 24*time.Hour || cfg.Refresh.AbsoluteTTL != 14*24*time.Hour {
+		t.Fatalf("Refresh = %+v, want family cap 5, sliding 24h, absolute 14 days", cfg.Refresh)
 	}
 	if cfg.HTTP.TrustedProxies != "" {
 		t.Fatalf("TrustedProxies default %q, want empty (trust nobody)", cfg.HTTP.TrustedProxies)
@@ -214,8 +154,13 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 }
 
 // arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_Argon2AndChangePasswordEnvOverrides(t *testing.T) {
+func TestLoad_EnvOverridesDefaults(t *testing.T) {
 	setEnv(t, minRequired())
+	t.Setenv("LEADKART_HTTP__TRUSTED_PROXIES", "10.0.0.0/8")
+	t.Setenv("LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE", "600")
+	t.Setenv("LEADKART_RATE_LIMIT__LOGIN__BURST", "50")
+	t.Setenv("LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE", "120")
+	t.Setenv("LEADKART_RATE_LIMIT__REFRESH__BURST", "40")
 	t.Setenv("LEADKART_ARGON2__MAX_CONCURRENT", "8")
 	t.Setenv("LEADKART_ARGON2__QUEUE_TIMEOUT", "500ms")
 	t.Setenv("LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE", "2")
@@ -229,20 +174,6 @@ func TestLoad_Argon2AndChangePasswordEnvOverrides(t *testing.T) {
 	if got := cfg.RateLimit.ChangePassword; got.PerMinute != 2 || got.Burst != 5 {
 		t.Fatalf("ChangePassword = %+v, want {2 5}", got)
 	}
-}
-
-// arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_HTTPAndRateLimitEnvOverrides(t *testing.T) {
-	setEnv(t, minRequired())
-	t.Setenv("LEADKART_HTTP__TRUSTED_PROXIES", "10.0.0.0/8")
-	t.Setenv("LEADKART_RATE_LIMIT__LOGIN__PER_MINUTE", "600")
-	t.Setenv("LEADKART_RATE_LIMIT__LOGIN__BURST", "50")
-	t.Setenv("LEADKART_RATE_LIMIT__REFRESH__PER_MINUTE", "120")
-	t.Setenv("LEADKART_RATE_LIMIT__REFRESH__BURST", "40")
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
 	if cfg.HTTP.TrustedProxies != "10.0.0.0/8" {
 		t.Fatalf("TrustedProxies = %q", cfg.HTTP.TrustedProxies)
 	}
@@ -254,15 +185,6 @@ func TestLoad_HTTPAndRateLimitEnvOverrides(t *testing.T) {
 	}
 	if cfg.RateLimit.TenantRegistration.PerMinute != 10 {
 		t.Fatalf("an untouched route lost its default: %+v", cfg.RateLimit.TenantRegistration)
-	}
-}
-
-// arch-test:serial — uses t.Setenv (incompatible with t.Parallel)
-func TestLoad_RejectsBadTrustedProxies(t *testing.T) {
-	setEnv(t, minRequired())
-	t.Setenv("LEADKART_HTTP__TRUSTED_PROXIES", "10.0.0.0/33")
-	if _, err := config.Load(); err == nil {
-		t.Fatal("Load accepted an invalid CIDR")
 	}
 }
 

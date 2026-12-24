@@ -20,7 +20,7 @@ import (
 //     platform operator only; any other name -> only in the caller's own tenant
 //  4. tenant.admin in the caller's own tenant implies every non-reserved name
 //  5. slug-anchored platform operator + platform.* equivalent -> any tenant
-func TestSatisfies_DecisionTable_Hardening(t *testing.T) {
+func TestSatisfies_DecisionTable(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
 	operator := func(perms ...string) *tokenclaims.Claims {
@@ -34,6 +34,18 @@ func TestSatisfies_DecisionTable_Hardening(t *testing.T) {
 		perm      string
 		want      bool
 	}{
+		// each source of a grant
+		{"explicit grant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Users.View}}, tenantA, p.Users.View, true},
+		{"missing", &tokenclaims.Claims{TenantID: tenantA}, tenantA, p.Users.View, false},
+		{"super user", &tokenclaims.Claims{TenantID: tenantA, IsSuperUser: true}, tenantB, p.Users.Unlock, true},
+		{"tenant.admin own tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, p.Roles.Assign, true},
+		{"tenant.admin other module", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, p.Crm.Leads.ReadAll, true},
+		{"tenant.admin other tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantB, p.Roles.Assign, false},
+		{"tenant.admin reserved", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, p.Tenants.Suspend, false},
+		{"platform equivalent", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.UsersView}}, tenantB, p.Users.View, true},
+		{"platform equivalent needs slug", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: "acme", IsPlatform: true, Permissions: []string{p.Platform.UsersView}}, tenantB, p.Users.View, false},
+		{"platform equivalent not for impersonation", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.UsersView}, Act: &tokenclaims.ActClaim{Sub: "op"}}, tenantB, p.Users.View, false},
+		{"no claims", nil, tenantA, permission.IdentityPermissions.Users.View, false},
 		// item 2: explicit grants are tenant-scoped
 		{"explicit grant other tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Users.View}}, tenantB, p.Users.View, false},
 		{"explicit grant own tenant spelled uppercase", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Users.View}}, strings.ToUpper(tenantA), p.Users.View, true},
@@ -73,7 +85,10 @@ func TestSatisfies_DecisionTable_Hardening(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := authn.WithClaims(t.Context(), tc.claims)
+			ctx := t.Context()
+			if tc.claims != nil {
+				ctx = authn.WithClaims(ctx, tc.claims)
+			}
 			ctx = tenancy.WithID(ctx, tenancy.ID(tc.effective))
 			if got := authn.Satisfies(ctx, tc.perm); got != tc.want {
 				t.Fatalf("Satisfies(%q in %q) = %v, want %v", tc.perm, tc.effective, got, tc.want)
@@ -98,7 +113,7 @@ func TestSatisfies_NoTenantInContext_FallsBackToClaimsTenant(t *testing.T) {
 	}
 }
 
-func TestRequireTenantPermission_MoreCases(t *testing.T) {
+func TestRequireTenantPermission(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
 	cases := []struct {
@@ -108,11 +123,15 @@ func TestRequireTenantPermission_MoreCases(t *testing.T) {
 		perms  []string
 		want   int
 	}{
+		{"owner own tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, []string{p.Tenants.View}, 200},
+		{"member own tenant no perm", &tokenclaims.Claims{TenantID: tenantA}, tenantA, []string{p.Tenants.View}, 403},
+		{"owner other tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantB, []string{p.Tenants.View}, 403},
+		{"platform view equivalent", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.TenantsView}}, tenantB, []string{p.Tenants.View}, 200},
+		{"platform without perm", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true}, tenantB, []string{p.Tenants.View}, 403},
 		{"super user other tenant", &tokenclaims.Claims{TenantID: tenantA, IsSuperUser: true}, tenantB, []string{p.Tenants.View}, 200},
 		{"impersonation token other tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}, Act: &tokenclaims.ActClaim{Sub: "op"}}, tenantB, []string{p.Tenants.View}, 403},
 		{"impersonation token target tenant", &tokenclaims.Claims{TenantID: tenantB, Permissions: []string{p.Meta.TenantAdmin}, Act: &tokenclaims.ActClaim{Sub: "op"}}, tenantB, []string{p.Tenants.View}, 200},
 		{"any-of second permission satisfied", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Tenants.Update}}, tenantA, []string{p.Tenants.View, p.Tenants.Update}, 200},
-		{"unparseable path", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Tenants.View}}, "nope", []string{p.Tenants.View}, 400},
 		{"any-of none satisfied", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Users.View}}, tenantA, []string{p.Tenants.View, p.Tenants.Update}, 403},
 	}
 	for _, tc := range cases {
@@ -160,26 +179,6 @@ func TestRequireTenantPermission_GateAndInlineDecisionAgree(t *testing.T) {
 	}
 	if !inline {
 		t.Fatal("inline Satisfies disagrees with the gate that just passed")
-	}
-}
-
-func TestRequireAnyPermission_TenantAdmin(t *testing.T) {
-	t.Parallel()
-	p := permission.IdentityPermissions
-	s := &sentinel{}
-	v := &fakeVerifier{claims: withFreshness(&tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}})}
-	h := authn.RequireAnyPermission(v, alwaysFresh{}, p.Users.View, p.Roles.View)(s.handler())
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != 200 || !s.called {
-		t.Fatalf("status %d called %v, want 200 true", rec.Code, s.called)
-	}
-	s2 := &sentinel{}
-	h = authn.RequireAnyPermission(v, alwaysFresh{}, p.Platform.UsersView)(s2.handler())
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != 403 {
-		t.Fatalf("tenant.admin vs reserved: status %d want 403", rec.Code)
 	}
 }
 

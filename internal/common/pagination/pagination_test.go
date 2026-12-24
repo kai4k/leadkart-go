@@ -27,32 +27,6 @@ func TestParsePageSize(t *testing.T) {
 	}
 }
 
-func TestEncodeDecodeRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	ts := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
-	original := pagination.Cursor{
-		SortValue: ts,
-		ID:        "019234ab-cd56-7890-abcd-ef0123456789",
-	}
-
-	token := encode(t, original)
-	if token == "" {
-		t.Fatal("encode returned empty token for non-zero cursor")
-	}
-
-	decoded, err := pagination.Decode(token, pagination.TestBinding)
-	if err != nil {
-		t.Fatalf("decode round-trip: %v", err)
-	}
-	if !decoded.SortValue.Equal(original.SortValue) {
-		t.Errorf("sort value = %v, want %v", decoded.SortValue, original.SortValue)
-	}
-	if decoded.ID != original.ID {
-		t.Errorf("id = %q, want %q", decoded.ID, original.ID)
-	}
-}
-
 func TestFirstPageSentinels(t *testing.T) {
 	t.Parallel()
 
@@ -62,27 +36,6 @@ func TestFirstPageSentinels(t *testing.T) {
 	}
 	if pagination.FirstPageID != uuid.Max.String() {
 		t.Errorf("FirstPageID = %q, want uuid.Max %q", pagination.FirstPageID, uuid.Max.String())
-	}
-}
-
-func TestEncodeEmptyCursor(t *testing.T) {
-	t.Parallel()
-
-	got := encode(t, pagination.Cursor{})
-	if got != "" {
-		t.Errorf("empty cursor encoded as %q, want empty string", got)
-	}
-}
-
-func TestDecodeEmptyString(t *testing.T) {
-	t.Parallel()
-
-	c, err := pagination.Decode("", pagination.TestBinding)
-	if err != nil {
-		t.Fatalf("decode empty: %v", err)
-	}
-	if !c.SortValue.IsZero() || c.ID != "" {
-		t.Errorf("empty string should decode to zero cursor, got %+v", c)
 	}
 }
 

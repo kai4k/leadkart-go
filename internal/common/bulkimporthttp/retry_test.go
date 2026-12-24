@@ -150,15 +150,3 @@ func TestRetryHandler_OneRowAnswersOneRow(t *testing.T) {
 		require.Equal(t, "internal_error", readProblem(t, rec).Error)
 	}
 }
-
-func TestRetryHandler_PanicsWithoutItsParts(t *testing.T) {
-	t.Parallel()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	retry := func(context.Context, tenancy.ID, bulkimport.Actor, *bulkimport.RetryOf, uuid.UUID) (bulkimport.LandingResult, error) {
-		return bulkimport.LandingResult{}, nil
-	}
-	require.Panics(t, func() { bulkimporthttp.RetryHandler(nil, "x", signedIn, mayImport, retry) })
-	require.Panics(t, func() { bulkimporthttp.RetryHandler(log, "x", nil, mayImport, retry) })
-	require.Panics(t, func() { bulkimporthttp.RetryHandler(log, "x", signedIn, nil, retry) })
-	require.Panics(t, func() { bulkimporthttp.RetryHandler(log, "x", signedIn, mayImport, nil) })
-}

@@ -14,3 +14,12 @@ func TestSagaStalled(t *testing.T) {
 	require.False(t, SagaStalled(true, now.Add(-SagaStallAfter+time.Second), now))
 	require.False(t, SagaStalled(false, now.Add(-time.Hour), now), "a settled document is never stalled")
 }
+
+// A Pending saga record reads stalled only after every hop of the longest saga could have spent its whole retry
+// budget on the shared lane (design X4E §6): dispatch settles in SagaMaxHops sequential hops.
+func TestSagaStallAfter_ExceedsTheRetryBudget(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 4, SagaMaxHops)
+	require.Greater(t, SagaStallAfter, SagaMaxHops*RetryBudget(DefaultRetry, defaultHandlerTimeout))
+	require.Equal(t, 5*time.Minute, SagaStallAfter)
+}

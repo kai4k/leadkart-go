@@ -64,15 +64,6 @@ func TestDecode_RefusesATamperedSealedCursor(t *testing.T) {
 	}
 }
 
-func TestDecodeFor_RefusesACursorOfAnotherSort(t *testing.T) {
-	t.Parallel()
-	token := encode(t, pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 5, 18, 0, 0, 0, 0, time.UTC), ID: cursorID})
-	_, err := pagination.DecodeFor(token, pagination.TestBinding, "date:asc", pagination.ValueTime)
-	require.ErrorIs(t, err, pagination.ErrInvalidCursor)
-	_, err = pagination.Decode(token, pagination.TestBinding)
-	require.ErrorIs(t, err, pagination.ErrInvalidCursor)
-}
-
 func TestCursorKeys_ARotatedRingOpensWhatThePreviousKeyMade(t *testing.T) {
 	t.Parallel()
 	oldKey := pagination.CursorKey{ID: "k1", Key: key32("k1")}

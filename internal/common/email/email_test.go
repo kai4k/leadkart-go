@@ -67,7 +67,7 @@ func TestNew_RejectsInvalid(t *testing.T) {
 		{"no domain", "alice@"},
 		{"no tld", "alice@example"},
 		{"spaces inside", "ali ce@example.com"},
-		{"too long", string(make([]byte, 255)) + "@example.com"},
+		{"too long", strings.Repeat("a", 245) + "@example.com"}, // RFC 5321: 254 at most
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -77,20 +77,10 @@ func TestNew_RejectsInvalid(t *testing.T) {
 			if err == nil {
 				t.Fatalf("New(%q): expected error, got nil", tc.raw)
 			}
-			if got := errs.KindOf(err); got != errs.KindInvalidInput {
-				t.Fatalf("New(%q): KindOf = %v, want KindInvalidInput", tc.raw, got)
+			if got := errs.KindOf(err); got != errs.KindInvalidInput || !errors.Is(err, email.ErrInvalid) {
+				t.Fatalf("New(%q): %v of kind %v, want ErrInvalid as KindInvalidInput", tc.raw, err, got)
 			}
 		})
-	}
-}
-
-func TestNew_RejectsTooLong(t *testing.T) {
-	t.Parallel()
-	// RFC 5321 caps at 254 chars; one over.
-	overlong := strings.Repeat("a", 245) + "@example.com" // 245 + 12 = 257, over 254 limit
-	_, err := email.New(overlong)
-	if err == nil {
-		t.Fatal("expected length-cap rejection, got nil")
 	}
 }
 
@@ -102,16 +92,5 @@ func TestZero_IsZero(t *testing.T) {
 	}
 	if zero.String() != "" {
 		t.Fatalf("zero.String() = %q, want empty", zero.String())
-	}
-}
-
-func TestErr_IsClassified(t *testing.T) {
-	t.Parallel()
-	_, err := email.New("not-an-email")
-	if !errs.Is(err, errs.KindInvalidInput) {
-		t.Fatalf("expected KindInvalidInput, got %v", errs.KindOf(err))
-	}
-	if !errors.Is(err, email.ErrInvalid) {
-		t.Fatalf("expected errors.Is(_, ErrInvalid) = true, got false")
 	}
 }

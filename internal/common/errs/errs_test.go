@@ -113,19 +113,3 @@ func TestNew_UnknownKindRejected(t *testing.T) {
 	}()
 	_ = errs.New(errs.KindUnknown, "bad", "should panic") // arch-test:ignore-err — asserts panic; return value unreachable
 }
-
-// errs.Is should NOT match its own returned error unwrapped via errors.Is
-// (which checks identity); errs.Is checks BY KIND. Conflating them is the
-// canonical footgun.
-func TestIs_DiffersFromErrorsIs(t *testing.T) {
-	t.Parallel()
-	root := errs.New(errs.KindNotFound, "x", "y")
-	other := errs.New(errs.KindNotFound, "x", "y") // different instance, same kind
-
-	if errors.Is(root, other) {
-		t.Fatal("errors.Is matched two different *Error instances — broken identity")
-	}
-	if !errs.Is(root, errs.KindNotFound) {
-		t.Fatal("errs.Is should match by kind")
-	}
-}

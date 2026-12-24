@@ -12,13 +12,15 @@ import (
 
 var fixedNow = time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC)
 
-// PgDateBeforeAll is -infinity, valid: an ascending (date, id) keyset's first page compares every
-// row greater than it.
-func TestPgDateBeforeAll(t *testing.T) {
+// The keyset sentinels are valid infinities: an ascending first page compares every (date, id) row
+// greater than -infinity, and a strict less-than +infinity keeps every real date.
+func TestPgDateSentinels(t *testing.T) {
 	t.Parallel()
-	got := pgconv.PgDateBeforeAll()
-	if !got.Valid || got.InfinityModifier.String() != "-infinity" {
+	if got := pgconv.PgDateBeforeAll(); !got.Valid || got.InfinityModifier.String() != "-infinity" {
 		t.Fatalf("PgDateBeforeAll() = %+v, want a valid -infinity", got)
+	}
+	if got := pgconv.PgDateAfterAll(); !got.Valid || got.InfinityModifier.String() != "infinity" {
+		t.Fatalf("PgDateAfterAll() = %+v, want a valid infinity", got)
 	}
 }
 
@@ -52,12 +54,9 @@ func TestParseUUIDs(t *testing.T) {
 	}
 }
 
-// TestZeroToNil_EmptyReturnsNil pins the load-bearing invariant relocated
-// from crm/adapters: ZeroToNil is used for every nullable filter on the
-// CRM/inventory listing queries. A bug returning &"" for empty input would
-// inject `WHERE col = ”` predicates that match zero rows for every
-// unfiltered listing — a silent denial-of-service against the read surface.
-func TestZeroToNil_EmptyReturnsNil(t *testing.T) {
+// A zero filter is NULL, never "", or `WHERE col = ”` would empty every unfiltered CRM and
+// inventory listing. PtrIf differs: a known zero (a free-goods purchase price) is a value.
+func TestNullableArguments(t *testing.T) {
 	t.Parallel()
 	if got := pgconv.ZeroToNil(""); got != nil {
 		t.Fatalf("ZeroToNil(\"\"): want nil, got %q", *got)
@@ -65,29 +64,24 @@ func TestZeroToNil_EmptyReturnsNil(t *testing.T) {
 	if got := pgconv.ZeroToNil(0); got != nil {
 		t.Fatalf("ZeroToNil(0): want nil, got %d", *got)
 	}
-}
-
-// TestZeroToNil_NonZeroReturnsPointer pins the round-trip: a real value
-// emerges as a non-nil pointer carrying that value.
-func TestZeroToNil_NonZeroReturnsPointer(t *testing.T) {
-	t.Parallel()
-	got := pgconv.ZeroToNil("contacted")
-	if got == nil || *got != "contacted" {
+	if got := pgconv.ZeroToNil("contacted"); got == nil || *got != "contacted" {
 		t.Fatalf("ZeroToNil(\"contacted\"): got %v", got)
 	}
-}
-
-func TestPgUUID_AlwaysValid(t *testing.T) {
-	t.Parallel()
-	if p := pgconv.PgUUID(uuid.Nil); !p.Valid {
-		t.Fatal("PgUUID(Nil): want Valid=true (zero uuid is a real value)")
+	if got := pgconv.PtrIf(int64(0), true); got == nil || *got != 0 {
+		t.Fatalf("PtrIf(0, true): want &0, got %v", got)
+	}
+	if got := pgconv.PtrIf(int64(5), false); got != nil {
+		t.Fatalf("PtrIf(5, false): want nil, got %d", *got)
 	}
 }
 
-// TestPgUUIDOrNull round-trips through UUIDFromPg so the test never names
-// pgtype directly (DB types stay out of unit tests per arch canon).
-func TestPgUUIDOrNull_NilIsNull(t *testing.T) {
+// uuid.Nil is a real value to PgUUID and NULL to PgUUIDOrNull; the round trip goes through
+// UUIDFromPg so the test never names pgtype (arch canon).
+func TestPgUUID(t *testing.T) {
 	t.Parallel()
+	if p := pgconv.PgUUID(uuid.Nil); !p.Valid {
+		t.Fatal("PgUUID(Nil): want Valid=true")
+	}
 	if p := pgconv.PgUUIDOrNull(uuid.Nil); p.Valid {
 		t.Fatal("PgUUIDOrNull(Nil): want Valid=false")
 	}
@@ -111,26 +105,5 @@ func TestTimestampRoundTrip(t *testing.T) {
 	// Required timestamps are always Valid even at the zero value.
 	if got := pgconv.TimeFromPg(pgconv.PgRequiredTimestamp(time.Time{})); !got.IsZero() {
 		t.Fatalf("PgRequiredTimestamp(zero)→TimeFromPg: want zero, got %v", got)
-	}
-}
-
-// TestPtrIf_KnownZeroIsNotNull pins the difference from ZeroToNil: a known zero (a free-goods
-// purchase price of 0) is a value, only an unknown one is NULL.
-func TestPtrIf_KnownZeroIsNotNull(t *testing.T) {
-	t.Parallel()
-	if got := pgconv.PtrIf(int64(0), true); got == nil || *got != 0 {
-		t.Fatalf("PtrIf(0, true): want &0, got %v", got)
-	}
-	if got := pgconv.PtrIf(int64(5), false); got != nil {
-		t.Fatalf("PtrIf(5, false): want nil, got %d", *got)
-	}
-}
-
-// PgDateAfterAll is +infinity, valid: later than 9999-12-31, so a strict less-than keeps every real date.
-func TestPgDateAfterAll(t *testing.T) {
-	t.Parallel()
-	got := pgconv.PgDateAfterAll()
-	if !got.Valid || got.InfinityModifier.String() != "infinity" {
-		t.Fatalf("PgDateAfterAll() = %+v, want a valid infinity", got)
 	}
 }

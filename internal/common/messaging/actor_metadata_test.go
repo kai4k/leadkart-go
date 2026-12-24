@@ -2,7 +2,6 @@ package messaging
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/google/uuid"
@@ -105,13 +104,4 @@ func TestActorFromMetadata_JudgesThePersonAndTheClaimApart(t *testing.T) {
 	claim, ok := actclaim.FromContext(ctx)
 	require.True(t, ok)
 	require.Equal(t, actclaim.Claim{OperatorID: operator}, claim)
-}
-
-// A Pending saga record reads stalled only after every hop of the longest saga could have spent its whole retry
-// budget on the shared lane (design X4E §6): dispatch settles in SagaMaxHops sequential hops.
-func TestSagaStallAfter_ExceedsTheRetryBudget(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, 4, SagaMaxHops)
-	require.Greater(t, SagaStallAfter, SagaMaxHops*RetryBudget(DefaultRetry, defaultHandlerTimeout))
-	require.Equal(t, 5*time.Minute, SagaStallAfter)
 }
