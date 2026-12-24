@@ -149,3 +149,28 @@ func handleListLeadCalls(log *slog.Logger, a app.Application) http.Handler {
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
+
+// handleListLeadHistory is GET /api/v1/crm/leads/{leadId}/history: every audited write that named the
+// lead, newest first. The cursor is the company audit feed's, which the rows come from.
+func handleListLeadHistory(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a, pagination.ListIdentityAuditEvents)
+		if !ok {
+			return
+		}
+		page, err := a.Queries.ListLeadHistory.Handle(r.Context(), query.ListLeadHistoryQuery{TenantID: tid, LeadID: id, Cursor: cursor, PageSize: pageSize})
+		if err != nil {
+			log.ErrorContext(r.Context(), "crm: list lead history", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := ListLeadHistoryResponse{Events: make([]LeadHistoryEventDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Events = append(out.Events, LeadHistoryEventDto{
+				ID: v.ID, Action: v.Action, ActorMembershipID: v.ActorMembershipID, ActorName: v.ActorName, ChangedBySupport: v.BySupport,
+				CorrelationID: v.CorrelationID, OccurredAt: v.OccurredAt, DurationMs: v.DurationMs, Succeeded: v.Succeeded, Payload: v.Payload,
+			})
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}

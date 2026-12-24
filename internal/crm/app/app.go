@@ -99,6 +99,7 @@ type Queries struct {
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler
+	ListLeadHistory       query.ListLeadHistoryHandler
 	// ListLeadNotes is a lead's append-only notes, newest first.
 	ListLeadNotes query.ListLeadNotesHandler
 	// GetDistributionRules is the company's distribution rules.

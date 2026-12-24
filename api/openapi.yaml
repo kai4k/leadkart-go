@@ -7546,6 +7546,41 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/crm/leads/{leadId}/history:
+    get:
+      tags: [crm]
+      summary: The lead's record history (every audited write that named it)
+      description: |
+        Read from the company's audit trail, narrowed to this lead, newest first, cursor-paginated
+        (ADR 0038). `payload` keeps only what names the request (`method`, `route`, `code`,
+        `stage`, `suppressed`), never another record's id. A refused write is listed with
+        `succeeded: false`. Gate `crm.leads.read`; the lead must be inside the caller's lead scope,
+        else 404 `lead_not_found` exactly like a missing lead. A `page_size` that is not a positive
+        integer is 400 `invalid_page_size`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListLeadHistoryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/reminder-assignments:
     get:
       tags: [crm]
@@ -19732,6 +19767,27 @@ components:
         batch_id:                        { type: string, format: uuid, description: Set when a bulk transfer wrote the row }
         assigned_at:                     { type: string, format: date-time }
 
+    LeadHistoryEventDto:
+      type: object
+      required: [id, action, actor_membership_id, actor_name, changed_by_support, correlation_id, occurred_at, duration_ms, succeeded, payload]
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string }
+        actor_membership_id: { type: string }
+        actor_name: { type: string }
+        changed_by_support: { type: boolean }
+        correlation_id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        succeeded: { type: boolean }
+        payload: { type: object, additionalProperties: true }
+    ListLeadHistoryResponse:
+      type: object
+      required: [events, has_more, next_cursor]
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/LeadHistoryEventDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
     ListLeadAssignmentsResponse:
       type: object
       required: [items, has_more]
