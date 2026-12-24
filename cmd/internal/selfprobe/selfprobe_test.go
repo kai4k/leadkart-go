@@ -38,6 +38,16 @@ func TestHealthcheck_ReportsTheAdminListenersAliveAnswer(t *testing.T) {
 		})
 	}
 
+	t.Run("a host:port address is probed on its port", func(t *testing.T) { // arch-test:serial — t.Setenv
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL)
+		t.Setenv("LEADKART_LISTEN__ADMIN", u.Host)
+		if err := selfprobe.Healthcheck(); err != nil {
+			t.Errorf("Healthcheck() = %v, want nil", err)
+		}
+	})
+
 	t.Run("unreachable is unhealthy", func(t *testing.T) { // arch-test:serial — t.Setenv
 		srv := httptest.NewServer(http.NotFoundHandler())
 		u, _ := url.Parse(srv.URL)

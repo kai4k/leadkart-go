@@ -5,9 +5,9 @@ package selfprobe
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -29,12 +29,11 @@ func Probe(envVar, defaultAddr string) error {
 	if addr == "" {
 		addr = defaultAddr
 	}
-	if !strings.HasPrefix(addr, ":") {
-		// Allow `9090` shorthand alongside `:9090` — some PaaS hosts
-		// surface ports without the leading colon.
-		addr = ":" + addr
+	// Only the port matters: `:9090`, `127.0.0.1:9090` and the bare `9090` some PaaS hosts surface.
+	if _, port, err := net.SplitHostPort(addr); err == nil {
+		addr = port
 	}
-	url := "http://127.0.0.1" + addr + "/alive"
+	url := "http://127.0.0.1:" + addr + "/alive"
 
 	ctx, cancel := context.WithTimeout(context.Background(), healthcheckTimeout)
 	defer cancel()
