@@ -1,14 +1,16 @@
 package query_test
 
 import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 // Apply credit plan 2 T8 (ADR 0086 §5): an order waiting for its stock release shows the wait on its read, and reads

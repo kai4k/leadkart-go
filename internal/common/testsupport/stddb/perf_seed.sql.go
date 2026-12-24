@@ -67,9 +67,9 @@ func (q *Queries) SeedPerfConsignmentNotes(ctx context.Context, arg SeedPerfCons
 
 const seedPerfInvoices = `-- name: SeedPerfInvoices :exec
 INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on,
-		                              company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name)
+		                              company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name, seller_gstin, buyer, seller, payment_details, terms)
 		   SELECT gen_random_uuid(), $1::uuid, x.id, 'invoice', '2025-26', row_number() OVER (ORDER BY x.created_at), 'INV/' || row_number() OVER (ORDER BY x.created_at),
-		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid, 30, x.invoiced_at::date + 30, '29', '29', false, x.customer_lead_id, 'Perf Buyer'
+		          x.grand_total_paise, 0, x.grand_total_paise, x.invoiced_at, $2::uuid, 30, x.invoiced_at::date + 30, '29', '29', false, x.customer_lead_id, 'Perf Buyer', '29ABCDE1234F1Z5', '{}', '{}', '{}', '{}'
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('complete', 'invoiced', 'dispatched')
 `

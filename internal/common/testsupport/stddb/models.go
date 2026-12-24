@@ -1354,6 +1354,11 @@ type OrdersInvoice struct {
 	CustomerLeadID           string
 	BuyerName                string
 	BuyerGstin               string
+	SellerGstin              string
+	Buyer                    json.RawMessage
+	Seller                   json.RawMessage
+	PaymentDetails           json.RawMessage
+	Terms                    json.RawMessage
 }
 
 type OrdersInvoiceDueDateChange struct {

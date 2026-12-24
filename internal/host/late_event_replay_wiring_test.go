@@ -165,6 +165,7 @@ func TestHTTP_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.
 		hosttest.WaitFor(t, "the reserve is dead-lettered", func() bool { return deadLetters(reserve) == base+1 })
 		// Orders is told the goods are held while Inventory holds nothing: Inventory's own refusal is the second guard.
 		hosttest.RecordStockHeld(t, f, tok, s.orderPath)
+		hosttest.RecordAllocations(t, f, tok, s.orderPath, s.productID, s.batchID, 10)
 		pack(s)
 		g.Set(true, reserve)
 		hosttest.WaitFor(t, "the order is invoiced", func() bool { return look(s).state == "invoiced" })

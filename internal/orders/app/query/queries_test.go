@@ -5,6 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -12,19 +21,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
-	"github.com/stretchr/testify/require"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-	"log/slog"
-	"slices"
-	"testing"
-	"time"
 )
 
 // RW2-1 + PUR-I26: a quotation carries its totals, worked out by the one rule the order and the invoice
@@ -317,7 +320,7 @@ func TestOrderSubResourceReads_FollowTheOrderLeadScope(t *testing.T) {
 	outOfScope := scopeOf(t, leadscope.Input{MembershipID: scopePeer})
 	ctx := t.Context()
 
-	invoices := query.NewGetInvoiceByOrderHandler(repo, invoicetest.NewFakeRepository(), leads)
+	invoices := query.NewGetInvoiceByOrderHandler(repo, invoicetest.NewFakeRepository(), creditnotetest.NewFakeRepository(), leads)
 	payments := query.NewListPaymentsByOrderHandler(repo, paymenttest.NewFakeRepository(), leads)
 
 	// in scope: the order is visible, so the answer is the sub-resource's own (no invoice yet)

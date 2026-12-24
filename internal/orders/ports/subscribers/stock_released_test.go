@@ -1,7 +1,11 @@
 package subscribers_test
 
 import (
+	"testing"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -10,8 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 // reopenPacked sends the fixture's packed order back to quotation (its token is a receipt the person took back) and

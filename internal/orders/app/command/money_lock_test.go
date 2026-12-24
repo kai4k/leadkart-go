@@ -98,7 +98,7 @@ func TestInvoiceOrder_PublishesInvoiceIssued(t *testing.T) {
 			o, err := orders.GetByID(t.Context(), tid, orderID)
 			require.NoError(t, err)
 			events := &fakeEnqueuer{}
-			deps := invoiceDeps(stockFresh())
+			deps := invoiceDeps(stockFresh(), orders)
 			deps.Events = events
 			invoices := invoicetest.NewFakeRepository()
 			res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), deps, now, invID).

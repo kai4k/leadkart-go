@@ -40,6 +40,19 @@ type InvoiceOrderResult struct {
 	NumberDisplay string
 }
 
+// InvoicePartiesReader reads what an invoice freezes about its two parties. SellerBlock carries the
+// licences valid on day; BuyerBlock joins the transaction on ctx, the others are read before it.
+type InvoicePartiesReader interface {
+	SellerBlock(ctx context.Context, tenantID tenancy.ID, day time.Time) (invoice.Seller, error)
+	BuyerBlock(ctx context.Context, tenantID tenancy.ID, leadID string) (invoice.Buyer, error)
+	PrintTerms(ctx context.Context, tenantID tenancy.ID) (invoice.Payment, invoice.Terms, error)
+}
+
+// InvoiceBatchReader reads the batches an order holds under its current stock reservation, by product.
+type InvoiceBatchReader interface {
+	CurrentBatches(ctx context.Context, tenantID tenancy.ID, orderID order.ID, reservationRequestID string) (map[string][]quotation.LineBatch, error)
+}
+
 // InvoiceOrderHandler runs the invoicing flow.
 type InvoiceOrderHandler struct {
 	uow          pg.UnitOfWork
@@ -51,6 +64,8 @@ type InvoiceOrderHandler struct {
 	heldGaps     HeldStockInvoiceGapReader
 	parties      SupplyStatesReader
 	terms        InvoiceTermsReader
+	blocks       InvoicePartiesReader
+	batches      InvoiceBatchReader
 	now          func() time.Time
 	newInvoiceID func() invoice.ID
 }
@@ -62,6 +77,9 @@ type InvoiceOrderDeps struct {
 	HeldGaps HeldStockInvoiceGapReader
 	Parties  SupplyStatesReader
 	Terms    InvoiceTermsReader
+	// Blocks and Batches are what the invoice freezes besides the order: the parties and the batches.
+	Blocks  InvoicePartiesReader
+	Batches InvoiceBatchReader
 	// Events records orders.invoice_issued.v1 in the issue's transaction: the receivable opens by it.
 	Events OutboxEnqueuer
 }
@@ -74,7 +92,8 @@ func NewInvoiceOrderHandler(
 	uow pg.UnitOfWork, orders order.Repository, invoices invoice.Repository,
 	allocator invoicenumber.Allocator, deps InvoiceOrderDeps, now func() time.Time, newInvoiceID func() invoice.ID,
 ) InvoiceOrderHandler {
-	if deps.Stock == nil || deps.HeldGaps == nil || deps.Parties == nil || deps.Terms == nil || deps.Events == nil {
+	if deps.Stock == nil || deps.HeldGaps == nil || deps.Parties == nil || deps.Terms == nil || deps.Events == nil ||
+		deps.Blocks == nil || deps.Batches == nil {
 		panic("command: NewInvoiceOrderHandler stock, MRP, parties, invoice terms and the outbox required")
 	}
 	if now == nil {
@@ -82,13 +101,20 @@ func NewInvoiceOrderHandler(
 	}
 	return InvoiceOrderHandler{
 		uow: uow, orders: orders, invoices: invoices, events: deps.Events, allocator: allocator, stock: deps.Stock, heldGaps: deps.HeldGaps,
-		parties: deps.Parties, terms: deps.Terms, now: now, newInvoiceID: newInvoiceID,
+		parties: deps.Parties, terms: deps.Terms, blocks: deps.Blocks, batches: deps.Batches, now: now, newInvoiceID: newInvoiceID,
 	}
+}
+
+// parties are what [InvoiceOrderHandler.check] read for the invoice.
+type parties struct {
+	buyer invoice.Buyer
+	items []quotation.LineItem
 }
 
 // Handle mints the invoice + attaches it, atomically. Before it does, in this order: the company has
 // its GSTIN and state, the buyer its state, every held batch an MRP (each a [*completeness.MissingError]
-// of invoicing), and no held batch is past its printed expiry ([order.ErrStockExpired]). The issue takes the order's
+// of invoicing, then a drug licence of the company valid on the business day), and no held batch is past its
+// printed expiry ([order.ErrStockExpired]). The issue takes the order's
 // lock only (O, then the invoice number counter): the receivable is opened by orders.invoice_issued.v1, recorded here,
 // in a money transaction under the customer's money lock ([OpenInvoiceReceivableHandler]).
 func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand) (InvoiceOrderResult, error) {
@@ -109,6 +135,19 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 	if err != nil {
 		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: read the company: %w", err)
 	}
+	// The due date and the licences are of the invoice's business date.
+	termsDays, offset, err := h.terms.InvoiceTerms(ctx, cmd.TenantID)
+	if err != nil {
+		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: read invoice terms: %w", err)
+	}
+	sellerBlock, err := h.blocks.SellerBlock(ctx, cmd.TenantID, expiry.BusinessDay(h.now(), offset))
+	if err != nil {
+		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: read the seller: %w", err)
+	}
+	payment, terms, err := h.blocks.PrintTerms(ctx, cmd.TenantID)
+	if err != nil {
+		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: read the print settings: %w", err)
+	}
 	var result InvoiceOrderResult
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		now := h.now().UTC()
@@ -119,7 +158,7 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			if o.InvoiceID() == "" && o.State() != order.StatePacked {
 				return false, fmt.Errorf("%w: the order is %s", order.ErrNotPacked, o.State())
 			}
-			buyer, err := h.check(ctx, cmd, seller, o)
+			read, err := h.check(ctx, cmd, seller, sellerBlock, o)
 			if err != nil {
 				return false, err
 			}
@@ -130,22 +169,22 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			// The due date is written once, here: the invoice's business date plus the credit terms the
 			// order was confirmed under (its own, the customer's, or the company default). A later change
 			// of terms never rewrites it.
-			termsDays, offset, err := h.terms.InvoiceTerms(ctx, cmd.TenantID)
-			if err != nil {
-				return false, fmt.Errorf("read invoice terms: %w", err)
-			}
+			days := termsDays
 			if t := o.CreditTermsDays(); t != nil {
-				termsDays = *t
+				days = *t
 			}
 			inv, err := invoice.New(invoice.NewInput{
-				TermsDays: termsDays,
-				DueOn:     expiry.BusinessDay(now, offset).AddDate(0, 0, termsDays),
+				TermsDays: days,
+				DueOn:     expiry.BusinessDay(now, offset).AddDate(0, 0, days),
 				ID:        h.newInvoiceID(),
 				TenantID:  cmd.TenantID,
 				OrderID:   o.ID(),
-				Buyer:     invoice.Buyer{LeadID: buyer.LeadID, Name: buyer.Name, GSTIN: buyer.GSTIN},
+				Buyer:     read.buyer,
+				Seller:    sellerBlock,
+				Payment:   payment,
+				Terms:     terms,
 				Number:    num,
-				LineItems: o.ConfirmedItems(),
+				LineItems: read.items,
 				TaxBasis:  o.TaxBasis(),
 				Totals:    o.Totals(),
 				TaxRule:   salesTax, // the invoice checks the order's figures and builds its per-HSN summary
@@ -183,34 +222,53 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 // after the order row is locked, inside the transaction that commits the invoice, so the month cannot
 // end between the question and the commit; a consume that ran before the expiry has drained the hold,
 // so its invoice still passes.
-func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand, seller quotation.Seller, o *order.Order) (quotation.Buyer, error) {
+func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand, seller quotation.Seller, block invoice.Seller, o *order.Order) (parties, error) {
 	if o.State() == order.StatePacked && o.StockState() != order.StockHeld {
-		return quotation.Buyer{}, order.ErrStockNotHeld
+		return parties{}, order.ErrStockNotHeld
 	}
 	buyer, err := h.parties.Buyer(ctx, cmd.TenantID, string(o.CustomerLeadID()))
 	if err != nil {
-		return quotation.Buyer{}, fmt.Errorf("read the customer: %w", err)
+		return parties{}, fmt.Errorf("read the customer: %w", err)
 	}
 	if err := quotation.CheckInvoiceParties(seller, buyer); err != nil {
-		return quotation.Buyer{}, err
+		return parties{}, err
+	}
+	if len(block.Licences) == 0 {
+		return parties{}, &completeness.MissingError{
+			Kind: completeness.KindCompany, RecordID: cmd.TenantID.String(), RecordName: block.LegalName,
+			Field: "drug_licence", Action: completeness.ActionInvoicing,
+		}
 	}
 	b, missing, err := h.heldGaps.HeldBatchMissingForInvoice(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
-		return quotation.Buyer{}, fmt.Errorf("check the held batches: %w", err)
+		return parties{}, fmt.Errorf("check the held batches: %w", err)
 	}
 	if missing {
-		return quotation.Buyer{}, &completeness.MissingError{
+		return parties{}, &completeness.MissingError{
 			Kind: completeness.KindBatch, RecordID: b.ID, RecordName: b.Number, Field: b.Field, Action: completeness.ActionInvoicing,
 		}
 	}
 	expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
-		return quotation.Buyer{}, fmt.Errorf("check held stock expiry: %w", err)
+		return parties{}, fmt.Errorf("check held stock expiry: %w", err)
 	}
 	if expired {
-		return quotation.Buyer{}, order.ErrStockExpired
+		return parties{}, order.ErrStockExpired
 	}
-	return buyer, nil
+	full, err := h.blocks.BuyerBlock(ctx, cmd.TenantID, string(o.CustomerLeadID()))
+	if err != nil {
+		return parties{}, fmt.Errorf("read the customer: %w", err)
+	}
+	held, err := h.batches.CurrentBatches(ctx, cmd.TenantID, o.ID(), o.ReservationRequestID())
+	if err != nil {
+		return parties{}, fmt.Errorf("read the held batches: %w", err)
+	}
+	// A held order whose allocations do not add up is a fault of ours: invoice.ErrInvalid is unmapped, so it answers 500.
+	items, err := invoice.AssignBatches(o.ConfirmedItems(), held)
+	if err != nil {
+		return parties{}, fmt.Errorf("order %s: %w", o.ID(), err)
+	}
+	return parties{buyer: full, items: items}, nil
 }
 
 // invoiceIssued is the orders.invoice_issued.v1 of an invoice just issued for o.

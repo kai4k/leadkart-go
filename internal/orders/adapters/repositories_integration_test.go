@@ -214,6 +214,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			return aerr
 		}
 		built, berr := invoice.New(invoice.NewInput{
+			Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID:       invoice.ID(uuid.NewString()),
 			TenantID: tid,
@@ -255,6 +256,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 		num, aerr := alloc.Allocate(ctx, tid, at, invoicenumber.KindInvoice)
 		require.NoError(t, aerr)
 		dup, berr := invoice.New(invoice.NewInput{
+			Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
 			Buyer:     invoice.Buyer{LeadID: uuid.NewString(), Name: "City Medicos"},

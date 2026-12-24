@@ -1,10 +1,12 @@
 package documentnumber_test
 
 import (
-	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
 func TestFormat(t *testing.T) {

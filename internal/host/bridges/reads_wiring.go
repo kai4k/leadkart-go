@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
+	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -208,4 +210,16 @@ func NewLeadConvertedRecipients(tx *pg.Transactor, tree *identityadapters.Report
 // NewMarketplaceAlertRecipients binds the lead allowance alert addressees to Identity's holders.
 func NewMarketplaceAlertRecipients(tx *pg.Transactor) MarketplaceAlertRecipients {
 	return MarketplaceAlertRecipients{Holders: activeHolders(tx)}
+}
+
+// NewInvoiceParties binds what an invoice freezes about its parties to the modules that record them.
+func NewInvoiceParties(tx *pg.Transactor) InvoiceParties {
+	pool := tx.Pool()
+	return InvoiceParties{
+		Company:  identityquery.NewCompanyProfileHandler(identityadapters.NewTenantRepository(pool, tx)),
+		Licences: identityquery.NewValidLicencesHandler(identityadapters.NewCompanyLicenceRepository(tx)),
+		Settings: companysettingsquery.NewPrintSettingsHandler(
+			companysettingsadapters.NewDocumentSettingsRepository(pool, tx), companysettingsadapters.NewBankAccountRepository(pool, tx)),
+		Leads: crmquery.NewLeadPartyHandler(crmadapters.NewLeadReads(pool, tx)),
+	}
 }

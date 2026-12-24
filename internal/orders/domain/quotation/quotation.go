@@ -75,6 +75,16 @@ type LineItem struct {
 	// invoice prints it; GSTR-1 summarises by it).
 	HSN            string
 	RateOverridden bool
+	// Batches are the batches an invoice line ships; a quotation's or order's line has none.
+	Batches []LineBatch
+}
+
+// LineBatch is the part of an invoice line shipped from one batch.
+type LineBatch struct {
+	BatchID, BatchNumber string
+	ExpiryMonth          string // "YYYY-MM"
+	ManufacturedOn       string // "YYYY-MM-DD", "" when not recorded
+	MRPPaise, Quantity   int64
 }
 
 // Totals of a set of lines are [ComputeTotals] on the document's [TaxBasis]: the one money rule of a

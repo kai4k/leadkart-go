@@ -40,6 +40,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -170,6 +171,7 @@ func (b moneyBooks) issue(o *order.Order, issuedAt time.Time, issuer invoice.Iss
 			return err
 		}
 		if inv, err = invoice.New(invoice.NewInput{
+			Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: b.tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
@@ -744,6 +746,7 @@ func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
 	issue := command.NewInvoiceOrderHandler(b.tx, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewInvoiceRepository(b.pool, b.tx),
 		adapters.NewInvoiceNumberAllocator(b.pool), command.InvoiceOrderDeps{
 			Stock: invoiceGuards{}, HeldGaps: invoiceGuards{}, Parties: quotationtest.SupplyStates{}, Terms: invoiceGuards{}, Events: adapters.NewOutboxEnqueuer(),
+			Blocks: invoicetest.Parties{}, Batches: invoicetest.Batches{Orders: adapters.NewOrderRepository(b.pool, b.tx)},
 		}, time.Now, func() invoice.ID { return invoice.ID(uuid.NewString()) })
 
 	var res command.InvoiceOrderResult
@@ -785,6 +788,7 @@ func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
 	issue := command.NewInvoiceOrderHandler(b.tx, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewInvoiceRepository(b.pool, b.tx),
 		adapters.NewInvoiceNumberAllocator(b.pool), command.InvoiceOrderDeps{
 			Stock: invoiceGuards{}, HeldGaps: invoiceGuards{}, Parties: quotationtest.SupplyStates{}, Terms: invoiceGuards{}, Events: adapters.NewOutboxEnqueuer(),
+			Blocks: invoicetest.Parties{}, Batches: invoicetest.Batches{Orders: adapters.NewOrderRepository(b.pool, b.tx)},
 		}, time.Now, func() invoice.ID { return invoice.ID(uuid.NewString()) })
 	res, err := issue.Handle(b.ctx, command.InvoiceOrderCommand{
 		TenantID: b.tid, OrderID: o.ID(), IssuedByMembership: b.actor, Author: invoice.Issuer{OperatorPersonID: operator},

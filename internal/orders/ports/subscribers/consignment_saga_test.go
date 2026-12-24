@@ -2,7 +2,14 @@ package subscribers_test
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -32,11 +39,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
-	"github.com/stretchr/testify/require"
-	"io"
-	"log/slog"
-	"testing"
-	"time"
 )
 
 // fakeStock answers the Inventory expiry and MRP questions with switchable answers.
@@ -144,7 +146,8 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}, Events: nopEnqueuer{}}, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}, Events: nopEnqueuer{},
+		Blocks: invoicetest.Parties{}, Batches: invoicetest.Batches{Orders: f.orders}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
 	f.settlements = cancelsettlementtest.NewFakeRepository()

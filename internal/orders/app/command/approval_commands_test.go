@@ -2,7 +2,12 @@ package command_test
 
 import (
 	"context"
+	"strings"
+	"testing"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -21,9 +26,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff/writeofftest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
-	"github.com/stretchr/testify/require"
-	"strings"
-	"testing"
 )
 
 func (w *world) bulkApprove(c approval.Caller, note string, ids ...approval.ID) (command.BulkApproveResult, error) {

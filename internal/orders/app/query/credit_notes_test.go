@@ -33,6 +33,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	issued := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
 	no := invoicenumbertest.Number(invoicenumber.KindInvoice, "2026-27", 1)
 	inv, err := invoice.New(invoice.NewInput{
+		Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no,
 		Buyer:     invoice.Buyer{LeadID: "l1", Name: "City Medicos"},
@@ -92,7 +93,7 @@ func TestGetInvoiceByOrder_AnswersThePerHSNSummary(t *testing.T) {
 	orders, orderID := newScopedOrder(t, cnLead)
 	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
 	invoices, _ := invoiceWithNotes(t, orderID)
-	got, err := query.NewGetInvoiceByOrderHandler(orders, invoices, leads).Handle(t.Context(),
+	got, err := query.NewGetInvoiceByOrderHandler(orders, invoices, creditnotetest.NewFakeRepository(), leads).Handle(t.Context(),
 		query.GetInvoiceByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})})
 	require.NoError(t, err)
 	require.Equal(t, []query.TaxLineView{{HSNCode: "30049099", UQC: "PAC", Quantity: 1, GSTRateBps: 1800, TaxableValuePaise: 10000, CGSTPaise: 900, SGSTPaise: 900, TaxAmountPaise: 1800}},

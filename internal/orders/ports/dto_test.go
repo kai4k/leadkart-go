@@ -1,16 +1,17 @@
 package ports_test
 
 import (
-	"github.com/stretchr/testify/require"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"gopkg.in/yaml.v3"
 	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // paymentCatalogue reads the wire values of the payment package's Kind and Method constants from its source, so a kind

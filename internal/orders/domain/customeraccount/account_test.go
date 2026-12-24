@@ -1,15 +1,17 @@
 package customeraccount_test
 
 import (
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
-	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 func day(s string) time.Time {

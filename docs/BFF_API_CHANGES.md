@@ -2265,3 +2265,9 @@ Sign-in stays email and password, plus an ALTCHA proof of work that filters bots
 - **New `GET /api/v1/orders/invoices/{invoiceId}`** (`orders.invoices.read`): the same document as `GET /api/v1/orders/orders/{orderId}/invoice`; 404 `invoice_not_found`, also for an invoice outside the caller's scope.
 - Both of these reads now also carry `customer_lead_id` and `buyer: {name, gstin}`, the customer as billed at issue (`gstin` is empty for an unregistered buyer); a later edit of the lead changes neither.
 - Existing dev data: invoices now require the buyer snapshot columns. Re-create the dev database.
+
+## 5bz. The invoice snapshot (branch `feat/pbi-01-invoice-snapshot`; design 1.8)
+
+- Both invoice reads (`/orders/invoices/{invoiceId}` and `/orders/orders/{orderId}/invoice`) now answer the whole printed invoice: `buyer` gains the contact, address, state, PAN and drug-licence fields; new `seller`, `payment_details` (bank account number in full; `bank` may be null), `terms`, `due_on`, `terms_days`, `amount_in_words`, `items[].batches` and `credit_notes`. All are as at issue except `credit_notes`.
+- Issuing an invoice is now refused with 422 `missing_field` (`errors.drug_licence`, company) when the company has no drug licence valid that day.
+- Existing dev data: invoices now require the snapshot columns. Re-create the dev database.

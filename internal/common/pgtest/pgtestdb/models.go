@@ -1373,6 +1373,11 @@ type OrdersInvoice struct {
 	CustomerLeadID           pgtype.UUID
 	BuyerName                string
 	BuyerGstin               string
+	SellerGstin              string
+	Buyer                    []byte
+	Seller                   []byte
+	PaymentDetails           []byte
+	Terms                    []byte
 }
 
 type OrdersInvoiceDueDateChange struct {

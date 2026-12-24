@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -576,6 +577,9 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
 		}
+		for _, b := range li.Batches {
+			out[i].Batches = append(out[i].Batches, LineBatchDto(b))
+		}
 	}
 	return out
 }
@@ -659,8 +663,49 @@ func invoiceToDto(v query.InvoiceView) InvoiceDto {
 		ID: v.ID, OrderID: v.OrderID, NumberDisplay: v.NumberDisplay, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
 		TaxLines: taxLinesToDto(v.TaxLines), IssuedAt: v.IssuedAt, IssuedBySupport: v.IssuedByOperatorPersonID != "",
-		CustomerLeadID: v.CustomerLeadID, Buyer: InvoiceBuyerDto{Name: v.Buyer.Name, GSTIN: v.Buyer.GSTIN},
+		CustomerLeadID: v.CustomerLeadID, Buyer: invoiceBuyerToDto(v.Buyer),
+		Seller: invoiceSellerToDto(v.Seller), PaymentDetails: invoicePaymentToDto(v.Payment), Terms: InvoiceTermsDto(v.Terms),
+		DueOn: v.DueOn.Format(time.DateOnly), TermsDays: v.TermsDays,
+		AmountInWords: v.AmountInWords, CreditNotes: invoiceCreditNotesToDto(v.CreditNotes),
 	}
+}
+
+func invoiceBuyerToDto(b invoice.Buyer) InvoiceBuyerDto {
+	return InvoiceBuyerDto{
+		Name: b.Name, ContactPerson: b.ContactPerson, PhoneE164: b.PhoneE164, Email: b.Email,
+		AddressLine1: b.AddressLine1, AddressLine2: b.AddressLine2, City: b.City, District: b.District,
+		Pincode: b.Pincode, StateCode: b.StateCode, GSTIN: b.GSTIN, PAN: b.PAN, DrugLicenceNumbers: b.DrugLicenceNumbers,
+	}
+}
+
+func invoiceSellerToDto(s invoice.Seller) InvoiceSellerDto {
+	licences := make([]InvoiceLicenceDto, len(s.Licences))
+	for i, l := range s.Licences {
+		licences[i] = InvoiceLicenceDto{Forms: append([]string{}, l.Forms...), Number: l.Number, ValidTo: l.ValidTo}
+	}
+	return InvoiceSellerDto{
+		LegalName: s.LegalName, DisplayName: s.DisplayName, Street: s.Street, City: s.City, District: s.District,
+		Pincode: s.Pincode, StateCode: s.StateCode, GSTIN: s.GSTIN, PAN: s.PAN, Phone: s.Phone, Email: s.Email,
+		Website: s.Website, Licences: licences, LogoFileID: s.LogoFileID, SignatureFileID: s.SignatureFileID,
+		SignatoryName: s.SignatoryName, SignatoryTitle: s.SignatoryTitle,
+	}
+}
+
+func invoicePaymentToDto(p invoice.Payment) InvoicePaymentDto {
+	out := InvoicePaymentDto{UPIID: p.UPIID, ShowUPIQR: p.ShowUPIQR}
+	if p.Bank != nil {
+		bank := InvoiceBankDto(*p.Bank)
+		out.Bank = &bank
+	}
+	return out
+}
+
+func invoiceCreditNotesToDto(notes []query.CreditNoteView) []InvoiceCreditNoteDto {
+	out := make([]InvoiceCreditNoteDto, len(notes))
+	for i, n := range notes {
+		out[i] = InvoiceCreditNoteDto{ID: n.ID, Number: n.NumberDisplay, Kind: n.Kind, TotalPaise: n.AmountPaise, IssuedAt: n.IssuedAt}
+	}
+	return out
 }
 
 func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {

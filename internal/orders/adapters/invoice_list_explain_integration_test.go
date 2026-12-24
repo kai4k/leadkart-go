@@ -38,10 +38,10 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 	// 3 companies of 40,000 invoices over 2,000 customers; one in two still owed
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq,
 			number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on,
-			company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name)
+			company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name, seller_gstin, buyer, seller, payment_details, terms)
 		SELECT md5('ilinv' || g)::uuid, md5('il' || (g % 3))::uuid, gen_random_uuid(), 'invoice', '2026-27', g, 'INV/' || g, 1000, 0, 1000,
 		       now() - (g || ' minutes')::interval, gen_random_uuid(), 30, current_date + ((g % 400) - 300), '29', '29', false,
-		       md5('ic' || (g % 2000))::uuid, 'Buyer'
+		       md5('ic' || (g % 2000))::uuid, 'Buyer', '29ABCDE1234F1Z5', '{}', '{}', '{}', '{}'
 		FROM generate_series(1, 120000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -159,9 +159,9 @@ func TestInvoiceList_OpenAndOverdueWithANumberNeedAReceivable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq,
 			number_display, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on,
-			company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name)
+			company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name, seller_gstin, buyer, seller, payment_details, terms)
 		VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'invoice', '2026-27', 7, 'INV/7', 1000, 0, 1000, now(), gen_random_uuid(), 30,
-		        current_date + 30, '29', '29', false, gen_random_uuid(), 'Buyer')`, tid)
+		        current_date + 30, '29', '29', false, gen_random_uuid(), 'Buyer', '29ABCDE1234F1Z5', '{}', '{}', '{}', '{}')`, tid)
 	require.NoError(t, err)
 
 	reader := adapters.NewInvoiceListReader(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))

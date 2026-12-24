@@ -32,7 +32,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownGuard(t *testing.T) {
 	if err := goose.UpToContext(ctx, db, dir, invoiceBuyerSnapshotMigration); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
-	replicaExec(ctx, t, db, insertIssuedInvoice, uuid.NewString(), uuid.NewString(), uuid.NewString(), int64(1), uuid.NewString(), nil)
+	replicaExec(ctx, t, db, insertInvoiceBeforeSnapshot, uuid.NewString(), uuid.NewString(), uuid.NewString(), int64(1), uuid.NewString(), nil)
 	requireDownRefused(ctx, t, owner, dir, invoiceBuyerSnapshotMigration-1, "invoices exist")
 }
 
@@ -49,7 +49,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) 
 	if _, err := issue.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := issue.ExecContext(ctx, insertIssuedInvoice, uuid.NewString(), uuid.NewString(), uuid.NewString(), int64(1), uuid.NewString(), nil); err != nil {
+	if _, err := issue.ExecContext(ctx, insertInvoiceBeforeSnapshot, uuid.NewString(), uuid.NewString(), uuid.NewString(), int64(1), uuid.NewString(), nil); err != nil {
 		t.Fatal(err)
 	}
 

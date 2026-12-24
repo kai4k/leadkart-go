@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
 )
 
 type fakeInvoices struct {
@@ -117,7 +118,7 @@ func TestGetInvoice_FollowsTheOrdersScope(t *testing.T) {
 	orders, orderID := newScopedOrder(t, cnLead)
 	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
 	invoices, _ := invoiceWithNotes(t, orderID)
-	h := query.NewGetInvoiceHandler(orders, invoices, leads)
+	h := query.NewGetInvoiceHandler(orders, invoices, creditnotetest.NewFakeRepository(), leads)
 
 	v, err := h.Handle(t.Context(), query.GetInvoiceQuery{TenantID: scopeTenant, InvoiceID: cnInvoiceID, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})})
 	require.NoError(t, err)

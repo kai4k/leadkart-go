@@ -1,8 +1,6 @@
 package ports_test
 
 import (
-	"github.com/leadkart/leadkart-go/internal/orders/app"
-	"github.com/leadkart/leadkart-go/internal/orders/ports"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
 // stalledProducers are the DTO fields of the package that read as a stall (a json name of stalled or stalled_receipts),

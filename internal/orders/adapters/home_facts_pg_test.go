@@ -1,13 +1,15 @@
 package adapters_test
 
 import (
+	"testing"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 // Task 14 review minor 2: the reader picks the statement by one switch over the filter, and a filter the handler never

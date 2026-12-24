@@ -2,7 +2,12 @@ package query_test
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
@@ -19,9 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
-	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 // subtreeOf answers a fixed reporting subtree whoever is asked about.
