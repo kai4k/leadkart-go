@@ -68,10 +68,11 @@ func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
 
 // Review RL M-2: the worker hosts Inventory's maker relink (the subscriber on purchase.suppliers_imported.v1
 // and on Inventory's own import chunks), built once and registered once: without it a product or batch
-// that named a held supplier is never linked when it lands.
+// that named a held supplier is never linked when it lands. The worker's Inventory handlers are built by the
+// module's service package.
 func TestWiring_TheMakerRelinkIsRegistered(t *testing.T) {
 	t.Parallel()
-	f, err := parser.ParseFile(token.NewFileSet(), "wire_inventory.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "../../internal/inventory/service/events.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestWiring_TheMakerRelinkIsRegistered(t *testing.T) {
 			return true
 		}
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "inventorysubscribers" {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "subscribers" {
 				calls[sel.Sel.Name]++
 			}
 		}
@@ -90,7 +91,7 @@ func TestWiring_TheMakerRelinkIsRegistered(t *testing.T) {
 	})
 	for _, want := range []string{"NewMakerRelinkSubscriber", "MakerRelinkHandlers"} {
 		if calls[want] != 1 {
-			t.Errorf("cmd/worker calls inventorysubscribers.%s %d times, want once", want, calls[want])
+			t.Errorf("inventory/service calls subscribers.%s %d times, want once", want, calls[want])
 		}
 	}
 }

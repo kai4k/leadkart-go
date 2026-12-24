@@ -70,7 +70,8 @@ func TestInventoryExports_BatchPurchasePriceNeedsPurchaseBillsRead(t *testing.T)
 	tid := tenancy.ID(uuid.NewString())
 	paid := int64(18000)
 	b, err := batch.NewImported(batch.ID(uuid.NewString()), product.ID(uuid.NewString()), tid, "", uuid.New(),
-		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, batch.ImportSpec{BatchNumber: "NB24", PurchasePricePaise: &paid}, time.Now())
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, batch.ImportSpec{BatchNumber: "NB24", PurchasePricePaise: &paid},
+		time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	export := batchesExport(slog.New(slog.DiscardHandler), app.Application{Queries: app.Queries{
 		ListBatchRegister: query.NewListBatchRegisterHandler(paidRegister{b}, policytest.Default(), time.Now),
