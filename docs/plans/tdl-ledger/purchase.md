@@ -99,7 +99,7 @@ internal/purchase/adapters/statement_business_day_integration_test.go | keep | r
 internal/purchase/adapters/supplier_bulk_integration_test.go | keep | real SQL / constraint / race proof | -
 internal/purchase/adapters/supplier_facts_integration_test.go | keep | real SQL / constraint / race proof | -
 internal/purchase/adapters/supplier_import_integration_test.go | keep | real SQL / constraint / race proof | -
-internal/purchase/adapters/supplier_origin_integration_test.go | keep | real SQL / constraint / race proof | -
+internal/purchase/adapters/supplier_origin_integration_test.go | keep | real SQL / constraint / race proof; added: single Add and UpdateByID name the taken GSTIN, Add the taken source key (sabotage-checked) | -
 internal/purchase/adapters/supplier_state_integration_test.go | keep | real SQL / constraint / race proof | -
 internal/purchase/adapters/tenant_isolation_integration_test.go | new | cross-tenant read+update (replaces ports personas _CrossTenantIsNotFound) | -
 internal/purchase/ports/bills_http_test.go | keep | ports-owned HTTP/CSV/subscriber logic | -
