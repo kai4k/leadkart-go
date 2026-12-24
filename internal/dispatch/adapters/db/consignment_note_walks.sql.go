@@ -14,45 +14,47 @@ import (
 const walkNotesCreatedDesc = `-- name: WalkNotesCreatedDesc :many
 
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $9::uuid
-             AND    created_at >= COALESCE($10::timestamptz, '-infinity')
+                 WHERE  tenant_id = $10::uuid
+             AND    created_at >= COALESCE($11::timestamptz, '-infinity')
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $9::uuid
-             AND    created_at >= COALESCE($10::timestamptz, '-infinity')
+                 WHERE  tenant_id = $10::uuid
+             AND    created_at >= COALESCE($11::timestamptz, '-infinity')
                  AND    (created_at, id) < (w.created_at, w.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
-    AND    w.m < $12::int
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at, t.eway_bill_number, t.eway_value_paise,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.eway_bill_number, w.eway_value_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -63,6 +65,7 @@ type WalkNotesCreatedDescParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	DispatchedFrom   pgtype.Timestamptz
 	DispatchedBefore pgtype.Timestamptz
 	WalkTenant       pgtype.UUID
@@ -80,6 +83,8 @@ type WalkNotesCreatedDescRow struct {
 	FailureReason       string
 	DispatchFailureCode string
 	ExpectedDeliveryAt  pgtype.Timestamptz
+	EwayBillNumber      *string
+	EwayValuePaise      *int64
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -97,6 +102,7 @@ func (q *Queries) WalkNotesCreatedDesc(ctx context.Context, arg WalkNotesCreated
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.DispatchedFrom,
 		arg.DispatchedBefore,
 		arg.WalkTenant,
@@ -120,6 +126,8 @@ func (q *Queries) WalkNotesCreatedDesc(ctx context.Context, arg WalkNotesCreated
 			&i.FailureReason,
 			&i.DispatchFailureCode,
 			&i.ExpectedDeliveryAt,
+			&i.EwayBillNumber,
+			&i.EwayValuePaise,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -137,49 +145,51 @@ func (q *Queries) WalkNotesCreatedDesc(ctx context.Context, arg WalkNotesCreated
 
 const walkNotesDispatchedDesc = `-- name: WalkNotesDispatchedDesc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS dispatched_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
-            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at >= $10::timestamptz)
+            AND ($11::timestamptz IS NULL OR s.created_at < $11::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $11::uuid AND dispatched_at IS NOT NULL
-             AND    dispatched_at >= COALESCE($7::timestamptz, '-infinity')
+                 WHERE  tenant_id = $12::uuid AND dispatched_at IS NOT NULL
+             AND    dispatched_at >= COALESCE($8::timestamptz, '-infinity')
                  AND    (dispatched_at, id) < (c.dispatched_at, c.id)
                  ORDER  BY dispatched_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
-            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at >= $10::timestamptz)
+            AND ($11::timestamptz IS NULL OR s.created_at < $11::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $11::uuid AND dispatched_at IS NOT NULL
-             AND    dispatched_at >= COALESCE($7::timestamptz, '-infinity')
+                 WHERE  tenant_id = $12::uuid AND dispatched_at IS NOT NULL
+             AND    dispatched_at >= COALESCE($8::timestamptz, '-infinity')
                  AND    (dispatched_at, id) < (w.dispatched_at, w.id)
                  ORDER  BY dispatched_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
-    AND    w.m < $13::int
+    WHERE  w.n < CASE WHEN $13::boolean THEN $1::int + 1 ELSE $14::int END
+    AND    w.m < $14::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at, t.eway_bill_number, t.eway_value_paise,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.eway_bill_number, w.eway_value_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -190,6 +200,7 @@ type WalkNotesDispatchedDescParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	DispatchedFrom   pgtype.Timestamptz
 	DispatchedBefore pgtype.Timestamptz
 	CreatedFrom      pgtype.Timestamptz
@@ -208,6 +219,8 @@ type WalkNotesDispatchedDescRow struct {
 	FailureReason       string
 	DispatchFailureCode string
 	ExpectedDeliveryAt  pgtype.Timestamptz
+	EwayBillNumber      *string
+	EwayValuePaise      *int64
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -223,6 +236,7 @@ func (q *Queries) WalkNotesDispatchedDesc(ctx context.Context, arg WalkNotesDisp
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.DispatchedFrom,
 		arg.DispatchedBefore,
 		arg.CreatedFrom,
@@ -247,6 +261,8 @@ func (q *Queries) WalkNotesDispatchedDesc(ctx context.Context, arg WalkNotesDisp
 			&i.FailureReason,
 			&i.DispatchFailureCode,
 			&i.ExpectedDeliveryAt,
+			&i.EwayBillNumber,
+			&i.EwayValuePaise,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -264,47 +280,49 @@ func (q *Queries) WalkNotesDispatchedDesc(ctx context.Context, arg WalkNotesDisp
 
 const walkNotesExpectedDeliveryAsc = `-- name: WalkNotesExpectedDeliveryAsc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS expected_delivery_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
-            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at >= $10::timestamptz)
+            AND ($11::timestamptz IS NULL OR s.created_at < $11::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $11::uuid AND expected_delivery_at IS NOT NULL
+                 WHERE  tenant_id = $12::uuid AND expected_delivery_at IS NOT NULL
                  AND    (expected_delivery_at, id) > (c.expected_delivery_at, c.id)
                  ORDER  BY expected_delivery_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
-            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at >= $10::timestamptz)
+            AND ($11::timestamptz IS NULL OR s.created_at < $11::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $11::uuid AND expected_delivery_at IS NOT NULL
+                 WHERE  tenant_id = $12::uuid AND expected_delivery_at IS NOT NULL
                  AND    (expected_delivery_at, id) > (w.expected_delivery_at, w.id)
                  ORDER  BY expected_delivery_at ASC, id ASC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
-    AND    w.m < $13::int
+    WHERE  w.n < CASE WHEN $13::boolean THEN $1::int + 1 ELSE $14::int END
+    AND    w.m < $14::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at, t.eway_bill_number, t.eway_value_paise,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.eway_bill_number, w.eway_value_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -315,6 +333,7 @@ type WalkNotesExpectedDeliveryAscParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	DispatchedFrom   pgtype.Timestamptz
 	DispatchedBefore pgtype.Timestamptz
 	CreatedFrom      pgtype.Timestamptz
@@ -333,6 +352,8 @@ type WalkNotesExpectedDeliveryAscRow struct {
 	FailureReason       string
 	DispatchFailureCode string
 	ExpectedDeliveryAt  pgtype.Timestamptz
+	EwayBillNumber      *string
+	EwayValuePaise      *int64
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -348,6 +369,7 @@ func (q *Queries) WalkNotesExpectedDeliveryAsc(ctx context.Context, arg WalkNote
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.DispatchedFrom,
 		arg.DispatchedBefore,
 		arg.CreatedFrom,
@@ -372,6 +394,8 @@ func (q *Queries) WalkNotesExpectedDeliveryAsc(ctx context.Context, arg WalkNote
 			&i.FailureReason,
 			&i.DispatchFailureCode,
 			&i.ExpectedDeliveryAt,
+			&i.EwayBillNumber,
+			&i.EwayValuePaise,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -389,47 +413,49 @@ func (q *Queries) WalkNotesExpectedDeliveryAsc(ctx context.Context, arg WalkNote
 
 const walkNotesNoExpectedDeliveryAsc = `-- name: WalkNotesNoExpectedDeliveryAsc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
             AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
-            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
-            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+            AND ($6::text = '' OR CASE $6::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $10::uuid AND expected_delivery_at IS NULL
+                 WHERE  tenant_id = $11::uuid AND expected_delivery_at IS NULL
                  AND    (id) > (c.id)
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
             AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
-            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
-            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+            AND ($6::text = '' OR CASE $6::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $10::uuid AND expected_delivery_at IS NULL
+                 WHERE  tenant_id = $11::uuid AND expected_delivery_at IS NULL
                  AND    (id) > (w.id)
                  ORDER  BY id ASC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
-    AND    w.m < $12::int
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at, t.eway_bill_number, t.eway_value_paise,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.eway_bill_number, w.eway_value_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -439,6 +465,7 @@ type WalkNotesNoExpectedDeliveryAscParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	DispatchedFrom   pgtype.Timestamptz
 	DispatchedBefore pgtype.Timestamptz
 	CreatedFrom      pgtype.Timestamptz
@@ -457,6 +484,8 @@ type WalkNotesNoExpectedDeliveryAscRow struct {
 	FailureReason       string
 	DispatchFailureCode string
 	ExpectedDeliveryAt  pgtype.Timestamptz
+	EwayBillNumber      *string
+	EwayValuePaise      *int64
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -471,6 +500,7 @@ func (q *Queries) WalkNotesNoExpectedDeliveryAsc(ctx context.Context, arg WalkNo
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.DispatchedFrom,
 		arg.DispatchedBefore,
 		arg.CreatedFrom,
@@ -495,6 +525,8 @@ func (q *Queries) WalkNotesNoExpectedDeliveryAsc(ctx context.Context, arg WalkNo
 			&i.FailureReason,
 			&i.DispatchFailureCode,
 			&i.ExpectedDeliveryAt,
+			&i.EwayBillNumber,
+			&i.EwayValuePaise,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -512,47 +544,49 @@ func (q *Queries) WalkNotesNoExpectedDeliveryAsc(ctx context.Context, arg WalkNo
 
 const walkNotesNotDispatchedDesc = `-- name: WalkNotesNotDispatchedDesc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
             AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
-            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
-            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+            AND ($6::text = '' OR CASE $6::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $10::uuid AND dispatched_at IS NULL
+                 WHERE  tenant_id = $11::uuid AND dispatched_at IS NULL
                  AND    (id) < (c.id)
                  ORDER  BY id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
             AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
-            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
-            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
-            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+            AND ($6::text = '' OR CASE $6::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $10::uuid AND dispatched_at IS NULL
+                 WHERE  tenant_id = $11::uuid AND dispatched_at IS NULL
                  AND    (id) < (w.id)
                  ORDER  BY id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
-    AND    w.m < $12::int
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at, t.eway_bill_number, t.eway_value_paise,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.eway_bill_number, w.eway_value_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -562,6 +596,7 @@ type WalkNotesNotDispatchedDescParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	DispatchedFrom   pgtype.Timestamptz
 	DispatchedBefore pgtype.Timestamptz
 	CreatedFrom      pgtype.Timestamptz
@@ -580,6 +615,8 @@ type WalkNotesNotDispatchedDescRow struct {
 	FailureReason       string
 	DispatchFailureCode string
 	ExpectedDeliveryAt  pgtype.Timestamptz
+	EwayBillNumber      *string
+	EwayValuePaise      *int64
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -594,6 +631,7 @@ func (q *Queries) WalkNotesNotDispatchedDesc(ctx context.Context, arg WalkNotesN
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.DispatchedFrom,
 		arg.DispatchedBefore,
 		arg.CreatedFrom,
@@ -618,6 +656,8 @@ func (q *Queries) WalkNotesNotDispatchedDesc(ctx context.Context, arg WalkNotesN
 			&i.FailureReason,
 			&i.DispatchFailureCode,
 			&i.ExpectedDeliveryAt,
+			&i.EwayBillNumber,
+			&i.EwayValuePaise,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -635,47 +675,49 @@ func (q *Queries) WalkNotesNotDispatchedDesc(ctx context.Context, arg WalkNotesN
 
 const walkNotesOfStatusCreatedDesc = `-- name: WalkNotesOfStatusCreatedDesc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $9::uuid
+                 WHERE  tenant_id = $10::uuid
              AND    status = ($4::text[])[1]
-             AND    created_at >= COALESCE($10::timestamptz, '-infinity')
+             AND    created_at >= COALESCE($11::timestamptz, '-infinity')
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.eway_bill_number, x.eway_value_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, s.eway_bill_number, s.eway_value_paise, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
-            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
-            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
+            AND ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.dispatched_at < $9::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at, eway_bill_number, eway_value_paise
                  FROM   dispatch.consignment_notes
-                 WHERE  tenant_id = $9::uuid
+                 WHERE  tenant_id = $10::uuid
              AND    status = ($4::text[])[1]
-             AND    created_at >= COALESCE($10::timestamptz, '-infinity')
+             AND    created_at >= COALESCE($11::timestamptz, '-infinity')
                  AND    (created_at, id) < (w.created_at, w.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
-    AND    w.m < $12::int
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at, t.eway_bill_number, t.eway_value_paise,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.eway_bill_number, w.eway_value_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -686,6 +728,7 @@ type WalkNotesOfStatusCreatedDescParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	DispatchedFrom   pgtype.Timestamptz
 	DispatchedBefore pgtype.Timestamptz
 	WalkTenant       pgtype.UUID
@@ -703,6 +746,8 @@ type WalkNotesOfStatusCreatedDescRow struct {
 	FailureReason       string
 	DispatchFailureCode string
 	ExpectedDeliveryAt  pgtype.Timestamptz
+	EwayBillNumber      *string
+	EwayValuePaise      *int64
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -718,6 +763,7 @@ func (q *Queries) WalkNotesOfStatusCreatedDesc(ctx context.Context, arg WalkNote
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.DispatchedFrom,
 		arg.DispatchedBefore,
 		arg.WalkTenant,
@@ -741,6 +787,8 @@ func (q *Queries) WalkNotesOfStatusCreatedDesc(ctx context.Context, arg WalkNote
 			&i.FailureReason,
 			&i.DispatchFailureCode,
 			&i.ExpectedDeliveryAt,
+			&i.EwayBillNumber,
+			&i.EwayValuePaise,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,

@@ -11,7 +11,7 @@ import (
 // is opened by this event in a money transaction under the customer's money lock (the open invoice receivable
 // subscriber). Between the two, the customer's exposure still counts the order as unbilled. The issuer is an author
 // pair: the member, or the LeadKart operator's person inside the company's operator scope (exactly one is set).
-// TenantScoped. In-module: Orders consumes it.
+// TenantScoped. Orders opens the receivable; Dispatch records the number and the e-way value on the order's note.
 type InvoiceIssuedV1 struct {
 	TenantIDClaim            uuid.UUID `json:"tenant_id"`
 	InvoiceID                string    `json:"invoice_id"`
@@ -22,6 +22,7 @@ type InvoiceIssuedV1 struct {
 	IssuedAtUTC              time.Time `json:"issued_at_utc"`
 	IssuedByMembershipID     string    `json:"issued_by_membership_id,omitzero"`
 	IssuedByOperatorPersonID string    `json:"issued_by_operator_person_id,omitzero"`
+	EwayValuePaise           int64     `json:"eway_value_paise,omitzero"`
 }
 
 // TopicInvoiceIssuedV1 is the canonical wire alias.

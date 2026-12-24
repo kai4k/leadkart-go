@@ -53,6 +53,12 @@ type ConsignmentNoteView struct {
 	PendingRepack         *PendingRepackView
 	CreatedAt             time.Time
 	CreatedByMembershipID string
+	// InvoiceNumber and EwayValuePaise are the order's invoice (empty until issued); EwayBill the recorded bill;
+	// EwayNeeded: over the threshold and none recorded.
+	InvoiceNumber  string
+	EwayValuePaise int64
+	EwayBill       *consignmentnote.EwayBill
+	EwayNeeded     bool
 }
 
 // PendingRepackView is a pack recorded on a dispatching note: its moment and details.
@@ -91,6 +97,10 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 		PendingRepack:         pendingRepackViewOf(cn.PendingRepack()),
 		CreatedAt:             cn.CreatedAt(),
 		CreatedByMembershipID: cn.CreatedByMembershipID().String(),
+		InvoiceNumber:         cn.InvoiceNumber(),
+		EwayValuePaise:        cn.EwayValuePaise(),
+		EwayBill:              cn.EwayBill(),
+		EwayNeeded:            cn.EwayNeeded(),
 	}
 }
 

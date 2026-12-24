@@ -353,6 +353,18 @@ func (inv *Invoice) TaxLines() []TaxLine {
 	return out
 }
 
+// EwayValuePaise is the consignment value an e-way bill is judged on: the taxed lines' value and tax, without
+// exempt goods or the round-off.
+func (inv *Invoice) EwayValuePaise() int64 {
+	var v int64
+	for _, l := range inv.taxLines {
+		if l.GSTRateBps > 0 {
+			v += l.TaxableValuePaise + l.TaxAmountPaise
+		}
+	}
+	return v
+}
+
 // SubtotalPaise returns the sum of taxable values in paise.
 func (inv *Invoice) SubtotalPaise() int64 { return inv.totals.SubtotalPaise }
 

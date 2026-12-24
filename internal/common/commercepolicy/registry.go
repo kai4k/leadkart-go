@@ -97,7 +97,7 @@ var registry = []Setting{
 	{Key: "doc.invoice_prefix", InUse: true, TaxManage: true, Kind: KindCode, ptr: func(p *Policy) any { return &p.Doc.InvoicePrefix }},
 	{Key: "doc.credit_note_prefix", InUse: true, TaxManage: true, Kind: KindCode, ptr: func(p *Policy) any { return &p.Doc.CreditNotePrefix }},
 	{Key: "einvoice.mode", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{EInvoiceOff, EInvoiceManualIRN}, ptr: func(p *Policy) any { return &p.EInvoice.Mode }},
-	{Key: "eway.enforcement", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{EwayWarn, EwayBlock}, ptr: func(p *Policy) any { return &p.Eway.Enforcement }},
+	{Key: "eway.enforcement", InUse: true, TaxManage: true, Kind: KindEnum, Options: []string{EwayWarn, EwayBlock}, ptr: func(p *Policy) any { return &p.Eway.Enforcement }},
 
 	{Key: "payment.advance_mode", InUse: true, Kind: KindEnum, Options: []string{AdvanceNone, AdvanceAnyAmount, AdvancePercent, AdvanceFixed}, ptr: func(p *Policy) any { return &p.Payment.AdvanceMode }},
 	{Key: "payment.advance_value", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.AdvanceValue }},

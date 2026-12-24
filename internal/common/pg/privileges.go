@@ -41,6 +41,7 @@ var privilegeRevokingMigrations = []string{
 	"20261230010002_documents_grants.sql",
 	"20261230010005_documents_lane_tables_kept.sql",
 	"20261231900004_platform_lead_discount_rule_kept.sql",
+	"20261231900006_dispatch_order_invoices.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -147,6 +148,7 @@ func TablePrivilegeExceptions() map[string][]string {
 		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
+		"dispatch.order_invoices":      {"SELECT", "INSERT"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},
 		// A company's lead account is never deleted; its ledger of charges is append-only (marketplace saga plan, Task 3).
 		"platform.lead_accounts":        {"SELECT", "INSERT", "UPDATE"},

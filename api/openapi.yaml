@@ -7988,6 +7988,7 @@ paths:
         - { name: dispatched_to, in: query, required: false, schema: { type: string, format: date } }
         - { name: team, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: docket, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
+        - { name: eway, in: query, required: false, description: '`missing` — over ₹50,000 with no e-way bill; `recorded` — has one', schema: { type: string, enum: [missing, recorded] } }
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -8026,6 +8027,40 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/dispatch/consignment-notes/{consignmentNoteId}/eway-bills:
+    put:
+      tags: [dispatch]
+      summary: Record or replace a consignment note's e-way bill
+      description: 'The number, dates and vehicle of the e-way bill generated on the government portal. Needs `dispatch.consignment_notes.manage`. Allowed until the note is delivered, failed or withdrawn.'
+      parameters:
+        - { $ref: '#/components/parameters/ConsignmentNoteId' }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordEwayBillRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The consignment note as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`note_closed` — the note is delivered, failed or withdrawn."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`invalid_consignment_note` — the number, dates, vehicle or transporter are not valid", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/dispatch/consignment-notes/dispatches:
@@ -8092,7 +8127,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered`, `failed` or `withdrawn` (its order went back to quotation; the next pack makes it `pending`). The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
+          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered`, `failed` or `withdrawn` (its order went back to quotation; the next pack makes it `pending`). The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`). When the company setting `eway.enforcement` is `block`, this call also answers `eway_bill_required` (goods over ₹50,000 with no e-way bill) and `invoice_pending` (the invoice is not issued yet)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -20210,7 +20245,7 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, packed_at, created_at, created_by_membership_id]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, packed_at, created_at, created_by_membership_id, eway_needed]
       properties:
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
@@ -20251,6 +20286,36 @@ components:
             expected_delivery_at: { type: string, format: date-time }
         created_at:               { type: string, format: date-time }
         created_by_membership_id: { type: string, format: uuid }
+        invoice_number:           { type: string, description: 'The order''s invoice; absent until it is issued (and on notes of orders invoiced before this field)' }
+        eway_value_paise:         { type: integer, format: int64, description: 'The invoice''s value of goods for the e-way rule (CGST rule 138): over 5000000 needs an e-way bill. Absent until the invoice is issued' }
+        eway_bill:
+          allOf: [ { $ref: '#/components/schemas/EwayBillDto' } ]
+          description: 'The recorded e-way bill; absent when none'
+        eway_needed:              { type: boolean, description: 'Over the threshold and no e-way bill recorded' }
+        eway_enforcement:         { type: string, enum: [warn, block], description: 'The company setting `eway.enforcement`, on a single note''s answer only (not on list rows): `block` refuses dispatch with `eway_bill_required` or `invoice_pending`' }
+
+    EwayBillDto:
+      type: object
+      required: [number, date, valid_until, recorded_at]
+      properties:
+        number:           { type: string, example: '123456789012' }
+        date:             { type: string, format: date }
+        valid_until:      { type: string, format: date }
+        vehicle_number:   { type: string }
+        transporter_id:   { type: string }
+        transporter_name: { type: string }
+        recorded_at:      { type: string, format: date-time }
+
+    RecordEwayBillRequest:
+      type: object
+      required: [number, date, valid_until]
+      properties:
+        number:           { type: string, description: '12 digits; spaces are dropped' }
+        date:             { type: string, format: date }
+        valid_until:      { type: string, format: date, description: 'Not before `date`' }
+        vehicle_number:   { type: string, description: '4 to 15 letters and digits' }
+        transporter_id:   { type: string, description: '15 letters and digits (GSTIN or TRANSIN)' }
+        transporter_name: { type: string, maxLength: 120 }
 
     CreateConsignmentNoteRequest:
       type: object
@@ -20299,7 +20364,7 @@ components:
               consignment_note_id: { type: string, format: uuid }
               code:
                 type: string
-                enum: [consignment_note_not_found, invalid_status_transition, dispatch_in_progress, missing_field, docket_number_too_long, docket_number_invalid_characters, invalid_consignment_note, internal_error]
+                enum: [consignment_note_not_found, invalid_status_transition, dispatch_in_progress, eway_bill_required, invoice_pending, missing_field, docket_number_too_long, docket_number_invalid_characters, invalid_consignment_note, internal_error]
 
     MarkDispatchedRequest:
       type: object

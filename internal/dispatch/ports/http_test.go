@@ -105,8 +105,8 @@ func TestWriteNoteResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 	if err := repo.Add(t.Context(), note); err != nil {
 		t.Fatal(err)
 	}
-	working := app.Application{Queries: app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo)}}
-	broken := app.Application{Queries: app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(failingNotes{repo})}}
+	working := app.Application{EwayRule: ewayWarns{}, Queries: app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo)}}
+	broken := app.Application{EwayRule: ewayWarns{}, Queries: app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(failingNotes{repo})}}
 
 	get := httptest.NewRecorder()
 	all := permission.IdentityPermissions.Orders.Orders.ReadAll // the all scope on orders (ADR 0076 N-9), as the dispatch roles hold it
@@ -140,6 +140,10 @@ func TestWriteNoteResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 	}
 }
 
+type ewayWarns struct{}
+
+func (ewayWarns) EwayBlocks(context.Context, tenancy.ID) (bool, error) { return false, nil }
+
 type addressedCustomer struct{}
 
 func (addressedCustomer) AddressFacts(context.Context, tenancy.ID, string) (command.AddressFacts, error) {
@@ -168,7 +172,8 @@ func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := app.Application{
-		Commands: app.Commands{RequestDispatch: command.NewRequestDispatchHandler(repo, addressedCustomer{}, uuid.NewString, now, messaging.SagaStalled)},
+		EwayRule: ewayWarns{},
+		Commands: app.Commands{RequestDispatch: command.NewRequestDispatchHandler(repo, addressedCustomer{}, ewayWarns{}, uuid.NewString, now, messaging.SagaStalled)},
 		Queries:  app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo, query.WithStall(now, messaging.SagaStalled))},
 	}
 	post := func(docket string, perms ...string) *httptest.ResponseRecorder {

@@ -14,6 +14,8 @@ CROSS  JOIN LATERAL (
          AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
          AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
          AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+
+         AND    (sqlc.arg('eway')::text = '' OR CASE sqlc.arg('eway')::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
          AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
          AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
          AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
@@ -29,7 +31,7 @@ LIMIT  sqlc.arg('row_limit');
 -- name: ListConsignmentNoteKeysByDispatchedOfDocket :many
 -- The docket's matches (ListConsignmentNotesPageOfDocket's read), then the other filters and the page.
 SELECT c.id, c.dispatched_at AS at
-FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at
+FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at, eway_bill_number, eway_value_paise
        FROM   dispatch.consignment_notes
        WHERE  tenant_id = sqlc.arg('tenant_id')
        AND    docket_number_key >= lower(sqlc.arg('docket')::text)
@@ -38,6 +40,8 @@ FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, c
 WHERE  (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
 AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
 AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+
+AND    (sqlc.arg('eway')::text = '' OR CASE sqlc.arg('eway')::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
 AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
 AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
 AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
@@ -58,6 +62,8 @@ CROSS  JOIN LATERAL (
          AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
          AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
          AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+
+         AND    (sqlc.arg('eway')::text = '' OR CASE sqlc.arg('eway')::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
          AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
          AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
          AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
@@ -73,7 +79,7 @@ LIMIT  sqlc.arg('row_limit');
 -- name: ListConsignmentNoteKeysByExpectedOfDocket :many
 -- The docket's matches (ListConsignmentNotesPageOfDocket's read), then the other filters and the page.
 SELECT c.id, c.expected_delivery_at AS at
-FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at
+FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at, eway_bill_number, eway_value_paise
        FROM   dispatch.consignment_notes
        WHERE  tenant_id = sqlc.arg('tenant_id')
        AND    docket_number_key >= lower(sqlc.arg('docket')::text)
@@ -82,6 +88,8 @@ FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, c
 WHERE  (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
 AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
 AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+
+AND    (sqlc.arg('eway')::text = '' OR CASE sqlc.arg('eway')::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
 AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
 AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
 AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)

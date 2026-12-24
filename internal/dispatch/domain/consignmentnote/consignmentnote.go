@@ -118,6 +118,10 @@ type ConsignmentNote struct {
 	pendingRepack         *Repack
 	createdAt             time.Time
 	createdByMembershipID memberid.ID
+	// The order's invoice as Orders issued it, copied in by the adapter (read only here), and the recorded e-way bill.
+	invoiceNumber  string
+	ewayValuePaise int64
+	ewayBill       *EwayBill
 
 	events []Event
 }
@@ -250,6 +254,9 @@ type Snapshot struct {
 	PendingRepack         *Repack
 	CreatedAt             time.Time
 	CreatedByMembershipID memberid.ID
+	InvoiceNumber         string
+	EwayValuePaise        int64
+	EwayBill              *EwayBill
 }
 
 // UnmarshalFromDB rehydrates without re-validating.
@@ -280,6 +287,9 @@ func UnmarshalFromDB(s Snapshot) *ConsignmentNote {
 		pendingRepack:         s.PendingRepack,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
+		invoiceNumber:         s.InvoiceNumber,
+		ewayValuePaise:        s.EwayValuePaise,
+		ewayBill:              s.EwayBill,
 	}
 }
 

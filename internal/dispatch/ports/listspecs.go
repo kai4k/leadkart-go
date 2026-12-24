@@ -23,7 +23,7 @@ var consignmentNotesSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "dispatched", Dir: listquery.Desc}, Kind: pagination.ValueTime.Nullable()},
 		{Sort: listquery.Sort{Key: "expected_delivery", Dir: listquery.Asc}, Kind: pagination.ValueTime.Nullable()},
 	},
-	Filters:  []string{"status", "carrier", "failure_reason", "created_from", "created_to", "dispatched_from", "dispatched_to", "owner", "team", "docket", "customer"},
+	Filters:  []string{"status", "carrier", "failure_reason", "created_from", "created_to", "dispatched_from", "dispatched_to", "owner", "team", "docket", "customer", "eway"},
 	PageKeys: []string{"owner", "team"},
 	URLValues: map[string]listquery.Param{
 		"status":          listquery.Enum("pending", "dispatching", "dispatch_failed", "dispatched", "in_transit", "delivered", "failed", "withdrawn"),
@@ -31,5 +31,6 @@ var consignmentNotesSpec = &listquery.ListSpec{
 		"created_to":      listquery.Date(),
 		"dispatched_from": listquery.Date(),
 		"dispatched_to":   listquery.Date(),
+		"eway":            listquery.Enum("missing", "recorded"),
 	},
 }

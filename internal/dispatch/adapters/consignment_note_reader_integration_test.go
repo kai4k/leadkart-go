@@ -258,7 +258,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 
 	// The company-wide list: each walk reads its own index under the scan budget, and a docket its own.
 	walkNamed := func(set map[string]any) map[string]any {
-		out := map[string]any{"walk_tenant": tenantID.String(), "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{},
+		out := map[string]any{"walk_tenant": tenantID.String(), "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{}, "eway": "",
 			"created_from": nil, "dispatched_from": nil, "dispatched_before": nil,
 			"scan_budget": pagination.ScanBudget, "page_size": 51, "has_residual": false,
 			"cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String()}
@@ -289,7 +289,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 			Named: map[string]any{"tenant_id": tenantID.String(), "ids": ids51}, Tenant: tenantID.String(),
 			Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"consignment_notes_pkey"}},
 		{Name: "a docket", Statement: pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPageOfDocket"),
-			Named: map[string]any{"tenant_id": tenantID.String(), "docket": "d1234", "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{},
+			Named: map[string]any{"tenant_id": tenantID.String(), "docket": "d1234", "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{}, "eway": "",
 				"created_from": nil, "created_before": nil, "dispatched_from": nil, "dispatched_before": nil,
 				"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String(), "row_limit": 51, "match_cap": 2000},
 			Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
@@ -326,7 +326,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 		{"ListConsignmentNoteKeysByDispatched", "idx_dispatch_consignment_notes_tenant_lead_dispatched", "infinity", uuid.Max},
 		{"ListConsignmentNoteKeysByExpected", "idx_dispatch_consignment_notes_tenant_lead_expected", "-infinity", uuid.Nil},
 	} {
-		named := map[string]any{"tenant_id": tenantID, "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{},
+		named := map[string]any{"tenant_id": tenantID, "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{}, "eway": "",
 			"created_from": nil, "created_before": nil, "dispatched_from": nil, "dispatched_before": nil,
 			"cursor_at": by.first, "cursor_id": by.id, "row_limit": 51}
 		ofDocket := maps.Clone(named)
@@ -363,7 +363,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 		if status != "" {
 			statuses = append(statuses, status)
 		}
-		named := map[string]any{"tenant_id": tenantID, "statuses": statuses, "carriers": []string{}, "failure_reasons": []string{},
+		named := map[string]any{"tenant_id": tenantID, "statuses": statuses, "carriers": []string{}, "failure_reasons": []string{}, "eway": "",
 			"created_from": nil, "created_before": nil, "dispatched_from": nil, "dispatched_before": nil, "docket": nil,
 			"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "row_limit": 51}
 		if lead != nil {

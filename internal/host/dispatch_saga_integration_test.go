@@ -539,6 +539,7 @@ func TestHTTP_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testin
 	ship := newShipHandler(one)
 	notes := dispatchadapters.NewConsignmentNoteRepository(one, tx)
 	request := dispatchcommand.NewRequestDispatchHandler(notes, bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(one, tx))},
+		bridges.DispatchEwayRule{Policy: ordersadapters.NewPolicyReplicaRepository(one, tx)},
 		func() string { return ids.NewV7().String() }, time.Now, messaging.SagaStalled)
 	complete := dispatchcommand.NewCompleteDispatchHandler(notes, time.Now)
 	fail := dispatchcommand.NewFailDispatchHandler(tx, notes, dispatchadapters.NewOrderNotesLocker(one), dispatchadapters.NewOrderReopenRepository(one), time.Now)

@@ -634,6 +634,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"orders.order_batch_allocations":   {"SELECT", "INSERT", "UPDATE"},
 		// Dispatch's reopen record is moved forward, never deleted; its cancel record is written once (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
+		"dispatch.order_invoices":      {"SELECT", "INSERT"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},
 		// A company's lead account is never deleted; its ledger of charges is append-only (marketplace saga plan, Task 3).
 		"platform.lead_accounts":        {"SELECT", "INSERT", "UPDATE"},

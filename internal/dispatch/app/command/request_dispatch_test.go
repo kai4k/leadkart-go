@@ -41,7 +41,28 @@ func (f *fakeAddress) AddressFacts(_ context.Context, _ tenancy.ID, leadID strin
 var addressed = command.AddressFacts{Name: "City Medicos", HasAddress: true, HasPincode: true}
 
 func newRequestHandler(repo consignmentnote.Repository, address command.CustomerAddressReader, now func() time.Time) command.RequestDispatchHandler {
-	return command.NewRequestDispatchHandler(repo, address, func() string { return ids.NewV7().String() }, now, messaging.SagaStalled)
+	return command.NewRequestDispatchHandler(repo, address, ewayRule(false), func() string { return ids.NewV7().String() }, now, messaging.SagaStalled)
+}
+
+// ewayRule is the company's e-way setting: true blocks.
+type ewayRule bool
+
+func (r ewayRule) EwayBlocks(context.Context, tenancy.ID) (bool, error) { return bool(r), nil }
+
+func TestRequestDispatch_ABlockingCompanyRefusesUntilTheEwayRuleIsMet(t *testing.T) {
+	t.Parallel()
+	repo := consignmentnotetest.NewFakeRepository()
+	tID, cnID, actor := seedPending(t, repo)
+	blocking := command.NewRequestDispatchHandler(repo, &fakeAddress{facts: addressed}, ewayRule(true), func() string { return ids.NewV7().String() }, fixedNow, messaging.SagaStalled)
+
+	require.ErrorIs(t, blocking.Handle(t.Context(), requestCmd(tID, cnID, actor)), consignmentnote.ErrInvoicePending)
+	requireStatus(t, repo, tID, cnID, consignmentnote.StatusPending)
+
+	record := command.NewRecordEwayBillHandler(repo, fixedNow)
+	require.NoError(t, record.Handle(t.Context(), command.RecordEwayBillCommand{TenantID: tID, ConsignmentNoteID: cnID, By: actor,
+		Bill: consignmentnote.EwayBill{Number: "123456789012", Date: fixedNow(), ValidUntil: fixedNow()}}))
+	require.NoError(t, blocking.Handle(t.Context(), requestCmd(tID, cnID, actor)))
+	requireStatus(t, repo, tID, cnID, consignmentnote.StatusDispatching)
 }
 
 func requestCmd(tID tenancy.ID, cnID consignmentnote.ID, actor memberid.ID) command.RequestDispatchCommand {

@@ -77,6 +77,10 @@ func bulkSkipCode(err error) string {
 		return errCodeInvalidStatusTransition
 	case errors.Is(err, consignmentnote.ErrDispatchInProgress):
 		return errCodeDispatchInProgress
+	case errors.Is(err, consignmentnote.ErrEwayBillRequired):
+		return errCodeEwayBillRequired
+	case errors.Is(err, consignmentnote.ErrInvoicePending):
+		return errCodeInvoicePending
 	case errors.Is(err, consignmentnote.ErrInvalid):
 		if te, ok := textlimit.Of(err); ok {
 			return te.Code()

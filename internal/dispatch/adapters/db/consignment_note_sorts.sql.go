@@ -13,7 +13,7 @@ import (
 
 const listConsignmentNoteKeysByDispatchedOfDocket = `-- name: ListConsignmentNoteKeysByDispatchedOfDocket :many
 SELECT c.id, c.dispatched_at AS at
-FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at
+FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at, eway_bill_number, eway_value_paise
        FROM   dispatch.consignment_notes
        WHERE  tenant_id = $1
        AND    docket_number_key >= lower($2::text)
@@ -22,13 +22,15 @@ FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, c
 WHERE  (cardinality($4::text[]) = 0 OR c.status = ANY($4::text[]))
 AND    (cardinality($5::text[]) = 0 OR c.carrier_name = ANY($5::text[]))
 AND    (cardinality($6::text[]) = 0 OR c.failure_reason = ANY($6::text[]) OR c.dispatch_failure_code = ANY($6::text[]))
-AND    ($7::timestamptz IS NULL OR c.created_at >= $7::timestamptz)
-AND    ($8::timestamptz IS NULL OR c.created_at < $8::timestamptz)
-AND    ($9::timestamptz IS NULL OR c.dispatched_at >= $9::timestamptz)
-AND    ($10::timestamptz IS NULL OR c.dispatched_at < $10::timestamptz)
-AND    (COALESCE(c.dispatched_at, '-infinity'::timestamptz), c.id) < ($11::timestamptz, $12::uuid)
+
+AND    ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
+AND    ($8::timestamptz IS NULL OR c.created_at >= $8::timestamptz)
+AND    ($9::timestamptz IS NULL OR c.created_at < $9::timestamptz)
+AND    ($10::timestamptz IS NULL OR c.dispatched_at >= $10::timestamptz)
+AND    ($11::timestamptz IS NULL OR c.dispatched_at < $11::timestamptz)
+AND    (COALESCE(c.dispatched_at, '-infinity'::timestamptz), c.id) < ($12::timestamptz, $13::uuid)
 ORDER  BY COALESCE(c.dispatched_at, '-infinity'::timestamptz) DESC, c.id DESC
-LIMIT  $13
+LIMIT  $14
 `
 
 type ListConsignmentNoteKeysByDispatchedOfDocketParams struct {
@@ -38,6 +40,7 @@ type ListConsignmentNoteKeysByDispatchedOfDocketParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	CreatedFrom      pgtype.Timestamptz
 	CreatedBefore    pgtype.Timestamptz
 	DispatchedFrom   pgtype.Timestamptz
@@ -61,6 +64,7 @@ func (q *Queries) ListConsignmentNoteKeysByDispatchedOfDocket(ctx context.Contex
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
 		arg.DispatchedFrom,
@@ -99,17 +103,19 @@ CROSS  JOIN LATERAL (
          AND    (cardinality($3::text[]) = 0 OR c.status = ANY($3::text[]))
          AND    (cardinality($4::text[]) = 0 OR c.carrier_name = ANY($4::text[]))
          AND    (cardinality($5::text[]) = 0 OR c.failure_reason = ANY($5::text[]) OR c.dispatch_failure_code = ANY($5::text[]))
-         AND    ($6::timestamptz IS NULL OR c.created_at >= $6::timestamptz)
-         AND    ($7::timestamptz IS NULL OR c.created_at < $7::timestamptz)
-         AND    ($8::timestamptz IS NULL OR c.dispatched_at >= $8::timestamptz)
-         AND    ($9::timestamptz IS NULL OR c.dispatched_at < $9::timestamptz)
-         AND    ($10::text IS NULL
-                 OR (c.docket_number_key >= lower($10::text) AND c.docket_number_key < lower($10::text) || chr(1114111)))
-         AND    (COALESCE(c.dispatched_at, '-infinity'::timestamptz), c.id) < ($11::timestamptz, $12::uuid)
+
+         AND    ($6::text = '' OR CASE $6::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
+         AND    ($7::timestamptz IS NULL OR c.created_at >= $7::timestamptz)
+         AND    ($8::timestamptz IS NULL OR c.created_at < $8::timestamptz)
+         AND    ($9::timestamptz IS NULL OR c.dispatched_at >= $9::timestamptz)
+         AND    ($10::timestamptz IS NULL OR c.dispatched_at < $10::timestamptz)
+         AND    ($11::text IS NULL
+                 OR (c.docket_number_key >= lower($11::text) AND c.docket_number_key < lower($11::text) || chr(1114111)))
+         AND    (COALESCE(c.dispatched_at, '-infinity'::timestamptz), c.id) < ($12::timestamptz, $13::uuid)
          ORDER  BY COALESCE(c.dispatched_at, '-infinity'::timestamptz) DESC, c.id DESC
-         LIMIT  $13) k
+         LIMIT  $14) k
 ORDER  BY k.sort_at DESC, k.id DESC
-LIMIT  $13
+LIMIT  $14
 `
 
 type ListConsignmentNoteKeysByDispatchedOfLeadsParams struct {
@@ -118,6 +124,7 @@ type ListConsignmentNoteKeysByDispatchedOfLeadsParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	CreatedFrom      pgtype.Timestamptz
 	CreatedBefore    pgtype.Timestamptz
 	DispatchedFrom   pgtype.Timestamptz
@@ -144,6 +151,7 @@ func (q *Queries) ListConsignmentNoteKeysByDispatchedOfLeads(ctx context.Context
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
 		arg.DispatchedFrom,
@@ -173,7 +181,7 @@ func (q *Queries) ListConsignmentNoteKeysByDispatchedOfLeads(ctx context.Context
 
 const listConsignmentNoteKeysByExpectedOfDocket = `-- name: ListConsignmentNoteKeysByExpectedOfDocket :many
 SELECT c.id, c.expected_delivery_at AS at
-FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at
+FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, created_at, dispatched_at, expected_delivery_at, eway_bill_number, eway_value_paise
        FROM   dispatch.consignment_notes
        WHERE  tenant_id = $1
        AND    docket_number_key >= lower($2::text)
@@ -182,13 +190,15 @@ FROM  (SELECT id, status, carrier_name, failure_reason, dispatch_failure_code, c
 WHERE  (cardinality($4::text[]) = 0 OR c.status = ANY($4::text[]))
 AND    (cardinality($5::text[]) = 0 OR c.carrier_name = ANY($5::text[]))
 AND    (cardinality($6::text[]) = 0 OR c.failure_reason = ANY($6::text[]) OR c.dispatch_failure_code = ANY($6::text[]))
-AND    ($7::timestamptz IS NULL OR c.created_at >= $7::timestamptz)
-AND    ($8::timestamptz IS NULL OR c.created_at < $8::timestamptz)
-AND    ($9::timestamptz IS NULL OR c.dispatched_at >= $9::timestamptz)
-AND    ($10::timestamptz IS NULL OR c.dispatched_at < $10::timestamptz)
-AND    (COALESCE(c.expected_delivery_at, 'infinity'::timestamptz), c.id) > ($11::timestamptz, $12::uuid)
+
+AND    ($7::text = '' OR CASE $7::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
+AND    ($8::timestamptz IS NULL OR c.created_at >= $8::timestamptz)
+AND    ($9::timestamptz IS NULL OR c.created_at < $9::timestamptz)
+AND    ($10::timestamptz IS NULL OR c.dispatched_at >= $10::timestamptz)
+AND    ($11::timestamptz IS NULL OR c.dispatched_at < $11::timestamptz)
+AND    (COALESCE(c.expected_delivery_at, 'infinity'::timestamptz), c.id) > ($12::timestamptz, $13::uuid)
 ORDER  BY COALESCE(c.expected_delivery_at, 'infinity'::timestamptz) ASC, c.id ASC
-LIMIT  $13
+LIMIT  $14
 `
 
 type ListConsignmentNoteKeysByExpectedOfDocketParams struct {
@@ -198,6 +208,7 @@ type ListConsignmentNoteKeysByExpectedOfDocketParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	CreatedFrom      pgtype.Timestamptz
 	CreatedBefore    pgtype.Timestamptz
 	DispatchedFrom   pgtype.Timestamptz
@@ -221,6 +232,7 @@ func (q *Queries) ListConsignmentNoteKeysByExpectedOfDocket(ctx context.Context,
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
 		arg.DispatchedFrom,
@@ -258,17 +270,19 @@ CROSS  JOIN LATERAL (
          AND    (cardinality($3::text[]) = 0 OR c.status = ANY($3::text[]))
          AND    (cardinality($4::text[]) = 0 OR c.carrier_name = ANY($4::text[]))
          AND    (cardinality($5::text[]) = 0 OR c.failure_reason = ANY($5::text[]) OR c.dispatch_failure_code = ANY($5::text[]))
-         AND    ($6::timestamptz IS NULL OR c.created_at >= $6::timestamptz)
-         AND    ($7::timestamptz IS NULL OR c.created_at < $7::timestamptz)
-         AND    ($8::timestamptz IS NULL OR c.dispatched_at >= $8::timestamptz)
-         AND    ($9::timestamptz IS NULL OR c.dispatched_at < $9::timestamptz)
-         AND    ($10::text IS NULL
-                 OR (c.docket_number_key >= lower($10::text) AND c.docket_number_key < lower($10::text) || chr(1114111)))
-         AND    (COALESCE(c.expected_delivery_at, 'infinity'::timestamptz), c.id) > ($11::timestamptz, $12::uuid)
+
+         AND    ($6::text = '' OR CASE $6::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
+         AND    ($7::timestamptz IS NULL OR c.created_at >= $7::timestamptz)
+         AND    ($8::timestamptz IS NULL OR c.created_at < $8::timestamptz)
+         AND    ($9::timestamptz IS NULL OR c.dispatched_at >= $9::timestamptz)
+         AND    ($10::timestamptz IS NULL OR c.dispatched_at < $10::timestamptz)
+         AND    ($11::text IS NULL
+                 OR (c.docket_number_key >= lower($11::text) AND c.docket_number_key < lower($11::text) || chr(1114111)))
+         AND    (COALESCE(c.expected_delivery_at, 'infinity'::timestamptz), c.id) > ($12::timestamptz, $13::uuid)
          ORDER  BY COALESCE(c.expected_delivery_at, 'infinity'::timestamptz) ASC, c.id ASC
-         LIMIT  $13) k
+         LIMIT  $14) k
 ORDER  BY k.sort_at ASC, k.id ASC
-LIMIT  $13
+LIMIT  $14
 `
 
 type ListConsignmentNoteKeysByExpectedOfLeadsParams struct {
@@ -277,6 +291,7 @@ type ListConsignmentNoteKeysByExpectedOfLeadsParams struct {
 	Statuses         []string
 	Carriers         []string
 	FailureReasons   []string
+	Eway             string
 	CreatedFrom      pgtype.Timestamptz
 	CreatedBefore    pgtype.Timestamptz
 	DispatchedFrom   pgtype.Timestamptz
@@ -300,6 +315,7 @@ func (q *Queries) ListConsignmentNoteKeysByExpectedOfLeads(ctx context.Context, 
 		arg.Statuses,
 		arg.Carriers,
 		arg.FailureReasons,
+		arg.Eway,
 		arg.CreatedFrom,
 		arg.CreatedBefore,
 		arg.DispatchedFrom,

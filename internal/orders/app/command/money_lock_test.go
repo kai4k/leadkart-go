@@ -123,6 +123,8 @@ func TestInvoiceOrder_PublishesInvoiceIssued(t *testing.T) {
 			inv, err := invoices.GetByID(t.Context(), tid, res.InvoiceID)
 			require.NoError(t, err)
 			require.Equal(t, author, inv.Issuer(), "the invoice stores the pair")
+			require.Positive(t, e.EwayValuePaise)
+			require.Equal(t, inv.EwayValuePaise(), e.EwayValuePaise)
 		})
 	}
 }

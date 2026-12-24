@@ -43,6 +43,34 @@ type ConsignmentNoteDto struct {
 	PendingRepack         *PendingRepackDto `json:"pending_repack,omitzero"`
 	CreatedAt             time.Time         `json:"created_at"`
 	CreatedByMembershipID string            `json:"created_by_membership_id"`
+	// the e-way bill rule (CGST rule 138): the order's invoice and its value of goods (absent until issued), the recorded
+	// bill, and whether one is missing over ₹50,000. EwayEnforcement (warn | block) is on a single note's read only.
+	InvoiceNumber   string       `json:"invoice_number,omitzero"`
+	EwayValuePaise  int64        `json:"eway_value_paise,omitzero"`
+	EwayBill        *EwayBillDto `json:"eway_bill,omitzero"`
+	EwayNeeded      bool         `json:"eway_needed"`
+	EwayEnforcement string       `json:"eway_enforcement,omitzero"`
+}
+
+// EwayBillDto is the recorded e-way bill; date and valid_until are calendar days (YYYY-MM-DD).
+type EwayBillDto struct {
+	Number          string    `json:"number"`
+	Date            string    `json:"date"`
+	ValidUntil      string    `json:"valid_until"`
+	VehicleNumber   string    `json:"vehicle_number,omitzero"`
+	TransporterID   string    `json:"transporter_id,omitzero"`
+	TransporterName string    `json:"transporter_name,omitzero"`
+	RecordedAt      time.Time `json:"recorded_at"`
+}
+
+// RecordEwayBillRequest is the body for PUT /{id}/eway-bill.
+type RecordEwayBillRequest struct {
+	Number          string `json:"number"`
+	Date            string `json:"date"`
+	ValidUntil      string `json:"valid_until"`
+	VehicleNumber   string `json:"vehicle_number,omitzero"`
+	TransporterID   string `json:"transporter_id,omitzero"`
+	TransporterName string `json:"transporter_name,omitzero"`
 }
 
 // PendingRepackDto is a pack recorded on a dispatching note: when the order was packed again and the parcel it declared.
