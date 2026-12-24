@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 )
@@ -26,4 +27,13 @@ func TestLeadsExport_AuditKeepsNoTypedText(t *testing.T) {
 	for key, value := range kept {
 		require.Equal(t, "set", value, key)
 	}
+}
+
+// A file built with the whole lead scope is refused at download once the requester loses that scope.
+func TestLeadsExport_DownloadRechecksTheLeadScope(t *testing.T) {
+	t.Parallel()
+	perms := permission.IdentityPermissions.Crm.Leads
+	x := leadsExport(slog.New(slog.DiscardHandler), app.Application{}, nil)
+
+	require.ElementsMatch(t, []string{perms.ReadAll, perms.ReadTeam, perms.ReadUnassigned}, x.Builder(nil).IfHeld)
 }

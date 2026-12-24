@@ -27,6 +27,9 @@ func listExport[T, Q any](a app.Application, x tablehttp.ListExport[T, Q]) table
 		authn.NoteExport(ctx, authn.ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: o.Params})
 	}
 	x.Refusal = exportRefusal
+	// Every orders list is cut to the lead scope, so a file built wider is not served after the scope shrinks.
+	scope := permission.IdentityPermissions.Orders.Orders
+	x.IfHeld = []string{scope.ReadAll, scope.ReadTeam}
 	x.Offset = func(ctx context.Context) (int, error) {
 		tid, _, ok := authn.ExportCaller(ctx)
 		if !ok {

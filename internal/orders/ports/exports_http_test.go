@@ -129,3 +129,13 @@ func TestExportReceivables_WalksEveryPage(t *testing.T) {
 	require.Len(t, records, 408) // the header
 	require.Equal(t, []string{"", docID(199), docID(399)}, after)
 }
+
+// A file built with the whole lead scope is refused at download once the requester loses that scope.
+func TestOrdersExports_DownloadRechecksTheLeadScope(t *testing.T) {
+	t.Parallel()
+	perms := permission.IdentityPermissions.Orders.Orders
+	log := slog.New(slog.DiscardHandler)
+	for _, b := range ExportBuilders(tablehttp.NewExporter(log, time.Now), exportTestApp(pagedReceivables{after: &[]string{}}), log) {
+		require.ElementsMatch(t, []string{perms.ReadAll, perms.ReadTeam}, b.IfHeld, b.Name)
+	}
+}
