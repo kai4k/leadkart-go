@@ -134,6 +134,11 @@ type Membership struct {
 	department    string // optional grouping
 	statusMessage string // free-text current-availability blurb
 
+	// joinedOn is the day the member joined the company (a date, zero until recorded); joinedAt is
+	// when the membership row was made. employmentType is "" until recorded.
+	joinedOn       time.Time
+	employmentType EmploymentType
+
 	// reportsTo points at this Membership's manager Membership ID;
 	// zero = top-of-tree. Self-reference rejected at the boundary.
 	// Cycle detection (A reports to B, B reports to A, etc.) lives in
@@ -224,6 +229,8 @@ type Snapshot struct {
 	ImportID           string // the bulk import that created it; empty otherwise
 	Mobile             string // E.164; empty for none
 	MobileSetByAdmin   bool   // the mobile is admin-set
+	JoinedOn           time.Time
+	EmploymentType     EmploymentType
 }
 
 // UnmarshalFromDB re-hydrates a Membership from persistence.
@@ -247,6 +254,8 @@ func UnmarshalFromDB(s Snapshot) *Membership {
 		importID:           s.ImportID,
 		mobile:             s.Mobile,
 		mobileSetByAdmin:   s.Mobile != "" && s.MobileSetByAdmin,
+		joinedOn:           s.JoinedOn,
+		employmentType:     s.EmploymentType,
 	}
 }
 

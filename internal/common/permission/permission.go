@@ -91,8 +91,27 @@ type tenantsPermissions struct {
 type usersPermissions struct {
 	View, Create, Update, Deactivate, Reactivate, Unlock, UpdatePermissions string
 	// Import adds members in bulk from a file (plan 2026-12-07): admin-tier only, like Create.
-	Import string
+	Import     string
+	Employment usersEmploymentPermissions
 }
+
+// usersEmploymentPermissions: the employment record (joining date, employment type) of a member.
+type usersEmploymentPermissions struct{ Manage string }
+
+// peoplePermissions is the People module (roadmap P-1 to P-4): attendance, leave, daily reports,
+// monthly reviews and the module's setup. _team widens to the reporting subtree, _all to the company.
+type peoplePermissions struct {
+	Attendance peopleAttendancePermissions
+	Leave      peopleLeavePermissions
+	Reports    peopleReportsPermissions
+	Reviews    peopleReviewsPermissions
+	Configure  string
+}
+type peopleAttendancePermissions struct{ Record, ReadTeam, ReadAll, Manage, ManageAll, Export string }
+type peopleLeavePermissions struct{ Apply, ReadTeam, ReadAll, Approve, ApproveAll, Export string }
+type peopleReportsPermissions struct{ Submit, ReadTeam, ReadAll, Review, Export string }
+type peopleReviewsPermissions struct{ ReadTeam, ReadAll, Write string }
+
 type rolesPermissions struct {
 	// Approve is the manager-approval permission introduced in ADR 0055.
 	// Held by managers / role-leads so they can approve permission-
@@ -369,6 +388,7 @@ var IdentityPermissions = struct {
 	Platform platformPermissions
 	Tenants  tenantsPermissions
 	Users    usersPermissions
+	People   peoplePermissions
 	Roles    rolesPermissions
 
 	// CRM bounded context (ADR 0060) — CrmLead / CallLog /
@@ -448,6 +468,7 @@ var IdentityPermissions = struct {
 		Unlock:            "identity.users.unlock",
 		UpdatePermissions: "identity.users.update_permissions",
 		Import:            "identity.users.import",
+		Employment:        usersEmploymentPermissions{Manage: "identity.users.employment.manage"},
 	},
 	Roles: rolesPermissions{
 		View:    "identity.roles.view",
@@ -617,6 +638,23 @@ var IdentityPermissions = struct {
 		Purchase: reportsGroupPermissions{View: "reports.purchase.view", Export: "reports.purchase.export"},
 	},
 
+	People: peoplePermissions{
+		Attendance: peopleAttendancePermissions{
+			Record: "people.attendance.record", ReadTeam: "people.attendance.read_team", ReadAll: "people.attendance.read_all",
+			Manage: "people.attendance.manage", ManageAll: "people.attendance.manage_all", Export: "people.attendance.export",
+		},
+		Leave: peopleLeavePermissions{
+			Apply: "people.leave.apply", ReadTeam: "people.leave.read_team", ReadAll: "people.leave.read_all",
+			Approve: "people.leave.approve", ApproveAll: "people.leave.approve_all", Export: "people.leave.export",
+		},
+		Reports: peopleReportsPermissions{
+			Submit: "people.reports.submit", ReadTeam: "people.reports.read_team", ReadAll: "people.reports.read_all",
+			Review: "people.reports.review", Export: "people.reports.export",
+		},
+		Reviews:   peopleReviewsPermissions{ReadTeam: "people.reviews.read_team", ReadAll: "people.reviews.read_all", Write: "people.reviews.write"},
+		Configure: "people.configure",
+	},
+
 	Home: homePermissions{DataCompleteness: homeDataCompletenessPermissions{View: "home.data_completeness.view"}},
 }
 
@@ -632,7 +670,15 @@ func allNames() []string {
 		p.Tenants.Suspend, p.Tenants.Activate,
 		p.Users.View, p.Users.Create, p.Users.Update,
 		p.Users.Deactivate, p.Users.Reactivate, p.Users.Unlock,
-		p.Users.UpdatePermissions, p.Users.Import,
+		p.Users.UpdatePermissions, p.Users.Import, p.Users.Employment.Manage,
+
+		// People module (roadmap P-1 to P-4).
+		p.People.Attendance.Record, p.People.Attendance.ReadTeam, p.People.Attendance.ReadAll,
+		p.People.Attendance.Manage, p.People.Attendance.ManageAll, p.People.Attendance.Export,
+		p.People.Leave.Apply, p.People.Leave.ReadTeam, p.People.Leave.ReadAll,
+		p.People.Leave.Approve, p.People.Leave.ApproveAll, p.People.Leave.Export,
+		p.People.Reports.Submit, p.People.Reports.ReadTeam, p.People.Reports.ReadAll, p.People.Reports.Review, p.People.Reports.Export,
+		p.People.Reviews.ReadTeam, p.People.Reviews.ReadAll, p.People.Reviews.Write, p.People.Configure,
 		p.Roles.View, p.Roles.Create, p.Roles.Update, p.Roles.Manage,
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 

@@ -229,7 +229,7 @@ func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stored, 300)
 	page, err := r.members.ListForTenantPageFiltered(ctx, r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
-		pagination.FirstPageSortValue(), pagination.FirstPageID, 301)
+		"", 301)
 	require.NoError(t, err)
 	require.Len(t, page, 300)
 	history := 0
@@ -363,7 +363,7 @@ func TestImportWrites_AlreadyMemberViolation(t *testing.T) {
 	_, err = r.members.GetByID(ctxOf(t, r.tn), r.tn, ms[0].ID())
 	require.ErrorIs(t, err, membership.ErrNotFound, "the newcomer's membership was written")
 	page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
-		pagination.FirstPageSortValue(), pagination.FirstPageID, 10)
+		"", 10)
 	require.NoError(t, err)
 	require.Empty(t, page)
 
@@ -419,7 +419,7 @@ func TestListUsers_ImportIDFilter(t *testing.T) {
 	require.NoError(t, r.members.Add(ctxOf(t, r.tn), byHand))
 
 	page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
-		pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
+		"", 50)
 	require.NoError(t, err)
 	got := make([]memberid.ID, 0, len(page))
 	for _, m := range page {

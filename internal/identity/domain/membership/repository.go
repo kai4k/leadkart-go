@@ -150,11 +150,10 @@ type Repository interface {
 	// (joined_at DESC, id DESC) and peek-one-extra limit.
 	ListForTenantPageByStatus(ctx context.Context, tenantID tenancy.ID, filter StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
 
-	// ListForTenantPageFiltered is ListForTenantPageByStatus narrowed by [ListFilter] (direct
-	// reports of one member, no manager or an inactive one, holders of one role): the same keyset
-	// cursor, order (joined_at DESC, id DESC) and peek-one-extra limit. The filters combine with
-	// AND and apply to every status the listing allows. The members list's flags (ADR 0076 L8).
-	ListForTenantPageFiltered(ctx context.Context, tenantID tenancy.ID, f ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
+	// ListForTenantPageFiltered is the members listing narrowed and ordered by [ListFilter]. The
+	// filters combine with AND and apply to every status the listing allows. afterID is the last row
+	// of the previous page ("" for the first), with the same peek-one-extra limit.
+	ListForTenantPageFiltered(ctx context.Context, tenantID tenancy.ID, f ListFilter, afterID string, limit int) ([]*Membership, error)
 
 	// CountByStatus returns how many Memberships the tenant has in each status
 	// (the counts behind the users list's status chips).

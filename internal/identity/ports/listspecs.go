@@ -13,7 +13,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{permissionRequestsSpec, activitySpec}
+	return []*listquery.ListSpec{permissionRequestsSpec, activitySpec, usersSpec}
 }
 
 const (
@@ -53,5 +53,27 @@ var activitySpec = &listquery.ListSpec{
 		"from":               listquery.Instant(),
 		"to":                 listquery.Instant(),
 		activityModuleFilter: listquery.Enum("companysettings", "crm", "dispatch", "documents", "exports", "identity", "imports", "inventory", "notifications", "orders", "platform", "purchase", "tasks"),
+	},
+}
+
+// usersSpec is the team directory. Every sort pages by the last row's id: the statement reads that row's
+// sort key again, so the cursor's time value serves only the unsorted default.
+var usersSpec = &listquery.ListSpec{
+	Key:   pagination.ListIdentityUsers,
+	Route: "GET /api/v1/users",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "added", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "added", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "joined_on", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "joined_on", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters:  []string{"status", "reports_to", "manager", "role", "import_id", "q", "department", "employment_type"},
+	PageKeys: []string{"reports_to", "role", "import_id", "department"},
+	URLValues: map[string]listquery.Param{
+		"status":          listquery.Enum("active", "inactive", "left", "all"),
+		"manager":         listquery.Enum("none", "left"),
+		"employment_type": listquery.Enum("full_time", "part_time", "contract", "intern"),
 	},
 }

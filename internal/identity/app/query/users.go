@@ -32,8 +32,11 @@ type UserView struct {
 	StatusMessage string
 	JoinedAt      time.Time
 	LeftAt        time.Time
-	ReportsTo     string
-	RoleIDs       []string
+	// JoinedOn is the HR joining date (zero when not recorded); JoinedAt is when the account joined.
+	JoinedOn       time.Time
+	EmploymentType string
+	ReportsTo      string
+	RoleIDs        []string
 	// Mobile is the member's mobile (E.164; "" for none). The port shows it only to the member and to a
 	// caller who may manage the team.
 	Mobile string
@@ -170,6 +173,13 @@ type ListUsersPagedQuery struct {
 	Query string
 	// ImportID keeps the members one bulk import created (canonical UUID); "" for no filter.
 	ImportID string
+	// Department keeps one department, ignoring case; "" for no filter.
+	Department string
+	// EmploymentType keeps one employment type; "" for no filter.
+	EmploymentType membership.EmploymentType
+	// Sort and Ascending order the list; the zero value is newest added first.
+	Sort      membership.SortField
+	Ascending bool
 }
 
 // ListUsersPagedHandler runs the keyset list query + Person hydration.
@@ -197,25 +207,25 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 	}
 	pageSize := pagination.ClampPageSize(q.PageSize)
 
-	// Use sentinel when caller supplied no cursor.
-	beforeAt := q.Cursor.SortValue
-	beforeID := q.Cursor.ID
-	if beforeID == "" && beforeAt.IsZero() {
-		beforeAt = pagination.FirstPageSortValue()
-		beforeID = pagination.FirstPageID
-	}
-
 	// Fetch page_size+1; BuildPage sets HasMore + NextCursor accordingly.
 	filter := q.Status
 	if filter == "" {
 		filter = membership.FilterActive
 	}
-	lf := membership.ListFilter{Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID, Query: q.Query, ImportID: q.ImportID}
+	lf := membership.ListFilter{
+		Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID, Query: q.Query, ImportID: q.ImportID,
+		Department: q.Department, EmploymentType: q.EmploymentType, Sort: q.Sort, Ascending: q.Ascending,
+	}
 	var mems []*membership.Membership
 	var err error
 	if lf.Narrowed() {
-		mems, err = h.memberships.ListForTenantPageFiltered(ctx, q.TenantID, lf, beforeAt, beforeID, pageSize+1)
+		mems, err = h.memberships.ListForTenantPageFiltered(ctx, q.TenantID, lf, q.Cursor.ID, pageSize+1)
 	} else {
+		// Use the sentinel when the caller supplied no cursor.
+		beforeAt, beforeID := q.Cursor.SortValue, q.Cursor.ID
+		if beforeID == "" && beforeAt.IsZero() {
+			beforeAt, beforeID = pagination.FirstPageSortValue(), pagination.FirstPageID
+		}
 		mems, err = h.memberships.ListForTenantPageByStatus(ctx, q.TenantID, filter, beforeAt, beforeID, pageSize+1)
 	}
 	if err != nil {
@@ -241,7 +251,8 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 	}
 
 	return pagination.BuildPage(views, pageSize, pagination.BindTenant(pagination.ListIdentityUsers, q.TenantID), func(v UserView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.JoinedAt, ID: v.MembershipID}
+		// The sorted statement resumes after the row with this id; SortValue serves the plain path.
+		return pagination.Cursor{Key: q.Cursor.Key, SortValue: v.JoinedAt, ID: v.MembershipID}
 	})
 }
 
@@ -269,6 +280,9 @@ func composeUserView(m *membership.Membership, p *person.Person) UserView {
 		ReportsTo:     m.ReportsTo().String(),
 		RoleIDs:       roles,
 		Mobile:        m.Mobile(),
+
+		JoinedOn:       m.JoinedOn(),
+		EmploymentType: string(m.EmploymentType()),
 	}
 }
 

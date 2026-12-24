@@ -39,6 +39,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -537,20 +538,39 @@ func (f *FakeRepository) ListForTenantPageByStatus(ctx context.Context, tenantID
 	return out, nil
 }
 
-// ListForTenantPageFiltered mirrors the SQL adapter: the status listing narrowed by every filter.
-func (f *FakeRepository) ListForTenantPageFiltered(_ context.Context, tenantID tenancy.ID, lf membership.ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error) {
+// ListForTenantPageFiltered mirrors the SQL adapter: the status listing narrowed by every filter,
+// ordered by when added or by joining date. It holds no persons, so a name order is the added order.
+func (f *FakeRepository) ListForTenantPageFiltered(_ context.Context, tenantID tenancy.ID, lf membership.ListFilter, afterID string, limit int) ([]*membership.Membership, error) {
 	var out []*membership.Membership
 	for _, m := range f.rows {
-		if m.TenantID() != tenantID || !f.matchesFilter(m, lf) {
-			continue
-		}
-		if m.JoinedAt().Before(beforeJoinedAt) || (m.JoinedAt().Equal(beforeJoinedAt) && m.ID().String() < beforeID) {
+		if m.TenantID() == tenantID && f.matchesFilter(m, lf) {
 			out = append(out, m)
 		}
 	}
 	slices.SortFunc(out, func(a, b *membership.Membership) int {
-		return cmp.Or(b.JoinedAt().Compare(a.JoinedAt()), cmp.Compare(b.ID().String(), a.ID().String()))
+		byKey := a.JoinedAt().Compare(b.JoinedAt())
+		if lf.Sort == membership.SortJoinedOn {
+			if a.JoinedOn().IsZero() != b.JoinedOn().IsZero() {
+				if a.JoinedOn().IsZero() {
+					return 1
+				}
+				return -1
+			}
+			byKey = a.JoinedOn().Compare(b.JoinedOn())
+		}
+		c := cmp.Or(byKey, cmp.Compare(a.ID().String(), b.ID().String()))
+		if lf.Ascending {
+			return c
+		}
+		return -c
 	})
+	if afterID != "" {
+		i := slices.IndexFunc(out, func(m *membership.Membership) bool { return m.ID().String() == afterID })
+		if i < 0 {
+			return nil, nil
+		}
+		out = out[i+1:]
+	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
@@ -591,6 +611,12 @@ func (f *FakeRepository) matchesFilter(m *membership.Membership, lf membership.L
 		}
 	}
 	if lf.ImportID != "" && m.ImportID() != lf.ImportID {
+		return false
+	}
+	if lf.Department != "" && !strings.EqualFold(m.Department(), lf.Department) {
+		return false
+	}
+	if lf.EmploymentType != "" && m.EmploymentType() != lf.EmploymentType {
 		return false
 	}
 	return lf.RoleID == "" || slices.Contains(m.RoleAssignments(), lf.RoleID)

@@ -216,6 +216,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/users/{userId}/reporting-history", userSelfOrView(handleGetReportingHistory(log, a)))
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
+		mux.Handle("PUT /api/v1/users/{userId}/employment-details",
+			writable(authn.RequirePermission(verifier, stampValidator, p.Users.Employment.Manage)(handleSetEmployment(log, a))))
 		// ADR 0077: what marking the member as left would do (the dialog's counts); gated like the departure.
 		mux.Handle("GET /api/v1/users/{userId}/handover-previews", usersDeactivate(handleGetHandoverPreview(log, a)))
 		// ADR 0079: switch a member off (still with the company, cannot sign in, no hand-over) or mark

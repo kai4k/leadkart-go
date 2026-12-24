@@ -25,6 +25,19 @@ func ParseManagerFilter(s string) (ManagerFilter, bool) {
 	return ManagerAny, false
 }
 
+// SortField is what the members listing is ordered by.
+type SortField string
+
+// The members listing's sort fields; the zero value is [SortAdded].
+const (
+	// SortAdded: when the membership was created.
+	SortAdded SortField = "added"
+	// SortName: first and last name, ignoring case.
+	SortName SortField = "name"
+	// SortJoinedOn: the joining date; members with none come last either way.
+	SortJoinedOn SortField = "joined_on"
+)
+
 // ListFilter is every narrowing of the members listing; the zero value is "every member of the
 // listing's status". Filters combine with AND.
 type ListFilter struct {
@@ -41,10 +54,19 @@ type ListFilter struct {
 	Query string
 	// ImportID keeps the members one bulk import created (canonical UUID); "" is no filter.
 	ImportID string
+	// Department keeps the members of one department, ignoring case; "" is no filter.
+	Department string
+	// EmploymentType keeps the members of one employment type; "" is no filter.
+	EmploymentType EmploymentType
+	// Sort and Ascending order the listing; the zero value is newest added first.
+	Sort      SortField
+	Ascending bool
 }
 
-// Narrowed reports whether any filter beyond the status is set (those listings read through the
-// filtered statement; the plain ones keep the ADR 0038 partial-index path).
+// Narrowed reports whether any filter beyond the status, or any order but newest added first, is set
+// (those listings read through the filtered statement; the plain ones keep the ADR 0038
+// partial-index path).
 func (f ListFilter) Narrowed() bool {
-	return !f.ReportsTo.IsZero() || f.Manager != ManagerAny || f.RoleID != "" || f.Query != "" || f.ImportID != ""
+	return !f.ReportsTo.IsZero() || f.Manager != ManagerAny || f.RoleID != "" || f.Query != "" || f.ImportID != "" ||
+		f.Department != "" || f.EmploymentType != "" || f.Ascending || (f.Sort != "" && f.Sort != SortAdded)
 }
