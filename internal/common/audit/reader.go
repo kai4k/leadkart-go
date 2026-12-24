@@ -97,7 +97,7 @@ type Position struct {
 const MaxRecordIDs = 20
 
 // Modules is the closed set a row's module belongs to (the generated column common.audit_log_entry.module).
-var Modules = []string{"companysettings", "crm", "dispatch", "documents", "exports", "identity", "imports", "inventory", "notifications", "orders", "platform", "purchase", "tasks"}
+var Modules = []string{"companysettings", "crm", "dispatch", "documents", "exports", "identity", "imports", "inventory", "notifications", "orders", "people", "platform", "purchase", "tasks"}
 
 // AccessFilter narrows the platform-access trail. A zero field does not filter.
 type AccessFilter struct {

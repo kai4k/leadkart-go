@@ -40,6 +40,8 @@ var tenantOwningSchemas = map[string]bool{
 	"notifications": true,
 	// companysettings (ADR 0070): every table is tenant-scoped, RLS + FORCE.
 	"companysettings": true,
+	// people (roadmap P-1): workday rules and holidays, tenant-scoped, RLS + FORCE.
+	"people": true,
 	// imports (ADR 0080): the import log and its chunk ledger, both tenant-scoped, RLS + FORCE.
 	"imports":   true,
 	"documents": true,

@@ -2405,3 +2405,15 @@ All additive. Needs `scheme.enabled` on in the company policy.
 - `CrmLeadDto.lost_reason_code` (absent on leads lost before this).
 - `POST /v1/crm/leads/{leadId}/reopen` (`crm.leads.manage`, no body): lost back to `contacted`; 409 `lead_not_lost`.
 - Bulk stage change and import keep sending words only; they are stored as `other`.
+
+## 5kk. People: workday rules and holidays (branch `feat/pbi-29-people`; PBI-29)
+
+All new. Readers hold any `people.attendance.*` permission or `people.configure`; changes need `people.configure`.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `GET /people/workday-rules` | 200 `{version, work_start_minute, late_grace_minutes, half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays[], saturday_off_weeks[], updated_at?}` | Version 0 is the unsaved default. |
+| `PATCH /people/workday-rules` `{expected_version, ...changed fields}` | 200 rules; 409 `version_conflict`; 422 `validation_failed` | Settings form. |
+| `GET /people/holidays?year&page_size` | 200 `{items:[{id, on_date, name, kind, active, deactivation_reason?}], has_more}` | No `year` means the current business year. |
+| `POST /people/holidays` `{on_date, name, kind: public\|optional}` | 201 `{id}`; 409 `holiday_date_taken` | Create form. |
+| `PATCH /people/holidays/{holidayId}` `{name}`, `POST .../deactivate` `{reason}`, `POST .../reactivate` | 204; 404 `holiday_not_found` | Never deleted; a deactivated day frees its date. |

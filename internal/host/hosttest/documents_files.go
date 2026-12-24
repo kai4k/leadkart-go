@@ -81,7 +81,7 @@ func NewFilesFixture(t *testing.T) (HTTPFixture, *MemoryObjects) {
 		host.WireTasks(DepsOf(pool, nil)), host.WireDispatch(DepsOf(pool, nil)), host.WireOrders(DepsOf(pool, nil)), host.WireNotifications(DepsOf(pool, nil)), host.WireCompanySettings(DepsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
 		host.WithAudit(audit.NewWriter(pool, SilentLogger(), time.Now), SilentLogger(), otel.GetMeterProvider(), time.Now),
-		host.WithDocuments(documents))))
+		host.WithDocuments(documents), host.WithPeople(host.WirePeople(DepsOf(pool, time.Now))))))
 	t.Cleanup(srv.Close)
 	return HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}, store
 }

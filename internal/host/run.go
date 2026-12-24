@@ -278,6 +278,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 			WithHome(WireHome(deps)),
 			WithPurchase(importing.Purchase),
 			WithImports(importing.Imports),
+			WithPeople(WirePeople(deps)),
 			documents,
 			exports,
 			WithBulkImports(wiring.BulkImport))),

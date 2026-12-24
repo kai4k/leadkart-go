@@ -238,6 +238,8 @@ tags:
     description: Documents - the printed letterhead images and, later, the documents rendered and shared from them (ADR 0091)
   - name: exports
     description: Files built by a background job; the requester polls the ask and downloads the file (ADR 0094)
+  - name: people
+    description: People - workday rules and the holiday calendar (roadmap P-1)
   - name: imports
     description: The import log - one line per bulk import of a company (who, which file, how many created and failed, running, done or stopped), fed by each kind's chunk events (ADR 0080)
 
@@ -1913,7 +1915,7 @@ paths:
           description: "Keep the events of these modules (repeated). A write's module is its route's, an event's its action prefix."
           schema:
             type: array
-            items: { type: string, enum: [companysettings, crm, dispatch, documents, exports, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
+            items: { type: string, enum: [companysettings, crm, dispatch, documents, exports, identity, imports, inventory, notifications, orders, people, platform, purchase, tasks] }
           style: form
           explode: true
         - name: record_id
@@ -13271,6 +13273,149 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  # ----- People (roadmap P-1): workday rules and holidays ----------------------------------------
+  /api/v1/people/workday-rules:
+    get:
+      tags: [people]
+      summary: Read the workday rules
+      description: Any attendance permission or `people.configure`. A company that never changed them reads the defaults at version 0.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WorkdayPolicyDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [people]
+      summary: Change the workday rules
+      description: Requires `people.configure`. `expected_version` is the version read; `409 version_conflict` when it moved. Only the settings sent change.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PatchWorkdayPolicyRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WorkdayPolicyDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/holidays:
+    get:
+      tags: [people]
+      summary: One year's holidays
+      description: Any attendance permission or `people.configure`. In date order, inactive ones included; `year` defaults to the current business year.
+      parameters:
+        - { name: year, in: query, schema: { type: integer, minimum: 2000, maximum: 2100 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1 } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListHolidaysResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [people]
+      summary: Add a holiday
+      description: Requires `people.configure`. One active holiday per date (`409 holiday_date_taken`).
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateHolidayRequest' }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedHolidayResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/holidays/{holidayId}:
+    patch:
+      tags: [people]
+      summary: Rename a holiday
+      description: Requires `people.configure`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: holidayId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenameHolidayRequest' }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/holidays/{holidayId}/deactivate:
+    post:
+      tags: [people]
+      summary: Take a holiday out of the calendar
+      description: Requires `people.configure`. The day is kept with the reason.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: holidayId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeactivateHolidayRequest' }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/holidays/{holidayId}/reactivate:
+    post:
+      tags: [people]
+      summary: Put a holiday back
+      description: Requires `people.configure`. `409 holiday_date_taken` when another active holiday holds the date.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: holidayId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   # ----- Purchase (purchase-design.md, owner answers 2026-11-30) --------------------------------------
   # Money is int64 paise, dates are YYYY-MM-DD, instants are RFC 3339. There is no purchase-order
   # approval. Every list is keyset-paged (ADR 0038); every write answers per ADR 0074: a create
@@ -16244,6 +16389,67 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    WorkdayPolicyDto:
+      type: object
+      required: [version, work_start_minute, late_grace_minutes, half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks]
+      properties:
+        version: { type: integer, format: int64 }
+        work_start_minute: { type: integer }
+        late_grace_minutes: { type: integer }
+        half_day_min_minutes: { type: integer }
+        full_day_min_minutes: { type: integer }
+        weekly_off_weekdays: { type: array, items: { type: integer } }
+        saturday_off_weeks: { type: array, items: { type: integer } }
+        updated_at: { type: string, format: date-time }
+    PatchWorkdayPolicyRequest:
+      type: object
+      required: [expected_version]
+      properties:
+        expected_version: { type: integer, format: int64 }
+        work_start_minute: { type: integer }
+        late_grace_minutes: { type: integer }
+        half_day_min_minutes: { type: integer }
+        full_day_min_minutes: { type: integer }
+        weekly_off_weekdays: { type: array, items: { type: integer } }
+        saturday_off_weeks: { type: array, items: { type: integer } }
+    HolidayDto:
+      type: object
+      required: [id, on_date, name, kind, active]
+      properties:
+        id: { type: string, format: uuid }
+        on_date: { type: string, format: date }
+        name: { type: string }
+        kind: { type: string, enum: [public, optional] }
+        active: { type: boolean }
+        deactivation_reason: { type: string }
+    ListHolidaysResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/HolidayDto' } }
+        has_more: { type: boolean }
+    CreateHolidayRequest:
+      type: object
+      required: [on_date, name, kind]
+      properties:
+        on_date: { type: string, format: date }
+        name: { type: string }
+        kind: { type: string, enum: [public, optional] }
+    CreatedHolidayResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    RenameHolidayRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+    DeactivateHolidayRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string }
     # ===== Reports and list export (ADR 0092) ==========================
     ExportFormat:
       type: string

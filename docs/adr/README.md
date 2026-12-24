@@ -82,6 +82,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0092 | Exports and reports are audited reads: a `/export` route is recorded as `api.export`, own company only, probe then stream; the report envelope v0; report and export permissions (amends 0087, 0051) | Accepted |
 | 0093 | Sign-in captcha: ALTCHA proof of work, checked before any account lookup, single use, `off` until the web widget ships (amends 0068 D11) | Accepted |
 | 0094 | Exports are built by a River job and announced by a notification: `POST …/export` answers 202, the file lives 24 h in its own unlocked bucket, download is requester-only and audited (amends 0092) | Accepted |
+| 0095 | People (workdays, holidays, attendance) is its own module and schema | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

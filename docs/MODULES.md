@@ -21,6 +21,7 @@ Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Post
 | Notifications | `notifications` | notification | — (consumer only) | — |
 | Imports | `imports` | importlog, inbox | 1 | — |
 | Documents | `documents` | — | — | — |
+| People | `people` | workdaypolicy, holiday | 4 | — |
 | Home | — (reads only) | — | — | — |
 
 Shared building blocks live in `internal/common/` (commerce policy registry, `expiry` business day, GST tax, money, pagination, outbox and messaging, Transactor and RLS, VOs such as GSTIN, PAN, drug licence, postal address). `shared.product_category_gst_defaults` is the one shared reference table.
@@ -28,6 +29,10 @@ Shared building blocks live in `internal/common/` (commerce policy registry, `ex
 ## Identity (`internal/identity`)
 
 Companies (tenants: Pending, Active, Suspended), people, memberships (Active, Inactive, Left), roles with a rank hierarchy and grant authority (ADR 0068, 0069), permission requests, member handover, email-change requests, refresh-token families, impersonation, look preferences, the password policy. Tables include `tenants`, `persons`, `tenant_memberships`, `roles`, `role_assignments`, `role_hierarchy_edges`, `refresh_token_families`, `permission_requests`, `email_change_requests`, `member_handovers`, `processed_messages`. Events: tenant, person, membership, role, permission-request, email-change, impersonation and session lifecycles; `members_registered` / `members_imported` from the workbook importer.
+
+## People (`internal/people`, ADR 0095)
+
+The company's working days: workday rules (start time, late grace, half and full day, weekly offs; one row per company, defaults until saved) and the holiday calendar. Holidays are deactivated, never deleted. Tables: `workday_policy`, `holidays`.
 
 ## Company settings (`internal/companysettings`, ADR 0070)
 

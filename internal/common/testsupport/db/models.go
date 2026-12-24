@@ -1812,6 +1812,30 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
+// no-author: company calendar; the audit log carries who changed it
+type PeopleHoliday struct {
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OnDate             pgtype.Date
+	Name               string
+	Kind               string
+	Active             bool
+	DeactivationReason string
+}
+
+// no-author: company setting; the audit log carries who changed it
+type PeopleWorkdayPolicy struct {
+	TenantID          uuid.UUID
+	Version           int64
+	WorkStartMinute   int32
+	LateGraceMinutes  int32
+	HalfDayMinMinutes int32
+	FullDayMinMinutes int32
+	WeeklyOffWeekdays []int16
+	SaturdayOffWeeks  []int16
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type PgStatActivity struct {
 	Pid           *int32
 	Datname       *string

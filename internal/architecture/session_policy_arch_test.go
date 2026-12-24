@@ -57,6 +57,8 @@ import (
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	peopleapp "github.com/leadkart/leadkart-go/internal/people/app"
+	peopleports "github.com/leadkart/leadkart-go/internal/people/ports"
 	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
@@ -135,6 +137,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	ordersports.AddRoutes(mux, log, orders, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
+	peopleports.AddRoutes(mux, log, peopleapp.Application{}, verifier, validator)
 	// Purchase serves its workbook import only when wired (cmd/api): mounted wired, as in production
 	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})
