@@ -117,7 +117,8 @@ services:
       - no-new-privileges:true
 
   # ---- Documents (ADR 0091): object storage and the PDF renderer -----------
-  # MinIO stands in for the production S3 bucket; minio-init creates it with Object Lock.
+  # MinIO stands in for the production S3 buckets; minio-init creates the documents one with Object Lock
+  # and the exports one without, with a one-day lifecycle (ADR 0094).
   minio:
     image: cgr.dev/chainguard/minio:latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a
     container_name: leadkart-minio
@@ -138,12 +139,15 @@ services:
       S3_USER: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
       S3_PASSWORD: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
       S3_BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:-leadkart-dev}"
+      S3_EXPORTS_BUCKET: "${LEADKART_OBJECT_STORE__EXPORTS_BUCKET:-leadkart-dev-exports}"
     entrypoint:
       - /bin/sh
       - -c
       - >-
         until mc alias set local http://minio:9000 "$$S3_USER" "$$S3_PASSWORD"; do sleep 1; done;
-        mc mb --with-lock --ignore-existing "local/$$S3_BUCKET"
+        mc mb --with-lock --ignore-existing "local/$$S3_BUCKET" &&
+        mc mb --ignore-existing "local/$$S3_EXPORTS_BUCKET" &&
+        echo '{"Rules":[{"ID":"expire","Status":"Enabled","Expiration":{"Days":1}}]}' | mc ilm rule import "local/$$S3_EXPORTS_BUCKET"
     depends_on:
       - minio
     restart: "no"
@@ -259,6 +263,7 @@ services:
       LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:-minio:9000}"
       LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:-us-east-1}"
       LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:-leadkart-dev}"
+      LEADKART_OBJECT_STORE__EXPORTS_BUCKET: "${LEADKART_OBJECT_STORE__EXPORTS_BUCKET:-leadkart-dev-exports}"
       LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
       LEADKART_OBJECT_STORE__USE_TLS: "${LEADKART_OBJECT_STORE__USE_TLS:-false}"
@@ -320,6 +325,7 @@ services:
       LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:-minio:9000}"
       LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:-us-east-1}"
       LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:-leadkart-dev}"
+      LEADKART_OBJECT_STORE__EXPORTS_BUCKET: "${LEADKART_OBJECT_STORE__EXPORTS_BUCKET:-leadkart-dev-exports}"
       LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
       LEADKART_OBJECT_STORE__USE_TLS: "${LEADKART_OBJECT_STORE__USE_TLS:-false}"

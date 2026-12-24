@@ -10,7 +10,7 @@ Go rebuild of LeadKart (.NET 10 modular monolith). Multi-tenant SaaS, Indian PCD
 - Tenants (pharma cos) manage leads via CRM, orders, inventory, dispatch.
 - **lead** = potential buyer (medical store, chemist, distributor), NOT a franchise partner.
 
-12 bounded contexts: Identity, Platform, CRM, Orders, Inventory, Dispatch, Tasks, Notifications, Company settings (versioned commerce policy; Orders, Inventory and Purchase each read their own event-fed replica, ADR 0070), Purchase (suppliers, POs, goods in, bills, payments, job work), Imports (the import log and the Import inbox: fed only by each kind's chunk events, ADR 0080; every module owns its source keys and a retry is the owning module's command, ADR 0084), Documents (uploaded files, archived A4 renditions and share links; reads other modules only through bound queries, ADR 0091).
+13 bounded contexts: Identity, Platform, CRM, Orders, Inventory, Dispatch, Tasks, Notifications, Company settings (versioned commerce policy; Orders, Inventory and Purchase each read their own event-fed replica, ADR 0070), Purchase (suppliers, POs, goods in, bills, payments, job work), Imports (the import log and the Import inbox: fed only by each kind's chunk events, ADR 0080; every module owns its source keys and a retry is the owning module's command, ADR 0084), Documents (uploaded files, archived A4 renditions and share links; reads other modules only through bound queries, ADR 0091), Exports (a member asks for a file, a job builds it, ADR 0094).
 .NET reference at `d:\Development\LeadKart\` (spec, not 1:1 — Go canon drives shape).
 
 ## Architecture — three unbreakable rules

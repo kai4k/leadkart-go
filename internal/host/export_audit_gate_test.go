@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
@@ -27,7 +28,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 )
 
-// specExports are the export operations of api/openapi.yaml: every GET whose path ends /export.
+// specExports are the export operations of api/openapi.yaml: every GET or POST whose path ends
+// /export, and the download of a built file.
 func specExports(t *testing.T) []string {
 	t.Helper()
 	var spec struct {
@@ -36,8 +38,11 @@ func specExports(t *testing.T) []string {
 	require.NoError(t, yaml.Unmarshal(api.OpenAPIYAML, &spec))
 	var out []string
 	for path, ops := range spec.Paths {
-		if _, ok := ops["get"]; ok && strings.HasSuffix(path, "/export") {
+		if _, ok := ops["get"]; ok && (strings.HasSuffix(path, "/export") || path == "/api/v1/exports/{id}/file") {
 			out = append(out, http.MethodGet+" "+path)
+		}
+		if _, ok := ops["post"]; ok && strings.HasSuffix(path, "/export") {
+			out = append(out, http.MethodPost+" "+path)
 		}
 	}
 	slices.Sort(out)
@@ -53,7 +58,8 @@ func exportTreeAsMain(t *testing.T, rows *hosttest.SyncWriterFake, verifier auth
 	srv := host.NewServer(hosttest.SilentLogger(), app.Application{}, host.WirePlatform(deps), importing.Inventory, host.WireCrm(deps), host.WireTasks(deps),
 		host.WireDispatch(deps), importing.Orders, host.WireNotifications(deps), host.WireCompanySettings(deps), verifier, validator,
 		host.WithAudit(rows, hosttest.SilentLogger(), noop.NewMeterProvider(), time.Now), host.WithRouteIndex(&host.RouteIndex{}),
-		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithImports(importing.Imports), host.WithBulkImports(hosttest.AllowEveryChunk{}))
+		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithImports(importing.Imports), host.WithBulkImports(hosttest.AllowEveryChunk{}),
+		host.WithExports(host.WireExports(deps, objectstore.Unconfigured{}, nil)))
 	return httpmw.Recover(hosttest.SilentLogger())(srv)
 }
 

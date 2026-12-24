@@ -115,7 +115,7 @@ otel:
 	t.Setenv("LEADKART_PAGINATION__CURSOR_KEYS", "c1:xT7vLp2QnR9sKw4ZyA1Eb6Jd0HfGm3Ui5OcWnTqVhYo=")
 	t.Setenv("LEADKART_LISTEN__API", ":7777") // env should win over file
 
-	for k, v := range map[string]string{"ENDPOINT": "s3.example.in", "REGION": "ap-south-1", "BUCKET": "docs", "ACCESS_KEY_ID": "key", "SECRET_ACCESS_KEY": "secret-key", "USE_TLS": "true", "RETENTION_YEARS": "8"} {
+	for k, v := range map[string]string{"ENDPOINT": "s3.example.in", "REGION": "ap-south-1", "BUCKET": "docs", "EXPORTS_BUCKET": "exports", "ACCESS_KEY_ID": "key", "SECRET_ACCESS_KEY": "secret-key", "USE_TLS": "true", "RETENTION_YEARS": "8"} {
 		t.Setenv("LEADKART_OBJECT_STORE__"+k, v)
 	}
 	t.Setenv("LEADKART_DOCUMENTS__GOTENBERG_URL", "http://gotenberg:3000")

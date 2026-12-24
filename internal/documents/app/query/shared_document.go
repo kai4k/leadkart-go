@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
@@ -18,7 +19,7 @@ import (
 var ErrSharedDocumentNotFound = errors.New("documents: shared document not found")
 
 // ErrObjectNotFound is the store port's answer for a key that holds no object.
-var ErrObjectNotFound = errors.New("documents: object not found")
+var ErrObjectNotFound = objectstore.ErrObjectNotFound
 
 // SharedDocumentQuery asks for what a token opens at Now.
 type SharedDocumentQuery struct {

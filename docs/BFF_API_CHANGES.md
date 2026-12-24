@@ -2276,3 +2276,12 @@ Sign-in stays email and password, plus an ALTCHA proof of work that filters bots
 
 - **New `GET /api/v1/orders/credit-notes/{creditNoteId}`** (`orders.invoices.read`): a `CreditNoteDto` plus `against: {kind, id, number, date}`, the invoice the note credits (`kind` is `invoice`). 404 `credit_note_not_found`, also for a note whose order is outside the caller's lead scope; 400 `invalid_credit_note_id`. Regenerate the web API types.
 - Every issued credit or cancellation note now publishes `orders.credit_note_issued.v1` through the outbox. No request or existing response changed.
+
+## 5cb. Exports are built by a job (branch `feat/m1-export-foundation`; [ADR 0094](adr/0094-exports-are-built-by-a-job.md))
+
+| Route | Gate | Answer | What the BFF must do |
+|---|---|---|---|
+| `GET /exports/{id}` | signed in, the requester only | `200 {status, format, file_name, rows, ready_at, expires_at}`; `404 export_not_found` | Poll while `status` is `pending`; `ready` and `failed` are final. |
+| `GET /exports/{id}/file` | signed in, the requester only, who still holds the export's permissions | the file as an attachment; `409 export_not_ready`, `410 export_expired` (24 h), `403 forbidden` | Stream it through. No impersonation. Each download leaves one `api.export` audit row. |
+
+The activity and audit `module` filter also takes `exports`. No route asks for an export yet.

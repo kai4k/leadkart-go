@@ -30,6 +30,6 @@ Invoices, credit and debit notes, receipts, challans, purchase orders and statem
 
 ## Fitness function
 
-- `TestS3ObjectStore_PutGetAndNoOverwrite`, `TestS3ObjectStore_CheckRetention` (`internal/documents/adapters`, integration): no object is overwritten; only a compliance lock of 8 years passes.
+- `TestS3_PutGetAndNoOverwrite`, `TestS3_CheckRetention` (`internal/common/objectstore`, integration): no object is overwritten; only a compliance lock of 8 years passes.
 - `TestConfig_ObjectStoreRequiredInProduction` (`internal/common/config`): staging and production refuse to start without the store and the renderer.
 - `TestDocumentsMigration_AppendOnly`, `TestDocumentsMigration_Checks`, `TestDocumentsMigration_RLS`, `TestDocumentsMigration_DownRefusesWhileRowsExist` (`internal/common/pg`, integration): the tables are append-only for the application, tenant-isolated, and a rollback never drops records.

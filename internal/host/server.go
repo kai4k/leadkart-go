@@ -37,6 +37,8 @@ import (
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
+	exportsapp "github.com/leadkart/leadkart-go/internal/exports/app"
+	exportsports "github.com/leadkart/leadkart-go/internal/exports/ports"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
@@ -105,6 +107,9 @@ func NewServer(
 	if cfg.documents != nil {
 		documentsports.AddRoutes(mux, log, *cfg.documents, verifier, validator)
 	}
+	if cfg.exports != nil {
+		exportsports.AddRoutes(mux, log, *cfg.exports, verifier, validator)
+	}
 	if cfg.purchase != nil {
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter)
 	}
@@ -165,6 +170,7 @@ type serverConfig struct {
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
 	documents   *documentsapp.Application
+	exports     *exportsapp.Application
 	bulkBudget  bulkimporthttp.Limiter
 	routes      *RouteIndex
 	// stepUp is the scope gate of the staff two-step sign-in (nil: off, the test trees).
@@ -192,6 +198,11 @@ func WithPurchase(a purchaseapp.Application) ServerOption {
 // Purchase, so the test servers that build the tree without it stay as they are.
 func WithDocuments(a documentsapp.Application) ServerOption {
 	return func(c *serverConfig) { c.documents = &a }
+}
+
+// WithExports serves the status and file of the built exports (ADR 0094). An option, like Purchase.
+func WithExports(a exportsapp.Application) ServerOption {
+	return func(c *serverConfig) { c.exports = &a }
 }
 
 // WithImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the

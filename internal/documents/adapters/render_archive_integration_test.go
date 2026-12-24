@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/objectstore/objectstoretest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
@@ -56,8 +57,8 @@ func (noCopyLabels) CopyLabels(context.Context, tenancy.ID, kind.Slug) ([]string
 func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
 	t.Parallel()
 	renderer := startGotenberg(t)
-	s := startStore(t)
-	store := s.bucket(t, "archive", minio.Compliance, 8)
+	s := objectstoretest.Start(t)
+	store := s.Bucket(t, "archive", minio.Compliance, 8)
 	kit, err := render.New()
 	require.NoError(t, err)
 	handler := command.NewRenderDocumentHandler(command.RenderDocumentDeps{
@@ -74,7 +75,7 @@ func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
 		By: rendition.Author{MembershipID: memberid.ID(uuid.NewString())},
 	}
 	read := func() (command.RenderResult, []byte) {
-		res, err := handler.Handle(s.ctx, cmd)
+		res, err := handler.Handle(s.Ctx, cmd)
 		require.NoError(t, err)
 		defer func() { _ = res.Body.Close() }()
 		body, err := io.ReadAll(res.Body)
@@ -90,14 +91,14 @@ func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
 	assert.Equal(t, pdf, kept, "the archived file is served as it was printed")
 
 	key := first.Rendition.ObjectKey()
-	require.ErrorIs(t, store.Put(s.ctx, key, []byte("other"), "application/pdf"), app.ErrObjectExists)
-	stat, err := s.admin.StatObject(s.ctx, "archive", key, minio.StatObjectOptions{})
+	require.ErrorIs(t, store.Put(s.Ctx, key, []byte("other"), "application/pdf"), app.ErrObjectExists)
+	stat, err := s.Admin.StatObject(s.Ctx, "archive", key, minio.StatObjectOptions{})
 	require.NoError(t, err)
-	mode, until, err := s.admin.GetObjectRetention(s.ctx, "archive", key, stat.VersionID)
+	mode, until, err := s.Admin.GetObjectRetention(s.Ctx, "archive", key, stat.VersionID)
 	require.NoError(t, err)
 	require.NotNil(t, mode)
 	assert.Equal(t, minio.Compliance, *mode)
 	assert.True(t, until.After(time.Now().AddDate(7, 11, 0)), "kept until %s", until)
-	assert.Error(t, s.admin.RemoveObject(s.ctx, "archive", key, minio.RemoveObjectOptions{VersionID: stat.VersionID}),
+	assert.Error(t, s.Admin.RemoveObject(s.Ctx, "archive", key, minio.RemoveObjectOptions{VersionID: stat.VersionID}),
 		"the kept version cannot be deleted")
 }

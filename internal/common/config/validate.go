@@ -346,6 +346,7 @@ func validateDocuments(cfg AppConfig) error {
 		{"object_store.endpoint", s.Endpoint},
 		{"object_store.region", s.Region},
 		{"object_store.bucket", s.Bucket},
+		{"object_store.exports_bucket", s.ExportsBucket},
 		{"object_store.access_key_id", s.AccessKeyID},
 		{"object_store.secret_access_key", s.SecretAccessKey},
 		{"documents.gotenberg_url", cfg.Documents.GotenbergURL},
@@ -353,6 +354,9 @@ func validateDocuments(cfg AppConfig) error {
 		if strings.TrimSpace(f.value) == "" {
 			return fmt.Errorf("config: %s is required in staging and production", f.name)
 		}
+	}
+	if s.ExportsBucket == s.Bucket {
+		return errors.New("config: object_store.exports_bucket must differ from object_store.bucket, whose objects cannot be deleted")
 	}
 	if !s.UseTLS {
 		return errors.New("config: object_store.use_tls must be true in staging and production")

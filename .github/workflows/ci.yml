@@ -216,6 +216,7 @@ jobs:
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }
           - { name: documents,      pkg: ./internal/documents/... }
+          - { name: exports,        pkg: ./internal/exports/... }
           - { name: home,           pkg: ./internal/home/... }
           - { name: host,           pkg: ./internal/host/... }
           - { name: cmd-bootstrap,  pkg: ./cmd/bootstrap/... }

@@ -14,6 +14,7 @@ func withDocuments(c *config.AppConfig) {
 		Endpoint:        "s3.ap-south-1.amazonaws.com",
 		Region:          "ap-south-1",
 		Bucket:          "leadkart-documents",
+		ExportsBucket:   "leadkart-exports",
 		AccessKeyID:     "AKIAEXAMPLE7Q2M",
 		SecretAccessKey: "xT7vLp2QnR9sKw4ZyA1Eb6Jd0HfGm3Ui5OcWnTqV",
 		UseTLS:          true,
@@ -34,6 +35,8 @@ func TestConfig_ObjectStoreRequiredInProduction(t *testing.T) {
 		{"no endpoint", func(c *config.AppConfig) { c.ObjectStore.Endpoint = "" }, "object_store.endpoint"},
 		{"no region", func(c *config.AppConfig) { c.ObjectStore.Region = " " }, "object_store.region"},
 		{"no bucket", func(c *config.AppConfig) { c.ObjectStore.Bucket = "" }, "object_store.bucket"},
+		{"no exports bucket", func(c *config.AppConfig) { c.ObjectStore.ExportsBucket = "" }, "object_store.exports_bucket"},
+		{"exports in the documents bucket", func(c *config.AppConfig) { c.ObjectStore.ExportsBucket = c.ObjectStore.Bucket }, "object_store.exports_bucket"},
 		{"no access key", func(c *config.AppConfig) { c.ObjectStore.AccessKeyID = "" }, "object_store.access_key_id"},
 		{"no secret key", func(c *config.AppConfig) { c.ObjectStore.SecretAccessKey = "" }, "object_store.secret_access_key"},
 		{"plain http", func(c *config.AppConfig) { c.ObjectStore.UseTLS = false }, "object_store.use_tls"},
@@ -86,6 +89,7 @@ func TestLoad_ObjectStoreAndDocumentsFromEnv(t *testing.T) {
 		"LEADKART_OBJECT_STORE__ENDPOINT":             "localhost:9000",
 		"LEADKART_OBJECT_STORE__REGION":               "ap-south-1",
 		"LEADKART_OBJECT_STORE__BUCKET":               "leadkart-dev",
+		"LEADKART_OBJECT_STORE__EXPORTS_BUCKET":       "leadkart-dev-exports",
 		"LEADKART_OBJECT_STORE__ACCESS_KEY_ID":        "key",
 		"LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY":    "secret-key",
 		"LEADKART_OBJECT_STORE__USE_TLS":              "true",
@@ -102,7 +106,7 @@ func TestLoad_ObjectStoreAndDocumentsFromEnv(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := config.ObjectStoreConfig{
-		Endpoint: "localhost:9000", Region: "ap-south-1", Bucket: "leadkart-dev",
+		Endpoint: "localhost:9000", Region: "ap-south-1", Bucket: "leadkart-dev", ExportsBucket: "leadkart-dev-exports",
 		AccessKeyID: "key", SecretAccessKey: "secret-key", UseTLS: true, RetentionYears: 9,
 	}
 	if cfg.ObjectStore != want {

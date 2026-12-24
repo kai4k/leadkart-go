@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
@@ -34,9 +35,9 @@ import (
 // when it does not. A development run with no store configured gets one whose calls fail.
 func wireObjectStore(ctx context.Context, cfg config.AppConfig) (documentsapp.ObjectStore, error) {
 	if cfg.ObjectStore.Endpoint == "" {
-		return documentsadapters.UnconfiguredObjectStore{}, nil
+		return objectstore.Unconfigured{}, nil
 	}
-	store, err := documentsadapters.NewS3ObjectStore(cfg.ObjectStore)
+	store, err := objectstore.NewS3(cfg.ObjectStore)
 	if err != nil {
 		return nil, err
 	}
