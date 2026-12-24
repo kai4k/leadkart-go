@@ -89,3 +89,14 @@ func crmRepoFixture(t *testing.T) *pgxpool.Pool {
 func withTenantCtx(ctx context.Context, tenantID uuid.UUID) context.Context {
 	return tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
 }
+
+// withTenantCtxFromString is a string-input convenience over
+// withTenantCtx so the helper signature matches the wire envelope
+// (string TenantID per the C2 fix).
+func withTenantCtxFromString(ctx context.Context, tenantID string) context.Context {
+	parsed, err := uuid.Parse(tenantID)
+	if err != nil {
+		panic("test: tenantID must be a uuid: " + err.Error())
+	}
+	return withTenantCtx(ctx, parsed)
+}

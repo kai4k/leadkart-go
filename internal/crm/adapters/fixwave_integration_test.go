@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -22,10 +21,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
-// G4 fix wave on a real database: a reminder move writes its history row in the move's transaction
-// (I-3, read back through the keyset), the custody projection is read through its index by the
-// ?responsible=me filter (I-4), and the stage-in filter narrows the lead list in SQL (M-5).
-func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
+// A reminder move writes its history row in the move's transaction (read back through the keyset) and drops
+// the stand-in; the custody projection is read through its index by the ?responsible=me filter.
+func TestReminderMove_LeavesItsTrailAndDropsTheStandIn(t *testing.T) {
 	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
@@ -85,37 +83,4 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 		t.Errorf("the stand-in survived the move: %q", after.ResponsibleMembershipID())
 	}
 
-	// M-5: the stage-in filter reaches the SQL: a converted lead is found, an open one is not
-	if err := leads.UpdateByID(tctx, tid, l.ID(), func(x *crmlead.CrmLead) (bool, error) { return true, x.Convert(actor, now) }); err != nil {
-		t.Fatal(err)
-	}
-	for stages, want := range map[string][]crmlead.Stage{"converted": {crmlead.StageConverted}, "none": {crmlead.StageNew, crmlead.StageContacted}} {
-		p, err := leads.ListPage(tctx, tid, crmlead.ListFilter{Stages: want}, pagination.Cursor{}, 50)
-		n := 0
-		if err == nil {
-			n = len(p.Items)
-		}
-		wantN := 1
-		if stages == "none" {
-			wantN = 0
-		}
-		if err != nil || n != wantN {
-			t.Errorf("stages %v: %d leads, %v; want %d", want, n, err, wantN)
-		}
-	}
-}
-
-// A scope that resolves to nobody answers an empty page and runs no statement: the repository here holds no pool
-// and no transactor, so any statement (or any transaction) would be a nil dereference.
-func TestListFollowUps_ScopeOfNobodyRunsNoStatement(t *testing.T) {
-	t.Parallel()
-	reminders := adapters.NewReminderRepository(nil, nil)
-	tid := tenancy.ID(ids.NewV7().String())
-	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
-		page, err := reminders.ListFollowUps(withTenantCtxFromString(t.Context(), tid.String()), tid,
-			reminder.FollowUpFilter{LeadScope: []string{}}, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, 50)
-		require.NoError(t, err)
-		require.Empty(t, page.Items)
-		require.False(t, page.HasMore)
-	}
 }

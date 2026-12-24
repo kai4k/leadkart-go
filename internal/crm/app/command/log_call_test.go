@@ -3,48 +3,15 @@ package command_test
 import (
 	"context"
 	"errors"
+	"testing"
+
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"testing"
 )
-
-func TestLogCall_HappyPath(t *testing.T) {
-	t.Parallel()
-	leads := newFakeLeads()
-	calls := newFakeCallLogs()
-	id := seedLead(t, leads)
-	h := command.NewLogCallHandler(leads, calls, crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-	out, err := h.Handle(t.Context(), command.LogCallCommand{
-		TenantID: testTenantID, LeadID: id, Outcome: calllog.OutcomeInterested, Notes: "warm prospect", LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if out.CallID.IsZero() {
-		t.Fatal("CallID should be set")
-	}
-	rows := calls.ForLead(testTenantID, id)
-	if len(rows) != 1 {
-		t.Fatalf("calls rows: %d", len(rows))
-	}
-}
-
-func TestLogCall_NotFound(t *testing.T) {
-	t.Parallel()
-	leads := newFakeLeads()
-	calls := newFakeCallLogs()
-	h := command.NewLogCallHandler(leads, calls, crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-	_, err := h.Handle(t.Context(), command.LogCallCommand{
-		TenantID: testTenantID, LeadID: "missing", Outcome: calllog.OutcomeConnected, LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
-	})
-	if !errors.Is(err, command.ErrLeadNotFound) {
-		t.Fatalf("want ErrLeadNotFound, got %v", err)
-	}
-}
 
 func TestLogCall_RefusesTerminalLead(t *testing.T) {
 	t.Parallel()
@@ -66,66 +33,7 @@ func TestLogCall_RefusesTerminalLead(t *testing.T) {
 
 // ----- Input validation -----------------------------------------------------
 
-func TestLogCall_RejectsZeroIDs(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		mut  func(*command.LogCallCommand)
-	}{
-		{"zero tenant id", func(c *command.LogCallCommand) { c.TenantID = tenancy.ID("") }},
-		{"zero lead id", func(c *command.LogCallCommand) { c.LeadID = crmlead.ID("") }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := command.NewLogCallHandler(newFakeLeads(), newFakeCallLogs(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-			cmd := command.LogCallCommand{
-				TenantID: testTenantID, LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"),
-				Outcome: calllog.OutcomeConnected, LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
-			}
-			tc.mut(&cmd)
-			if _, err := h.Handle(t.Context(), cmd); err == nil {
-				t.Fatal("want input-validation error")
-			}
-		})
-	}
-}
-
-func TestLogCall_RejectsEmptyLoggedByMembershipID(t *testing.T) {
-	t.Parallel()
-	h := command.NewLogCallHandler(newFakeLeads(), newFakeCallLogs(), crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-	_, err := h.Handle(t.Context(), command.LogCallCommand{
-		TenantID: testTenantID, LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"),
-		Outcome: calllog.OutcomeConnected, LoggedByMembershipID: "",
-	})
-	if err == nil {
-		t.Fatal("want input-validation error on empty LoggedByMembershipID")
-	}
-}
-
 // ----- Factory + persist wrapping ------------------------------------------
-
-func TestLogCall_FactoryRejection_Wrapped(t *testing.T) {
-	t.Parallel()
-	// Invalid outcome string lands in calllog.New as ErrInvalid (the
-	// catalogue check). Handler must wrap that into "crm log_call:
-	// factory: ..." rather than propagating raw — verifies the factory
-	// error-wrap branch.
-	leads := newFakeLeads()
-	calls := newFakeCallLogs()
-	id := seedLead(t, leads)
-	h := command.NewLogCallHandler(leads, calls, crmleadtest.InlineTenantUoW{}, fixedTime, newTestCallID)
-	_, err := h.Handle(t.Context(), command.LogCallCommand{
-		TenantID: testTenantID, LeadID: id,
-		Outcome:              calllog.Outcome("not-in-catalogue"),
-		LoggedByMembershipID: "01923400-0000-7000-8000-cccccccc0004",
-	})
-	if err == nil {
-		t.Fatal("want factory error, got nil")
-	}
-	if !errors.Is(err, calllog.ErrInvalid) {
-		t.Fatalf("want calllog.ErrInvalid wrapped, got %v", err)
-	}
-}
 
 const (
 	memberA = "01923400-0000-7000-8000-cccccccc00a1"

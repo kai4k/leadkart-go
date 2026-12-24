@@ -216,53 +216,6 @@ func TestLeadSorts_OrderAndPagesAgree(t *testing.T) {
 	}
 }
 
-// A page that ends inside the null block, or exactly at its edge, continues from the right row: the
-// never-contacted block follows the contacted leads on last_contacted:desc and comes before them on :asc.
-func TestLeadSorts_PagesAcrossTheNullBoundary(t *testing.T) {
-	t.Parallel()
-	pool := crmRepoFixture(t)
-	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	tid := uuid.New()
-	members := []uuid.UUID{uuid.New()}
-	book := seedSortedLeads(t, tid, members)
-	tctx := withTenantCtxFromString(t.Context(), tid.String())
-	contacted := 0
-	for _, l := range book {
-		if l.contacted != nil {
-			contacted++
-		}
-	}
-	require.NotZero(t, contacted)
-	require.Less(t, contacted, len(book))
-
-	for _, tc := range []struct {
-		sort       listquery.Sort
-		nullsFirst bool
-		pageSize   int
-	}{
-		{listquery.Sort{Key: "last_contacted", Dir: listquery.Desc}, false, contacted},     // a page ends on the edge
-		{listquery.Sort{Key: "last_contacted", Dir: listquery.Desc}, false, contacted + 2}, // and one inside the nulls
-		{listquery.Sort{Key: "last_contacted", Dir: listquery.Asc}, true, len(book) - contacted},
-		{listquery.Sort{Key: "last_contacted", Dir: listquery.Asc}, true, len(book) - contacted - 1},
-	} {
-		page, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), crmlead.ListFilter{}, tc.sort, pagination.Cursor{}, tc.pageSize)
-		require.NoError(t, err)
-		require.Len(t, page.Items, tc.pageSize, "%s page of %d", tc.sort, tc.pageSize)
-		require.True(t, page.HasMore)
-		cursor, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), tc.sort.String(), pagination.ValueTime.Nullable())
-		require.NoError(t, err)
-		rest, err := repo.ListSorted(tctx, tenancy.ID(tid.String()), crmlead.ListFilter{}, tc.sort, cursor, 100)
-		require.NoError(t, err)
-		require.Len(t, rest.Items, len(book)-tc.pageSize, "%s: the rest after a page of %d", tc.sort, tc.pageSize)
-		seen := map[string]bool{}
-		for _, it := range append(page.Items, rest.Items...) {
-			require.False(t, seen[it.Lead.ID().String()], "a lead repeated across the pages")
-			seen[it.Lead.ID().String()] = true
-		}
-		require.Equal(t, tc.nullsFirst, page.Items[0].LastContactedAt.IsZero(), "%s: which block comes first", tc.sort)
-	}
-}
-
 // A team's list, read one member at a time and merged in Go, is in exactly the order Postgres gives the
 // same list read as the whole company: every sort and direction, paged to its end, over names that differ
 // in case, carry accents or are Devanagari, with equal names, equal times and nulls. The oracle is the

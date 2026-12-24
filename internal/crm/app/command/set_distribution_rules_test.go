@@ -1,10 +1,11 @@
 package command_test
 
 import (
-	"github.com/google/uuid"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"slices"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 )
 
 // ADR 0077: a deactivation made by platform staff, who are no member of the company, stamps every

@@ -68,6 +68,13 @@ func TestIngest_AttachesToTheLeadHoldingThePhone(t *testing.T) {
 	require.False(t, out2.Attached)
 	require.NotEqual(t, holder.ID(), out2.LeadID)
 
+	replay, err := h.Handle(ctx, command.IngestPurchasedLeadCommand{PurchaseID: fresh, TenantID: tid, PlatformLeadID: platformLead, Snapshot: snap2})
+	require.NoError(t, err)
+	require.True(t, replay.AlreadyExisted)
+	require.Equal(t, out2.LeadID, replay.LeadID)
+	_, err = repo.GetBySourcePurchaseID(ctx, tenancy.ID(ids.NewV7().String()), fresh)
+	require.ErrorIs(t, err, crmlead.ErrNotFound)
+
 	// Another company never sees the link.
 	_, err = repo.GetBySourcePurchaseID(ctx, tenancy.ID(ids.NewV7().String()), purchase)
 	require.ErrorIs(t, err, crmlead.ErrNotFound)

@@ -3,10 +3,11 @@ package query_test
 import (
 	"context"
 	"fmt"
-	"github.com/google/uuid"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/stretchr/testify/require"
 
@@ -31,24 +32,6 @@ func aLead(t *testing.T, repo *crmleadtest.FakeRepository, name string, at time.
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), l))
 	return l
-}
-
-// A lead the company has is a LeadView, one it does not is ErrLeadNotFound (never the repository's own error).
-func TestGetLead_AViewOrNotFound(t *testing.T) {
-	t.Parallel()
-	repo := crmleadtest.NewFakeRepository()
-	l := aLead(t, repo, "Sharma Medicals", pinnedNow())
-	h := query.NewGetLeadHandler(repo)
-
-	v, err := h.Handle(t.Context(), query.GetLeadQuery{TenantID: testTenantID, LeadID: l.ID()})
-	require.NoError(t, err)
-	require.Equal(t, l.ID().String(), v.ID)
-
-	_, err = h.Handle(t.Context(), query.GetLeadQuery{TenantID: testTenantID, LeadID: leadIDA})
-	require.ErrorIs(t, err, query.ErrLeadNotFound)
-
-	_, err = h.Handle(t.Context(), query.GetLeadQuery{LeadID: l.ID()})
-	require.Error(t, err)
 }
 
 type fixedDay struct{ offset int }

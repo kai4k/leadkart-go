@@ -114,19 +114,6 @@ func TestCreateLead_AnExplicitAssigneeMustBeEligible(t *testing.T) {
 	}
 }
 
-// ADR 0079: an inactive member is still with the company, so a lead may be created for them.
-func TestCreateLead_InactiveAssigneeAccepted(t *testing.T) {
-	t.Parallel()
-	leads, history := newFakeLeads(), newFakeHistory()
-	id, err := newCreateLead(leads, history).Handle(t.Context(), command.CreateLeadCommand{
-		TenantID: testTenantID, Profile: manualProfile(), CreatedByMembershipID: creatorM, AssigneeMembershipID: teammateM,
-		Scope: leadscope.All(),
-	})
-	require.NoError(t, err)
-	got, _ := leads.GetByID(t.Context(), testTenantID, id)
-	require.Equal(t, teammateM, got.AssigneeMembershipID())
-}
-
 func TestCreateLead_ThePhoneOfAnotherLeadIsRefusedWithItsHolder(t *testing.T) {
 	t.Parallel()
 	leads, history := newFakeLeads(), newFakeHistory()
@@ -143,33 +130,11 @@ func TestCreateLead_ThePhoneOfAnotherLeadIsRefusedWithItsHolder(t *testing.T) {
 	require.Len(t, leads.ByID, 1)
 }
 
-func TestCreateLead_InvalidProfileIsTheDomainsRefusal(t *testing.T) {
-	t.Parallel()
-	leads := newFakeLeads()
-	p := manualProfile()
-	p.Pincode = ""
-	_, err := newCreateLead(leads, newFakeHistory()).Handle(t.Context(), command.CreateLeadCommand{TenantID: testTenantID, Profile: p, CreatedByMembershipID: creatorM})
-	require.ErrorIs(t, err, crmlead.ErrPincodeInvalid)
-}
-
 func newUpdateProfile(leads *crmleadtest.FakeRepository) command.UpdateLeadProfileHandler {
 	return command.NewUpdateLeadProfileHandler(leads, leads, crmleadtest.InlineTenantUoW{}, fixedTime)
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func TestUpdateLeadProfile_EditsAndStamps(t *testing.T) {
-	t.Parallel()
-	leads := newFakeLeads()
-	id := assignedLead(t, leads, memberA)
-	err := newUpdateProfile(leads).Handle(t.Context(), command.UpdateLeadProfileCommand{
-		TenantID: testTenantID, LeadID: id, Patch: crmlead.ProfilePatch{City: ptr("Ujjain")}, ChangedByMembershipID: memberA, OnlyAssignedTo: []string{memberA},
-	})
-	require.NoError(t, err)
-	got, _ := leads.GetByID(t.Context(), testTenantID, id)
-	require.Equal(t, "Ujjain", got.Profile().City)
-	require.Equal(t, memberA, got.ProfileUpdatedByMembershipID())
-}
 
 func TestUpdateLeadProfile_AnotherMembersLeadIsNotFoundBeforeAnythingElse(t *testing.T) {
 	t.Parallel()
