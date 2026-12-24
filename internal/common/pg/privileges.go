@@ -40,6 +40,7 @@ var privilegeRevokingMigrations = []string{
 	"20261229030003_orders_order_batch_allocations.sql",
 	"20261230010002_documents_grants.sql",
 	"20261230010005_documents_lane_tables_kept.sql",
+	"20261231900004_platform_lead_discount_rule_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -159,6 +160,7 @@ func TablePrivilegeExceptions() map[string][]string {
 		"platform.unverified_contacts": {"SELECT", "INSERT", "UPDATE"},
 		"platform.verification_calls":  {"SELECT", "INSERT"},
 		"platform.lead_tiers":          {"SELECT", "INSERT", "UPDATE"},
+		"platform.lead_discount_rule":  {"SELECT", "INSERT", "UPDATE"},
 		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
 		"crm.lead_notes": {"SELECT", "INSERT"},
 		// A purchase attached to the lead that held its number is written once (marketplace 13c).

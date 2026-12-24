@@ -135,7 +135,13 @@ func loadPlatformLeadForUpdate(ctx context.Context, q *db.Queries, id platformle
 	for _, p := range rows {
 		purchases = append(purchases, purchaseFromRow(p))
 	}
-	return rowToPlatformLead(db.GetPlatformLeadByIDRow(row), purchases), nil
+	rule, err := q.GetLeadDiscountRule(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("platform lead repo: discount rule: %w", err)
+	}
+	l := rowToPlatformLead(db.GetPlatformLeadByIDRow(row), purchases)
+	l.PriceBy(platformlead.VolumeDiscount{PerShareBps: int(rule.PerShareBps), CapBps: int(rule.CapBps)})
+	return l, nil
 }
 
 func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {

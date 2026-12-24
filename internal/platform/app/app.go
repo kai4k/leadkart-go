@@ -48,6 +48,7 @@ type Commands struct {
 	RelistLead              command.RelistLeadHandler
 	ReverifyContact         command.ReverifyContactHandler
 	SetTier                 command.SetTierHandler
+	SetDiscountRule         command.SetDiscountRuleHandler
 }
 
 // Queries aggregates the Platform read-side query handlers.
@@ -69,6 +70,7 @@ type Queries struct {
 	ListCatalogue          query.ListCatalogueHandler
 	GetCatalogueLead       query.GetCatalogueLeadHandler
 	GetTiers               query.GetTiersHandler
+	GetDiscountRule        query.GetDiscountRuleHandler
 }
 
 // TeamReader answers who reports to a member: the team tier of the lead scope a purchase's assignee is judged in.

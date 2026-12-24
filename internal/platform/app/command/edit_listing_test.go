@@ -271,3 +271,29 @@ func TestRelist_ReadsTheRegistersMarkNotTheLeadsCopy(t *testing.T) {
 	l, _ = f.leads.GetByID(t.Context(), id)
 	require.Equal(t, platformlead.Unlisted, l.ListingState())
 }
+
+func TestSetDiscountRule_RefusalsAndStamp(t *testing.T) {
+	t.Parallel()
+	w := &recordingRuleWriter{}
+	h := command.NewSetDiscountRuleHandler(w, nowFunc)
+	by := unverifiedcontact.MembershipID(ids.NewV7().String())
+	for field, cmd := range map[string]command.SetDiscountRuleCommand{
+		"reason":        {PerShareBps: 500, CapBps: 3000, By: by},
+		"per_share_bps": {PerShareBps: 5001, Reason: "x", By: by},
+		"cap_bps":       {CapBps: -1, Reason: "x", By: by},
+	} {
+		fe, ok := fieldcheck.Of(h.Handle(t.Context(), cmd))
+		require.True(t, ok, field)
+		require.Equal(t, field, fe.Field)
+	}
+	require.Empty(t, w.rules, "a refusal writes nothing")
+	require.NoError(t, h.Handle(t.Context(), command.SetDiscountRuleCommand{PerShareBps: 1000, CapBps: 2000, Reason: "review", By: by}))
+	require.Equal(t, []platformlead.VolumeDiscount{{PerShareBps: 1000, CapBps: 2000}}, w.rules)
+}
+
+type recordingRuleWriter struct{ rules []platformlead.VolumeDiscount }
+
+func (w *recordingRuleWriter) SetDiscountRule(_ context.Context, rule platformlead.VolumeDiscount, _ unverifiedcontact.MembershipID, _ time.Time) error {
+	w.rules = append(w.rules, rule)
+	return nil
+}

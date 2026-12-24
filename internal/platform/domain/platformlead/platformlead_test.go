@@ -303,7 +303,7 @@ func TestPullEvents_DrainsAndClears(t *testing.T) {
 
 func TestComputePurchasePricePaisa_ZeroBaseIsZero(t *testing.T) {
 	t.Parallel()
-	if got := platformlead.ComputePurchasePricePaisa(0, 3, 0); got != 0 {
+	if got := platformlead.ComputePurchasePricePaisa(0, 3, platformlead.DefaultVolumeDiscount, 0); got != 0 {
 		t.Errorf("zero base = %d, want 0", got)
 	}
 }
@@ -418,7 +418,7 @@ func TestComputePurchasePricePaisa(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := platformlead.ComputePurchasePricePaisa(base, tc.prior, tc.packageBps)
+			got := platformlead.ComputePurchasePricePaisa(base, tc.prior, platformlead.DefaultVolumeDiscount, tc.packageBps)
 			if got > tc.wantAtMost || got < tc.wantAtLeast {
 				t.Errorf("price = %d, want in [%d, %d]", got, tc.wantAtLeast, tc.wantAtMost)
 			}
@@ -643,5 +643,22 @@ func TestCheckPublishInput_CodesAreThePlans(t *testing.T) {
 			require.Equal(t, c.field, fe.Field)
 			require.Equal(t, c.wantCode, fe.Code)
 		})
+	}
+}
+
+func TestNewVolumeDiscount_Bounds(t *testing.T) {
+	t.Parallel()
+	for _, bad := range [][2]int{{-1, 100}, {5001, 100}, {100, -1}, {100, 5001}} {
+		if _, err := platformlead.NewVolumeDiscount(bad[0], bad[1]); err == nil {
+			t.Errorf("NewVolumeDiscount%v accepted", bad)
+		}
+	}
+	rule, err := platformlead.NewVolumeDiscount(1000, 1500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two prior holders at 10% each stop at the 15% cap.
+	if got := platformlead.ComputePurchasePricePaisa(10000, 2, rule, 0); got != 8500 {
+		t.Errorf("price = %d, want 8500", got)
 	}
 }

@@ -1912,6 +1912,14 @@ type PlatformLeadAccountEntry struct {
 	Code               string
 }
 
+type PlatformLeadDiscountRule struct {
+	OnlyRow     bool
+	PerShareBps int32
+	CapBps      int32
+	UpdatedAt   pgtype.Timestamptz
+	UpdatedBy   pgtype.UUID
+}
+
 // One row per (lead, buyer tenant). amount_paisa = price this buyer paid (snapshot). UNIQUE(lead_id, tenant_id) blocks a double-buy. Per ADR 0065.
 type PlatformLeadPurchase struct {
 	ID                    pgtype.UUID

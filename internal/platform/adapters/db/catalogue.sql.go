@@ -97,6 +97,30 @@ func (q *Queries) GetCatalogueLead(ctx context.Context, id pgtype.UUID) (GetCata
 	return i, err
 }
 
+const getLeadDiscountRule = `-- name: GetLeadDiscountRule :one
+SELECT per_share_bps, cap_bps, updated_at, updated_by
+FROM   platform.lead_discount_rule
+`
+
+type GetLeadDiscountRuleRow struct {
+	PerShareBps int32
+	CapBps      int32
+	UpdatedAt   pgtype.Timestamptz
+	UpdatedBy   pgtype.UUID
+}
+
+func (q *Queries) GetLeadDiscountRule(ctx context.Context) (GetLeadDiscountRuleRow, error) {
+	row := q.db.QueryRow(ctx, getLeadDiscountRule)
+	var i GetLeadDiscountRuleRow
+	err := row.Scan(
+		&i.PerShareBps,
+		&i.CapBps,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
 const listCatalogueByMobile = `-- name: ListCatalogueByMobile :many
 SELECT pl.id, pl.source_contact_id, pl.contact_name, pl.mobile_e164, pl.email, pl.pincode, pl.city, pl.district, pl.state_geo,
        pl.business_type, pl.medicine_system, pl.product_ranges, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst,
@@ -712,6 +736,32 @@ func (q *Queries) ListLeadTiers(ctx context.Context) ([]ListLeadTiersRow, error)
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateLeadDiscountRule = `-- name: UpdateLeadDiscountRule :execrows
+UPDATE platform.lead_discount_rule
+SET    per_share_bps = $1, cap_bps = $2,
+       updated_at = $3, updated_by = $4
+`
+
+type UpdateLeadDiscountRuleParams struct {
+	PerShareBps int32
+	CapBps      int32
+	UpdatedAt   pgtype.Timestamptz
+	UpdatedBy   pgtype.UUID
+}
+
+func (q *Queries) UpdateLeadDiscountRule(ctx context.Context, arg UpdateLeadDiscountRuleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateLeadDiscountRule,
+		arg.PerShareBps,
+		arg.CapBps,
+		arg.UpdatedAt,
+		arg.UpdatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateLeadTier = `-- name: UpdateLeadTier :execrows

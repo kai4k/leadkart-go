@@ -5653,6 +5653,47 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationError' }
 
+  /api/v1/platform/catalogue/discount-rules:
+    get:
+      tags: [Platform]
+      summary: Read the volume discount rule (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. The discount off a lead's price for each company that already holds it, and
+        the most that discount reaches, in basis points.
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiscountRuleDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Platform]
+      summary: Set the volume discount rule (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. A lead's price follows the rule from its next purchase or listing change.
+        422 `validation_failed` with `errors{<field>: [<rule>]}` for `per_share_bps` and `cap_bps` (`out_of_range`, 0 to 5000) and `reason`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetDiscountRuleRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiscountRuleDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
   /api/v1/inventory/products:
     post:
       parameters:
@@ -19539,6 +19580,24 @@ components:
         default_sale_limit: { type: integer, minimum: 1 }
         base_price_paisa:   { type: integer, format: int64, minimum: 0 }
         reason:             { type: string, minLength: 1, maxLength: 500 }
+
+    DiscountRuleDto:
+      type: object
+      required: [per_share_bps, cap_bps, updated_at, updated_by]
+      properties:
+        per_share_bps: { type: integer }
+        cap_bps:       { type: integer }
+        updated_at:    { type: string, format: date-time }
+        updated_by:    { type: string, format: uuid, nullable: true }
+
+    SetDiscountRuleRequest:
+      type: object
+      additionalProperties: false
+      required: [per_share_bps, cap_bps, reason]
+      properties:
+        per_share_bps: { type: integer, minimum: 0, maximum: 5000 }
+        cap_bps:       { type: integer, minimum: 0, maximum: 5000 }
+        reason:        { type: string, minLength: 1, maxLength: 500 }
 
     ListEntitlementsResponse:
       type: object
