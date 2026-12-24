@@ -215,6 +215,7 @@ jobs:
           - { name: notifications,  pkg: ./internal/notifications/... }
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }
+          - { name: people, pkg: ./internal/people/... }
           - { name: documents,      pkg: ./internal/documents/... }
           - { name: exports,        pkg: ./internal/exports/... }
           - { name: home,           pkg: ./internal/home/... }

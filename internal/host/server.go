@@ -50,6 +50,9 @@ import (
 
 	searchports "github.com/leadkart/leadkart-go/internal/search/ports"
 
+	peopleapp "github.com/leadkart/leadkart-go/internal/people/app"
+	peopleports "github.com/leadkart/leadkart-go/internal/people/ports"
+
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 )
@@ -119,6 +122,9 @@ func NewServer(
 		}
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter, asks)
 	}
+	if cfg.people != nil {
+		peopleports.AddRoutes(mux, log, *cfg.people, verifier, validator)
+	}
 	if cfg.imports != nil {
 		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)
 	}
@@ -176,6 +182,7 @@ type serverConfig struct {
 	home        *homeWiring
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
+	people      *peopleapp.Application
 	documents   *documentsapp.Application
 	exports     *exportsapp.Application
 	bulkBudget  bulkimporthttp.Limiter
@@ -216,6 +223,11 @@ func WithExports(a exportsapp.Application) ServerOption {
 // test servers that build the tree without it stay as they are.
 func WithImports(a importsapp.Application) ServerOption {
 	return func(c *serverConfig) { c.imports = &a }
+}
+
+// WithPeople serves the people module (workday rules and holidays). An option, like Purchase.
+func WithPeople(a peopleapp.Application) ServerOption {
+	return func(c *serverConfig) { c.people = &a }
 }
 
 // WithBulkImports serves the bulk import routes (ADR 0080, 0081) over the per-company bulk budget their

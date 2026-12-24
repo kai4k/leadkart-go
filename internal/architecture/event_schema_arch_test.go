@@ -28,6 +28,7 @@ import (
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	peopleevents "github.com/leadkart/leadkart-go/internal/people/integrationevents"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
@@ -59,6 +60,7 @@ func currentEventSchemas(t *testing.T) map[string]eventSchema {
 		"imports":         eventsOf(importsevents.Catalogue()),
 		"inventory":       eventsOf(inventoryevents.Catalogue()),
 		"orders":          eventsOf(ordersevents.Catalogue()),
+		"people":          eventsOf(peopleevents.Catalogue()),
 		"platform":        eventsOf(platformevents.Catalogue()),
 		"purchase":        eventsOf(purchaseevents.Catalogue()),
 		"tasks":           eventsOf(tasksevents.Catalogue()),

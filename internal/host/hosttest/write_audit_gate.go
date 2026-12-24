@@ -68,6 +68,7 @@ func FullAuditedServer(t *testing.T, rows *SyncWriterFake) (http.Handler, *host.
 	srv := host.NewServer(SilentLogger(), app.Application{}, host.WirePlatform(deps), importing.Inventory, host.WireCrm(deps), host.WireTasks(deps),
 		host.WireDispatch(deps), importing.Orders, host.WireNotifications(deps), host.WireCompanySettings(deps), NoVerifier{}, NoStamp{},
 		host.WithAudit(rows, SilentLogger(), noop.NewMeterProvider(), time.Now), host.WithRouteIndex(routes),
-		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithImports(importing.Imports), host.WithBulkImports(AllowEveryChunk{}), host.WithDocuments(documents))
+		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithImports(importing.Imports), host.WithBulkImports(AllowEveryChunk{}), host.WithDocuments(documents),
+		host.WithPeople(host.WirePeople(deps)))
 	return srv, routes
 }

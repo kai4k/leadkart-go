@@ -256,6 +256,7 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"platform":       true,
 		"inventory":      true,
 		"crm":            true,
+		"people":         true,
 		"orders":         true,
 		"dispatch":       true,
 		"tasks":          true,
