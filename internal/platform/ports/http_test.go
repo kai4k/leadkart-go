@@ -629,3 +629,64 @@ func TestParsePathUUID_RejectsWhitespaceAndNil(t *testing.T) {
 		}
 	}
 }
+
+// The catalogue and the uploads are platform staff's, each behind its permission; a supply verifier
+// may read the tier defaults but not set them.
+func TestCatalogueAndUploadRoutes_RefuseWhoMayNot(t *testing.T) {
+	t.Parallel()
+	routes := []string{
+		"GET /api/v1/platform/catalogue/leads", "GET /api/v1/platform/catalogue/leads/{id}",
+		"PATCH /api/v1/platform/catalogue/leads/{id}", "POST /api/v1/platform/catalogue/leads/{id}/unlist",
+		"POST /api/v1/platform/catalogue/leads/{id}/relist", "POST /api/v1/platform/catalogue/leads/{id}/reverifications",
+		"PUT /api/v1/platform/catalogue/tiers/{id}", "GET /api/v1/platform/catalogue/discount-rules",
+		"PUT /api/v1/platform/catalogue/discount-rules", "POST /api/v1/platform/unverified-contacts/bulk",
+		"GET /api/v1/platform/contact-uploads", "GET /api/v1/platform/contact-uploads/{id}",
+		"POST /api/v1/platform/contact-uploads/{id}/approvals",
+	}
+	supply := permission.IdentityPermissions.PlatformUnverifiedContacts.Manage
+	catalogue := permission.IdentityPermissions.PlatformMarketplaceCatalogue.Manage
+	for name, tc := range map[string]struct {
+		verifier *fakeVerifier
+		want     int
+		also     string
+	}{
+		"no token":                  {&fakeVerifier{err: errors.New("bad token")}, http.StatusUnauthorized, "GET /api/v1/platform/catalogue/tiers"},
+		"company":                   {&fakeVerifier{claims: tenantClaims([]string{supply, catalogue})}, http.StatusForbidden, "GET /api/v1/platform/catalogue/tiers"},
+		"staff without permissions": {&fakeVerifier{claims: platformClaims(nil)}, http.StatusForbidden, "GET /api/v1/platform/catalogue/tiers"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			ports.AddCatalogueRoutes(mux, silentLog(), app.Application{}, tc.verifier, alwaysFresh{})
+			ports.AddUploadRoutes(mux, silentLog(), app.Application{}, unlimited{}, tc.verifier, alwaysFresh{})
+			for _, route := range append([]string{tc.also}, routes...) {
+				method, path, _ := strings.Cut(route, " ")
+				rec := doRequest(t, mux, method, strings.ReplaceAll(path, "{id}", ids.NewV7().String()), nil)
+				if rec.Code != tc.want {
+					t.Errorf("%s = %d, want %d", route, rec.Code, tc.want)
+				}
+			}
+		})
+	}
+
+	// each permission opens its own routes only
+	for name, tc := range map[string]struct{ holds, method, path string }{
+		"verifier sets a tier":      {supply, "PUT", "/api/v1/platform/catalogue/tiers/standard"},
+		"catalogue manager uploads": {catalogue, "GET", "/api/v1/platform/contact-uploads"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := &fakeVerifier{claims: platformClaims([]string{tc.holds})}
+			mux := http.NewServeMux()
+			ports.AddCatalogueRoutes(mux, silentLog(), app.Application{}, v, alwaysFresh{})
+			ports.AddUploadRoutes(mux, silentLog(), app.Application{}, unlimited{}, v, alwaysFresh{})
+			if rec := doRequest(t, mux, tc.method, tc.path, nil); rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+		})
+	}
+}
+
+type unlimited struct{}
+
+func (unlimited) Allow(string) (bool, time.Duration) { return true, 0 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -28,6 +29,7 @@ import (
 )
 
 type browseFixture struct {
+	pool    *pgxpool.Pool
 	t       *testing.T
 	tx      *pg.Transactor
 	leads   *adapters.PlatformLeadRepository
@@ -50,7 +52,7 @@ func newBrowseFixture(t *testing.T) *browseFixture {
 	tx := pg.NewTransactor(pool)
 	reader := adapters.NewBrowseReader(pool, tx)
 	return &browseFixture{
-		t: t, tx: tx, reader: reader,
+		t: t, pool: pool, tx: tx, reader: reader,
 		leads:   adapters.NewPlatformLeadRepository(pool, tx),
 		contact: adapters.NewUnverifiedContactRepository(pool, tx),
 		handler: query.NewBrowseMarketplaceHandler(reader, nowUTC),
