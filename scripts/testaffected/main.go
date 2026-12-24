@@ -38,6 +38,7 @@ var alwaysRun = []string{
 	"internal/common/pg",
 	"internal/crm/adapters/leadlistsgen",
 	"internal/host",
+	"internal/identity/ports",
 	"internal/orders/ports",
 	"internal/platform/ports",
 }
