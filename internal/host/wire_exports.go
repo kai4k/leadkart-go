@@ -3,6 +3,8 @@
 package host
 
 import (
+	"context"
+
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
@@ -18,6 +20,20 @@ func wireExportStore(cfg config.ObjectStoreConfig) (exportsquery.ObjectReader, e
 	}
 	cfg.Bucket = cfg.ExportsBucket
 	return objectstore.NewS3(cfg)
+}
+
+// wireStoredFiles composes the two modules that keep files in the object store. ADR 0091: production
+// does not start on a bucket that would not keep the documents.
+func wireStoredFiles(ctx context.Context, cfg config.AppConfig, deps Deps, builders []exportsapp.Builder) (documents, exports ServerOption, err error) {
+	docs, err := wireAPIDocuments(ctx, cfg, deps)
+	if err != nil {
+		return nil, nil, err
+	}
+	store, err := wireExportStore(cfg.ObjectStore)
+	if err != nil {
+		return nil, nil, err
+	}
+	return WithDocuments(docs), WithExports(WireExports(deps, store, builders)), nil
 }
 
 // WireExports composes the exports module over store. No module has a builder yet.
