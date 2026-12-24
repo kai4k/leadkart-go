@@ -147,8 +147,8 @@ func (c *Container) AppDSN(t testing.TB) string { t.Helper(); return c.of(t).db.
 // schema changes the application role may not make.
 func (c *Container) OwnerDSN(t testing.TB) string { t.Helper(); return c.of(t).db.OwnerDSN }
 
-// RunMain is the canonical TestMain entry point. Spins ONE postgres
-// container, applies migrations, provisions the leadkart_app role with
+// RunMain is the canonical TestMain entry point. Takes the permanent test
+// server, applies migrations, provisions the leadkart_app role with
 // the configured grants, calls the supplied setup callback with the
 // wired *Container (caller assigns to package-level sharedPG), THEN
 // runs m.Run(). Returns the exit code; caller MUST call os.Exit on it.
@@ -192,8 +192,8 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 // error handling stays linear and the function is unit-testable if we
 // later want to add a fake-container path.
 //
-// The package gets a copy of the migrated template on the harness's [Server]. A server of this
-// binary's own runs without autovacuum, as docker/compose.testdb.yml does: its ANALYZE fired mid-run
+// The package gets a copy of the migrated template on the harness's [Server]. The test server runs
+// without autovacuum (docker/compose.testdb.yml): its ANALYZE fired mid-run
 // on the tables the plan gates share (identity role_assignments, roles, memberships, the audit log),
 // so a gate's statistics depended on the wall clock. Every gate gathers its own as the owner
 // (Container.Analyze) on its own clone, which is dropped with the test; nothing else in a test run

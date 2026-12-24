@@ -4,14 +4,13 @@
 // (platform-wide counts, outbox draining, schema changes) get one without paying a container boot and
 // a full migration run each.
 //
-// Where the server comes from:
-//
-//   - [ServerURLEnv] set: the permanent server it names (docker/compose.testdb.yml, started by
-//     `task testdb:up`). Its migrated template outlives the run (template.go).
-//   - unset: a testcontainer of this binary's own, terminated when it exits.
+// The server is the permanent one of docker/compose.testdb.yml (`task testdb:up`), or the one
+// [ServerURLEnv] names; its migrated template outlives the run (template.go). Only
+// [NewThrowawayServer] boots a container, for tests that change what a whole server shares.
 package pgtest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -34,6 +33,8 @@ import (
 const (
 	// ServerURLEnv names the permanent test server, as a URL of its maintenance database.
 	ServerURLEnv = "LK_TEST_DATABASE_URL"
+	// defaultServerURL is docker/compose.testdb.yml's server, used when [ServerURLEnv] is unset.
+	defaultServerURL = "postgres://" + ownerRole + ":" + ownerPasswdLit + "@127.0.0.1:5433/" + dbName + "?sslmode=disable"
 	// maxConnections covers parallel tests, each with its own pool, on the one server.
 	maxConnections = "max_connections=500"
 	// serverWorkLimit bounds one boot, template build, create or drop.
@@ -69,7 +70,7 @@ type Server struct {
 	clones    map[string]bool // not yet dropped
 }
 
-// NewServer returns the server the environment names, or else one of this binary's own.
+// NewServer returns the permanent test server: the one the environment names, or the default one.
 func NewServer() *Server { return &Server{fromEnv: true} }
 
 // NewThrowawayServer returns a container of this binary's own whatever the environment says: for
@@ -129,7 +130,7 @@ func (s *Server) Database(t testing.TB) Database {
 
 // EmptyDatabase creates a database with nothing in it, for a test that runs the migrations itself,
 // and drops it when t ends. Such a test creates roles, which belong to the whole server, so only a
-// [NewThrowawayServer] (or an unnamed [NewServer]) hands one out. Name the roles the test creates:
+// [NewThrowawayServer] hands one out. Name the roles the test creates:
 // they are dropped after the database, and the next test starts as on a fresh server. Do not mix
 // with [Server.Database] on one server: the template's grants keep leadkart_app alive.
 func (s *Server) EmptyDatabase(t testing.TB, roles ...string) Database {
@@ -245,12 +246,12 @@ func (s *Server) startOwn(ctx context.Context) error {
 		return err
 	}
 	if s.permanent {
-		return fmt.Errorf("%s names a shared server: use NewThrowawayServer for a test that changes roles or settings", ServerURLEnv)
+		return fmt.Errorf("NewServer is a shared server (%s): use NewThrowawayServer for a test that changes roles or settings", ServerURLEnv)
 	}
 	return nil
 }
 
-// start connects once: to the named server, or to a container it boots.
+// start connects once: to the permanent server, or to the container a throwaway server boots.
 func (s *Server) start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -258,9 +259,7 @@ func (s *Server) start(ctx context.Context) error {
 		return nil
 	}
 	if s.fromEnv {
-		if u := os.Getenv(ServerURLEnv); u != "" {
-			s.url, s.permanent = u, true
-		}
+		s.url, s.permanent = cmp.Or(os.Getenv(ServerURLEnv), defaultServerURL), true
 	}
 	if !s.permanent && s.container == nil {
 		// No autovacuum: see setupContainer.
@@ -282,7 +281,7 @@ func (s *Server) start(ctx context.Context) error {
 	conn, err := pgx.Connect(ctx, s.url)
 	if err != nil {
 		if s.permanent {
-			return fmt.Errorf("the test server named by %s is not reachable (run `task testdb:up`, or unset it): %w", ServerURLEnv, err)
+			return fmt.Errorf("the test server is not reachable (run `task testdb:up`, or check %s): %w", ServerURLEnv, err)
 		}
 		return fmt.Errorf("connect: %w", err)
 	}
