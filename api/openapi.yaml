@@ -19526,7 +19526,7 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit]
       description: |
         A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once. One whose opening stock was a fraction landed with no stock, never rounded: `opening_stock` is its gap (only shown) and `opening_stock_pending` the value as imported, until any stock movement on it counts the stock in.
       properties:
@@ -19540,7 +19540,7 @@ components:
         manufacturer_name:             { type: [string, 'null'], minLength: 1, maxLength: 200 }
         manufacturing_licence_number:  { type: [string, 'null'], minLength: 1, maxLength: 100 }
         mrp_paise:                     { type: [integer, 'null'], format: int64, minimum: 0, description: 'Maximum Retail Price in paise (1 INR = 100 paise; Stripe canon). Null when an import left it missing (0 is a real MRP).' }
-        purchase_price_paise:          { type: [integer, 'null'], format: int64, minimum: 0 }
+        purchase_price_paise:          { type: integer, format: int64, minimum: 0, description: 'What the company paid per unit, in paise. Only for a caller who holds `purchase.bills.read`; absent for anyone else, and when the batch has none.' }
         supplier_id:                   { type: [string, 'null'], format: uuid, description: 'The purchase supplier an import resolved the manufacturer to; null when none.' }
         source_key:                    { type: [string, 'null'], maxLength: 200, description: 'The workbook row an import landed the batch from; null for a batch made by hand. Show it as the batch name while `batch_number` is null.' }
         opening_stock_pending:         { type: [string, 'null'], maxLength: 50, description: 'The opening stock an import could not take in (a fraction, never rounded), as the file had it, while `missing_fields` names `opening_stock`; any stock movement on the batch counts the stock in and clears it. Null otherwise.' }

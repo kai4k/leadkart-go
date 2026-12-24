@@ -532,7 +532,7 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 		}
 		items := make([]BatchDto, 0, len(page.Items))
 		for _, v := range page.Items {
-			items = append(items, batchViewToDto(v))
+			items = append(items, batchViewToDto(r.Context(), v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, ListBatchesResponse{
 			Items:      items,
@@ -571,7 +571,7 @@ func handleGetBatch(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, batchViewToDto(v))
+		httpanswer.WriteJSON(w, http.StatusOK, batchViewToDto(r.Context(), v))
 	})
 }
 
@@ -647,7 +647,7 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 				if err != nil {
 					return BatchDto{}, err
 				}
-				return batchViewToDto(v), nil
+				return batchViewToDto(ctx, v), nil
 			},
 			Hidden:    func(err error) bool { return errors.Is(err, batch.ErrNotFound) },
 			WriteJSON: httpanswer.WriteJSON,
@@ -820,7 +820,7 @@ func handleFefoBatches(log *slog.Logger, a app.Application) http.Handler {
 		}
 		items := make([]BatchDto, 0, len(batches))
 		for _, b := range batches {
-			items = append(items, batchViewToDto(b))
+			items = append(items, batchViewToDto(r.Context(), b))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, FefoBatchesResponse{Items: items})
 	})
@@ -943,8 +943,12 @@ func productViewToDto(v query.ProductView) ProductDto {
 	}
 }
 
-// batchViewToDto maps the app-layer read View to the wire DTO (1:1).
-func batchViewToDto(v query.BatchView) BatchDto {
+// batchViewToDto maps the app-layer read View to the wire DTO, the one place a batch leaves the API:
+// what the company paid is left out unless the caller on ctx reads purchase bills.
+func batchViewToDto(ctx context.Context, v query.BatchView) BatchDto {
+	if !authn.Satisfies(ctx, permission.IdentityPermissions.Purchase.Bills.Read) {
+		v.PurchasePricePaise = nil
+	}
 	var month, lastDay *string
 	if !v.ExpiryDate.IsZero() {
 		m := expiry.PrintedMonth(v.ExpiryDate)

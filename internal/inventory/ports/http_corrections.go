@@ -71,7 +71,7 @@ func handleCorrectBatch(log *slog.Logger, a app.Application) http.Handler {
 				if err != nil {
 					return BatchDto{}, err
 				}
-				return batchViewToDto(v), nil
+				return batchViewToDto(ctx, v), nil
 			},
 			Hidden:    func(err error) bool { return errors.Is(err, batch.ErrNotFound) },
 			WriteJSON: httpanswer.WriteJSON,
