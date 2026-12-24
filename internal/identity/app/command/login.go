@@ -374,7 +374,7 @@ func (h LoginHandler) session(ctx context.Context, cmd LoginCommand, v verifiedL
 }
 
 // announceTimeout bounds [LoginHandler.announceLocks], which outlives the request.
-const announceTimeout = 2 * time.Second
+const announceTimeout = 10 * time.Second
 
 // announceLocks records [login.AccountLockedEvent] for each login the attempt registered at at
 // locked (outs) whose lock still stands, once (fix round 4, R3-1; the event is the attempt's net
