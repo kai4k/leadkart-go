@@ -10,13 +10,19 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
 	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
 	exportssubscribers "github.com/leadkart/leadkart-go/internal/exports/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
+	"github.com/leadkart/leadkart-go/internal/host/listregistry"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
@@ -34,7 +40,20 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	requests := exportsadapters.NewExportRequestRepository(deps.Tx)
 	returns := purchasequery.NewItc04Handler(purchaseadapters.JobWorkReader{Reader: purchaseadapters.NewReader(deps.Pool, deps.Tx)},
 		bridges.NewPurchaseCompany(deps.Tx))
-	builders := exportsbuilders.From(exportfiles.ITC04(returns))
+	// the lists' own parsers read the stored asks, and they take only sealed list specs
+	if err := listregistry.Seal(); err != nil {
+		return moduleWiring{}, fmt.Errorf("seal list specs: %w", err)
+	}
+	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
+	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
+		ordersports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists, deps.Log)...)
+	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
+	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
+	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
+	builders := exportsbuilders.From(files...)
 	if err := river.AddWorkerSafely(workers, exportsjobs.NewBuildWorker(requests, deps.ExportFiles, builders, deps.Now, deps.Log)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export build worker: %w", err)
 	}

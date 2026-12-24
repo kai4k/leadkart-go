@@ -253,48 +253,9 @@ func (e *filterRefusal) Error() string { return e.msg }
 
 func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := authn.ClaimsFromContext(r.Context()); !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		tid := tenancy.ID(effTenant)
-		params := r.URL.Query()
-		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+		q, ok := leadsListRequest(w, r, log, a)
 		if !ok {
 			return
-		}
-		req, err := parseListLeads(params, tid)
-		if err != nil {
-			if fr, ok := errors.AsType[*filterRefusal](err); ok {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)
-				return
-			}
-			if !httpanswer.ListQueryProblem(w, err) {
-				log.ErrorContext(r.Context(), "crm: list leads query", "err", err)
-				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-			}
-			return
-		}
-		// the caller's lead scope: the owner and team filters only ever narrow it
-		scope, err := resolveScope(r.Context(), a)
-		if err != nil {
-			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-			return
-		}
-		q := query.ListLeadsQuery{TenantID: tid, Cursor: req.cursor, PageSize: pageSize, Sort: req.sort, Filter: req.filter, Scope: scope, Owners: req.owners, Days: req.days}
-		if req.left {
-			// the handover queue (ADR 0076 section 5.1): the leads of members who have left
-			if q.Left, err = leftInScope(r.Context(), a, tid, scope); err != nil {
-				log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
-				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-				return
-			}
 		}
 		page, err := a.Queries.ListLeads.Handle(r.Context(), q)
 		if err != nil {
@@ -302,10 +263,59 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		out := ListLeadsResponse{Items: make([]LeadDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: req.sort.String()}
+		out := ListLeadsResponse{Items: make([]LeadDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: q.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, leadViewToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// leadsListRequest is the list's request as its query: the parser, the caller's scope and the handover
+// queue. The export reads through it too. It writes the problem itself when it refuses.
+func leadsListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (q query.ListLeadsQuery, ok bool) {
+	if _, ok := authn.ClaimsFromContext(r.Context()); !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return q, false
+	}
+	effTenant, ok := authn.EffectiveTenantID(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return q, false
+	}
+	tid := tenancy.ID(effTenant)
+	params := r.URL.Query()
+	pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+	if !ok {
+		return q, false
+	}
+	req, err := parseListLeads(params, tid)
+	if err != nil {
+		if fr, ok := errors.AsType[*filterRefusal](err); ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)
+			return q, false
+		}
+		if !httpanswer.ListQueryProblem(w, err) {
+			log.ErrorContext(r.Context(), "crm: list leads query", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+		}
+		return q, false
+	}
+	// the caller's lead scope: the owner and team filters only ever narrow it
+	scope, err := resolveScope(r.Context(), a)
+	if err != nil {
+		log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+		return q, false
+	}
+	q = query.ListLeadsQuery{TenantID: tid, Cursor: req.cursor, PageSize: pageSize, Sort: req.sort, Filter: req.filter, Scope: scope, Owners: req.owners, Days: req.days}
+	if req.left {
+		// the handover queue (ADR 0076 section 5.1): the leads of members who have left
+		if q.Left, err = leftInScope(r.Context(), a, tid, scope); err != nil {
+			log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return q, false
+		}
+	}
+	return q, true
 }

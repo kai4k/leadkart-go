@@ -71,6 +71,8 @@ type BatchRegisterScan struct {
 // BatchRegisterReader reads the company's batches in one of the register's orders, at most limit.
 type BatchRegisterReader interface {
 	ListRegister(ctx context.Context, tenantID tenancy.ID, f RegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (BatchRegisterScan, error)
+	// CountRegister is how many batches match the filter, counted up to limit.
+	CountRegister(ctx context.Context, tenantID tenancy.ID, f RegisterFilter, limit int) (int, error)
 }
 
 // ListBatchRegisterQuery asks for one page of the company's batches.
@@ -126,6 +128,28 @@ func (h ListBatchRegisterHandler) Handle(ctx context.Context, q ListBatchRegiste
 	return pagination.BuildWalkPage(views, size, scan.Resume, bind, func(v RegisterBatchView) pagination.Cursor {
 		return RegisterKey{ID: v.ID, ExpiryDate: v.ExpiryDate, QuantityOnHand: v.QuantityOnHand, CreatedAt: v.CreatedAt}.Cursor(q.Sort)
 	})
+}
+
+// Count is how many batches the register would list, counted up to limit.
+func (h ListBatchRegisterHandler) Count(ctx context.Context, q ListBatchRegisterQuery, limit int) (int, error) {
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return 0, fmt.Errorf("batch register: %w", err)
+	}
+	n, err := h.batches.CountRegister(ctx, q.TenantID, registerFilter(q, w), limit)
+	if err != nil {
+		return 0, fmt.Errorf("batch register: %w", err)
+	}
+	return n, nil
+}
+
+// CompanyOffsetMinutes is the company's clock, for the register's file.
+func (h ListBatchRegisterHandler) CompanyOffsetMinutes(ctx context.Context, tenantID tenancy.ID) (int, error) {
+	w, err := saleWindow(ctx, h.policy, tenantID, h.now())
+	if err != nil {
+		return 0, fmt.Errorf("batch register: %w", err)
+	}
+	return w.OffsetMinutes, nil
 }
 
 // registerFilter folds what depends on today and the company's expiry rule into the expiry bounds: sellable is

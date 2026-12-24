@@ -24,6 +24,9 @@ type Refusal struct {
 	MaxRows int
 }
 
+// Error lets a [Probe] answer its list's own refusal instead of a 500.
+func (r *Refusal) Error() string { return r.Code }
+
 // Write answers the refusal as a problem, with max_rows when it names a cap.
 func (r *Refusal) Write(w http.ResponseWriter) {
 	p := httpanswer.NewProblem(r.Status, r.Code, r.Message)

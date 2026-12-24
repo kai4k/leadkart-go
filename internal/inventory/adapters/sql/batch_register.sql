@@ -209,3 +209,20 @@ FROM   inventory.batches b
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = sqlc.arg(tenant_id)::uuid
 AND    b.id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: CountBatchesCapped :one
+-- The matches of the batch register's filters (the walks' residuals and expiry bounds), counted up to row_cap for its export (ADR 0094).
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   inventory.batches s
+    WHERE  s.tenant_id = sqlc.arg('tenant_id')::uuid
+    AND    (sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
+    AND    (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+    AND    (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
+    AND    (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
+    AND    (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
+    AND    (sqlc.arg(number_prefix)::text = ''
+            OR (s.batch_number_key >= sqlc.arg(number_prefix)::text AND s.batch_number_key < sqlc.arg(number_prefix)::text || chr(1114111)))
+    AND    (sqlc.narg(expiry_from)::date IS NULL OR s.expiry_date >= sqlc.narg(expiry_from)::date)
+    AND    (sqlc.narg(expiry_to)::date IS NULL OR s.expiry_date <= sqlc.narg(expiry_to)::date)
+    LIMIT  sqlc.arg('row_cap')::int) capped;

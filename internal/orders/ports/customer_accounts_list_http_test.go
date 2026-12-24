@@ -134,3 +134,7 @@ func TestParseCustomerAccountList_W3(t *testing.T) {
 		require.Equal(t, want, body.Error, q)
 	}
 }
+
+func (c capturingAccounts) CountAccounts(context.Context, tenancy.ID, query.CustomerAccountFilter, int) (int, error) {
+	return 0, nil
+}

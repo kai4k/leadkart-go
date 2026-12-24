@@ -19,6 +19,8 @@ type Builder struct {
 	Route string
 	// Permissions are all re-checked by the download.
 	Permissions []string
+	// IfHeld widen the file when the requester holds them, so the download re-checks those they held.
+	IfHeld []string
 	// Build writes the file of one ask; ctx carries the requester's claims.
 	Build func(ctx context.Context, format Format, q url.Values, w io.Writer) (Built, error)
 }
@@ -83,7 +85,12 @@ func (ex *Exporter) Accept(w http.ResponseWriter, r *http.Request, req Requester
 	o.Format = format
 	if a.Probe != nil {
 		n, err := a.Probe(r.Context(), maxRows(format)+1)
-		if err != nil {
+		var ref *Refusal
+		switch {
+		case errors.As(err, &ref):
+			refuse(ref)
+			return
+		case err != nil:
 			fail(err)
 			return
 		}

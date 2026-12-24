@@ -112,7 +112,7 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 	}()
 	mux := http.NewServeMux()
 	log := slog.New(slog.NewTextHandler(discardWriter{}, nil))
-	ports.AddRoutes(mux, log, app.Application{}, stubVerifier{}, stubStampValidator{})
+	ports.AddRoutes(mux, log, app.Application{}, stubVerifier{}, stubStampValidator{}, nil, nil)
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/orders/quotations", nil)
 	_, pattern := mux.Handler(req)
 	if pattern == "" {

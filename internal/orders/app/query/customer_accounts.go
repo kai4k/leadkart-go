@@ -89,9 +89,11 @@ type CustomerAccountFilter struct {
 	HasOverdue bool
 }
 
-// CustomerAccountLister reads the customers list (one row more than the page, for HasMore).
+// CustomerAccountLister reads the customers list (one row more than the page, for HasMore) and counts it
+// (no further than limit).
 type CustomerAccountLister interface {
 	ListAccounts(ctx context.Context, tenantID tenancy.ID, f CustomerAccountFilter, cursor pagination.Cursor, limit int) ([]CustomerAccountRow, error)
+	CountAccounts(ctx context.Context, tenantID tenancy.ID, f CustomerAccountFilter, limit int) (int, error)
 }
 
 // ListCustomerAccountsQuery is GET /orders/customer-accounts: the customers the caller may see who owe
@@ -134,15 +136,11 @@ func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads LeadSource
 	return ListCustomerAccountsHandler{rows: rows, leads: leads, customers: customerNames{st.customers}, policy: st.policy, team: st.team, now: st.now}
 }
 
-// Handle reads the page under the caller's lead scope (ADR 0075/0076): a restricted scope that sees no
-// lead is an empty page.
-func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerAccountsQuery) (pagination.Page[CustomerAccountRow], error) {
-	if q.TenantID.IsZero() {
-		return pagination.Page[CustomerAccountRow]{}, errors.New("orders list_customer_accounts: tenant id required")
-	}
+// filterOf is the filter the list reads under, and the company's default terms days.
+func (h ListCustomerAccountsHandler) filterOf(ctx context.Context, q ListCustomerAccountsQuery) (CustomerAccountFilter, int, error) {
 	p, err := h.policy.ReadPolicy(ctx, q.TenantID)
 	if err != nil {
-		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: policy: %w", err)
+		return CustomerAccountFilter{}, 0, fmt.Errorf("policy: %w", err)
 	}
 	maxMatches := MaxCustomerMatches
 	if q.Search.Phone != "" || q.Search.GSTIN != "" {
@@ -150,25 +148,57 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	}
 	leadIDs, restricted, err := h.customers.ownedSearch(ctx, q.TenantID, q.Search, maxMatches, q.Owners, q.Scope, h.team, h.leads)
 	if err != nil {
-		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
-	}
-	if restricted && len(leadIDs) == 0 {
-		return pagination.Page[CustomerAccountRow]{Items: []CustomerAccountRow{}}, nil
+		return CustomerAccountFilter{}, 0, err
 	}
 	// policy-reads: credit.overdue_grace_days
 	c := p.Policy.Credit
-	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
-	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.rows.ListAccounts(ctx, q.TenantID, CustomerAccountFilter{
-		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: cutoff,
+	return CustomerAccountFilter{
+		RestrictToLeads: restricted, LeadIDs: leadIDs,
+		OverdueBefore: customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays),
 		ByOutstanding: q.Sort == CustomerOutstandingSort,
 		Hold:          q.Hold, OverLimit: q.OverLimit, DefaultLimitPaise: c.DefaultLimitPaise, HasOverdue: q.HasOverdue,
-	}, q.Cursor, size+1)
+	}, c.DefaultTermsDays, nil
+}
+
+// Count is how many customers q's list holds, counting no further than limit (the export's size check).
+func (h ListCustomerAccountsHandler) Count(ctx context.Context, q ListCustomerAccountsQuery, limit int) (int, error) {
+	if q.TenantID.IsZero() {
+		return 0, errors.New("orders count_customer_accounts: tenant id required")
+	}
+	f, _, err := h.filterOf(ctx, q)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_customer_accounts: %w", err)
+	}
+	if f.RestrictToLeads && len(f.LeadIDs) == 0 {
+		return 0, nil
+	}
+	n, err := h.rows.CountAccounts(ctx, q.TenantID, f, limit)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_customer_accounts: %w", err)
+	}
+	return n, nil
+}
+
+// Handle reads the page under the caller's lead scope (ADR 0075/0076): a restricted scope that sees no
+// lead is an empty page.
+func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerAccountsQuery) (pagination.Page[CustomerAccountRow], error) {
+	if q.TenantID.IsZero() {
+		return pagination.Page[CustomerAccountRow]{}, errors.New("orders list_customer_accounts: tenant id required")
+	}
+	filter, defaultTerms, err := h.filterOf(ctx, q)
+	if err != nil {
+		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
+	}
+	if filter.RestrictToLeads && len(filter.LeadIDs) == 0 {
+		return pagination.Page[CustomerAccountRow]{Items: []CustomerAccountRow{}}, nil
+	}
+	size := pagination.ClampPageSize(q.PageSize)
+	rows, err := h.rows.ListAccounts(ctx, q.TenantID, filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
 	for i := range rows {
-		rows[i].EffectiveTermsDays, rows[i].EffectiveLimitPaise = c.DefaultTermsDays, c.DefaultLimitPaise
+		rows[i].EffectiveTermsDays, rows[i].EffectiveLimitPaise = defaultTerms, filter.DefaultLimitPaise
 		if rows[i].TermsDays != nil {
 			rows[i].EffectiveTermsDays = *rows[i].TermsDays
 		}

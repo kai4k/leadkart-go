@@ -124,30 +124,40 @@ func (s server) readPayment(ctx context.Context, tid tenancy.ID, id string) (Pay
 }
 
 func (s server) listPayables(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.payablesRequest(w, r)
 	if !ok {
 		return
 	}
-	supplierID, ok := optionalID(w, r, "supplier_id")
-	if !ok {
-		return
-	}
-	today, ok := s.today(w, r)
-	if !ok {
-		return
-	}
-	filter := query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today,
-		Missing: strings.TrimSpace(r.URL.Query().Get("missing"))}
-	p, ok := pageQuery(w, r, filter.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tid)))
-	if !ok {
-		return
-	}
-	page, err := s.a.Queries.ListPayables.Handle(r.Context(), query.ListPayablesQuery{TenantID: tid, Page: p, Filter: filter})
+	page, err := s.a.Queries.ListPayables.Handle(r.Context(), q)
 	if err != nil {
 		s.fail(w, r, err, "list payables")
 		return
 	}
 	writeOK(w, listOf(page, payableRowDto))
+}
+
+// payablesRequest is the payables list's parser, which its export shares.
+func (s server) payablesRequest(w http.ResponseWriter, r *http.Request) (query.ListPayablesQuery, bool) {
+	var none query.ListPayablesQuery
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return none, false
+	}
+	supplierID, ok := optionalID(w, r, "supplier_id")
+	if !ok {
+		return none, false
+	}
+	today, ok := s.today(w, r)
+	if !ok {
+		return none, false
+	}
+	filter := query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today,
+		Missing: strings.TrimSpace(r.URL.Query().Get("missing"))}
+	p, ok := pageQuery(w, r, filter.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tid)))
+	if !ok {
+		return none, false
+	}
+	return query.ListPayablesQuery{TenantID: tid, Page: p, Filter: filter}, true
 }
 
 func (s server) payablesAgeing(w http.ResponseWriter, r *http.Request) {

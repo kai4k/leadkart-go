@@ -128,6 +128,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
 	leadAssignments := bridges.NewLeadAssignments(tx)
 	team := NewProductionHierarchyReader(tx)
+	lists := bridges.NewOrdersLists(tx, now, team)
 
 	// Price integrity: every price on a quotation line comes from Inventory's product master.
 	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx),
@@ -245,7 +246,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 			ApplicableSchemes:      ordersquery.NewApplicableSchemesHandler(schemes, leadAssignments, policyReplica, now),
 			GetOrder: ordersquery.NewGetOrderHandler(orders, leadAssignments, customers, overriders, ordersquery.WithClock(now),
 				ordersquery.WithGateFacts(ordersadapters.NewGateFacts(pool, tx))),
-			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, overriders, ordersquery.WithClock(now), ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListOrdersPage:           lists.Queries.ListOrdersPage,
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, leadAssignments),
@@ -276,7 +277,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),
-			ListReceivables:          ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListReceivables:          lists.Queries.ListReceivables,
 			GetReceivable:            ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
 			GetOpeningReceivable:     ordersquery.NewGetOpeningReceivableHandler(openingReceivables, receivables, creditNotes, leadAssignments, customers, businessDay),
 			ListCheques:              ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
@@ -284,7 +285,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 			ListDepositSlips:         ordersquery.NewListDepositSlipsPageHandler(depositSlips, policyReplica),
 			GetDepositSlip:           ordersquery.NewGetDepositSlipHandler(depositSlips, depositSlips),
 			GetCustomerAccount:       ordersquery.NewGetCustomerAccountHandler(customerAccounts, customerAccounts, leadAssignments, customers, businessDay),
-			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay, ordersquery.WithTeam(team)),
+			ListCustomerAccounts:     lists.Queries.ListCustomerAccounts,
 		},
 	}
 	return withOrdersImports(ordersApp, deps)

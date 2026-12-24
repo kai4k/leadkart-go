@@ -469,6 +469,12 @@ func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenancy.ID, f cr
 	return out, nil
 }
 
+// CountCapped counts the matches the fake's list filters keep, up to limit (one fake page at most).
+func (r *FakeRepository) CountCapped(_ context.Context, tenantID tenancy.ID, f crmlead.ListFilter, limit int) (int, error) {
+	page, err := r.listPage(tenantID, f, pagination.Cursor{}, limit, true)
+	return len(page.Items), err
+}
+
 // FilersOf mirrors the adapter: the assignee and creator of each of ids that is a lead of tenantID.
 func (r *FakeRepository) FilersOf(_ context.Context, tenantID tenancy.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
 	out := map[crmlead.ID]crmlead.Filer{}

@@ -32,6 +32,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	"log/slog"
 	"net/http"
 	"os"
@@ -59,6 +64,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
@@ -262,7 +268,12 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	// ADR 0087: the audit trail over the live route table; the writes the chain refuses before routing
 	// are audited too (decision 5), over the same writer.
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &RouteIndex{}
-	documents, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(exportfiles.ITC04(importing.Purchase.Queries.Itc04)))
+	files := append([]tablehttp.Builder{exportfiles.ITC04(importing.Purchase.Queries.Itc04)},
+		ordersports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Orders, logger)...)
+	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
+	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
+	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
+	documents, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
 	if err != nil {
 		return err
 	}

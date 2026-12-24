@@ -1,0 +1,28 @@
+package bridges
+
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+)
+
+// NewCrmLists builds the lead list with its scope, for the worker that writes its export file; only
+// that query and what its parser reads are set.
+func NewCrmLists(tx *pg.Transactor, now func() time.Time, tree interface {
+	crmquery.TeamReader
+	crmapp.MemberDirectory
+}) crmapp.Application {
+	pool := tx.Pool()
+	return crmapp.Application{
+		LeadTeam:  tree,
+		Directory: tree,
+		Queries: crmapp.Queries{
+			ListLeads: crmquery.NewListLeadsHandler(crmadapters.NewCrmLeadRepository(pool, tx), tree,
+				CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
+		},
+	}
+}

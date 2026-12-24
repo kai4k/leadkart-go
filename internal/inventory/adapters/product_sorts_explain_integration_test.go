@@ -7,6 +7,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -19,7 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Each name and stock order of the medicines list (ADR 0089) is a walk of its own ordered index: the keyset is in
@@ -150,6 +154,14 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 		})
 	}
 
+	t.Run("the export's count", func(t *testing.T) { // arch-test:serial — shares one seeded company
+		gateCappedCount(t, "sql/products.sql", "CountProductsCapped", tid, map[string]any{
+			"include_active": true, "include_inactive": true, "search": "", "categories": nil, "dosage_forms": nil, "manufacturers": nil,
+			"schedule_ids": nil, "gst_rate_ids": nil, "hsn_prefix": "", "own_brand": false, "out_of_stock": false, "min_sellable": day,
+			"low_stock": false, "expiring_filter": false, "expiring_upper": day, "quarantined": false, "missing": "",
+		})
+	})
+
 	ids := make([]string, 51)
 	for i := range ids {
 		ids[i] = uuid.NewString()
@@ -159,6 +171,32 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 			Named: map[string]any{"tenant_id": tid, "ids": ids, "min_sellable": day}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"uq_batches_product_number", "uq_products_id_tenant"}}})
 	})
+}
+
+// gateCappedCount holds the count an export's ask runs before it stores a request (ADR 0094) to a capped read of an
+// index, under the custom and the generic plan: no scan of a table and no sort.
+func gateCappedCount(t *testing.T, file, name, tenant string, params map[string]any) {
+	t.Helper()
+	ctx := t.Context()
+	st := pgtest.ShippedStatement(t, file, name)
+	params["tenant_id"], params["row_cap"] = tenant, tablehttp.MaxExportRows+1
+	args := st.Args(t, nil, params)
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	} {
+		dbtx, err := sharedPG.Pool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tenant))
+		got, err := plan(dbtx)
+		require.NoError(t, dbtx.Rollback(context.WithoutCancel(ctx)))
+		require.NoError(t, err)
+		what := fmt.Sprintf("%s %s plan:\n%s", name, mode, got)
+		require.Contains(t, got, `"Node Type": "Limit"`, what)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, what)
+		require.NotContains(t, got, `Sort"`, what)
+		require.NotEmpty(t, pgtest.IndexNames(got), what)
+	}
 }
 
 // probesByKey fails a plan that reads a table whole or hashes it: every step of these walks is a key lookup.

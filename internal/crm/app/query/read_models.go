@@ -39,6 +39,8 @@ type LeadLoader interface {
 // LeadPager reads one keyset page of the company's leads under a filter.
 type LeadPager interface {
 	ListSorted(ctx context.Context, tenantID tenancy.ID, filter crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error)
+	// CountCapped counts the leads the filter keeps, reading at most limit of them.
+	CountCapped(ctx context.Context, tenantID tenancy.ID, filter crmlead.ListFilter, limit int) (int, error)
 }
 
 // ReminderLoader reads one reminder of the company; [reminder.ErrNotFound] when it has none.

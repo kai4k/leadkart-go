@@ -328,6 +328,27 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenancy.ID, f query.P
 	return pageOf(rows, p, f.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tenantID)), func(x query.PayableRow) pagination.Cursor { return pagination.Cursor{SortValue: x.DueOn, ID: x.ID} })
 }
 
+// CountPayables counts what [BillReader.Payables] would list, at most limit.
+func (r BillReader) CountPayables(ctx context.Context, tenantID tenancy.ID, f query.PayablesFilter, limit int) (int, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	sid, err := optUUID(f.Supplier)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
+		got, qerr := q.CountPayablesCapped(ctx, db.CountPayablesCappedParams{Today: pgconv.PgDate(f.Today), TenantID: tid, SupplierID: sid,
+			MinDaysPastDue: intPtr32(f.MinDays), MaxDaysPastDue: intPtr32(f.MaxDays), MissingBillNumber: f.Missing == openingpayable.FieldBillNumber,
+			RowCap: int32(limit)}) //nolint:gosec // the export's row cap
+		n = got
+		return qerr
+	})
+	return int(n), err
+}
+
 // payableRows reads one page of payables: the company's, or one supplier's walked a seek at a time
 // (ListPayablesPageOfSupplier).
 func payableRows(ctx context.Context, q *db.Queries, supplier pgtype.UUID, a db.ListPayablesPageParams) ([]db.ListPayablesPageRow, error) {

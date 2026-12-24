@@ -89,3 +89,7 @@ func TestParseReceivableList_W3(t *testing.T) {
 		require.Equal(t, want, body.Error, q)
 	}
 }
+
+func (c capturingReceivables) CountOpen(context.Context, tenancy.ID, query.ReceivableFilter, int) (int, error) {
+	return 0, nil
+}

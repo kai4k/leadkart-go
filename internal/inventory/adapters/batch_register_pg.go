@@ -39,6 +39,28 @@ func NewBatchRegisterReader(pool *pgxpool.Pool, tx *pg.Transactor) *BatchRegiste
 
 var _ query.BatchRegisterReader = (*BatchRegisterReader)(nil)
 
+// CountRegister satisfies [query.BatchRegisterReader]: the matches of the filters, at most limit.
+func (r *BatchRegisterReader) CountRegister(ctx context.Context, tenantID tenancy.ID, f query.RegisterFilter, limit int) (int, error) {
+	a, err := registerArgsOf(tenantID, f, listquery.Sort{}, pagination.Cursor{})
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		n, qerr = r.q.WithTx(tx).CountBatchesCapped(ctx, db.CountBatchesCappedParams{
+			TenantID: a.tenant, ProductID: a.product, Status: a.status, HasStock: a.hasStock,
+			Maker: a.maker, NumberPrefix: a.prefix, ExpiryFrom: a.from, ExpiryTo: a.to,
+			RowCap: int32(limit), //nolint:gosec // limit is the export's row cap + 1
+		})
+		if qerr != nil {
+			return fmt.Errorf("batch register: count: %w", qerr)
+		}
+		return nil
+	})
+	return int(n), err
+}
+
 // ListRegister satisfies [query.BatchRegisterReader]: a walk of the sort's index under the list scan budget
 // ([pagination.ScanBudget]), then the page's rows by id.
 func (r *BatchRegisterReader) ListRegister(ctx context.Context, tenantID tenancy.ID, f query.RegisterFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.BatchRegisterScan, error) {

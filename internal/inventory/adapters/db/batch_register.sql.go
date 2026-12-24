@@ -11,6 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countBatchesCapped = `-- name: CountBatchesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   inventory.batches s
+    WHERE  s.tenant_id = $1::uuid
+    AND    ($2::uuid IS NULL OR s.product_id = $2::uuid)
+    AND    ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+    AND    ($3::text <> 'quarantined' OR s.quantity_quarantined > 0)
+    AND    (NOT $4::boolean OR s.quantity_on_hand > 0)
+    AND    ($5::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($5::text)))
+    AND    ($6::text = ''
+            OR (s.batch_number_key >= $6::text AND s.batch_number_key < $6::text || chr(1114111)))
+    AND    ($7::date IS NULL OR s.expiry_date >= $7::date)
+    AND    ($8::date IS NULL OR s.expiry_date <= $8::date)
+    LIMIT  $9::int) capped
+`
+
+type CountBatchesCappedParams struct {
+	TenantID     pgtype.UUID
+	ProductID    pgtype.UUID
+	Status       string
+	HasStock     bool
+	Maker        string
+	NumberPrefix string
+	ExpiryFrom   pgtype.Date
+	ExpiryTo     pgtype.Date
+	RowCap       int32
+}
+
+// The matches of the batch register's filters (the walks' residuals and expiry bounds), counted up to row_cap for its export (ADR 0094).
+func (q *Queries) CountBatchesCapped(ctx context.Context, arg CountBatchesCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countBatchesCapped,
+		arg.TenantID,
+		arg.ProductID,
+		arg.Status,
+		arg.HasStock,
+		arg.Maker,
+		arg.NumberPrefix,
+		arg.ExpiryFrom,
+		arg.ExpiryTo,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const listRegisterBatchesByIDs = `-- name: ListRegisterBatchesByIDs :many
 
 SELECT b.id, b.product_id, b.tenant_id, b.batch_number, b.manufacture_date, b.expiry_date, b.manufacturer_name, b.manufacturing_licence_number, b.mrp_paise, b.purchase_price_paise, b.quantity_on_hand, b.version, b.created_at, b.updated_at, b.created_by_membership_id, b.quantity_reserved, b.quantity_quarantined, b.supplier_id, b.operator_person_id, b.import_id, b.source_key, b.pending_maker_key, b.opening_stock_pending, b.batch_number_key, b.committed_at, b.replaced_by_batch_id, b.rebatch_in_transit, p.name AS product_name

@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
@@ -27,6 +28,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -473,6 +475,13 @@ func (r *recordingLeadsRepo) ListSorted(_ context.Context, _ tenancy.ID, f crmle
 	r.calls++
 	r.last, r.sort = f, s
 	return r.page, r.err
+}
+
+func (r *recordingLeadsRepo) CountCapped(_ context.Context, _ tenancy.ID, f crmlead.ListFilter, _ int) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.last = f
+	return len(r.page.Items), r.err
 }
 
 func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -1006,4 +1015,40 @@ func cityQuery(n int) string {
 		parts[i] = "city=city" + strconv.Itoa(i)
 	}
 	return strings.Join(parts, "&")
+}
+
+// The export asks through the list's own parser: a probe the list refuses is refused the same way.
+func TestListLeadsRequest_RefusesTheAssigneeProbe(t *testing.T) {
+	t.Parallel()
+	member := uuid.NewString()
+	for _, q := range []string{"assignee=" + member, "unassigned=true", "owner=urn:uuid:" + member, "sort=city:asc", "name=a&phone=98000"} {
+		repo := &recordingLeadsRepo{}
+		a := newH8App(repo)
+		export := leadsExport(silentLog(), a, nil).Handler(tablehttp.NewExporter(silentLog(), time.Now), unstored{})
+		var answers []string
+		for _, h := range []struct {
+			method, path string
+			handler      http.Handler
+		}{
+			{http.MethodGet, "/api/v1/crm/leads?", handleListLeads(silentLog(), a)},
+			{http.MethodPost, "/api/v1/crm/leads/export?format=csv&", export},
+		} {
+			rec := httptest.NewRecorder()
+			h.handler.ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), h8Claims(uuid.NewString(), true)), h.method, h.path+q, http.NoBody))
+			require.Equal(t, http.StatusBadRequest, rec.Code, "%s %s: %s", h.method, q, rec.Body.String())
+			var body struct {
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			answers = append(answers, body.Error)
+		}
+		require.Equal(t, answers[0], answers[1], q)
+		require.Zero(t, repo.calls, q)
+	}
+}
+
+type unstored struct{}
+
+func (unstored) Request(context.Context, string, string, tablehttp.Format, url.Values) (string, error) {
+	return "", errors.New("a refused ask must not be stored")
 }

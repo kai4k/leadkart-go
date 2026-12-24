@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -43,7 +44,7 @@ import (
 // tenant; Postgres RLS does the rest.
 //
 //nolint:funlen // route table — single-source-of-truth registration list
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -70,6 +71,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		permission.IdentityPermissions.Inventory.Stock.Read,
 		permission.IdentityPermissions.Inventory.Stock.Manage,
 		permission.IdentityPermissions.Inventory.Stock.Approve)
+	addExportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
+
 	// ----- Products -----------------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/products",
 		catalogManage(handleCreateProduct(log, a)))

@@ -5,6 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -16,7 +17,10 @@ type MemberNames struct {
 	Query identityquery.ResolveMemberNamesHandler
 }
 
-var _ ordersquery.MemberNameReader = MemberNames{}
+var (
+	_ ordersquery.MemberNameReader = MemberNames{}
+	_ crmquery.MemberNameReader    = MemberNames{}
+)
 
 // MemberNames answers each membership id's display name; an id the company does not have is absent.
 func (b MemberNames) MemberNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error) {

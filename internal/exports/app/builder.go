@@ -14,6 +14,8 @@ type Builder struct {
 	Route string
 	// Permissions are all re-checked by the download.
 	Permissions []string
+	// IfHeld widen the file when the requester holds them, so the download re-checks those they held.
+	IfHeld []string
 	// Build writes the file of one ask; ctx carries the requester's claims.
 	Build func(ctx context.Context, format string, q url.Values, w io.Writer) (Built, error)
 }

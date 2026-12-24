@@ -151,3 +151,7 @@ func TestListReceivables_MissingBillNumberNarrowsToTheGaps(t *testing.T) {
 	_, err = h.Handle(t.Context(), query.ListReceivablesPageQuery{TenantID: recTenant, Scope: leadscope.All(), Missing: "phone"})
 	require.ErrorIs(t, err, query.ErrInvalidMissingFilter)
 }
+
+func (f *fakeReceivables) CountOpen(context.Context, tenancy.ID, query.ReceivableFilter, int) (int, error) {
+	return 0, nil
+}

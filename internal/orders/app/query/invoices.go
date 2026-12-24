@@ -118,6 +118,8 @@ func (v *InvoiceRowView) derive(today time.Time) {
 type InvoiceReader interface {
 	// ListInvoices returns the invoices matching q, in q.Sort's order (ties by id) after cursor, at most limit.
 	ListInvoices(ctx context.Context, tenantID tenancy.ID, q InvoiceReadQuery, cursor pagination.Cursor, limit int) ([]InvoiceRowView, error)
+	// CountInvoices counts the invoices matching q, at most limit.
+	CountInvoices(ctx context.Context, tenantID tenancy.ID, q InvoiceReadQuery, limit int) (int, error)
 }
 
 // ListInvoicesPageQuery asks for one page of a company's invoices.
@@ -152,12 +154,25 @@ func NewListInvoicesPageHandler(rows InvoiceReader, leads LeadSource, opts ...Op
 	return ListInvoicesPageHandler{rows: rows, leads: leads, customers: customerNames{st.customers}, policy: st.policy, measure: st.scopedListLog, now: st.now}
 }
 
-// Handle reads one page (one row more than the page holds, for HasMore).
-func (h ListInvoicesPageHandler) Handle(ctx context.Context, q ListInvoicesPageQuery) (pagination.Page[InvoiceRowView], error) {
-	empty := pagination.Page[InvoiceRowView]{Items: []InvoiceRowView{}}
-	fail := func(err error) (pagination.Page[InvoiceRowView], error) {
-		return pagination.Page[InvoiceRowView]{}, fmt.Errorf("orders list_invoices: %w", err)
+// Count counts the rows Handle pages through, at most limit.
+func (h ListInvoicesPageHandler) Count(ctx context.Context, q ListInvoicesPageQuery, limit int) (int, error) {
+	read, nobody, err := h.readQuery(ctx, q)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_invoices: %w", err)
 	}
+	if nobody {
+		return 0, nil
+	}
+	n, err := h.rows.CountInvoices(ctx, q.TenantID, read, limit)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_invoices: %w", err)
+	}
+	return n, nil
+}
+
+// readQuery is the filter as the reader binds it; nobody means no invoice can match.
+func (h ListInvoicesPageHandler) readQuery(ctx context.Context, q ListInvoicesPageQuery) (InvoiceReadQuery, bool, error) {
+	fail := func(err error) (InvoiceReadQuery, bool, error) { return InvoiceReadQuery{}, false, err }
 	if q.TenantID.IsZero() {
 		return fail(errors.New("tenant id required"))
 	}
@@ -166,7 +181,7 @@ func (h ListInvoicesPageHandler) Handle(ctx context.Context, q ListInvoicesPageQ
 	if f.Number != "" {
 		var ok bool
 		if read.NumberSeq, ok = trailingSerial(f.Number); !ok {
-			return empty, nil // no invoice number is written without its serial
+			return read, true, nil // no invoice number is written without its serial
 		}
 	}
 	if read.Sort == (listquery.Sort{}) {
@@ -181,13 +196,28 @@ func (h ListInvoicesPageHandler) Handle(ctx context.Context, q ListInvoicesPageQ
 	if err != nil {
 		return fail(err)
 	}
-	started := h.measure.start()
 	read.LeadIDs, read.RestrictToLeads, err = h.customers.leadFilter(ctx, q.TenantID, f.CustomerText, q.Scope, h.leads, MaxCustomerMatches)
 	if err != nil {
 		return fail(err)
 	}
-	if read.RestrictToLeads && len(read.LeadIDs) == 0 {
-		h.measure.record(ctx, "invoices", q.TenantID, q.Scope, true, 0, started)
+	return read, read.RestrictToLeads && len(read.LeadIDs) == 0, nil
+}
+
+// Handle reads one page (one row more than the page holds, for HasMore).
+func (h ListInvoicesPageHandler) Handle(ctx context.Context, q ListInvoicesPageQuery) (pagination.Page[InvoiceRowView], error) {
+	empty := pagination.Page[InvoiceRowView]{Items: []InvoiceRowView{}}
+	fail := func(err error) (pagination.Page[InvoiceRowView], error) {
+		return pagination.Page[InvoiceRowView]{}, fmt.Errorf("orders list_invoices: %w", err)
+	}
+	started := h.measure.start()
+	read, nobody, err := h.readQuery(ctx, q)
+	if err != nil {
+		return fail(err)
+	}
+	if nobody {
+		if read.RestrictToLeads {
+			h.measure.record(ctx, "invoices", q.TenantID, q.Scope, true, 0, started)
+		}
 		return empty, nil
 	}
 	size := pagination.ClampPageSize(q.PageSize)

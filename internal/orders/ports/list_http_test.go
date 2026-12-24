@@ -46,3 +46,7 @@ func TestOrdersHTTP_UnknownStockFilterIs400(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.True(t, got.StockShort)
 }
+
+func (c capturingOrders) CountOrders(context.Context, tenancy.ID, query.OrderListFilter, int) (int, error) {
+	return 0, nil
+}

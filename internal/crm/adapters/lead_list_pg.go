@@ -36,6 +36,7 @@ type leadListArgs struct {
 	TenantID pgtype.UUID
 	BatchID  pgtype.UUID
 	PageSize int32
+	RowCap   int32
 	Missing  string
 
 	OwnerRestricted bool
@@ -274,6 +275,35 @@ func (r *CrmLeadRepository) ListSorted(ctx context.Context, tenantID tenancy.ID,
 		items[i] = crmlead.Listed{Lead: l, LastContactedAt: pgconv.TimeFromPg(row.LastContactedAt), NextFollowUpAt: pgconv.TimeFromPg(row.NextFollowUpAt)}
 	}
 	return pagination.Page[crmlead.Listed]{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
+}
+
+// CountCapped counts the leads the filter keeps, reading at most limit of them (ADR 0094).
+func (r *CrmLeadRepository) CountCapped(ctx context.Context, tenantID tenancy.ID, f crmlead.ListFilter, limit int) (int, error) {
+	if f.Owner.Restricted && len(f.Owner.Members) == 0 && !f.Owner.Pool {
+		return 0, nil // nobody, as the list
+	}
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return 0, fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
+	}
+	args, err := newLeadListArgs(pgconv.PgUUID(tid), f, 0)
+	if err != nil {
+		return 0, err
+	}
+	args.RowCap = int32(limit) //nolint:gosec // G115: at most one past the export cap
+	var n int64
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if f.BatchID != "" {
+			n, err = r.q.WithTx(tx).CountBatchLeadsCapped(ctx, args.forCountBatchLeadsCapped())
+			return err
+		}
+		n, err = r.q.WithTx(tx).CountLeadsCapped(ctx, args.forCountLeadsCapped())
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("crm lead repo: count: %w", err)
+	}
+	return int(n), nil
 }
 
 // listRows is one page of the list in the sort: the handover batch's own statement, or the walks of lead_walk_pg.go, the rows read by id in the order the

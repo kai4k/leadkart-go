@@ -150,6 +150,36 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenancy.ID, f
 	return out, nil
 }
 
+// CountProducts satisfies [query.ProductReader]: the matches of the filters, at most limit.
+func (r *ProductReader) CountProducts(ctx context.Context, tenantID tenancy.ID, filter query.ProductListFilter, w batch.SaleWindow, limit int) (int, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return 0, fmt.Errorf("product reader: parse tenant id: %w", err)
+	}
+	p, err := stockFilterArgs(filter, w)
+	if err != nil {
+		return 0, err
+	}
+	params := db.CountProductsCappedParams{
+		TenantID: pgconv.PgUUID(tid), RowCap: int32(limit), //nolint:gosec // limit is the export's row cap + 1
+		MinSellable: p.MinSellable, IncludeActive: p.IncludeActive, IncludeInactive: p.IncludeInactive,
+		Search: p.Search, Categories: p.Categories, DosageForms: p.DosageForms, Manufacturers: p.Manufacturers,
+		ScheduleIds: p.ScheduleIds, GstRateIds: p.GstRateIds, HsnPrefix: p.HsnPrefix, OutOfStock: p.OutOfStock,
+		OwnBrand: p.OwnBrand, LowStock: p.LowStock, Quarantined: p.Quarantined, Missing: p.Missing,
+		ExpiringFilter: p.ExpiringFilter, ExpiringUpper: p.ExpiringUpper,
+	}
+	var n int64
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		n, qerr = r.q.WithTx(tx).CountProductsCapped(ctx, params)
+		if qerr != nil {
+			return fmt.Errorf("product reader: count: %w", qerr)
+		}
+		return nil
+	})
+	return int(n), err
+}
+
 // productStockRowToView maps one read-model row to the app-layer View.
 func productStockRowToView(row db.ListProductStockPageRow) query.ProductView {
 	category := row.ProductCategory

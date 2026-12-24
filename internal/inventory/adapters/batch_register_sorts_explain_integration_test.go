@@ -143,6 +143,12 @@ func TestBatchRegister_UsesItsIndexPerSort(t *testing.T) {
 		})
 	}
 
+	t.Run("the export's count", func(t *testing.T) { // arch-test:serial — shares one seeded company
+		gateCappedCount(t, "sql/batch_register.sql", "CountBatchesCapped", tid, map[string]any{
+			"product_id": nil, "status": "", "has_stock": false, "maker": "", "number_prefix": "", "expiry_from": nil, "expiry_to": nil,
+		})
+	})
+
 	ids := make([]string, 51)
 	for i := range ids {
 		ids[i] = uuid.NewString()

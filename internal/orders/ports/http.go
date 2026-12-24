@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
@@ -50,6 +51,9 @@ import (
 //	POST quotations/{quotationId}/approve    approve+seed order (quotations.manage)
 //	POST quotations/{quotationId}/reject     reject       (quotations.manage)
 //	GET  orders                              list         (orders.read)
+//	POST orders/export                       the order list as a file (orders.read + orders.export)
+//	POST receivables/export                  the Due list as a file (payments.read + payments.export)
+//	POST customer-accounts/export            the customers list as a file (payments.read + payments.export)
 //	GET  orders/{orderId}                    read         (orders.read)
 //	POST orders/{orderId}/confirm            confirm      (orders.manage)
 //	POST orders/{orderId}/pack               pack         (orders.manage)
@@ -98,7 +102,7 @@ import (
 //	                                         free schemes (quotations.read; writes schemes.manage)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -143,6 +147,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
+
+	addExportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
 
 	// the sales targets live beside the orders (api/v1/sales-targets)
 	AddTargetRoutes(mux, log, a, verifier, stampValidator)

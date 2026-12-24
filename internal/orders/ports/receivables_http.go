@@ -64,20 +64,10 @@ func nonEmpty(s string) *string {
 
 func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
+		p, ok := receivablesListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		p, ok := parseReceivableList(w, r, log, pagination.BindTenant(receivablesSpec.Key, tid))
-		if !ok {
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list receivables: resolve scope", err)
-			return
-		}
-		p.TenantID, p.Scope = tid, scope
 		page, err := a.Queries.ListReceivables.Handle(r.Context(), p)
 		if errors.Is(err, query.ErrInvalidMissingFilter) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMissingFilter, "missing must be bill_number")
@@ -97,6 +87,26 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// receivablesListRequest reads one request of the Due list as its caller, scope applied: the list's and
+// its export's.
+func receivablesListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListReceivablesPageQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListReceivablesPageQuery{}, false
+	}
+	p, ok := parseReceivableList(w, r, log, pagination.BindTenant(receivablesSpec.Key, tid))
+	if !ok {
+		return p, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list receivables: resolve scope", err)
+		return p, false
+	}
+	p.TenantID, p.Scope = tid, scope
+	return p, true
 }
 
 func readReceivableDetail(ctx context.Context, a app.Application, tid tenancy.ID, invoiceID string) (ReceivableDetailDto, error) {

@@ -169,3 +169,7 @@ func TestListQuotationsPageHandler_RequiresTenant(t *testing.T) {
 	_, err := query.NewListQuotationsPageHandler(&fakeQuotationReader{}, noLeads).Handle(t.Context(), query.ListQuotationsPageQuery{Scope: leadscope.All()})
 	require.Error(t, err)
 }
+
+func (f *fakeOrderReader) CountOrders(context.Context, tenancy.ID, query.OrderListFilter, int) (int, error) {
+	return 0, nil
+}

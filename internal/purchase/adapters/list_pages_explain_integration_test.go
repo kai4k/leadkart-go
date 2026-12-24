@@ -21,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
@@ -272,6 +273,17 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		generic := tc
 		generic.name += " (generic plan)"
 		requirePage(t, generic, planOf(t, tc, tid, true))
+	}
+	// the count the payables export's ask runs before it stores a request (ADR 0094) reads both open ledgers' indexes
+	// under its row cap: no scan of a table, no sort
+	for _, extra := range []map[string]any{nil, {"supplier_id": big}, {"min_days_past_due": 1, "max_days_past_due": 15}, {"missing_bill_number": true}} {
+		named := payables(extra)
+		named["row_cap"] = tablehttp.MaxExportRows + 1
+		got := planOf(t, listCase{file: "sql/export_counts.sql", stmt: "CountPayablesCapped", named: named}, tid, false)
+		require.Contains(t, got, `"Node Type": "Limit"`, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, got)
+		require.NotContains(t, got, `Sort"`, got)
+		require.NotEmpty(t, pgtest.IndexNames(got), got)
 	}
 }
 
