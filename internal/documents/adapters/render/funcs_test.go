@@ -37,7 +37,7 @@ func TestUPIQR_EncodesThePayURI(t *testing.T) {
 		upiURI("acme@hdfc", "Acme & Co", 12345, "INV/1"))
 	assert.NotContains(t, upiURI("a@b", "A", 0, "n"), "am=")
 
-	png, err := upiQR("acme@hdfc", "Acme & Co", 12345, "INV/1")
+	png, err := UPIQR("acme@hdfc", "Acme & Co", 12345, "INV/1")
 	require.NoError(t, err)
 	assert.Equal(t, "\x89PNG\r\n\x1a\n", string(png[:8]))
 }

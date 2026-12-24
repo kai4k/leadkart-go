@@ -1,0 +1,29 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Receipt</h2>
+{{if .Data.Cancelled}}<h2>Cancelled</h2>{{end}}
+<div class="facts">
+<div>Receipt number: {{.Data.Meta.Number}}</div>
+<div>Date: {{date .Data.Meta.Date}}</div>
+<div>Method: {{.Data.Method}}</div>
+{{with .Data.Reference}}<div>Reference: {{.}}</div>{{end}}
+{{with .Data.OrderNumber}}<div>Order: {{.}}</div>{{end}}
+</div>
+<div class="parties">{{template "party" .Data.Customer}}</div>
+<section class="totals">
+<table><tr class="grand"><th>Amount received</th><td class="num">{{money .Data.AmountPaise}}</td></tr></table>
+<div class="words">{{words .Data.AmountPaise}}</div>
+</section>
+{{if or .Data.Applications .Data.OnAccountPaise -}}
+<table class="lines">
+<thead><tr><th>Applied to</th><th class="num">Amount</th></tr></thead>
+<tbody>
+{{range .Data.Applications -}}
+<tr><td>{{.Number}}</td><td class="num">{{money .AmountPaise}}</td></tr>
+{{end -}}
+{{with .Data.OnAccountPaise}}<tr><td>Kept on account</td><td class="num">{{money .}}</td></tr>{{end}}
+</tbody>
+</table>
+{{- end}}
+{{template "signature" .Data.Letterhead}}
+{{- end}}

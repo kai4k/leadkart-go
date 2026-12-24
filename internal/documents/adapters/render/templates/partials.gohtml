@@ -44,7 +44,7 @@
 <td>{{.No}}</td>
 <td>{{.Description}}</td>
 <td>{{.HSN}}</td>
-<td>{{range .Batches}}<div>{{.Number}}</div>{{end}}</td>
+<td>{{range .Batches}}<div>{{.Number}}</div>{{with .ManufacturedOn}}<div>Mfg {{date .}}</div>{{end}}{{end}}</td>
 <td>{{range .Batches}}<div>{{month .ExpiryMonth}}</div>{{end}}</td>
 <td class="num">{{.Quantity}} {{.Unit}}</td>
 <td class="num">{{money .UnitMRPPaise}}</td>

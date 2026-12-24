@@ -15036,7 +15036,7 @@ paths:
         and are ignored otherwise. Requires the kind's own read permission; a kind that follows leads also
         answers `document_not_found` for a document outside the caller's lead scope.
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] }, description: "The document kind" }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] }, description: "The document kind" }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: variant, in: query, required: false, schema: { type: string, enum: [print, share], default: print } }
         - { name: disposition, in: query, required: false, schema: { type: string, enum: [inline, attachment], default: inline } }
@@ -15092,7 +15092,7 @@ paths:
         `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
         own read permission and, for a kind that follows leads, the document in the caller's lead scope.
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] } }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] } }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
         - $ref: '#/components/parameters/XCommandId'
@@ -15135,7 +15135,7 @@ paths:
       summary: List a document's share links
       description: The document's links, newest first, at most 100. No token is ever listed.
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] } }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] } }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -15152,7 +15152,7 @@ paths:
       tags: [documents]
       summary: Revoke a share link
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] } }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] } }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: linkId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'

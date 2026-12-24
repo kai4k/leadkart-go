@@ -46,7 +46,16 @@ func (r Registry) Entry(segment string) (Entry, error) {
 // Registered is the kinds this build prints.
 func Registered() Registry {
 	purchase := permission.IdentityPermissions.Purchase
+	orders := permission.IdentityPermissions.Orders
+	leads := leadscope.Perms{ReadAll: orders.Orders.ReadAll, ReadTeam: orders.Orders.ReadTeam}
 	entries := []Entry{
+		{Slug: Invoice, Title: "Tax invoice", ReadPermission: orders.Invoices.Read, LeadScope: leads, LabelsConfigurable: true},
+		{Slug: CreditNote, Title: "Credit note", ReadPermission: orders.Invoices.Read, LeadScope: leads, LabelsConfigurable: true},
+		{Slug: Receipt, Title: "Receipt", ReadPermission: orders.Payments.Read, LeadScope: leads},
+		{
+			Slug: PackingSlip, Title: "Packing slip", ReadPermission: permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read,
+			LeadScope: leads, LabelsConfigurable: true,
+		},
 		{Slug: PurchaseOrder, Title: "Purchase order", ReadPermission: purchase.Orders.Read},
 		{Slug: DebitNote, Title: "Debit note", ReadPermission: purchase.Bills.Read, LabelsConfigurable: true},
 		{Slug: JobWorkChallan, Title: "Delivery challan for job work", ReadPermission: purchase.JobWork.Read, LabelsConfigurable: true},
