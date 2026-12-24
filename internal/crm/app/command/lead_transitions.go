@@ -234,7 +234,9 @@ type LoseLeadCommand struct {
 	TenantID           tenancy.ID
 	LeadID             crmlead.ID
 	LostByMembershipID string
-	Reason             string
+	ReasonCode         crmlead.LostReasonCode
+	// Reason is the person's words; required only for [crmlead.LostOther].
+	Reason string
 	// BatchID is the bulk call making the change; empty for a single one. Its event names the call.
 	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
@@ -262,8 +264,7 @@ func NewLoseLeadHandler(leads crmlead.Repository, now func() time.Time) LoseLead
 	return LoseLeadHandler{leads: leads, now: now}
 }
 
-// Handle terminally loses the lead. Reason is required per audit
-// doctrine.
+// Handle loses the lead for a coded reason.
 func (h LoseLeadHandler) Handle(ctx context.Context, cmd LoseLeadCommand) error {
 	if cmd.TenantID.IsZero() {
 		return errors.New("crm lose: tenant id required")
@@ -274,15 +275,55 @@ func (h LoseLeadHandler) Handle(ctx context.Context, cmd LoseLeadCommand) error 
 	if cmd.LostByMembershipID == "" {
 		return errors.New("crm lose: lost-by membership id required")
 	}
-	if cmd.Reason == "" {
-		return errors.New("crm lose: reason required")
+	now := h.now()
+	err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
+		if !leadInScope(l, cmd.OnlyAssignedTo) {
+			return false, crmlead.ErrNotFound
+		}
+		if err := l.LoseInBatch(cmd.LostByMembershipID, cmd.ReasonCode, cmd.Reason, cmd.BatchID, now); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+	return mapLeadError(err)
+}
+
+// ----- ReopenLead ----------------------------------------------------------
+
+// ReopenLeadCommand brings a lost lead back to contacted.
+type ReopenLeadCommand struct {
+	TenantID               tenancy.ID
+	LeadID                 crmlead.ID
+	ReopenedByMembershipID string
+	// OnlyAssignedTo is the caller's lead scope, as in [LoseLeadCommand].
+	OnlyAssignedTo []string
+}
+
+// ReopenLeadHandler runs the reopen flow.
+type ReopenLeadHandler struct {
+	leads crmlead.Repository
+	now   func() time.Time
+}
+
+// NewReopenLeadHandler wires the handler.
+func NewReopenLeadHandler(leads crmlead.Repository, now func() time.Time) ReopenLeadHandler {
+	if leads == nil || now == nil {
+		panic("command: NewReopenLeadHandler leads repository and clock required")
+	}
+	return ReopenLeadHandler{leads: leads, now: now}
+}
+
+// Handle reopens the lead. A lead that is not lost is [ErrLeadNotLost].
+func (h ReopenLeadHandler) Handle(ctx context.Context, cmd ReopenLeadCommand) error {
+	if cmd.TenantID.IsZero() || cmd.LeadID.IsZero() || cmd.ReopenedByMembershipID == "" {
+		return errors.New("crm reopen: tenant, lead and member required")
 	}
 	now := h.now()
 	err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
-		if err := l.LoseInBatch(cmd.LostByMembershipID, cmd.Reason, cmd.BatchID, now); err != nil {
+		if err := l.Reopen(cmd.ReopenedByMembershipID, now); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -307,6 +348,8 @@ func mapLeadError(err error) error {
 		return ErrLeadNotFound
 	case errors.Is(err, crmlead.ErrTerminal):
 		return ErrLeadTerminal
+	case errors.Is(err, crmlead.ErrNotLost):
+		return ErrLeadNotLost
 	default:
 		return err
 	}

@@ -2398,3 +2398,10 @@ All additive. Needs `scheme.enabled` on in the company policy.
 | New permission `inventory.stock.approve` | Accounts Manager and administrators | Add its label in the role editor |
 
 
+
+## 5ll. Coded lost reason and reopen (branch `feat/pbi-26-lost-reopen`; PBI-26)
+
+- **Breaking:** `POST /v1/crm/leads/{leadId}/lose` needs `reason_code` (`price`, `competitor`, `no_requirement`, `not_reachable`, `wrong_contact`, `credit_terms`, `product_not_available`, `duplicate`, `other`). `reason` is optional except for `other`. 422 `reason_required`, `invalid_reason_code`.
+- `CrmLeadDto.lost_reason_code` (absent on leads lost before this).
+- `POST /v1/crm/leads/{leadId}/reopen` (`crm.leads.manage`, no body): lost back to `contacted`; 409 `lead_not_lost`.
+- Bulk stage change and import keep sending words only; they are stored as `other`.

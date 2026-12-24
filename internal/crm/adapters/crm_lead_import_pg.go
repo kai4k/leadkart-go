@@ -63,7 +63,7 @@ func insertLeadsParams(tenantID tenancy.ID, ls []*crmlead.CrmLead) (db.InsertCrm
 		MedicineSystems: texts(), OrderValues: texts(), BuyTimelines: texts(), Gstins: texts(),
 		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(), ExtraProfiles: texts(),
 		PendingOwnerMobiles: texts(), PendingOwnerEmails: texts(),
-		LostReasons: texts(), ProductRanges: texts(), DosageForms: texts(), PendingNotes: texts(),
+		LostReasons: texts(), LostReasonCodes: texts(), ProductRanges: texts(), DosageForms: texts(), PendingNotes: texts(),
 	}
 	for _, l := range ls {
 		if err := importableLead(tenantID, l); err != nil {
@@ -116,6 +116,7 @@ func insertLeadsParams(tenantID tenancy.ID, ls []*crmlead.CrmLead) (db.InsertCrm
 		rows.LostAts = append(rows.LostAts, pgconv.PgTimestamp(l.LostAt()))
 		rows.LostByMembershipIds = append(rows.LostByMembershipIds, uuidParamOpt(l.LostByMembershipID()))
 		rows.LostReasons = append(rows.LostReasons, l.LostReason())
+		rows.LostReasonCodes = append(rows.LostReasonCodes, l.LostReasonCode().String())
 		ranges, err := json.Marshal(nonNil(p.ProductRanges))
 		if err != nil {
 			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: marshal product ranges: %w", err)

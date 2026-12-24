@@ -98,6 +98,9 @@ var ErrInvalid = errs.New(errs.KindInvalidInput, "crm_lead", "invalid crm lead")
 // Conflict.
 var ErrTerminal = errs.New(errs.KindConflict, "crm_lead", "lead is in a terminal stage")
 
+// ErrNotLost is returned by [CrmLead.Reopen] for a lead that is not lost.
+var ErrNotLost = errs.New(errs.KindConflict, "crm_lead", "lead is not lost")
+
 // ID is the lead primary key — UUIDv7 string for B-tree locality.
 type ID string
 
@@ -227,6 +230,7 @@ type CrmLead struct {
 	lostAt                  time.Time
 	lostByMembershipID      string
 	lostReason              string
+	lostReasonCode          LostReasonCode
 
 	createdAt             time.Time
 	createdByMembershipID string // empty for subscriber-created leads and for LeadKart staff imports
@@ -446,6 +450,7 @@ type Snapshot struct {
 	LostAt                  time.Time
 	LostByMembershipID      string
 	LostReason              string
+	LostReasonCode          LostReasonCode
 	CreatedAt               time.Time
 	CreatedByMembershipID   string
 	Origin                  *bulkimport.Origin
@@ -476,6 +481,7 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		lostAt:                  s.LostAt,
 		lostByMembershipID:      s.LostByMembershipID,
 		lostReason:              s.LostReason,
+		lostReasonCode:          s.LostReasonCode,
 		createdAt:               s.CreatedAt,
 		createdByMembershipID:   s.CreatedByMembershipID,
 		origin:                  s.Origin,
@@ -540,6 +546,9 @@ func (l *CrmLead) LostByMembershipID() string { return l.lostByMembershipID }
 
 // LostReason returns the audit reason supplied with Lose.
 func (l *CrmLead) LostReason() string { return l.lostReason }
+
+// LostReasonCode returns why a lost lead was lost; "" for a lead that is not lost.
+func (l *CrmLead) LostReasonCode() LostReasonCode { return l.lostReasonCode }
 
 // CreatedAt returns the creation timestamp.
 func (l *CrmLead) CreatedAt() time.Time { return l.createdAt }
@@ -783,20 +792,23 @@ func (l *CrmLead) ConvertInBatch(convertedBy, batchID string, now time.Time) err
 // returns [ErrInvalid].
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
-func (l *CrmLead) Lose(lostBy, reason string, now time.Time) error {
-	return l.LoseInBatch(lostBy, reason, "", now)
+func (l *CrmLead) Lose(lostBy string, code LostReasonCode, reason string, now time.Time) error {
+	return l.LoseInBatch(lostBy, code, reason, "", now)
 }
 
 // LoseInBatch is [CrmLead.Lose] made by a bulk call: the event names the call (batchID, a UUID).
-func (l *CrmLead) LoseInBatch(lostBy, reason, batchID string, now time.Time) error {
+func (l *CrmLead) LoseInBatch(lostBy string, code LostReasonCode, reason, batchID string, now time.Time) error {
 	if err := validateOptionalUUID("batch id", batchID); err != nil {
 		return err
 	}
 	if err := validateUUIDString("lost-by membership id", strings.TrimSpace(lostBy)); err != nil {
 		return err
 	}
-	if strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("%w: lose reason required for audit", ErrInvalid)
+	if _, err := ParseLostReasonCode(code.String()); err != nil {
+		return err
+	}
+	if code == LostOther && strings.TrimSpace(reason) == "" {
+		return fmt.Errorf("%w: the reason %q needs its words", ErrInvalid, LostOther)
 	}
 	if err := textlimit.Bytes("reason", reason, lostReasonMax); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -811,14 +823,34 @@ func (l *CrmLead) LoseInBatch(lostBy, reason, batchID string, now time.Time) err
 	l.lostAt = now
 	l.lostByMembershipID = lostBy
 	l.lostReason = reason
+	l.lostReasonCode = code
 	l.recordEvent(LostEvent{
 		LeadID:             l.id,
 		TenantID:           l.tenantID,
 		LostByMembershipID: lostBy,
 		Reason:             reason,
+		ReasonCode:         code,
 		At:                 now,
 		BatchID:            batchID,
 	})
+	return nil
+}
+
+// Reopen brings a lost lead back to contacted; the only way out of a terminal stage. The loss it undoes stays in
+// the audit trail, not on the lead.
+func (l *CrmLead) Reopen(by string, now time.Time) error {
+	if err := validateUUIDString("reopened-by membership id", strings.TrimSpace(by)); err != nil {
+		return err
+	}
+	if l.stage != StageLost {
+		return fmt.Errorf("%w: stage=%s", ErrNotLost, l.stage)
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	l.stage = StageContacted
+	l.lostAt, l.lostByMembershipID, l.lostReason, l.lostReasonCode = time.Time{}, "", "", ""
+	l.recordEvent(ReopenedEvent{LeadID: l.id, TenantID: l.tenantID, ReopenedByMembershipID: by, At: now})
 	return nil
 }
 

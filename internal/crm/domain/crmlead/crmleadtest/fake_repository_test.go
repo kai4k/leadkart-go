@@ -108,11 +108,11 @@ func TestFakeUpdateByID_AFailedOrDeclinedUpdateChangesNothing(t *testing.T) {
 	boom := errors.New("boom")
 
 	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, l.ID(), func(c *crmlead.CrmLead) (bool, error) {
-		require.NoError(t, c.Lose(uuid.NewString(), "gone", at))
+		require.NoError(t, c.Lose(uuid.NewString(), crmlead.LostOther, "gone", at))
 		return true, boom
 	}), boom)
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, l.ID(), func(c *crmlead.CrmLead) (bool, error) {
-		require.NoError(t, c.Lose(uuid.NewString(), "gone", at))
+		require.NoError(t, c.Lose(uuid.NewString(), crmlead.LostOther, "gone", at))
 		return false, nil
 	}))
 	got, err := repo.GetByID(t.Context(), tid, l.ID())

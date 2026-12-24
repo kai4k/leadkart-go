@@ -25,7 +25,7 @@ INSERT INTO crm.crm_leads (
     product_ranges, dosage_forms, extra_profile,
     assignee_membership_id, assigned_at,
     converted_at, converted_by_membership_id,
-    lost_at, lost_by_membership_id, lost_reason,
+    lost_at, lost_by_membership_id, lost_reason, lost_reason_code,
     created_at, created_by_membership_id,
     assignment_version,
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind
@@ -41,7 +41,8 @@ INSERT INTO crm.crm_leads (
     $27, $28, $29,
     $30, $31,
     $32,
-    $33, $34, $35, $36, $37, $38, $39, $40, $41
+    $33, $34, $35, $36, $37, $38, $39, $40, $41,
+    $42
 );
 
 -- name: GetCrmLeadByID :one
@@ -59,7 +60,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -80,7 +81,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -103,7 +104,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -121,6 +122,7 @@ SET    stage                      = $2,
        lost_at                    = $8,
        lost_by_membership_id      = $9,
        lost_reason                = $10,
+       lost_reason_code           = $37,
        extra_profile              = $11,
        contact_name               = $12,
        phone_e164                 = $13,
@@ -287,7 +289,7 @@ INSERT INTO crm.crm_leads (
     import_id, source_key, import_kind, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id,
     assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email,
-    lost_at, lost_by_membership_id, lost_reason, product_ranges, dosage_forms, pending_note, pending_follow_up_at
+    lost_at, lost_by_membership_id, lost_reason, lost_reason_code, product_ranges, dosage_forms, pending_note, pending_follow_up_at
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
@@ -298,7 +300,7 @@ SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.import_id, NULLIF(u.source_key, ''), NULLIF(u.import_kind, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id,
        u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, ''),
-       u.lost_at, u.lost_by_membership_id, u.lost_reason,
+       u.lost_at, u.lost_by_membership_id, u.lost_reason, u.lost_reason_code,
        ARRAY(SELECT jsonb_array_elements_text(u.product_ranges::jsonb)), ARRAY(SELECT jsonb_array_elements_text(u.dosage_forms::jsonb)),
        NULLIF(u.pending_note, ''), u.pending_follow_up_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
@@ -339,6 +341,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(lost_ats)::timestamptz[]) AS lost_at,
                unnest(sqlc.arg(lost_by_membership_ids)::uuid[]) AS lost_by_membership_id,
                unnest(sqlc.arg(lost_reasons)::text[]) AS lost_reason,
+               unnest(sqlc.arg(lost_reason_codes)::text[]) AS lost_reason_code,
                unnest(sqlc.arg(product_ranges)::text[]) AS product_ranges,
                unnest(sqlc.arg(dosage_forms)::text[]) AS dosage_forms,
                unnest(sqlc.arg(pending_notes)::text[]) AS pending_note,
@@ -433,7 +436,7 @@ CROSS  JOIN LATERAL (
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -609,7 +612,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id = ANY(sqlc.arg('ids')::uuid[]);

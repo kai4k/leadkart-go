@@ -62,6 +62,7 @@ type LeadDto struct {
 	LostAt                  time.Time      `json:"lost_at,omitzero"`
 	LostByMembershipID      string         `json:"lost_by_membership_id,omitzero"`
 	LostReason              string         `json:"lost_reason,omitzero"`
+	LostReasonCode          string         `json:"lost_reason_code,omitzero"`
 	CreatedAt               time.Time      `json:"created_at"`
 	CreatedByMembershipID   string         `json:"created_by_membership_id,omitzero"`
 
@@ -190,7 +191,8 @@ type LogCallResponse struct {
 
 // LoseLeadRequest is the body for POST /api/v1/crm/leads/{leadId}/lose.
 type LoseLeadRequest struct {
-	Reason string `json:"reason"`
+	ReasonCode string `json:"reason_code"`
+	Reason     string `json:"reason"`
 }
 
 // BulkAssignLeadsRequest is the body for POST /api/v1/crm/leads/bulk-assign (ADR 0076 L6). Name
@@ -390,6 +392,8 @@ const (
 	errCodeInvalidSelection      = "invalid_selection"
 	errCodeLeadTerminal          = "lead_terminal"
 	errCodeReasonRequired        = "reason_required"
+	errCodeInvalidReasonCode     = "invalid_reason_code"
+	errCodeLeadNotLost           = "lead_not_lost"
 	errCodeForbidden             = "forbidden"
 	errCodeUnauthenticated       = "unauthenticated"
 	errCodeInternalError         = "internal_error"

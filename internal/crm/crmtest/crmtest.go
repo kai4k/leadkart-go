@@ -136,6 +136,7 @@ func MarkConverted(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenant
 			LostAt:                       row.LostAt,
 			LostByMembershipID:           row.LostByMembershipID,
 			LostReason:                   row.LostReason,
+			LostReasonCode:               row.LostReasonCode,
 			ExtraProfile:                 row.ExtraProfile,
 			ContactName:                  row.ContactName,
 			PhoneE164:                    row.PhoneE164,

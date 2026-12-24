@@ -351,7 +351,7 @@ func TestChangeTemperature_IdempotentSelf(t *testing.T) {
 func TestChangeTemperature_RejectsTerminal(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	if err := l.Lose(tidMem, "no budget", fixedNow); err != nil {
+	if err := l.Lose(tidMem, crmlead.LostOther, "no budget", fixedNow); err != nil {
 		t.Fatalf("Lose: %v", err)
 	}
 	_ = l.PullEvents()
@@ -395,7 +395,7 @@ func TestConvert_Terminal(t *testing.T) {
 func TestLose_TerminalWithReason(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	if err := l.Lose(tidMemCloser, "competitor won pricing", fixedNow); err != nil {
+	if err := l.Lose(tidMemCloser, crmlead.LostOther, "competitor won pricing", fixedNow); err != nil {
 		t.Fatalf("Lose: %v", err)
 	}
 	if l.Stage() != crmlead.StageLost {
@@ -412,7 +412,7 @@ func TestLose_TerminalWithReason(t *testing.T) {
 func TestLose_RequiresReason(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	if err := l.Lose(tidMem, "", fixedNow); !errors.Is(err, crmlead.ErrInvalid) {
+	if err := l.Lose(tidMem, crmlead.LostOther, "", fixedNow); !errors.Is(err, crmlead.ErrInvalid) {
 		t.Fatalf("want ErrInvalid, got %v", err)
 	}
 }
@@ -424,7 +424,7 @@ func TestLose_RejectsAfterConvert(t *testing.T) {
 		t.Fatalf("Convert: %v", err)
 	}
 	_ = l.PullEvents()
-	err := l.Lose(tidMem, "too late", fixedNow)
+	err := l.Lose(tidMem, crmlead.LostOther, "too late", fixedNow)
 	if !errors.Is(err, crmlead.ErrTerminal) {
 		t.Fatalf("want ErrTerminal, got %v", err)
 	}
@@ -515,7 +515,7 @@ func TestAssign_TerminalLeadsMayChangeHands(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]func(*crmlead.CrmLead) error{
 		"converted": func(l *crmlead.CrmLead) error { return l.Convert(tidMem, fixedNow) },
-		"lost":      func(l *crmlead.CrmLead) error { return l.Lose(tidMem, "no budget", fixedNow) },
+		"lost":      func(l *crmlead.CrmLead) error { return l.Lose(tidMem, crmlead.LostOther, "no budget", fixedNow) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -621,7 +621,7 @@ func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
 func TestLose_ReasonTooLong_IsTextLimit(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	err := l.Lose(tidMemCloser, strings.Repeat("x", 1001), fixedNow)
+	err := l.Lose(tidMemCloser, crmlead.LostOther, strings.Repeat("x", 1001), fixedNow)
 	te, ok := textlimit.Of(err)
 	if !errors.Is(err, crmlead.ErrInvalid) || !ok || te.Code() != "reason_too_long" {
 		t.Fatalf("want ErrInvalid + reason_too_long, got %v", err)
@@ -689,7 +689,7 @@ func TestConvertAndLoseInBatch_TheEventsNameTheBatch(t *testing.T) {
 		t.Fatalf("converted event batch = %q, want %q", e.BatchID, testBatch)
 	}
 	m := newLead(t)
-	if err := m.LoseInBatch(tidMemSales, "bought elsewhere", testBatch, fixedNow); err != nil {
+	if err := m.LoseInBatch(tidMemSales, crmlead.LostOther, "bought elsewhere", testBatch, fixedNow); err != nil {
 		t.Fatalf("LoseInBatch: %v", err)
 	}
 	if e, ok := m.PullEvents()[0].(crmlead.LostEvent); !ok || e.BatchID != testBatch {
@@ -791,5 +791,58 @@ func TestAssignInBatchAs_StaffNamesTheOperatorAndNoMember(t *testing.T) {
 		if err := newLead(t).AssignInBatchAs(tidMemSalesA, by[0], by[1], "", "", fixedNow); !errors.Is(err, crmlead.ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+func TestLead_LoseNeedsACode(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	by := "0190a000-0000-7000-8000-000000000001"
+	for name, tc := range map[string]struct {
+		code   crmlead.LostReasonCode
+		reason string
+		ok     bool
+	}{
+		"no code":             {"", "bought elsewhere", false},
+		"unknown code":        {"whim", "x", false},
+		"other without words": {crmlead.LostOther, " ", false},
+		"code alone":          {crmlead.LostPrice, "", true},
+		"other with words":    {crmlead.LostOther, "moved abroad", true},
+	} {
+		l := newLead(t)
+		err := l.Lose(by, tc.code, tc.reason, now)
+		if (err == nil) != tc.ok || (!tc.ok && !errors.Is(err, crmlead.ErrInvalid)) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if tc.ok && (l.LostReasonCode() != tc.code || l.Stage() != crmlead.StageLost) {
+			t.Errorf("%s: stage %s code %q", name, l.Stage(), l.LostReasonCode())
+		}
+	}
+}
+
+func TestLead_ReopenOnlyFromLost(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	by := "0190a000-0000-7000-8000-000000000001"
+	l := newLead(t)
+	if err := l.Reopen(by, now); !errors.Is(err, crmlead.ErrNotLost) {
+		t.Fatalf("reopen a new lead: err = %v", err)
+	}
+	if err := l.Lose(by, crmlead.LostPrice, "too dear", now); err != nil {
+		t.Fatal(err)
+	}
+	l.PullEvents()
+	if err := l.Reopen(by, now); err != nil {
+		t.Fatal(err)
+	}
+	if l.Stage() != crmlead.StageContacted || !l.LostAt().IsZero() || l.LostByMembershipID() != "" || l.LostReason() != "" || l.LostReasonCode() != "" {
+		t.Fatalf("after reopen: %s %v %q %q", l.Stage(), l.LostAt(), l.LostReason(), l.LostReasonCode())
+	}
+	events := l.PullEvents()
+	if len(events) != 1 {
+		t.Fatalf("events = %v", events)
+	}
+	if e, ok := events[0].(crmlead.ReopenedEvent); !ok || e.ReopenedByMembershipID != by {
+		t.Fatalf("event = %#v", events[0])
 	}
 }

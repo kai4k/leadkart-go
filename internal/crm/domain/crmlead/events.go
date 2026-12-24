@@ -118,8 +118,19 @@ type LostEvent struct {
 	TenantID           tenancy.ID
 	LostByMembershipID string
 	Reason             string
+	ReasonCode         LostReasonCode
 	At                 time.Time
 	BatchID            string // the bulk call that made it; empty for a single loss
 }
 
 func (LostEvent) isCrmLeadEvent() {}
+
+// ReopenedEvent fires when [CrmLead.Reopen] brings a lost lead back to contacted.
+type ReopenedEvent struct {
+	LeadID                 ID
+	TenantID               tenancy.ID
+	ReopenedByMembershipID string
+	At                     time.Time
+}
+
+func (ReopenedEvent) isCrmLeadEvent() {}

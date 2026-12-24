@@ -319,6 +319,7 @@ crm.lead_lost.v1 $ object required
 crm.lead_lost.v1 batch_id string optional
 crm.lead_lost.v1 lead_id string required
 crm.lead_lost.v1 lost_by_membership_id string required
+crm.lead_lost.v1 lost_reason_code string optional
 crm.lead_lost.v1 occurred_at_utc string required
 crm.lead_lost.v1 reason string required
 crm.lead_lost.v1 tenant_id string required
@@ -328,6 +329,13 @@ crm.lead_note_added.v1 lead_id string required
 crm.lead_note_added.v1 note_id string required
 crm.lead_note_added.v1 occurred_at_utc string required
 crm.lead_note_added.v1 tenant_id string required
+crm.lead_reopened.v1 $ object required
+crm.lead_reopened.v1 by string required
+crm.lead_reopened.v1 from_stage string required
+crm.lead_reopened.v1 lead_id string required
+crm.lead_reopened.v1 occurred_at_utc string required
+crm.lead_reopened.v1 tenant_id string required
+crm.lead_reopened.v1 to_stage string required
 crm.lead_routed.v1 $ object required
 crm.lead_routed.v1 batch_id string optional
 crm.lead_routed.v1 lead_id string required

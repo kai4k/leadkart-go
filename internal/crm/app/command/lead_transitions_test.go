@@ -276,7 +276,7 @@ func TestLoseLead_RequiresReason(t *testing.T) {
 	leads := newFakeLeads()
 	id := seedLead(t, leads)
 	h := command.NewLoseLeadHandler(leads, fixedTime)
-	err := h.Handle(t.Context(), command.LoseLeadCommand{TenantID: testTenantID, LeadID: id, LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a"})
+	err := h.Handle(t.Context(), command.LoseLeadCommand{ReasonCode: crmlead.LostOther, TenantID: testTenantID, LeadID: id, LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a"})
 	if err == nil {
 		t.Fatal("want error on missing reason")
 	}
@@ -287,7 +287,7 @@ func TestLoseLead_HappyPath(t *testing.T) {
 	leads := newFakeLeads()
 	id := seedLead(t, leads)
 	h := command.NewLoseLeadHandler(leads, fixedTime)
-	if err := h.Handle(t.Context(), command.LoseLeadCommand{TenantID: testTenantID, LeadID: id, LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"}); err != nil {
+	if err := h.Handle(t.Context(), command.LoseLeadCommand{ReasonCode: crmlead.LostOther, TenantID: testTenantID, LeadID: id, LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	got, _ := leads.GetByID(t.Context(), testTenantID, id)
@@ -306,15 +306,15 @@ func TestLoseLead_InputValidation(t *testing.T) {
 	}{
 		{
 			"zero tenant id",
-			command.LoseLeadCommand{TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"},
+			command.LoseLeadCommand{ReasonCode: crmlead.LostOther, TenantID: tenancy.ID(""), LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"},
 		},
 		{
 			"zero lead id",
-			command.LoseLeadCommand{TenantID: testTenantID, LeadID: crmlead.ID(""), LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"},
+			command.LoseLeadCommand{ReasonCode: crmlead.LostOther, TenantID: testTenantID, LeadID: crmlead.ID(""), LostByMembershipID: "01923400-0000-7000-8000-cccccccc000a", Reason: "no budget"},
 		},
 		{
 			"empty lost-by membership id",
-			command.LoseLeadCommand{TenantID: testTenantID, LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), LostByMembershipID: "", Reason: "no budget"},
+			command.LoseLeadCommand{ReasonCode: crmlead.LostOther, TenantID: testTenantID, LeadID: crmlead.ID("01923400-0000-7000-8000-cccccccc0001"), LostByMembershipID: "", Reason: "no budget"},
 		},
 	}
 	for _, tc := range tests {

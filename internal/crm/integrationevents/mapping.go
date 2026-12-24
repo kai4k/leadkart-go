@@ -187,6 +187,28 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:           e.At.UTC(),
 		}, nil
 
+	case crmlead.ReopenedEvent:
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("reopened_by_membership_id", e.ReopenedByMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return CrmLeadReopenedV1{
+			LeadID:        leadID,
+			TenantIDClaim: tenantID,
+			FromStage:     crmlead.StageLost.String(),
+			ToStage:       crmlead.StageContacted.String(),
+			By:            by,
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
 	case crmlead.LostEvent:
 		leadID, err := parseUUID("lead_id", e.LeadID.String())
 		if err != nil {
@@ -209,6 +231,7 @@ func FromDomainEvent(d any) (Event, error) {
 			TenantIDClaim:      tenantID,
 			LostByMembershipID: lostBy,
 			Reason:             e.Reason,
+			LostReasonCode:     e.ReasonCode.String(),
 			BatchID:            batch,
 			OccurredAtUTC:      e.At.UTC(),
 		}, nil

@@ -69,6 +69,7 @@ type Commands struct {
 	AddLeadNote           command.AddLeadNoteHandler
 	ConvertLead           command.ConvertLeadHandler
 	LoseLead              command.LoseLeadHandler
+	ReopenLead            command.ReopenLeadHandler
 	CreateReminder        command.CreateReminderHandler
 	MarkReminderSent      command.MarkReminderSentHandler
 	CancelReminder        command.CancelReminderHandler

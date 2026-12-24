@@ -49,7 +49,7 @@ func (w *bulkWorld) leadOf(t *testing.T, member, end string) crmlead.ID {
 			t.Fatal(err)
 		}
 	case "lost":
-		if err := command.NewLoseLeadHandler(w.leads, fixedTime).Handle(t.Context(), command.LoseLeadCommand{TenantID: testTenantID, LeadID: id, LostByMembershipID: memActor, Reason: "no budget"}); err != nil {
+		if err := command.NewLoseLeadHandler(w.leads, fixedTime).Handle(t.Context(), command.LoseLeadCommand{ReasonCode: crmlead.LostOther, TenantID: testTenantID, LeadID: id, LostByMembershipID: memActor, Reason: "no budget"}); err != nil {
 			t.Fatal(err)
 		}
 	}

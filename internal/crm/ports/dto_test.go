@@ -114,7 +114,7 @@ func TestCrmWrites_TextOverItsLimitIs422WithAFieldCode(t *testing.T) {
 				Outcome: "connected", Notes: strings.Repeat("x", 4001)})
 		}, "notes_too_long"},
 		{"lose reason over 1000 bytes (was invalid_stage)", func(t *testing.T, f textLimitFixture) (int, string) {
-			return f.post(t, handleLoseLead(silentLog(), f.app), LoseLeadRequest{Reason: strings.Repeat("x", 1001)})
+			return f.post(t, handleLoseLead(silentLog(), f.app), LoseLeadRequest{ReasonCode: "other", Reason: strings.Repeat("x", 1001)})
 		}, "reason_too_long"},
 		{"reminder notes over 2000 bytes (was invalid_due_at)", func(t *testing.T, f textLimitFixture) (int, string) {
 			return f.post(t, handleCreateReminder(silentLog(), f.app), CreateReminderRequest{
@@ -204,7 +204,7 @@ func TestCrmWrites_NULInTextIs422WithAFieldCode(t *testing.T) {
 			return f.post(t, handleLogCall(silentLog(), f.app), LogCallRequest{Outcome: "connected", Notes: nul})
 		}, "notes_invalid_characters"},
 		{"lose reason", func(t *testing.T, f textLimitFixture) (int, string) {
-			return f.post(t, handleLoseLead(silentLog(), f.app), LoseLeadRequest{Reason: nul})
+			return f.post(t, handleLoseLead(silentLog(), f.app), LoseLeadRequest{ReasonCode: "other", Reason: nul})
 		}, "reason_invalid_characters"},
 		{"reminder notes", func(t *testing.T, f textLimitFixture) (int, string) {
 			return f.post(t, handleCreateReminder(silentLog(), f.app), CreateReminderRequest{

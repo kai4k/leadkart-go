@@ -159,7 +159,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -223,6 +223,7 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.PendingFollowUpAt,
 		&i.ImportKind,
 		&i.ImportedAssigneeMembershipID,
+		&i.LostReasonCode,
 	)
 	return i, err
 }
@@ -242,7 +243,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -309,6 +310,7 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.PendingFollowUpAt,
 		&i.ImportKind,
 		&i.ImportedAssigneeMembershipID,
+		&i.LostReasonCode,
 	)
 	return i, err
 }
@@ -328,7 +330,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -395,6 +397,7 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.PendingFollowUpAt,
 		&i.ImportKind,
 		&i.ImportedAssigneeMembershipID,
+		&i.LostReasonCode,
 	)
 	return i, err
 }
@@ -504,7 +507,7 @@ INSERT INTO crm.crm_leads (
     product_ranges, dosage_forms, extra_profile,
     assignee_membership_id, assigned_at,
     converted_at, converted_by_membership_id,
-    lost_at, lost_by_membership_id, lost_reason,
+    lost_at, lost_by_membership_id, lost_reason, lost_reason_code,
     created_at, created_by_membership_id,
     assignment_version,
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind
@@ -520,7 +523,8 @@ INSERT INTO crm.crm_leads (
     $27, $28, $29,
     $30, $31,
     $32,
-    $33, $34, $35, $36, $37, $38, $39, $40, $41
+    $33, $34, $35, $36, $37, $38, $39, $40, $41,
+    $42
 )
 `
 
@@ -554,6 +558,7 @@ type InsertCrmLeadParams struct {
 	LostAt                  pgtype.Timestamptz
 	LostByMembershipID      pgtype.UUID
 	LostReason              string
+	LostReasonCode          string
 	CreatedAt               pgtype.Timestamptz
 	CreatedByMembershipID   pgtype.UUID
 	AssignmentVersion       int64
@@ -616,6 +621,7 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 		arg.LostAt,
 		arg.LostByMembershipID,
 		arg.LostReason,
+		arg.LostReasonCode,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
 		arg.AssignmentVersion,
@@ -642,7 +648,7 @@ INSERT INTO crm.crm_leads (
     import_id, source_key, import_kind, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id,
     assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email,
-    lost_at, lost_by_membership_id, lost_reason, product_ranges, dosage_forms, pending_note, pending_follow_up_at
+    lost_at, lost_by_membership_id, lost_reason, lost_reason_code, product_ranges, dosage_forms, pending_note, pending_follow_up_at
 )
 SELECT u.id, $1::uuid, u.stage, u.temperature,
        u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
@@ -653,7 +659,7 @@ SELECT u.id, $1::uuid, u.stage, u.temperature,
        u.import_id, NULLIF(u.source_key, ''), NULLIF(u.import_kind, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id,
        u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, ''),
-       u.lost_at, u.lost_by_membership_id, u.lost_reason,
+       u.lost_at, u.lost_by_membership_id, u.lost_reason, u.lost_reason_code,
        ARRAY(SELECT jsonb_array_elements_text(u.product_ranges::jsonb)), ARRAY(SELECT jsonb_array_elements_text(u.dosage_forms::jsonb)),
        NULLIF(u.pending_note, ''), u.pending_follow_up_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
@@ -694,10 +700,11 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($37::timestamptz[]) AS lost_at,
                unnest($38::uuid[]) AS lost_by_membership_id,
                unnest($39::text[]) AS lost_reason,
-               unnest($40::text[]) AS product_ranges,
-               unnest($41::text[]) AS dosage_forms,
-               unnest($42::text[]) AS pending_note,
-               unnest($43::timestamptz[]) AS pending_follow_up_at) AS u
+               unnest($40::text[]) AS lost_reason_code,
+               unnest($41::text[]) AS product_ranges,
+               unnest($42::text[]) AS dosage_forms,
+               unnest($43::text[]) AS pending_note,
+               unnest($44::timestamptz[]) AS pending_follow_up_at) AS u
 `
 
 type InsertCrmLeadsParams struct {
@@ -740,6 +747,7 @@ type InsertCrmLeadsParams struct {
 	LostAts                  []pgtype.Timestamptz
 	LostByMembershipIds      []pgtype.UUID
 	LostReasons              []string
+	LostReasonCodes          []string
 	ProductRanges            []string
 	DosageForms              []string
 	PendingNotes             []string
@@ -797,6 +805,7 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 		arg.LostAts,
 		arg.LostByMembershipIds,
 		arg.LostReasons,
+		arg.LostReasonCodes,
 		arg.ProductRanges,
 		arg.DosageForms,
 		arg.PendingNotes,
@@ -984,7 +993,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  id = ANY($2::uuid[])
@@ -1061,6 +1070,7 @@ func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsPa
 			&i.PendingFollowUpAt,
 			&i.ImportKind,
 			&i.ImportedAssigneeMembershipID,
+			&i.LostReasonCode,
 		); err != nil {
 			return nil, err
 		}
@@ -1073,7 +1083,7 @@ func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsPa
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id, l.lost_reason_code
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (
     SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
@@ -1090,7 +1100,7 @@ CROSS  JOIN LATERAL (
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -1174,6 +1184,7 @@ func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsFor
 			&i.PendingFollowUpAt,
 			&i.ImportKind,
 			&i.ImportedAssigneeMembershipID,
+			&i.LostReasonCode,
 		); err != nil {
 			return nil, err
 		}
@@ -1837,6 +1848,7 @@ SET    stage                      = $2,
        lost_at                    = $8,
        lost_by_membership_id      = $9,
        lost_reason                = $10,
+       lost_reason_code           = $37,
        extra_profile              = $11,
        contact_name               = $12,
        phone_e164                 = $13,
@@ -1903,6 +1915,7 @@ type UpdateCrmLeadParams struct {
 	ContactPerson                *string
 	PendingOwnerMobile           *string
 	PendingOwnerEmail            *string
+	LostReasonCode               string
 }
 
 // Persists the mutable CrmLead state. tenant_id + source_* + created_at
@@ -1946,6 +1959,7 @@ func (q *Queries) UpdateCrmLead(ctx context.Context, arg UpdateCrmLeadParams) er
 		arg.ContactPerson,
 		arg.PendingOwnerMobile,
 		arg.PendingOwnerEmail,
+		arg.LostReasonCode,
 	)
 	return err
 }
