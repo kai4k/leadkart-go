@@ -408,13 +408,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// ADR 0038 (keyset pagination). Self-read is always allowed
 		// (privacy default); tenant-scoped read goes through the
 		// same path-tenant gate as the rest of /tenants/{id}
-		// (authn.RequireTenantPermission, tenants.view in the path tenant).
+		// (authn.RequireTenantPermission, tenants.view_audit in the path tenant).
 		mux.Handle("GET /api/v1/auth/me/activity",
 			auth(handleListMyAuditEvents(log, a)))
 		// Sub-resource path: the literal "audit" segment keeps this route
 		// structurally distinct from the other /tenants/{tenantId}/... routes.
 		mux.Handle("GET /api/v1/tenants/{tenantId}/audit/events",
-			tenantView(handleListTenantAuditEvents(log, a)))
+			authn.RequireTenantPermission(verifier, stampValidator, "tenantId", p.Tenants.ViewAudit)(handleListTenantAuditEvents(log, a)))
 	}
 }
 

@@ -72,6 +72,7 @@ var platformEquivalents = func() map[string][]string {
 	p := IdentityPermissions
 	m := map[string][]string{
 		p.Tenants.View:           {p.Platform.TenantsView, p.Platform.TenantsManage},
+		p.Tenants.ViewAudit:      {p.Platform.TenantsView, p.Platform.TenantsManage},
 		p.Tenants.Update:         {p.Platform.TenantsManage},
 		p.Tenants.UpdateSettings: {p.Platform.TenantsManage},
 		p.Users.View:             {p.Platform.UsersView, p.Platform.UsersManage},
