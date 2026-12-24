@@ -23,8 +23,11 @@ import (
 type LineRequest struct {
 	// Line is the invoice line's position (0-based, the order of the invoice's items).
 	Line int
-	// TaxablePaise is the taxable value credited on it, before tax; positive.
+	// TaxablePaise is the taxable value credited on it, before tax; positive, or zero to value Returns at the line's
+	// own rate.
 	TaxablePaise int64
+	// Returns are the units that came back, by batch; empty for a price correction.
+	Returns []Return
 }
 
 // Line is one credited line: the invoice line it reverses, that line's product, HSN and rate, the
@@ -36,6 +39,7 @@ type Line struct {
 	GSTRateBps   int32
 	TaxablePaise int64
 	Tax          quotation.Tax
+	Returns      []Return
 }
 
 // Credit is the money of a credit note: its lines, their taxable value and tax by head, the round-off
@@ -48,10 +52,11 @@ type Credit struct {
 	AmountPaise   int64
 }
 
-// LineError is a refused line of the request: Index is its position in the request (the field the
-// web marks is lines[Index].taxable_value_paise). Err is [ErrInvalid] or [ErrExceedsInvoice].
+// LineError is a refused line of the request: Index is its position in the request and Field what is wrong on it
+// (the web marks lines[Index].Field; empty is taxable_value_paise). Err is one of this package's sentinels.
 type LineError struct {
 	Index int
+	Field string
 	Err   error
 }
 
@@ -64,6 +69,7 @@ func (e *LineError) Unwrap() error { return e.Err }
 // line of the notes already on the invoice.
 type lineLeft struct {
 	item    quotation.LineItem
+	full    int64 // the line's taxable value as invoiced
 	taxable int64
 	tax     quotation.Tax
 }
@@ -80,7 +86,7 @@ func remaining(inv *invoice.Invoice, existing []*CreditNote, rule quotation.TaxR
 		if err != nil {
 			return nil, 0, fmt.Errorf("%w: invoice line %d: %w", ErrInvalid, i, err)
 		}
-		left[i] = lineLeft{item: it, taxable: taxable, tax: tax}
+		left[i] = lineLeft{item: it, full: taxable, taxable: taxable, tax: tax}
 	}
 	roundOff := inv.Totals().RoundOffPaise
 	for _, c := range existing {
@@ -99,7 +105,8 @@ func remaining(inv *invoice.Invoice, existing []*CreditNote, rule quotation.TaxR
 // Price works out a credit note against inv that credits asks, given the notes already on it, by rule
 // (gsttax.Sales, injected by the app layer). A request without lines, a line named twice, a line the
 // invoice does not have or a non-positive value is [ErrInvalid]; a value past what the line still
-// stands for, or a head past what is left of it, is [ErrExceedsInvoice]. A refused line comes as a
+// stands for, or a head past what is left of it, is [ErrExceedsInvoice]; returns are bounded by the units each batch
+// shipped on the line ([ErrBatchNotOnLine], [ErrReturnExceedsShipped]). A refused line comes as a
 // [LineError] naming its position in asks.
 func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rule quotation.TaxRule) (Credit, error) {
 	if len(asks) == 0 {
@@ -113,11 +120,16 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 	seen := map[int]bool{}
 	var out Credit
 	for i, a := range asks {
-		if a.Line < 0 || a.Line >= len(left) || seen[a.Line] || a.TaxablePaise <= 0 {
+		if a.Line < 0 || a.Line >= len(left) || seen[a.Line] || a.TaxablePaise < 0 || (a.TaxablePaise == 0 && len(a.Returns) == 0) {
 			return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d (of %d, each once) with a positive taxable value (got %d)", ErrInvalid, a.Line, len(left), a.TaxablePaise)}
 		}
 		seen[a.Line] = true
 		l := left[a.Line]
+		if len(a.Returns) > 0 {
+			if a.TaxablePaise, err = priceReturns(i, l, existing, a); err != nil {
+				return Credit{}, err
+			}
+		}
 		if a.TaxablePaise > l.taxable {
 			return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d has %d paise of taxable value left to credit, %d asked", ErrExceedsInvoice, a.Line, l.taxable, a.TaxablePaise)}
 		}
@@ -134,7 +146,7 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 		}
 		out.Lines = append(out.Lines, Line{
 			Line: a.Line, ProductID: l.item.ProductID, HSN: strings.TrimSpace(l.item.HSN), GSTRateBps: l.item.GstRateBps,
-			TaxablePaise: a.TaxablePaise, Tax: tax,
+			TaxablePaise: a.TaxablePaise, Tax: tax, Returns: append([]Return(nil), a.Returns...),
 		})
 		out.TaxablePaise += a.TaxablePaise
 		out.Tax = out.Tax.Add(tax)
@@ -145,6 +157,19 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 	}
 	out.AmountPaise = out.TaxablePaise + out.Tax.Total() + out.RoundOffPaise
 	return out, nil
+}
+
+// priceReturns judges the returns of one line and answers its taxable value: the one asked, or the units' own.
+func priceReturns(index int, l lineLeft, existing []*CreditNote, a LineRequest) (int64, error) {
+	before, now, err := checkReturns(index, l.item, a.Line, existing, a.Returns)
+	if err != nil || a.TaxablePaise != 0 {
+		return a.TaxablePaise, err
+	}
+	taxable := min(returnValue(l.full, l.item.Units(), before, now), l.taxable)
+	if taxable <= 0 {
+		return 0, &LineError{Index: index, Err: fmt.Errorf("%w: line %d has no taxable value left to credit", ErrExceedsInvoice, a.Line)}
+	}
+	return taxable, nil
 }
 
 // closesInvoice reports whether nothing of any line is left to credit.
@@ -189,6 +214,11 @@ func checkCredit(c Credit) error {
 		}
 		if strings.TrimSpace(l.HSN) == "" {
 			return fmt.Errorf("%w: line[%d] has no HSN code", ErrInvalid, i)
+		}
+		for _, r := range l.Returns {
+			if r.BatchID == "" || r.Qty <= 0 || !r.Condition.IsValid() {
+				return fmt.Errorf("%w: line[%d] return %+v", ErrInvalid, i, r)
+			}
 		}
 		taxable += l.TaxablePaise
 		tax = tax.Add(l.Tax)

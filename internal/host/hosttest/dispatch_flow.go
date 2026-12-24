@@ -42,7 +42,7 @@ func OrderEventStackHandler(name string) bool {
 	return slices.Contains([]string{
 		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReserveStockOnRetry, inventorysubscribers.HandlerReleaseStock,
 		orderssubscribers.HandlerStockReserved, orderssubscribers.HandlerStockReservationFailed,
-		inventorysubscribers.HandlerOrderDispatchStarted,
+		inventorysubscribers.HandlerOrderDispatchStarted, inventorysubscribers.HandlerSalesReturnRequested,
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
 		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
 		dispatchsubscribers.HandlerOrderCancelled,

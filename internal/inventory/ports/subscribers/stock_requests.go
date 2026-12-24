@@ -28,6 +28,8 @@ const (
 	HandlerDebitNoteRecorded    = "inventory.subscribers.DebitNoteRecorded"
 	// HandlerGoodsReceiptCancelRequested takes a cancelled receipt's units back out.
 	HandlerGoodsReceiptCancelRequested = "inventory.subscribers.GoodsReceiptCancelRequested"
+	// HandlerSalesReturnRequested takes a credit note's returned goods back into stock.
+	HandlerSalesReturnRequested = "inventory.subscribers.SalesReturnRequested"
 )
 
 // wellFormed refuses what no retry can mend: a request without its id, its company or the member it ran for
@@ -196,6 +198,52 @@ func (s *GoodsReceiptCancelRequestedSubscriber) Handle(ctx context.Context, evt 
 		Actor: memberid.ID(evt.RequestedByMembership.String()), Batches: batches,
 	}); err != nil {
 		return fmt.Errorf("inventory reverse-goods-receipt: %w", err)
+	}
+	return nil
+}
+
+// customerReturner is the handler of the sales return request.
+type customerReturner interface {
+	Handle(ctx context.Context, cmd command.ReceiveCustomerReturnCommand) error
+}
+
+// SalesReturnRequestedSubscriber takes the goods a credit note returns back into their batches
+// (orders.sales_return_requested.v1). The actor is the member who wrote the note.
+//
+// arch-test:idempotency-via-dedup-ledger — the credit note id is the request id, kept in
+// inventory.stock_requests together with the movements; a redelivery moves nothing.
+type SalesReturnRequestedSubscriber struct{ receive customerReturner }
+
+// NewSalesReturnRequestedSubscriber wires the subscriber.
+func NewSalesReturnRequestedSubscriber(receive customerReturner) *SalesReturnRequestedSubscriber {
+	if receive == nil {
+		panic("subscribers: NewSalesReturnRequestedSubscriber handler required")
+	}
+	return &SalesReturnRequestedSubscriber{receive: receive}
+}
+
+// Handle is the typed cqrs handler for orders.sales_return_requested.v1.
+func (s *SalesReturnRequestedSubscriber) Handle(ctx context.Context, evt *ordersevents.SalesReturnRequestedV1) error {
+	noteID, err := uuid.Parse(evt.CreditNoteID)
+	if err != nil {
+		return messaging.NonRetryable(fmt.Errorf("inventory customer-return: credit note id: %w", err))
+	}
+	actor, err := uuid.Parse(evt.RequestedByMembershipID)
+	if err != nil {
+		return messaging.NonRetryable(fmt.Errorf("inventory customer-return: actor: %w", err))
+	}
+	if err := wellFormed("inventory customer-return", noteID, evt.TenantIDClaim, actor); err != nil {
+		return err
+	}
+	lines := make([]command.CustomerReturnLine, 0, len(evt.Lines))
+	for _, l := range evt.Lines {
+		lines = append(lines, command.CustomerReturnLine{BatchID: batch.ID(l.BatchID), Quantity: l.Qty, Condition: l.Condition})
+	}
+	if err := s.receive.Handle(ctx, command.ReceiveCustomerReturnCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), CreditNoteID: noteID, Number: evt.Number,
+		Actor: memberid.ID(evt.RequestedByMembershipID), Lines: lines,
+	}); err != nil {
+		return fmt.Errorf("inventory customer-return: %w", err)
 	}
 	return nil
 }

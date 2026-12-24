@@ -1307,7 +1307,7 @@ type OrdersCreditApplication struct {
 type OrdersCreditNote struct {
 	ID                   uuid.UUID
 	TenantID             uuid.UUID
-	InvoiceID            uuid.UUID
+	InvoiceID            *uuid.UUID
 	NumberKind           string
 	NumberFinancialYear  string
 	NumberSeq            int64
@@ -1322,7 +1322,8 @@ type OrdersCreditNote struct {
 	IgstPaise            int64
 	RoundOffPaise        int64
 	// The invoice lines credited: [{line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise}], each worked out on the invoice's place of supply (GOR-I6).
-	Lines []byte
+	Lines               []byte
+	OpeningReceivableID *uuid.UUID
 }
 
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.

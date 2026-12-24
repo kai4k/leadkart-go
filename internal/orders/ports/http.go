@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -72,6 +73,7 @@ import (
 //	GET  receivables                        what customers owe (payments.read)
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
 //	GET  opening-receivables/{openingReceivableId}           one opening receivable (payments.read)
+//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (orders.manage)
 //	PATCH opening-receivables/{openingReceivableId}          fill a bill's missing number once (customers.import)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
 //	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
@@ -183,6 +185,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// a bill imported without its number is completed once, by who may import the customers' open bills
 	customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
 	mux.Handle("PATCH /api/v1/orders/opening-receivables/{openingReceivableId}", customersImport(handleFillOpeningReceivable(log, a)))
+	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", orderManage(handleMintOpeningCreditNote(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
 	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm
@@ -317,9 +320,9 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "mint credit note: load invoice", err)
 			return
 		}
-		lines := make([]creditnote.LineRequest, len(req.Lines))
-		for i, l := range req.Lines {
-			lines[i] = creditnote.LineRequest{Line: l.Line, TaxablePaise: l.TaxableValuePaise}
+		lines, ok := creditLineRequests(w, req.Lines)
+		if !ok {
+			return
 		}
 		res, err := a.Commands.MintCreditNote.Handle(r.Context(), command.MintCreditNoteCommand{
 			TenantID:                 tid,
@@ -330,16 +333,10 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			IssuedByMembership:       actor,
 			IssuedByOperatorPersonID: operator,
 		})
-		le, onLine := creditnote.IsLineError(err)
 		switch {
-		case onLine:
-			// a refused line names its field, so the form points at it
-			code := errCodeCreditNoteInvalid
-			if errors.Is(le, creditnote.ErrExceedsInvoice) {
-				code = errCodeCreditNoteExceedsInvoice
-			}
-			httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, code, err.Error(),
-				map[string][]string{fmt.Sprintf("lines[%d].taxable_value_paise", le.Index): {code}})
+		case writeNoteLineRefusal(w, err):
+		case errors.Is(err, command.ErrGoodsNotDispatched):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeGoodsNotDispatched, err.Error())
 		case writeSeriesFull(w, err):
 			// the credit-note series has no number left this financial year within 16 characters
 		case errors.Is(err, creditnote.ErrExceedsInvoice):
@@ -362,6 +359,45 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			})
 		}
 	})
+}
+
+// creditLineRequests maps a credit note's lines to the domain's, refusing a batch_id that is no id.
+func creditLineRequests(w http.ResponseWriter, in []MintCreditNoteLineRequest) ([]creditnote.LineRequest, bool) {
+	lines := make([]creditnote.LineRequest, len(in))
+	for i, l := range in {
+		returns := make([]creditnote.Return, len(l.Returns))
+		for j, ret := range l.Returns {
+			batchID, ok := canonicalBodyID(w, "batch_id", ret.BatchID)
+			if !ok {
+				return nil, false
+			}
+			returns[j] = creditnote.Return{BatchID: batchID, Qty: ret.Qty, Condition: creditnote.Condition(ret.Condition)}
+		}
+		lines[i] = creditnote.LineRequest{Line: l.Line, TaxablePaise: l.TaxableValuePaise, Returns: returns}
+	}
+	return lines, true
+}
+
+// writeNoteLineRefusal answers a refused line of a credit note, naming its field so the form points at it, and
+// reports whether err was one.
+func writeNoteLineRefusal(w http.ResponseWriter, err error) bool {
+	le, ok := creditnote.IsLineError(err)
+	if !ok {
+		return false
+	}
+	code := errCodeCreditNoteInvalid
+	switch {
+	case errors.Is(le, creditnote.ErrExceedsInvoice):
+		code = errCodeCreditNoteExceedsInvoice
+	case errors.Is(le, creditnote.ErrReturnExceedsShipped):
+		code = errCodeReturnExceedsShipped
+	case errors.Is(le, creditnote.ErrBatchNotOnLine):
+		code = errCodeBatchNotOnLine
+	}
+	field := cmp.Or(le.Field, "taxable_value_paise")
+	httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, code, err.Error(),
+		map[string][]string{fmt.Sprintf("lines[%d].%s", le.Index, field): {code}})
+	return true
 }
 
 // ----- Quotation handlers ---------------------------------------------------

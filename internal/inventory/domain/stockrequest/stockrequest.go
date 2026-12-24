@@ -47,6 +47,9 @@ const (
 	// KindPurchaseReversal takes a cancelled goods receipt's units back out of their batches (its request id is
 	// the cancel attempt).
 	KindPurchaseReversal Kind = "purchase_reversal"
+	// KindCustomerReturn takes the goods of a credit note back into their batches (its request id is the note);
+	// always done, and nothing is answered.
+	KindCustomerReturn Kind = "customer_return"
 )
 
 // Outcome is how the request was decided.
@@ -88,7 +91,8 @@ var reasonsOf = map[Kind][]Reason{
 	KindOrderReservation: {ReasonOrderReopened, ReasonStockShort},
 	KindPurchaseReversal: {ReasonStockMoved, ReasonBatchNotFound},
 	// a release is never refused: an empty list, not none (none is an unknown kind)
-	KindOrderRelease: {},
+	KindOrderRelease:   {},
+	KindCustomerReturn: {},
 }
 
 // ReasonsOf is the closed list of refusal reasons of a kind (a copy). It is the one source of the list: the

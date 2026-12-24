@@ -406,7 +406,14 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 func creditNoteToDto(v query.CreditNoteView) CreditNoteDto {
 	lines := make([]CreditNoteLineDto, 0, len(v.Lines))
 	for _, l := range v.Lines {
-		lines = append(lines, CreditNoteLineDto(l))
+		returns := make([]CreditNoteReturnDto, 0, len(l.Returns))
+		for _, r := range l.Returns {
+			returns = append(returns, CreditNoteReturnDto(r))
+		}
+		lines = append(lines, CreditNoteLineDto{
+			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSNCode, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxableValuePaise,
+			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise, Returns: returns,
+		})
 	}
 	return CreditNoteDto{
 		ID: v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay, Kind: v.Kind, Reason: v.Reason,

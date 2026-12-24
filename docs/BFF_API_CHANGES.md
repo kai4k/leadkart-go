@@ -2445,3 +2445,14 @@ All new. Readers hold any `people.attendance.*` permission or `people.configure`
 | Request reads | `type: rebatch`, `target_batch {id, number, expiry_date}` | Show both batches |
 | Batch movements | new types `rebatch_out`, `rebatch_in`; `source_reference` = request id | Label them; they cannot be logged directly |
 | `POST /v1/purchase/debit-notes` | unchanged body; `batch_id` is the new batch | The bill and rate come from the receipt the units came in on |
+
+
+## 5pp. Returns on credit notes and against opening bills (branch feat/pbi-20-returns; PBI-20)
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /v1/orders/orders/{orderId}/credit-notes` lines take `returns: [{batch_id, qty, condition}]` (`saleable`, `expired`, `damaged`); `taxable_value_paise` may be left out then | 201; 409 `goods_not_dispatched`; 422 `return_exceeds_shipped`, `batch_not_on_line` on `lines[i].returns[j].<field>` | Offer the line's shipped batches, a quantity and a condition. Stock follows a moment later, by event. |
+| `CreditNoteDto` lines gain `returns` (always an array); `order_id` and `invoice_id` are absent for an opening-bill note | 200 | Regenerate types; do not require the two ids. |
+| `POST /v1/orders/opening-receivables/{openingReceivableId}/credit-notes` `{reason, lines:[{product_id, batch_id, qty, condition, unit_taxable_paise}]}` (`orders.orders.manage`) | 201 `{credit_note_id, number_display}`; 409 `opening_not_bill`, `opening_number_missing`; 422 `credit_note_invalid` (`lines[i].<field>`), `credit_note_exceeds_invoice`, `missing_field` | "Goods returned" action on an opening bill of kind `bill` with a number. |
+| `OpeningReceivableDto` gains `credit_notes` | 200 | List them on the bill. They have no printed document; `GET /orders/credit-notes/{id}` is 404 for them. |
+| Stock movement types `customer_return`, `customer_return_quarantine` | 200 | Label both in the movement list and its filter. |

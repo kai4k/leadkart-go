@@ -94,13 +94,13 @@ AND    id        = sqlc.arg('invoice_id');
 -- Recomputes the receivable of each named opening receivable (migration 20261210040001) from its source
 -- row, under the customers' money locks: outstanding = open. (A posted opening's row is inserted by
 -- InsertOpeningReceivableRows, a filled number written by SetOpeningReceivableNumber: neither recomputes.) An
--- opening takes no payment (money for it is a receipt applied to it: migration 20261217010001), credit
--- note, write-off, bounce charge or cheque, so those stay 0 and the row adds up
+-- opening takes no payment (money for it is a receipt applied to it: migration 20261217010001), write-off,
+-- bounce charge or cheque, so those stay 0; credited is its credit notes (returns), and the row adds up
 -- (orders_receivables_adds_up_check); a negative open amount (a credit) stays negative. The bill date is
 -- the row's issue instant: midnight UTC of it, whatever the session's time zone. The number is the
 -- opening's. What applications moved is recomputed as the invoice's is: applied in, the net applications with the
 -- opening as target (idx_orders_credit_apps_target); applied out, with it as source (idx_orders_credit_apps_source, an
--- opening credit used); outstanding = open - applied in + applied out, so the row adds up. It answers the customers of
+-- opening credit used); outstanding = open - credited - applied in + applied out, so the row adds up. It answers the customers of
 -- the rows it wrote, for the money-lock check.
 INSERT INTO orders.receivables (
     tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, due_on,
@@ -108,9 +108,13 @@ INSERT INTO orders.receivables (
     outstanding_paise, updated_at, created_by_membership_id, operator_person_id, applied_in_paise, applied_out_paise
 )
 SELECT r.tenant_id, r.id, r.customer_lead_id, r.number, (r.bill_date::timestamp AT TIME ZONE 'UTC'), r.due_on,
-       r.open_paise, 0, 0, 0, 0, 0,
-       r.open_paise - ai.total + ao.total, now(), r.created_by_membership_id, r.operator_person_id, ai.total, ao.total
+       r.open_paise, 0, cr.total, 0, 0, 0,
+       r.open_paise - cr.total - ai.total + ao.total, now(), r.created_by_membership_id, r.operator_person_id, ai.total, ao.total
 FROM   orders.opening_receivables r
+CROSS  JOIN LATERAL (
+         SELECT COALESCE(SUM(c.amount_paise), 0)::bigint AS total
+         FROM   orders.credit_notes c
+         WHERE  c.tenant_id = r.tenant_id AND c.opening_receivable_id = r.id) cr
 CROSS  JOIN LATERAL (
          SELECT COALESCE(SUM(CASE WHEN a.reverses_id IS NULL THEN a.amount_paise ELSE -a.amount_paise END), 0)::bigint AS total
          FROM   orders.credit_applications a
@@ -124,6 +128,7 @@ AND    r.id = ANY(sqlc.arg('ids')::uuid[])
 ON CONFLICT (tenant_id, document_kind, document_id) DO UPDATE SET
     invoice_number    = EXCLUDED.invoice_number,
     received_paise    = EXCLUDED.received_paise,
+    credited_paise    = EXCLUDED.credited_paise,
     applied_in_paise  = EXCLUDED.applied_in_paise,
     applied_out_paise = EXCLUDED.applied_out_paise,
     outstanding_paise = EXCLUDED.outstanding_paise,

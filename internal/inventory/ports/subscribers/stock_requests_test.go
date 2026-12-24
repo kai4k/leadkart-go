@@ -150,12 +150,12 @@ func TestHandlers_OnlyThePolicyReplicaTheReleasesTheReleasedRowsAndTheSagaReques
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.ReserveStockSubscriber{}, &subscribers.ReleaseStockSubscriber{}, &subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{},
-		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{})
+		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{})
 
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerReleaseStock, subscribers.HandlerReleaseOnOrderReopened,
 			subscribers.HandlerHeldRowsReleased, subscribers.HandlerOrderDispatchStarted, subscribers.HandlerGoodsReceiptRecorded, subscribers.HandlerDebitNoteRecorded,
-			subscribers.HandlerGoodsReceiptCancelRequested},
+			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested},
 		messaging.ReplaySafeHandlerNames(handlers))
 	require.Equal(t, "inventory.subscribers.ReleaseOnOrderReopened", subscribers.HandlerReleaseOnOrderReopened)
 }

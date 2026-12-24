@@ -93,6 +93,10 @@ const (
 	// recorded under the wrong batch to the right batch of the same product (PBI-23).
 	MovementRebatchOut MovementType = "rebatch_out"
 	MovementRebatchIn  MovementType = "rebatch_in"
+	// MovementCustomerReturn takes units a customer sent back into free stock.
+	MovementCustomerReturn MovementType = "customer_return"
+	// MovementCustomerReturnQuarantine takes returned units in already set apart as "Not for sale".
+	MovementCustomerReturnQuarantine MovementType = "customer_return_quarantine"
 )
 
 // IsValid reports whether m is in the closed catalogue.
@@ -101,7 +105,8 @@ func (m MovementType) IsValid() bool {
 	case MovementInbound, MovementOutbound, MovementAdjustment,
 		MovementReservation, MovementRelease,
 		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
-		MovementRebatchOut, MovementRebatchIn:
+		MovementRebatchOut, MovementRebatchIn,
+		MovementCustomerReturn, MovementCustomerReturnQuarantine:
 		return true
 	default:
 		return false
@@ -116,7 +121,8 @@ func (m MovementType) IsValid() bool {
 func (m MovementType) IsMutating() bool {
 	switch m {
 	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
-		MovementRebatchOut, MovementRebatchIn:
+		MovementRebatchOut, MovementRebatchIn,
+		MovementCustomerReturn, MovementCustomerReturnQuarantine:
 		return true
 	default:
 		return false
@@ -550,6 +556,15 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 	return nil
 }
 
+// ReturnMovement is how units a customer sent back come in: free only when they came back saleable and the batch is
+// still within its printed expiry, else set apart.
+func (b *Batch) ReturnMovement(saleable bool, today time.Time) MovementType {
+	if saleable && !b.IsPastPrintedExpiry(today) {
+		return MovementCustomerReturn
+	}
+	return MovementCustomerReturnQuarantine
+}
+
 // afterMovement is the pure derivation: the levels the batch would hold once movement applies, or
 // the rule it breaks. It changes nothing.
 func afterMovement(b *Batch, movement MovementType, quantity int64, today time.Time) (stockLevels, error) {
@@ -771,7 +786,8 @@ func (l stockLevels) afterRebatch(movement MovementType, quantity int64) (stockL
 	return l, nil
 }
 
-// afterQuarantine applies quarantine, release_quarantine, write_off, return_to_maker and purchase_reversal.
+// afterQuarantine applies quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal and the
+// customer returns.
 func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, pastExpiry bool, expired error) (stockLevels, error) {
 	if quantity <= 0 {
 		return l, fmt.Errorf("%w: %s quantity must be > 0 (got %d)", ErrInvalid, movement, quantity)
@@ -805,6 +821,14 @@ func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, past
 			return l, fmt.Errorf("%w: requested %d, available %d", ErrInsufficientStock, quantity, l.available())
 		}
 		l.onHand -= quantity
+	case MovementCustomerReturn:
+		if pastExpiry {
+			return l, expired
+		}
+		l.onHand += quantity
+	case MovementCustomerReturnQuarantine:
+		l.onHand += quantity
+		l.quarantined += quantity
 	default:
 		return l, fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
 	}

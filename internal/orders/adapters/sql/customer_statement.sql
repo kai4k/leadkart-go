@@ -36,6 +36,11 @@ WITH inv AS (
     FROM   inv i
     JOIN   orders.credit_notes c ON c.tenant_id = i.tenant_id AND c.invoice_id = i.id
     UNION ALL
+    SELECT ((c.issued_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('offset_minutes')::int))::date, c.issued_at,
+           c.number_kind::text, 'credit_note', c.id, c.number_display, 0, o.number, 0, c.amount_paise, 0, c.id
+    FROM   opening o
+    JOIN   orders.credit_notes c ON c.tenant_id = sqlc.arg('tenant_id') AND c.opening_receivable_id = o.id
+    UNION ALL
     SELECT ((p.received_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('offset_minutes')::int))::date, p.received_at,
            CASE WHEN p.kind IN ('refund', 'cheque_return') THEN p.kind ELSE 'cheque_payment' END,
            'invoice', i.id, COALESCE(q.cheque_number, ''), 0, i.number_display,

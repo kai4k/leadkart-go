@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
 // ErrNotFound — no row for the supplied (tenantID, id). Map to HTTP 404.
@@ -33,4 +34,7 @@ type Repository interface {
 	// ListByInvoice returns every CreditNote attached to the supplied
 	// Invoice in issue order. Empty list (not error) when none exist.
 	ListByInvoice(ctx context.Context, tenantID tenancy.ID, invoiceID invoice.ID) ([]*CreditNote, error)
+
+	// ListByOpeningReceivable is [Repository.ListByInvoice] for the notes on one opening bill.
+	ListByOpeningReceivable(ctx context.Context, tenantID tenancy.ID, openingID openingreceivable.ID) ([]*CreditNote, error)
 }

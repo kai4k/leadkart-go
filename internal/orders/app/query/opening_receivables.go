@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
@@ -53,10 +54,17 @@ type OpeningReceivableView struct {
 	// MissingFields is the entry's gaps (completeness field codes): bill_number for a bill imported
 	// without its number. Never nil.
 	MissingFields []string
+	// CreditNotes are the returns noted against the bill, oldest first. Never nil.
+	CreditNotes []CreditNoteView
 
 	Status      receivable.Status
 	DaysPastDue int
 	Bucket      receivable.Bucket
+}
+
+// OpeningCreditNoteLoader lists the credit notes of one opening bill.
+type OpeningCreditNoteLoader interface {
+	ListByOpeningReceivable(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID) ([]*creditnote.CreditNote, error)
 }
 
 // GetOpeningReceivableQuery selects one opening receivable under the caller's lead scope.
@@ -70,6 +78,7 @@ type GetOpeningReceivableQuery struct {
 type GetOpeningReceivableHandler struct {
 	openings  OpeningReceivableLoader
 	figures   OpeningFiguresReader
+	notes     OpeningCreditNoteLoader
 	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
@@ -78,17 +87,18 @@ type GetOpeningReceivableHandler struct {
 
 // NewGetOpeningReceivableHandler wires the handler (WithPolicy required: the due status is derived on
 // the company's business date).
-func NewGetOpeningReceivableHandler(openings OpeningReceivableLoader, figures OpeningFiguresReader, leads LeadSource, opts ...Option,
+func NewGetOpeningReceivableHandler(openings OpeningReceivableLoader, figures OpeningFiguresReader, notes OpeningCreditNoteLoader, leads LeadSource,
+	opts ...Option,
 ) GetOpeningReceivableHandler {
-	if openings == nil || figures == nil || leads == nil {
-		panic("query: NewGetOpeningReceivableHandler openings, figures and leads required")
+	if openings == nil || figures == nil || notes == nil || leads == nil {
+		panic("query: NewGetOpeningReceivableHandler openings, figures, notes and leads required")
 	}
 	st := newSettings(opts)
 	if st.policy == nil {
 		panic("query: NewGetOpeningReceivableHandler needs WithPolicy")
 	}
 	return GetOpeningReceivableHandler{
-		openings: openings, figures: figures, leads: leads,
+		openings: openings, figures: figures, notes: notes, leads: leads,
 		customers: customerNames{st.customers}, policy: st.policy, now: st.now,
 	}
 }
@@ -108,13 +118,22 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	if err != nil {
 		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: %w", err)
 	}
+	notes, err := h.notes.ListByOpeningReceivable(ctx, q.TenantID, q.ID)
+	if err != nil {
+		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: credit notes: %w", err)
+	}
+	noteViews := make([]CreditNoteView, 0, len(notes))
+	for _, n := range notes {
+		noteViews = append(noteViews, creditNoteView("", n))
+	}
 	owed := f.OutstandingPaise
 	v := OpeningReceivableView{
 		ID: o.ID().String(), CustomerLeadID: o.CustomerLeadID(), Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: o.BillDate(), DueOn: o.DueOn(), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
 		OpenPaise: o.OpenPaise(), AppliedInPaise: f.AppliedInPaise, AppliedOutPaise: f.AppliedOutPaise,
 		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(), MissingFields: completeness.Fields(o.MissingFields()),
-		Status: receivable.StatusOf(o.DueOn(), owed, today, soon),
+		CreditNotes: noteViews,
+		Status:      receivable.StatusOf(o.DueOn(), owed, today, soon),
 	}
 	if o.Kind() == openingreceivable.KindOnAccount { // a credit on the account, never a paid bill (review M-2)
 		v.Status = receivable.StatusOnAccount
