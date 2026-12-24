@@ -363,7 +363,7 @@ Journeys: service/component_test.go TestComponent_* (sign-in, password change, s
 | internal/identity/ports/login_parity_integration_test.go | delete | database test in ports | app login tests; argon2 gate_test; ports signin_refusals_http_test.go; common/authn idempotency_scope_test (command id ignored) |
 | internal/identity/ports/mfa_hardening_integration_test.go | delete | database test in ports | app mfa tests; common/authn step-up window. no-store on the MFA and step-up answers: service/component_test.go (wantNoStore); staff MFA reset: app/command/mfa_server_reset_test.go TestMfaResetHandler_StaffNeedASuperUserWhoHasSteppedUp |
 | internal/identity/ports/mfa_login_integration_test.go | delete | database test in ports | app/command mfa_login_test, TestMfaCodes_* ; ports/mfa_refusals_http_test.go (wire codes); service/component_test (enrol then sign in) |
-| internal/identity/ports/mfa_step_up_integration_test.go | delete | database test in ports | common/authn TestTenantScope_StepUpWindow; app TestStepUpHandler_*, TestMeMfa*, TestMfaResetHandler_* ; ports/mfa_refusals_http_test.go (signed-in wire codes); gap: 409 mfa_not_enrolled answer of the reset handler not asserted at ports |
+| internal/identity/ports/mfa_step_up_integration_test.go | delete | database test in ports | common/authn TestTenantScope_StepUpWindow; app TestStepUpHandler_*, TestMeMfa*, TestMfaResetHandler_* ; ports/mfa_refusals_http_test.go (signed-in wire codes); 409 mfa_not_enrolled: ports/user_refusals_http_test.go |
 | internal/identity/ports/multi_company_integration_test.go | delete | database test in ports | app TestSwitchCompany_*, TestLogin_*Company*, per-company switch-off/mark-left tests |
 | internal/identity/ports/must_change_password_integration_test.go | delete | database test in ports | common/authn session_policy_test.go |
 | internal/identity/ports/one_device_integration_test.go | delete | database test in ports | app TestLogin_ASignInEndsThePersonsOtherSession, TestLogin_LocksThePersonFirst and TestChooseCompany_LocksThePersonFirst (racing sign-ins), session_end_test (sign-out); adapters concurrent person writers, IsSessionLive |
@@ -447,3 +447,19 @@ Paths are under `app/`.
 | permissions/resolver_test.go | 3 deleted | nil guards; removed role inheritance | TestResolve_UnionsRolePermissions |
 | argon2/argon2_test.go | 1 deleted | measured no timing | TestVerify_CorrectPassword, TestVerify_WrongPassword_ReturnsErrMismatch |
 | seed/role_catalog_test.go | 2 deleted | subsets of exact-set tests | TestDefaultRoleCatalog_TierLevels, _ReportAndExportGrants |
+
+## identity: gaps closed after the restructure
+
+Paths are under internal/identity/ unless they say otherwise.
+
+| behaviour | where proven now |
+|---|---|
+| 1 pending email-change count | app/command/credentials_test.go TestEmailChangeRequests_CompanyWorkflow (the decidable queue holds exactly the pending one); adapters/platform_stats_pg_test.go TestPlatformStats_CountsOnlyPendingStaffEmailChangeRequests; internal/home/app/query/approval_queue_test.go |
+| 2 picker and relink | the old test proved the picker never shows a phone: ports/picker_http_test.go TestSearchAndNames_AnswerNothingButTheName, ports/errcodes_test.go TestUserReads_MobileOnlyForTeamManagers |
+| 3 user_already_member, mfa_not_enrolled, no-store | ports/user_refusals_http_test.go (new) |
+| 4 UpdatePersonProfile, LiftPersonGlobalSuspension | app/command/person_platform_test.go (new) |
+| 5 team import chunk under 3s | no timing test: wall clock would be flaky; adapters/import_members_chunk_integration_test.go importBoundedStatements stays |
+| 6 company token on platform routes | ports/platform_refusals_http_test.go (new); common/authn/platform_gate_test.go, tenant_scope_test.go |
+| 7 empty tenants and sessions lists | ports/list_arrays_http_test.go (two cases added) |
+| 8 capabilities cache | app/query/capabilities_test.go TestCachedGetCapabilities_FactoryHydratesAndCachesView now proves the cache hit and the new stamp; the old version proved neither |
+| 9 changed_by_support, /me confirmation body | ports/audit_http_test.go TestTenantAudit_ASupportRowSaysSoAndNamesNobody; app/query/audit_test.go; ports/mfa_me_http_test.go TestWriteRecoveryCodes_AnswersTheCodesOnly |

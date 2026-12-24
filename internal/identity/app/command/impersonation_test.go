@@ -439,7 +439,7 @@ func TestCreateImpersonationSession_NoStartEventNoSession(t *testing.T) {
 
 // Ending a session writes identity.impersonation_ended.v1 and names the company; an end whose event
 // cannot be written fails (the Postgres store rolls the end back with the unit of work, so the session
-// stays open: cmd/api TestImpersonationEnd_NoEndEventStaysOpen; the memory store keeps no transaction).
+// stays open: adapters TestImpersonationEnd_NoEndEventStaysOpen; the memory store keeps no transaction).
 func TestEndImpersonationSession_WritesTheEndEventOrFails(t *testing.T) {
 	t.Parallel()
 	failingStore := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })

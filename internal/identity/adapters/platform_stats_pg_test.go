@@ -41,3 +41,23 @@ func TestPlatformStats_CountsOnlyPendingStaffEmailChangeRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, after.EmailChangeRequestsPending-before.EmailChangeRequestsPending)
 }
+
+func TestPlatformStats_CountsCompaniesPeopleAndActiveMembers(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	w := newECRWorld(t)
+	stats := adapters.NewPlatformStatsReaderPG(pool, pg.NewTransactor(pool))
+	before, err := stats.Base(t.Context())
+	require.NoError(t, err)
+
+	tn := seedTenant(t, w.tenants)
+	for range 2 {
+		w.member(t, tn.ID(), faketest.New(t).Email("counted"))
+	}
+
+	after, err := stats.Base(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, after.TenantsTotal-before.TenantsTotal)
+	require.Equal(t, 2, after.PersonsTotal-before.PersonsTotal)
+	require.Equal(t, 2, after.MembershipsActive-before.MembershipsActive)
+}

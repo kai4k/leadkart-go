@@ -293,12 +293,6 @@ func (f HTTPFixture) MintPlatformTokenWith(t *testing.T, perms []string, superUs
 		append([]string{permission.IdentityPermissions.Platform.TenantsCreate}, perms...), superUser)
 }
 
-// wiredFixture is the fixture over a hand-built server's identity wiring, for tests that do not
-// use newHTTPFixture but mint operators too.
-func WiredFixture(pool *pgxpool.Pool, w host.IdentityWiring) HTTPFixture {
-	return HTTPFixture{Issuer: w.Issuer, Pool: pool, App: w.App, Persons: w.Persons, Stamps: w.StampCache}
-}
-
 // mintOperatorJWT is the shared body behind the fixture helpers.
 func MintOperatorJWT(t *testing.T, f HTTPFixture, operatorPersonID string, extra []string, superUser bool) string {
 	t.Helper()

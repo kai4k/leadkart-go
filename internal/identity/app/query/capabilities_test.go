@@ -95,9 +95,13 @@ func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 		t.Errorf("view (-want +got)\n%s", diff)
 	}
 
-	// Second call returns the same view from cache (the factory would
-	// rebuild it identically anyway — but exercising the cache path is
-	// the point).
+	// The data changes under the same stamp: the cached view is served; a rotated
+	// stamp is the invalidation (ADR 0042).
+	if err := mems.UpdateByID(t.Context(), testTenantID, m.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.RevokeRole(admin.ID(), testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	hc.L1.Wait()
 	got2, err := h.Handle(t.Context(), q)
 	if err != nil {
@@ -105,6 +109,14 @@ func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 	}
 	if diff := cmp.Diff(got, got2); diff != "" {
 		t.Errorf("cached view drift (-first +second)\n%s", diff)
+	}
+	q.SecurityStamp = "stamp-B"
+	fresh, err := h.Handle(t.Context(), q)
+	if err != nil {
+		t.Fatalf("Handle 3: %v", err)
+	}
+	if len(fresh.Roles) != 0 {
+		t.Errorf("new stamp served the old roles: %+v", fresh.Roles)
 	}
 }
 

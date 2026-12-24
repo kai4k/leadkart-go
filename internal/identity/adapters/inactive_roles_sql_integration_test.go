@@ -11,6 +11,7 @@
 package adapters_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -147,5 +148,12 @@ func TestActiveSuperUsers_OnlyActiveMembersWithALiveSuperAdminRole(t *testing.T)
 	}
 	if len(got) != 1 || got[0] != super.ID() {
 		t.Fatalf("super users %v, want only %s", got, super.ID())
+	}
+	holding, err := holders.ActiveMembershipsHoldingAny(t.Context(), tn.ID(), []string{perm})
+	if err != nil {
+		t.Fatalf("ActiveMembershipsHoldingAny: %v", err)
+	}
+	if slices.Contains(holding, leaver.ID()) || !slices.Contains(holding, super.ID()) {
+		t.Fatalf("holders %v, want %s and not the leaver %s", holding, super.ID(), leaver.ID())
 	}
 }

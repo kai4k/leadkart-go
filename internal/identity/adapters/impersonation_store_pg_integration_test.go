@@ -8,11 +8,18 @@
 package adapters_test
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -82,4 +89,87 @@ func TestImpersonationStore(t *testing.T) {
 			t.Fatalf("Remove(not-a-uuid) = %v, want ErrSessionNotFound", err)
 		}
 	})
+}
+
+// failingEnds is an outbox that refuses every event.
+type failingEnds struct{}
+
+func (failingEnds) EnqueueInTx(context.Context, ...integrationevents.Event) error {
+	return errors.New("outbox down")
+}
+
+// SQL-contract: the store's end joins the caller's transaction and rolls back with it.
+//
+// Review sec1 I3: a session is ended and its end event written in one transaction: when the event
+// cannot be written the session stays live (the gate keeps refusing the dead operator's token and the
+// next end retries), never ended without its event.
+func TestImpersonationEnder_NoEndEventNoEnd(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	at := identitytest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
+	tx := pg.NewTransactor(pool)
+	store := adapters.NewImpersonationStorePG(pool, tx, at.Now)
+	sess, err := impersonation.NewSession("0190a000-0000-7000-8000-0000000001f3", "0190a000-0000-7000-8000-0000000000f3", "0190a000-0000-7000-8000-0000000000f4",
+		"outbox down ticket 9302", 10*time.Minute, at.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), sess); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := command.NewImpersonationEnder(tx, store, failingEnds{}, at.Now).End(t.Context(), sess.ID(), impersonation.EndStampRotated); err == nil {
+		t.Fatal("an end whose event was refused answered success")
+	}
+	if _, err := store.GetByID(t.Context(), sess.ID()); err != nil {
+		t.Fatalf("the session ended without its end event: %v", err)
+	}
+	ended, err := command.NewImpersonationEnder(tx, store, adapters.NewOutboxEnqueuer(), at.Now).End(t.Context(), sess.ID(), impersonation.EndStampRotated)
+	if err != nil || !ended {
+		t.Fatalf("the retry = %v, %v; want ended", ended, err)
+	}
+	if got := impersonationEnds(t, pool, sess.ID()); len(got) != 1 || !strings.Contains(got[0], `"end_reason":"`+string(impersonation.EndStampRotated)+`"`) {
+		t.Fatalf("end events = %+v, want one, stamp_rotated", got)
+	}
+}
+
+// SQL-contract: the END command's removal rolls back with its refused event.
+//
+// Review sec1 I3: an END whose event is refused rolls back whole in Postgres: the session stays open,
+// with no trail, and nothing puts it back by hand.
+func TestImpersonationEnd_NoEndEventStaysOpen(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	at := identitytest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
+	tx := pg.NewTransactor(pool)
+	store := adapters.NewImpersonationStorePG(pool, tx, at.Now)
+	sess, err := impersonation.NewSession("0190a000-0000-7000-8000-0000000001f5", "0190a000-0000-7000-8000-0000000000f5", "0190a000-0000-7000-8000-0000000000f6",
+		"outbox down ticket 9303", 10*time.Minute, at.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), sess); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	end := command.NewEndImpersonationSessionHandler(store, tx, failingEnds{}, at.Now)
+	if _, err := end.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: sess.OperatorID(), SessionID: sess.ID()}); err == nil {
+		t.Fatal("an END whose event was refused answered success")
+	}
+	if _, err := store.GetByID(t.Context(), sess.ID()); err != nil {
+		t.Fatalf("the session ended without its end event: %v", err)
+	}
+	if got := impersonationEnds(t, pool, sess.ID()); len(got) != 0 {
+		t.Fatalf("end events = %+v, want none", got)
+	}
+}
+
+// impersonationEnds are the outbox rows of the session's end event.
+func impersonationEnds(t *testing.T, pool *pgxpool.Pool, sessionID string) []string {
+	t.Helper()
+	var out []string
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) == "identity.impersonation_ended.v1" && strings.Contains(string(row.Message.Payload), sessionID) {
+			out = append(out, string(row.Message.Payload))
+		}
+	}
+	return out
 }

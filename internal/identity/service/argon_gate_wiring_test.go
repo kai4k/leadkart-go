@@ -1,4 +1,4 @@
-package host_test
+package service_test
 
 import (
 	"go/ast"
@@ -15,7 +15,7 @@ import (
 func TestWiring_EveryPasswordHandlerRunsUnderTheArgonGate(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "../identity/service/service.go", nil, 0)
+	f, err := parser.ParseFile(fset, "service.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
