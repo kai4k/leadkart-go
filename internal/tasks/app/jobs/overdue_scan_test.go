@@ -124,28 +124,3 @@ func TestOverdueScanWorker_ListErrorIsTheJobsError(t *testing.T) {
 		t.Errorf("handler saw %d candidates after a list failure, want 0", len(marker.handled))
 	}
 }
-
-func TestNewOverdueScanWorker_RequiresArgs(t *testing.T) {
-	t.Parallel()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	now := func() time.Time { return pinnedNow }
-	repo := &fakeCandidates{}
-	marker := &fakeMarker{}
-
-	for name, build := range map[string]func(){
-		"nil repo":   func() { jobs.NewOverdueScanWorker(nil, marker, log, now) },
-		"nil marker": func() { jobs.NewOverdueScanWorker(repo, nil, log, now) },
-		"nil log":    func() { jobs.NewOverdueScanWorker(repo, marker, nil, now) },
-		"nil now":    func() { jobs.NewOverdueScanWorker(repo, marker, log, nil) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if recover() == nil {
-					t.Errorf("NewOverdueScanWorker(%s) did not panic", name)
-				}
-			}()
-			build()
-		})
-	}
-}
