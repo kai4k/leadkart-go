@@ -158,7 +158,7 @@ func CompanyPolicyHandlers(pool *pgxpool.Pool) []cqrs.EventHandler {
 		companysettingssubscribers.Handlers(companysettingssubscribers.NewTenantRegisteredSubscriber(
 			companysettingscommand.NewSeedSettingsHandler(companysettingsadapters.NewSettingsRepository(pool, tx), time.Now))),
 		inventorysubscribers.Handlers(nil, nil, inventorysubscribers.NewPolicyChangedSubscriber(
-			inventorycommand.NewApplyPolicyHandler(tx, inventoryadapters.NewPolicyReplicaRepository(pool, tx)), log), nil, nil, nil, nil),
+			inventorycommand.NewApplyPolicyHandler(tx, inventoryadapters.NewPolicyReplicaRepository(pool, tx)), log), nil, nil, nil, nil, nil),
 		purchasesubscribers.Handlers(purchasesubscribers.NewPolicyChangedSubscriber(
 			purchasecommand.NewApplyPolicyHandler(tx, purchaseadapters.NewPolicyReplicaRepository(pool, tx)), log)),
 		orderssubscribers.Handlers(nil, nil, nil, nil, orderssubscribers.NewPolicyChangedSubscriber(

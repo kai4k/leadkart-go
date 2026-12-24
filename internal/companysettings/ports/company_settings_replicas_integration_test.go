@@ -70,7 +70,7 @@ func startPolicyStack(t *testing.T, pool *pgxpool.Pool, ordersLate bool) hosttes
 	handlers = append(handlers, companysettingssubscribers.Handlers(
 		companysettingssubscribers.NewTenantRegisteredSubscriber(companysettingscommand.NewSeedSettingsHandler(settings, time.Now)))...)
 	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil,
-		inventorysubscribers.NewPolicyChangedSubscriber(inventorycommand.NewApplyPolicyHandler(tx, s.Inventory), log), nil, nil, nil, nil)...)
+		inventorysubscribers.NewPolicyChangedSubscriber(inventorycommand.NewApplyPolicyHandler(tx, s.Inventory), log), nil, nil, nil, nil, nil)...)
 	handlers = append(handlers, purchasesubscribers.Handlers(
 		purchasesubscribers.NewPolicyChangedSubscriber(purchasecommand.NewApplyPolicyHandler(tx, s.Purchase), log))...)
 	if !ordersLate {

@@ -2308,3 +2308,14 @@ All additive: new optional parameters.
 | `GET /orders/customer-accounts?sort=outstanding:desc` | 200, `sort` names it; a cursor belongs to its sort | Offer it as a sort; default stays `oldest_due:asc`. |
 | `date_from` / `date_to` on `GET /purchase/orders` (day raised) and `/purchase/goods-receipts` (day received); `bill_from` / `bill_to` on `/purchase/bills` | 400 `invalid_<date\|bill>_from` / `_to` / `_range` | Date-range filter; both ends inclusive, either may be left out. |
 | `q` on `/purchase/bills` and `/purchase/goods-receipts` also matches the start of the supplier's invoice or challan number | 400 `search_too_broad` over 200 documents | Say so in the search box's label. |
+
+## 5ee. Cancel a goods receipt (branch `feat/pbi-18-cancel-receipt`; PBI-18)
+
+All additive.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /purchase/goods-receipts/{id}/cancellations` `{reason}` (`purchase.receipts.manage`) | 200 the receipt (`cancelling`, or `cancelled` at once when nothing came in), 204; 409 `receipt_not_received`, `receipt_billed`, `already_cancelled`, `cancel_in_progress`, `material_used`; 422 `invalid_goods_receipt` | Offer it on a received, unbilled receipt; poll while `cancelling`. |
+| `POST …/cancellations/retry` | 200 / 204; 409 `not_cancelling` | "Try again" when `cancellation.stalled`. |
+| Receipt `status` gains `cancelling`, `cancelled`; the detail gains `cancellation` | a refused attempt leaves `received` with `cancellation.failure_code` `material_used`, `batch_not_found` or `stock_moved` (`failure_batch_number`, `failure_short_qty`) | Show the refusal; map both new statuses. |
+| Stock movement `type` gains `purchase_reversal` | read only | Add its label. |

@@ -44,6 +44,9 @@ const (
 	KindOrderReservation Kind = "order_reservation"
 	// KindOrderRelease releases what an order sent back to quotation still holds; always done (nothing held, nothing moved).
 	KindOrderRelease Kind = "order_release"
+	// KindPurchaseReversal takes a cancelled goods receipt's units back out of their batches (its request id is
+	// the cancel attempt).
+	KindPurchaseReversal Kind = "purchase_reversal"
 )
 
 // Outcome is how the request was decided.
@@ -74,6 +77,7 @@ const (
 	ReasonNotQuarantined     Reason = "not_quarantined"
 	ReasonOrderReopened      Reason = "order_reopened"
 	ReasonStockShort         Reason = "stock_short"
+	ReasonStockMoved         Reason = "stock_moved"
 )
 
 // reasonsOf is the closed list of reasons per kind.
@@ -82,6 +86,7 @@ var reasonsOf = map[Kind][]Reason{
 	KindPurchaseReceipt:  {ReasonProductNotFound, ReasonProductInactive, ReasonBatchMismatch, ReasonBatchExpired, ReasonInvalidBatch},
 	KindMakerReturn:      {ReasonBatchNotFound, ReasonNotQuarantined},
 	KindOrderReservation: {ReasonOrderReopened, ReasonStockShort},
+	KindPurchaseReversal: {ReasonStockMoved, ReasonBatchNotFound},
 	// a release is never refused: an empty list, not none (none is an unknown kind)
 	KindOrderRelease: {},
 }

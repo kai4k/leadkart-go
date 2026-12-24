@@ -19,6 +19,8 @@ import (
 //	POST /api/v1/purchase/goods-receipts                 post a receipt (purchase.receipts.manage; without an order also purchase.receipts.direct)
 //	GET  /api/v1/purchase/goods-receipts                 list (keyset; ?to_bill=true&supplier_id=)
 //	GET  /api/v1/purchase/goods-receipts/{receiptId}     read, with the bills that cover it
+//	POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations        cancel a received receipt
+//	POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations/retry  re-send a late cancellation
 func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	pu := permission.IdentityPermissions.Purchase
 	read := authn.RequirePermission(verifier, validator, pu.Orders.Read)
@@ -27,6 +29,8 @@ func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("GET /api/v1/purchase/goods-receipts", read(http.HandlerFunc(s.listReceipts)))
 	mux.Handle("GET /api/v1/purchase/goods-receipts/{receiptId}", read(http.HandlerFunc(s.getReceipt)))
 	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/retry", manage(http.HandlerFunc(s.retryReceipt)))
+	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations", manage(http.HandlerFunc(s.cancelReceipt)))
+	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations/retry", manage(http.HandlerFunc(s.retryReceiptCancel)))
 }
 
 func (s server) readReceipt(ctx context.Context, tid tenancy.ID, id string) (GoodsReceiptDto, error) {
@@ -158,6 +162,43 @@ func (s server) retryReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.a.Commands.ResendStockRequest.Handle(r.Context(), command.ResendStockRequestCommand{TenantID: tid, Receipt: goodsreceipt.ID(id)})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "retry goods receipt", err, func(ctx context.Context) (GoodsReceiptDto, error) {
+		return s.readReceipt(ctx, tid, id)
+	})
+}
+
+// cancelReceipt starts cancelling a received receipt; the answer shows it cancelling, or cancelled when it
+// brought nothing in.
+func (s server) cancelReceipt(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "receiptId")
+	if !ok {
+		return
+	}
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.a.Commands.CancelGoodsReceipt.Handle(r.Context(), command.CancelGoodsReceiptCommand{TenantID: tid, Receipt: goodsreceipt.ID(id), Reason: req.Reason, Actor: actor})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "cancel goods receipt", err, func(ctx context.Context) (GoodsReceiptDto, error) {
+		return s.readReceipt(ctx, tid, id)
+	})
+}
+
+// retryReceiptCancel is "Try again" of a cancellation whose step is late.
+func (s server) retryReceiptCancel(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "receiptId")
+	if !ok {
+		return
+	}
+	err := s.a.Commands.ResendReceiptCancel.Handle(r.Context(), command.ResendReceiptCancelCommand{TenantID: tid, Receipt: goodsreceipt.ID(id)})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "retry goods receipt cancel", err, func(ctx context.Context) (GoodsReceiptDto, error) {
 		return s.readReceipt(ctx, tid, id)
 	})
 }

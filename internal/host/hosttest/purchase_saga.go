@@ -69,6 +69,9 @@ func StartPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 	noteRecorded := inventorysubscribers.NewDebitNoteRecordedSubscriber(inventorycommand.NewReturnDebitNoteGoodsHandler(
 		tx, requests, batches, movements, policy, outbox, time.Now, newMoveID))
 
+	cancelRequested := inventorysubscribers.NewGoodsReceiptCancelRequestedSubscriber(inventorycommand.NewReverseGoodsReceiptHandler(
+		tx, requests, batches, movements, outbox, time.Now, newMoveID))
+
 	// Purchase: the answers settle the pending document.
 	receipts, orders, materials := purchaseadapters.NewGoodsReceiptRepository(pool, tx), purchaseadapters.NewPurchaseOrderRepository(pool, tx), purchaseadapters.NewMaterialRepository(pool, tx)
 	bills, notes := purchaseadapters.NewBillRepository(pool, tx), purchaseadapters.NewDebitNoteRepository(pool, tx)
@@ -79,8 +82,12 @@ func StartPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), notes, time.Now),
 		purchasecommand.NewFailDebitNoteHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), notes, bills, time.Now))
 
+	cancels := purchasesubscribers.NewReceiptCancelSubscriber(purchasecommand.ReceiptCancelDeps{UoW: tx, Lock: purchaseadapters.NewMaterialLock(pool),
+		Receipts: receipts, Orders: orders, Materials: materials, Now: time.Now, NewID: newLedgerID})
+
 	var handlers []cqrs.EventHandler
-	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil, nil, nil, nil, receiptRecorded, noteRecorded)...)
+	handlers = append(handlers, purchasesubscribers.ReceiptCancelHandlers(cancels)...)
+	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil, nil, nil, nil, receiptRecorded, noteRecorded, cancelRequested)...)
 	handlers = append(handlers, purchasesubscribers.StockOutcomeHandlers(outcomes)...)
 	handlers = append(handlers, purchasesubscribers.BillCancelledHandlers(purchasesubscribers.NewBillCancelledSubscriber(
 		purchasecommand.NewReleaseReceiptBillingHandler(receipts, time.Now)))...)

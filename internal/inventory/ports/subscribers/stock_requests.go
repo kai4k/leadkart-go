@@ -26,6 +26,8 @@ const (
 	HandlerOrderDispatchStarted = "inventory.subscribers.OrderDispatchStarted"
 	HandlerGoodsReceiptRecorded = "inventory.subscribers.GoodsReceiptRecorded"
 	HandlerDebitNoteRecorded    = "inventory.subscribers.DebitNoteRecorded"
+	// HandlerGoodsReceiptCancelRequested takes a cancelled receipt's units back out.
+	HandlerGoodsReceiptCancelRequested = "inventory.subscribers.GoodsReceiptCancelRequested"
 )
 
 // wellFormed refuses what no retry can mend: a request without its id, its company or the member it ran for
@@ -156,6 +158,44 @@ func (s *DebitNoteRecordedSubscriber) Handle(ctx context.Context, evt *purchasee
 		Actor: memberid.ID(evt.RecordedByMembership.String()), Returns: returns,
 	}); err != nil {
 		return fmt.Errorf("inventory return-debit-note-goods: %w", err)
+	}
+	return nil
+}
+
+// receiptReverser is the handler of the goods receipt cancellation request.
+type receiptReverser interface {
+	Handle(ctx context.Context, cmd command.ReverseGoodsReceiptCommand) error
+}
+
+// GoodsReceiptCancelRequestedSubscriber takes the units of a goods receipt being cancelled back out of their
+// batches (purchase.goods_receipt_cancel_requested.v1). The actor is the member who asked to cancel.
+//
+// arch-test:idempotency-via-dedup-ledger — the cancel attempt is the request id, decided once in
+// inventory.stock_requests together with the movements and the reply; a redelivery is answered again.
+type GoodsReceiptCancelRequestedSubscriber struct{ reverse receiptReverser }
+
+// NewGoodsReceiptCancelRequestedSubscriber wires the subscriber.
+func NewGoodsReceiptCancelRequestedSubscriber(reverse receiptReverser) *GoodsReceiptCancelRequestedSubscriber {
+	if reverse == nil {
+		panic("subscribers: NewGoodsReceiptCancelRequestedSubscriber handler required")
+	}
+	return &GoodsReceiptCancelRequestedSubscriber{reverse: reverse}
+}
+
+// Handle is the typed cqrs handler for purchase.goods_receipt_cancel_requested.v1.
+func (s *GoodsReceiptCancelRequestedSubscriber) Handle(ctx context.Context, evt *purchaseevents.GoodsReceiptCancelRequestedV1) error {
+	if err := wellFormed("inventory reverse-goods-receipt", evt.RequestID, evt.TenantIDClaim, evt.RequestedByMembership); err != nil {
+		return err
+	}
+	batches := make([]command.BatchQuantity, 0, len(evt.Batches))
+	for _, b := range evt.Batches {
+		batches = append(batches, command.BatchQuantity{BatchID: batch.ID(b.BatchID.String()), Quantity: b.Quantity})
+	}
+	if err := s.reverse.Handle(ctx, command.ReverseGoodsReceiptCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.RequestID, ReceiptID: evt.ReceiptID, Number: evt.Number,
+		Actor: memberid.ID(evt.RequestedByMembership.String()), Batches: batches,
+	}); err != nil {
+		return fmt.Errorf("inventory reverse-goods-receipt: %w", err)
 	}
 	return nil
 }

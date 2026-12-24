@@ -67,6 +67,11 @@ var refusals = []refusal{
 	{goodsreceipt.ErrNotFound, http.StatusNotFound, "goods_receipt_not_found"},
 	{goodsreceipt.ErrOverBilled, http.StatusConflict, "over_billed"},
 	{goodsreceipt.ErrNotPending, http.StatusConflict, "not_pending"},
+	{goodsreceipt.ErrNotReceived, http.StatusConflict, "receipt_not_received"},
+	{goodsreceipt.ErrBilled, http.StatusConflict, "receipt_billed"},
+	{goodsreceipt.ErrAlreadyCancelled, http.StatusConflict, "already_cancelled"},
+	{goodsreceipt.ErrCancelInProgress, http.StatusConflict, "cancel_in_progress"},
+	{goodsreceipt.ErrNotCancelling, http.StatusConflict, "not_cancelling"},
 	{debitnote.ErrNotPending, http.StatusConflict, "not_pending"},
 	{debitnote.ErrFailed, http.StatusConflict, "debit_note_failed"},
 	{command.ErrReceiptNotReceived, http.StatusConflict, "receipt_not_received"},
@@ -192,6 +197,11 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 		}
 		httpanswer.WriteFieldProblem(w, f.status, f.code, err.Error(),
 			map[string][]string{fmt.Sprintf("applications[%d].%s", le.Index, le.Field): {f.code}})
+		return true
+	}
+	if used, ok := errors.AsType[*command.MaterialUsedError](err); ok {
+		const code = "material_used"
+		httpanswer.WriteFieldProblem(w, http.StatusConflict, code, err.Error(), map[string][]string{fmt.Sprintf("lines[%d]", used.Line): {code}})
 		return true
 	}
 	var mm *bill.TotalMismatchError

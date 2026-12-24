@@ -81,6 +81,8 @@ func WirePurchase(deps Deps) purchaseapp.Application {
 	applyCredit := purchasecommand.NewApplyCreditHandler(tx, money, parties, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID)
 	importCredits := purchaseadapters.NewImportCredits(pool, tx)
 
+	cancelDeps := purchasecommand.ReceiptCancelDeps{UoW: tx, Lock: materialLock, Receipts: receipts, Orders: orders, Materials: materials, Now: now, NewID: newLedgerID}
+
 	app := purchaseapp.Application{
 		Now: now,
 		Commands: purchaseapp.Commands{
@@ -104,6 +106,8 @@ func WirePurchase(deps Deps) purchaseapp.Application {
 			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, money, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			ResendStockRequest:       purchasecommand.NewResendStockRequestHandler(receipts, notes, now),
+			CancelGoodsReceipt:       purchasecommand.NewCancelGoodsReceiptHandler(cancelDeps),
+			ResendReceiptCancel:      purchasecommand.NewResendReceiptCancelHandler(receipts, now),
 			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, materialLock, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),
 			ReceiveJobWork:           purchasecommand.NewReceiveJobWorkHandler(tx, materialLock, challans, materials, receipts, now, newLedgerID),
 		},
@@ -119,7 +123,7 @@ func WirePurchase(deps Deps) purchaseapp.Application {
 			ListOrders:            purchasequery.NewListOrdersHandler(orderReader),
 			GetOrder:              purchasequery.NewGetOrderHandler(orders, orderReader, base),
 			ListReceipts:          purchasequery.NewListReceiptsHandler(receiptReader),
-			GetReceipt:            purchasequery.NewGetReceiptHandler(receipts, receiptReader, base),
+			GetReceipt:            purchasequery.NewGetReceiptHandler(receipts, receiptReader, base, bridges.NewMemberNames(tx)),
 			ListBills:             purchasequery.NewListBillsHandler(billReader),
 			GetBill:               purchasequery.NewGetBillHandler(bills, base, bridges.NewMemberNames(tx), base),
 			ListPayables:          purchasequery.NewListPayablesHandler(billReader),

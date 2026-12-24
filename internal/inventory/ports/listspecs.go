@@ -79,7 +79,7 @@ var movementRegisterSpec = &listquery.ListSpec{
 	},
 	Filters: []string{"type", "product_id", "batch_id", "occurred_from", "occurred_to"},
 	URLValues: map[string]listquery.Param{
-		"type":          listquery.Enum("inbound", "outbound", "adjustment", "reservation", "release", "quarantine", "release_quarantine", "write_off", "return_to_maker"),
+		"type":          listquery.Enum("inbound", "outbound", "adjustment", "reservation", "release", "quarantine", "release_quarantine", "write_off", "return_to_maker", "purchase_reversal"),
 		"product_id":    listquery.ID(),
 		"batch_id":      listquery.ID(),
 		"occurred_from": listquery.Date(),

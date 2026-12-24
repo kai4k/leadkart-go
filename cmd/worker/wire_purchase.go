@@ -47,6 +47,9 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, now),
 		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, money, notes, now),
 		purchasecommand.NewFailDebitNoteHandler(tx, money, notes, bills, now))
+	// purchase.goods_receipt_cancel_started.v1 and Inventory's answers -> the cancelling goods receipt (design X4E).
+	receiptCancelSub := purchasesubscribers.NewReceiptCancelSubscriber(purchasecommand.ReceiptCancelDeps{UoW: tx, Lock: purchaseadapters.NewMaterialLock(pool),
+		Receipts: receipts, Orders: orders, Materials: materials, Now: now, NewID: newLedgerID})
 	// purchase.bill_cancelled.v1 -> the receipts it billed take the quantities back (plan W1 Task 4).
 	billCancelledSub := purchasesubscribers.NewBillCancelledSubscriber(purchasecommand.NewReleaseReceiptBillingHandler(receipts, now))
 	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).
@@ -56,7 +59,8 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	stall := purchaseadapters.NewSagaStallPG(pool, tx)
 	return moduleWiring{
 		handlers: slices.Concat(purchasesubscribers.Handlers(purchasePolicyChangedSub), purchasesubscribers.HeldRowsReleasedHandlers(heldRowsReleasedSub),
-			purchasesubscribers.StockOutcomeHandlers(stockOutcomesSub), purchasesubscribers.BillCancelledHandlers(billCancelledSub)),
+			purchasesubscribers.StockOutcomeHandlers(stockOutcomesSub), purchasesubscribers.BillCancelledHandlers(billCancelledSub),
+			purchasesubscribers.ReceiptCancelHandlers(receiptCancelSub)),
 		periodics: []*river.PeriodicJob{purchasejobs.DuePeriodicJob()},
 		// Purchase's two sagas (design X4E §3, §4): a receipt or a goods-return note pending past the stall bound.
 		stalls: map[string]messaging.StallCounter{
