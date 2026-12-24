@@ -2469,7 +2469,7 @@ New routes, nothing else changes. Each takes its list's own query (no `cursor` o
 Refusals: the list's own 400s, `400 invalid_format`, `422 export_too_large` (`max_rows`), `429 export_pending_limit`, `403 tenant_scope_not_supported` / `impersonation_not_allowed`. The Orders file has no seller, paid or outstanding column and the Customers file has no GSTIN: the lists do not carry them.
 
 
-## 5ii. Leads export (branch `feat/gst-exports-wave-a`)
+## 5ll. Leads export (branch `feat/gst-exports-wave-a`)
 
 A new route, nothing else changes. It takes the lead list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
 
@@ -2479,7 +2479,7 @@ A new route, nothing else changes. It takes the lead list's own query (no `curso
 
 Refusals are those of 5hh. The file follows the list's lead scope and names each owner. An Indian mobile is written as ten digits; a lead with no phone has a blank one.
 
-## 5jj. Medicines and Batches export (branch `feat/gst-exports-wave-a`)
+## 5mm. Medicines and Batches export (branch `feat/gst-exports-wave-a`)
 
 Two new routes, nothing else changes. Each takes its list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
 
@@ -2490,7 +2490,7 @@ Two new routes, nothing else changes. Each takes its list's own query (no `curso
 
 Refusals are those of 5hh. The Medicines file has no MRP and the Batches file no supplier: the lists do not carry them. Purchase price and value at cost are blank without `purchase.bills.read`.
 
-## 5kk. Payables export (branch `feat/gst-exports-wave-a`)
+## 5nn. Payables export (branch `feat/gst-exports-wave-a`)
 
 One new route, nothing else changes. It takes the list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
 
@@ -2500,7 +2500,7 @@ One new route, nothing else changes. It takes the list's own query (no `cursor` 
 
 Refusals are those of 5hh. The file has no supplier GSTIN, paid amount or debited amount: the list does not carry them.
 
-## 5ll. Invoices export (branch `feat/gst-exports-wave-a`)
+## 5oo. Invoices export (branch `feat/gst-exports-wave-a`)
 
 One new route, nothing else changes. It takes the list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
 
