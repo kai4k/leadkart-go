@@ -3,12 +3,8 @@
 package hosttest
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"net/http"
 	"testing"
 	"time"
 
@@ -21,31 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
 )
-
-// postJSONWithBearer mirrors postJSON with an Authorization header.
-func PostJSONWithBearer(t *testing.T, url, bearer string, body any) HttpResp {
-	t.Helper()
-	buf := &bytes.Buffer{}
-	if err := json.NewEncoder(buf).Encode(body); err != nil {
-		t.Fatalf("encode body: %v", err)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, buf)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("do request: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	return HttpResp{Status: resp.StatusCode, Body: respBody}
-}
 
 // startStampCascade wires the same outbox-forwarder + router + subscribers stack
 // internal/host/run.go runs in production. Without it, the events the commands emit

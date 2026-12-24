@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
@@ -57,5 +58,28 @@ func TestWriteTemporaryPassword_IsNeverCached(t *testing.T) {
 	writeTemporaryPassword(w, slog.New(slog.NewTextHandler(io.Discard, nil)), r, "Temp-pass-1", nil)
 	if w.Code != http.StatusCreated || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("got %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+}
+
+func TestDrugLicenceRefusals_StatusAndCode(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{companylicence.ErrNotFound, 404, ErrCodeDrugLicenceNotFound},
+		{companylicence.ErrDuplicate, 409, ErrCodeDrugLicenceDuplicate},
+		{companylicence.ErrVersionConflict, 409, ErrCodeDrugLicenceVersionConflict},
+		{companylicence.ErrLimit, 422, ErrCodeDrugLicenceLimit},
+	} {
+		rec := httptest.NewRecorder()
+		writeDrugLicenceError(rec, log, r, fmt.Errorf("command: %w", c.err))
+		var body ErrorResponse
+		if rec.Code != c.status || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Error != c.code {
+			t.Errorf("%v: answered %d %s, want %d %s", c.err, rec.Code, rec.Body, c.status, c.code)
+		}
 	}
 }
