@@ -5880,14 +5880,6 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
-        - name: sort
-          in: query
-          required: false
-          schema:
-            allOf:
-              - $ref: '#/components/schemas/ListSort'
-              - enum: ['created:desc', 'name:asc', 'on_hand:desc', 'on_hand:asc', 'nearest_expiry:asc', 'stock_value:desc']
-            default: 'created:desc'
         - { $ref: '#/components/parameters/StatusFilter' }
         - name: dosage_form
           in: query
@@ -6150,14 +6142,6 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
-        - name: sort
-          in: query
-          required: false
-          schema:
-            allOf:
-              - $ref: '#/components/schemas/ListSort'
-              - enum: ['expiry:asc', 'quantity:desc', 'received:desc']
-            default: 'expiry:asc'
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: status, in: query, required: false, schema: { type: string, enum: [sellable, quarantined, expired, all] } }
         - { name: has_stock, in: query, required: false, schema: { type: boolean } }
@@ -7355,7 +7339,6 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
-        - { name: sort, in: query, required: false, schema: { type: string, enum: ['created:desc', 'created:asc', 'last_contacted:desc', 'last_contacted:asc', 'next_follow_up:asc', 'name:asc', 'name:desc', 'temperature:desc'] } }
         - name: stage
           in: query
           schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
