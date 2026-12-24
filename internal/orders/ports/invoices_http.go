@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
@@ -164,6 +165,36 @@ func handleGetInvoiceByID(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "get invoice", err)
 		default:
 			httpanswer.WriteJSON(w, http.StatusOK, invoiceToDto(*v))
+		}
+	})
+}
+
+func handleGetCreditNoteByID(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		id, ok := authn.CanonicalID(r.PathValue("creditNoteId"))
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCreditNoteID, "creditNoteId must be a UUID")
+			return
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "get credit note: scope", err)
+			return
+		}
+		v, err := a.Queries.GetCreditNote.Handle(r.Context(), query.GetCreditNoteQuery{TenantID: tid, CreditNoteID: creditnote.ID(id), Scope: scope})
+		switch {
+		case errors.Is(err, query.ErrCreditNoteNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeCreditNoteNotFound, "")
+		case err != nil:
+			internal(w, log, r, "get credit note", err)
+		default:
+			httpanswer.WriteJSON(w, http.StatusOK, CreditNoteDetailDto{
+				CreditNoteDto: creditNoteToDto(v.CreditNoteView), Against: CreditNoteAgainstDto(v.Against),
+			})
 		}
 	})
 }

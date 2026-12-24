@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -13,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // cancellationNoteReason is the reason a cancellation note carries: a fixed
@@ -43,6 +46,9 @@ type MintCreditNoteCommand struct {
 	// invoice's basis by the sales tax rule (GOR-I6).
 	Lines              []creditnote.LineRequest
 	IssuedByMembership memberid.ID
+	// IssuedByOperatorPersonID is LeadKart's operator person when staff issued, else "": the event then names it
+	// instead of the membership.
+	IssuedByOperatorPersonID string
 }
 
 // MintCreditNoteResult returns the new credit-note ID + display number.
@@ -68,12 +74,13 @@ type MintCreditNoteDeps struct {
 	Allocator       invoicenumber.Allocator
 	Now             func() time.Time
 	NewCreditNoteID func() creditnote.ID
+	Events          OutboxEnqueuer
 }
 
 // NewMintCreditNoteHandler wires the handler. orders answers whose the invoice's order is (unlocked: an order's
 // customer never changes).
 func NewMintCreditNoteHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, deps MintCreditNoteDeps) MintCreditNoteHandler {
-	if uow == nil || money == nil || orders == nil || deps.CreditNotes == nil || deps.Invoices == nil || deps.Allocator == nil || deps.NewCreditNoteID == nil {
+	if uow == nil || money == nil || orders == nil || deps.CreditNotes == nil || deps.Invoices == nil || deps.Allocator == nil || deps.NewCreditNoteID == nil || deps.Events == nil {
 		panic("command: NewMintCreditNoteHandler: every dependency is required")
 	}
 	if deps.Now == nil {
@@ -188,5 +195,38 @@ func issueNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNote
 	if err := d.CreditNotes.Add(ctx, cn); err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("add credit note: %w", err)
 	}
+	ev, err := creditNoteIssued(cn, inv, cmd.IssuedByOperatorPersonID)
+	if err != nil {
+		return MintCreditNoteResult{}, err
+	}
+	if err := d.Events.EnqueueInTx(ctx, ev); err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("enqueue credit note issued: %w", err)
+	}
 	return MintCreditNoteResult{CreditNoteID: cn.ID(), NumberDisplay: num.String()}, nil
+}
+
+// creditNoteIssued is the event of a note just issued against inv.
+func creditNoteIssued(cn *creditnote.CreditNote, inv *invoice.Invoice, operatorPersonID string) (integrationevents.CreditNoteIssuedV1, error) {
+	tid, err := uuid.Parse(cn.TenantID().String())
+	if err != nil {
+		return integrationevents.CreditNoteIssuedV1{}, fmt.Errorf("parse the tenant id: %w", err)
+	}
+	membership := cn.IssuedByMembership().String()
+	if operatorPersonID != "" {
+		membership = ""
+	}
+	lines := make([]integrationevents.CreditNoteIssuedLine, 0, len(cn.Lines()))
+	for _, l := range cn.Lines() {
+		lines = append(lines, integrationevents.CreditNoteIssuedLine{
+			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
+		})
+	}
+	return integrationevents.CreditNoteIssuedV1{
+		TenantIDClaim: tid, CreditNoteID: cn.ID().String(), InvoiceID: inv.ID().String(), OrderID: inv.OrderID().String(),
+		CustomerLeadID: inv.Buyer().LeadID, Kind: cn.Kind().String(), Number: cn.Number().String(),
+		AmountPaise: cn.AmountPaise(), TaxableValuePaise: cn.TaxablePaise(),
+		CGSTPaise: cn.Tax().CGST, SGSTPaise: cn.Tax().SGST, IGSTPaise: cn.Tax().IGST, RoundOffPaise: cn.RoundOffPaise(),
+		Lines: lines, IssuedAtUTC: cn.IssuedAt().UTC(),
+		IssuedByMembershipID: membership, IssuedByOperatorPersonID: operatorPersonID,
+	}, nil
 }

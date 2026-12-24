@@ -56,7 +56,7 @@ func (b moneyBooks) settler(uow pg.UnitOfWork) command.SettleOrderCancellationHa
 		Payments: adapters.NewPaymentRepository(b.pool, b.tx), Refunds: b.refunds(), Numbers: adapters.NewDocumentNumberAllocator(b.pool),
 		OnOrder: adapters.NewOrderMoney(b.pool, b.tx), Receivables: adapters.NewReceivableStore(b.pool, b.tx),
 		Terms: adapters.NewPolicyReplicaRepository(b.pool, b.tx),
-		Notes: command.MintCreditNoteDeps{CreditNotes: adapters.NewCreditNoteRepository(b.pool, b.tx), Invoices: adapters.NewInvoiceRepository(b.pool, b.tx),
+		Notes: command.MintCreditNoteDeps{Events: adapters.NewOutboxEnqueuer(), CreditNotes: adapters.NewCreditNoteRepository(b.pool, b.tx), Invoices: adapters.NewInvoiceRepository(b.pool, b.tx),
 			Allocator: adapters.NewInvoiceNumberAllocator(b.pool), Now: time.Now, NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) }},
 		NewPaymentID: b.newPayID, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },
 		NewRefundID: func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) },

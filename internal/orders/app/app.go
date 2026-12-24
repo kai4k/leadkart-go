@@ -125,6 +125,8 @@ type Queries struct {
 	ListPaymentsByOrder query.ListPaymentsByOrderHandler
 	// ListCreditNotesByOrder is the credit notes of an order's invoice, oldest first (LB-9).
 	ListCreditNotesByOrder query.ListCreditNotesByOrderHandler
+	// GetCreditNote is one credit note by id.
+	GetCreditNote query.GetCreditNoteHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	GetPolicy query.GetPolicyHandler
 	// GetTargets is the sales-target board of a range of months: the caller's scope as a tree.

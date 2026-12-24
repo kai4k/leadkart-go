@@ -187,7 +187,8 @@ type BatchDto struct {
 	// ManufacturingLicenceNumber, MRPPaise and PurchasePricePaise are null when the batch has none
 	// (an import left them missing; PATCH /inventory/batches/{id} fills them once). A batch without
 	// its number or an expiry takes stock in but is never reserved or sold; one without an MRP is
-	// never reserved.
+	// never reserved. PurchasePricePaise is absent, not null, when the batch has none or the caller
+	// does not hold purchase.bills.read.
 	BatchNumber     *string    `json:"batch_number"`
 	ManufactureDate *time.Time `json:"manufacture_date"`
 	// ExpiryMonth is the printed month ("2027-03"); ExpiryDate is its last day.
@@ -196,7 +197,7 @@ type BatchDto struct {
 	ManufacturerName           *string    `json:"manufacturer_name"`
 	ManufacturingLicenceNumber *string    `json:"manufacturing_licence_number"`
 	MRPPaise                   *int64     `json:"mrp_paise"`
-	PurchasePricePaise         *int64     `json:"purchase_price_paise"`
+	PurchasePricePaise         *int64     `json:"purchase_price_paise,omitzero"`
 	// SupplierID is the purchase supplier the manufacturer resolved to on import; null when none.
 	SupplierID *string `json:"supplier_id"`
 	// SourceKey is the workbook row an import landed the batch from (null for one made by hand): show it as the

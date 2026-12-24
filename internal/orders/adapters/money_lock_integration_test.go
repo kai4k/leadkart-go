@@ -273,7 +273,7 @@ func (b moneyBooks) clearCheque(uow pg.UnitOfWork) command.ClearChequeHandler {
 }
 
 func (b moneyBooks) mintCreditNote(uow pg.UnitOfWork) command.MintCreditNoteHandler {
-	return command.NewMintCreditNoteHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), command.MintCreditNoteDeps{
+	return command.NewMintCreditNoteHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), command.MintCreditNoteDeps{Events: adapters.NewOutboxEnqueuer(),
 		CreditNotes: adapters.NewCreditNoteRepository(b.pool, b.tx), Invoices: adapters.NewInvoiceRepository(b.pool, b.tx),
 		Allocator: adapters.NewInvoiceNumberAllocator(b.pool), Now: time.Now, NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) },
 	})
