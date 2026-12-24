@@ -71,7 +71,7 @@ Follow the handler's section. The order of work is always:
 ## How to read a dead letter
 
 The payload is the event's JSON exactly as the producer wrote it; the metadata holds the tenant, the event type and the
-correlation id that joins the API and BFF log lines (see `errors.md`).
+correlation id that joins the API and BFF log lines (the `X-Correlation-ID` response header; `correlation_id` in the logs).
 
 ```sql
 SELECT d.id, d.handler_name, d.topic, d.dead_lettered_at, d.reason,
@@ -191,6 +191,10 @@ event back on the outbox, which the running worker delivers; the inbox keeps a l
 twice; it refuses any handler that is not replay-safe, and answers when no dead letter of the pair waits):
 
 `go run ./cmd/worker replay-dead-letter -handler <handler name> -message-id <message_id of the dead letter>`
+
+On the production host (no Go there; `dc` is in [README.md](README.md)):
+
+`dc run --rm --no-deps worker replay-dead-letter -handler <handler name> -message-id <message_id of the dead letter>`
 
 (run it with the worker's environment, `LEADKART_POSTGRES__DSN` and the rest; `message_id` and `handler_name` are
 columns of the Check query below).
