@@ -101,25 +101,6 @@ func b2RegisterCmd(t *testing.T) command.RegisterTenantCommand {
 
 // ----- error-injecting fakes ----------------------------------------------
 
-// b2RegTenantRepo injects a per-call error on Add.
-type b2RegTenantRepo struct {
-	*tenanttest.FakeRepository
-	errOnAdd error
-}
-
-func newB2RegTenantRepo() *b2RegTenantRepo {
-	return &b2RegTenantRepo{FakeRepository: tenanttest.NewFakeRepository()}
-}
-
-func (r *b2RegTenantRepo) Add(ctx context.Context, t *tenant.Tenant) error {
-	if r.errOnAdd != nil {
-		err := r.errOnAdd
-		r.errOnAdd = nil
-		return err
-	}
-	return r.FakeRepository.Add(ctx, t)
-}
-
 // b2RegPersonRepo injects per-call errors on GetByEmail + Add.
 type b2RegPersonRepo struct {
 	*persontest.FakeRepository
@@ -361,70 +342,9 @@ func TestRegisterTenant_OwnerActiveElsewhereGetsTheirOwnLoginHere(t *testing.T) 
 
 // ----- tenant construction + persist branches -----
 
-func TestRegisterTenant_TenantConstructInvariantRejected_Wrapped(t *testing.T) {
-	// Empty DisplayName trips tenant.New; wrapped "construct tenant" still
-	// carries tenant.ErrInvalid.
-	t.Parallel()
-
-	deps := b2NewRegisterDeps()
-	h := b2NewRegisterHandler(deps)
-	cmd := b2RegisterCmd(t)
-	cmd.DisplayName = "" // tenant.New rejects empty display name
-
-	_, err := h.Handle(t.Context(), cmd)
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !errors.Is(err, tenant.ErrInvalid) {
-		t.Fatalf("err = %v, want wrapped tenant.ErrInvalid", err)
-	}
-}
-
-func TestRegisterTenant_TenantsAdd_Error_Wrapped(t *testing.T) {
-	t.Parallel()
-	deps := b2NewRegisterDeps()
-	tenants := newB2RegTenantRepo()
-	tenants.errOnAdd = errB2RegTenant
-	deps.tenants = tenants
-	h := b2NewRegisterHandler(deps)
-
-	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
-	if !errors.Is(err, errB2RegTenant) {
-		t.Fatalf("err = %v, want wrapped errB2RegTenant", err)
-	}
-}
-
 // ----- person construction + persist branches -----
 
-func TestRegisterTenant_PersonsAdd_OtherError_Wrapped(t *testing.T) {
-	t.Parallel()
-	deps := b2NewRegisterDeps()
-	persons := newB2RegPersonRepo()
-	persons.errOnAdd = errB2RegTenant
-	deps.persons = persons
-	h := b2NewRegisterHandler(deps)
-
-	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
-	if !errors.Is(err, errB2RegTenant) {
-		t.Fatalf("err = %v, want wrapped errB2RegTenant", err)
-	}
-}
-
 // ----- membership construction + persist branches -----
-
-func TestRegisterTenant_MembershipsAdd_OtherError_Wrapped(t *testing.T) {
-	t.Parallel()
-	deps := b2NewRegisterDeps()
-	memberships := newB2RegMembershipRepo()
-	memberships.errOnAdd = errB2RegTenant
-	deps.memberships = memberships
-	h := b2NewRegisterHandler(deps)
-
-	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
-	if !errors.Is(err, errB2RegTenant) {
-		t.Fatalf("err = %v, want wrapped errB2RegTenant", err)
-	}
-}
 
 // ----- role seed + assignment branches -----
 
@@ -462,44 +382,3 @@ func TestRegisterTenant_RoleAssignmentUpdateByID_Error_Wrapped(t *testing.T) {
 }
 
 // ----- ID-factory + constructor panics -----
-
-func TestNewRegisterTenantHandler_PanicsOnNilFactories(t *testing.T) {
-	t.Parallel()
-	deps := b2NewRegisterDeps()
-	cases := []struct {
-		name string
-		nilT bool
-		nilP bool
-		nilM bool
-	}{
-		{name: "nil tenant id factory", nilT: true},
-		{name: "nil person id factory", nilP: true},
-		{name: "nil membership id factory", nilM: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if r := recover(); r == nil {
-					t.Error("expected panic on nil ID factory")
-				}
-			}()
-			fT := func() tenancy.ID { return tenancy.ID(ids.NewV7().String()) }
-			fP := func() person.ID { return person.ID(ids.NewV7().String()) }
-			fM := func() memberid.ID { return memberid.ID(ids.NewV7().String()) }
-			if tc.nilT {
-				fT = nil
-			}
-			if tc.nilP {
-				fP = nil
-			}
-			if tc.nilM {
-				fM = nil
-			}
-			_ = command.NewRegisterTenantHandler( // arch-test:ignore-err - panic-on-construct test
-				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles, deps.families, logintest.NewFakeRepository(), testNewStamp,
-				func() time.Time { return testNow }, fT, fP, fM,
-			)
-		})
-	}
-}

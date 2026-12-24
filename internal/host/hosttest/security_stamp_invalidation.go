@@ -22,16 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
 )
 
-// invalidationFastPathBudget is the wall-clock budget for the
-// forwarder→router→subscriber→Invalidate→family-revoke chain. The
-// subscriber's Watermill retry middleware recovers transient
-// Invalidate failures (5 attempts, 200ms→5s exponential, ~5-10s
-// max worst case). 15s tolerates that retry envelope on busy CI
-// runners while still being well under the 30s SecurityStampCache
-// TTL — the assertion still distinguishes "cache-invalidation
-// cascade ran" from "TTL fallback masked the failure."
-const InvalidationFastPathBudget = 15 * time.Second
-
 // postJSONWithBearer mirrors postJSON with an Authorization header.
 func PostJSONWithBearer(t *testing.T, url, bearer string, body any) HttpResp {
 	t.Helper()

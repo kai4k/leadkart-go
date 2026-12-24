@@ -97,3 +97,11 @@ func TestLicence_ValidOn(t *testing.T) {
 	require.True(t, l.ValidOn(day(15)))
 	require.EqualValues(t, 3, l.Version())
 }
+
+func TestLicence_ExpectVersionRefusesAStaleEdit(t *testing.T) {
+	t.Parallel()
+	l := newLicence(t, fields())
+	require.NoError(t, l.ExpectVersion(1))
+	require.NoError(t, l.Edit(fields(), at))
+	require.ErrorIs(t, l.ExpectVersion(1), companylicence.ErrVersionConflict)
+}

@@ -1,11 +1,11 @@
 package ports_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	"go.uber.org/goleak"
 )
 
 // TestMain seals the module's list specs, as cmd/api's registry does before it serves (ADR 0089): a list handler parses
@@ -16,5 +16,5 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	os.Exit(runTests(m))
+	goleak.VerifyTestMain(m)
 }

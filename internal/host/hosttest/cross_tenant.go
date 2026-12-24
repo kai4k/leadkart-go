@@ -80,15 +80,6 @@ func NewHTTPFixtureAt(t *testing.T, now func() time.Time) HTTPFixture {
 	return newHTTPFixtureWith(t, now, false)
 }
 
-// newHTTPFixtureWithCascade is newHTTPFixtureAt plus the outbox forwarder, router
-// and identity subscribers production runs: stamp-rotation events evict the
-// stamp cache and membership deactivation revokes refresh families, so a rotated
-// stamp answers 401 stale_token on the very next request.
-func NewHTTPFixtureWithCascade(t *testing.T, now func() time.Time) HTTPFixture {
-	t.Helper()
-	return newHTTPFixtureWith(t, now, true)
-}
-
 func newHTTPFixtureWith(t *testing.T, now func() time.Time, cascade bool) HTTPFixture {
 	t.Helper()
 	return NewHTTPFixtureGrace(t, now, cascade, 0)
@@ -193,17 +184,6 @@ func NewHTTPFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade b
 		Persons: wiring.Persons,
 		Stamps:  wiring.StampCache,
 		Janitor: wiring.Janitor,
-	}
-}
-
-// evictStamp drops the person's cached security stamp so the next freshness
-// check reads the stored (rotated) one. The fixtures without the cascade need it
-// between a stamp-rotating change and a fresh login of the same person; the
-// cascade fixture does it through the subscriber.
-func (f HTTPFixture) EvictStamp(t *testing.T, personID string) {
-	t.Helper()
-	if err := f.Stamps.Invalidate(t.Context(), person.ID(personID)); err != nil {
-		t.Fatalf("evict stamp: %v", err)
 	}
 }
 
@@ -435,17 +415,6 @@ func (f HTTPFixture) readOverridesVersion(ctx context.Context, overridesPath, to
 	var u ports.UserDto
 	if err := json.Unmarshal(r.Body, &u); err != nil || u.OverridesVersion == "" {
 		return overridesVersionNotShown
-	}
-	return u.OverridesVersion
-}
-
-// overridesVersion is the version a caller who IS shown the member's overrides
-// reads; it fails the test when the read shows none.
-func (f HTTPFixture) OverridesVersion(t *testing.T, token, membershipID string) string {
-	t.Helper()
-	u := f.GetUser(t, token, membershipID)
-	if u.PermissionOverrides == nil || u.OverridesVersion == "" {
-		t.Fatalf("GET /users/%s shows this caller no overrides_version (overrides %+v)", membershipID, u.PermissionOverrides)
 	}
 	return u.OverridesVersion
 }

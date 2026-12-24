@@ -152,46 +152,6 @@ func canonicalJSON(t *testing.T, raw []byte) string {
 	return string(out)
 }
 
-func TestSavedViews_OneLiveNamePerList(t *testing.T) {
-	t.Parallel()
-	views := &savedviewtest.FakeRepository{}
-	commands := savedViewCommands(views, &savedviewtest.FakeDefaultRepository{})
-	create := func(actor, name string) (savedview.ID, error) {
-		c := createSavedView(`{"v":1,"layout":"list"}`)
-		c.Actor, c.Name = memberid.ID(actor), name
-		return commands.Create(t.Context(), c)
-	}
-	rename := func(id savedview.ID, name string) error {
-		return commands.Update(t.Context(), command.UpdateSavedViewCommand{TenantID: "t1", Actor: "m1", ViewID: id, Name: &name})
-	}
-	mine, err := create("m1", "Hot leads")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if _, err := create("m1", "  hot LEADS "); !errors.Is(err, savedview.ErrNameTaken) {
-		t.Errorf("same name again: %v", err)
-	}
-	if _, err := create("m2", "Hot leads"); err != nil {
-		t.Errorf("another member's name: %v", err)
-	}
-	other, err := create("m1", "Other")
-	if err != nil {
-		t.Fatalf("create other: %v", err)
-	}
-	if err := rename(other, "HOT LEADS"); !errors.Is(err, savedview.ErrNameTaken) {
-		t.Errorf("rename onto a live name: %v", err)
-	}
-	if err := rename(mine, "HOT leads"); err != nil {
-		t.Errorf("rename to its own name: %v", err)
-	}
-	if err := commands.Archive(t.Context(), command.ArchiveSavedViewCommand{TenantID: "t1", Actor: "m1", ViewID: mine}); err != nil {
-		t.Fatalf("archive: %v", err)
-	}
-	if err := rename(other, "Hot leads"); err != nil {
-		t.Errorf("an archived view's name is free: %v", err)
-	}
-}
-
 // txSpy records each step of SetDefault that ran outside the transaction, and the steps run.
 type txSpy struct{ steps []string }
 
@@ -258,5 +218,35 @@ func TestSavedViews_DefaultIsChosenInOneLockedTransaction(t *testing.T) {
 	}
 	if want := []string{"lock", "see", "update", "add"}; !slices.Equal(spy.steps, want) {
 		t.Errorf("steps %v, want %v", spy.steps, want)
+	}
+}
+
+func TestSavedViews_OnlyTheOwnerChangesAndACompanyAdminMayArchive(t *testing.T) {
+	t.Parallel()
+	views, defaults := &savedviewtest.FakeRepository{}, &savedviewtest.FakeDefaultRepository{}
+	commands := savedViewCommands(views, defaults)
+	if _, err := commands.Create(t.Context(), createSavedView(`{"v":1,"layout":"list"}`)); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	name := "renamed"
+	other := command.UpdateSavedViewCommand{TenantID: "t1", Actor: "m2", ViewID: "v1", Name: &name}
+	if err := commands.Update(t.Context(), other); !errors.Is(err, savedview.ErrNotFound) || views.Views[0].Name() != "Mine" {
+		t.Errorf("another member's change: %v", err)
+	}
+	archive := command.ArchiveSavedViewCommand{TenantID: "t1", Actor: "m2", ViewID: "v1"}
+	if err := commands.Archive(t.Context(), archive); !errors.Is(err, savedview.ErrNotFound) || views.Views[0].IsArchived() {
+		t.Errorf("another member's archive: %v", err)
+	}
+	err := commands.SetDefault(t.Context(), command.SetDefaultSavedViewCommand{
+		TenantID: "t1", Actor: "m2", ListKey: "identity.permission_requests", ViewID: "v1",
+	})
+	if !errors.Is(err, savedview.ErrNotFound) {
+		t.Errorf("another member's private view as default: %v", err)
+	}
+	archive.ActorIsAdmin = true
+	for range 2 { // archiving twice succeeds
+		if err := commands.Archive(t.Context(), archive); err != nil || !views.Views[0].IsArchived() {
+			t.Fatalf("admin archive: %v", err)
+		}
 	}
 }

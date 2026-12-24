@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -179,3 +184,27 @@ func TestMfaServerReset_Refusals(t *testing.T) {
 }
 
 var errAuditDown = errors.New("audit down")
+
+// Review sec2 M-9: a stolen operator session alone cannot reset a staff member's factor, and only a super
+// user may reset one at all (ADR 0078).
+func TestMfaResetHandler_StaffNeedASuperUserWhoHasSteppedUp(t *testing.T) {
+	t.Parallel()
+	r := newServerResetRig(t)
+	if err := r.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(9011)), PersonID: r.who,
+		TenantID: tenancy.ID(awID(9000)), Status: membership.StatusActive, JoinedAt: testNow})); err != nil {
+		t.Fatal(err)
+	}
+	h := command.NewMfaResetHandler(r.guard, r.members, r.logins, r.families, r.factors, r.codes, r.events, awClock, testNewStamp).
+		WithStepUp(command.StepUpGate{Factors: r.factors, Required: true})
+	cmd := command.MfaResetCommand{PersonID: r.who, Reason: "lost phone, ticket 4412", Actor: staffActor(t, true, person.ID(awID(9010))), StepUpAt: awClock().Add(-6 * time.Minute)}
+	if err := h.Handle(t.Context(), cmd); !errors.Is(err, command.ErrStepUpRequired) {
+		t.Fatalf("a stale step-up: %v, want ErrStepUpRequired", err)
+	}
+	cmd.Actor, cmd.StepUpAt = staffActor(t, false, person.ID(awID(9010))), awClock()
+	if err := h.Handle(t.Context(), cmd); !errors.Is(err, authority.ErrInsufficientRank) {
+		t.Fatalf("a non-super operator on staff: %v, want ErrInsufficientRank", err)
+	}
+	if _, err := r.factors.GetLive(t.Context(), r.who.String()); err != nil {
+		t.Fatalf("a refused reset kept no factor: %v", err)
+	}
+}

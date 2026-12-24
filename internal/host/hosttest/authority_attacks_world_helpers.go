@@ -186,14 +186,6 @@ func (w *AttackWorld) Mid(t *testing.T, key string) string {
 	return p.MembershipID
 }
 
-// rank is the rank of a persona the world was built with.
-func (w *AttackWorld) Rank(key string) int {
-	if key == "owner" {
-		return 0
-	}
-	return w.Who[key].rank
-}
-
 // overridesOf reads a member's stored override lists through the repository.
 func (w *AttackWorld) OverridesOf(t *testing.T, tenantID, membershipID string) string {
 	t.Helper()
@@ -346,57 +338,6 @@ func SnapshotDiff(before, after string) string {
 	return strings.Join(out, "\n")
 }
 
-// assertGrouped is [attackWorld.assertRows] for big matrices: the world is snapshotted once
-// per persona (rows are grouped by who) instead of once per row. Status and code
-// are still checked per row; a persona whose batch moved the world is reported
-// with the diff, and the row labels in the log narrow it down.
-func (w *AttackWorld) AssertGrouped(t *testing.T, rows []Attack) {
-	t.Helper()
-	var order []string
-	groups := map[string][]Attack{}
-	for _, a := range rows {
-		if _, ok := groups[a.Who]; !ok {
-			order = append(order, a.Who)
-		}
-		groups[a.Who] = append(groups[a.Who], a)
-	}
-	for _, who := range order {
-		// arch-test:serial — personas share one world; each group's snapshot comparison needs the previous group finished.
-		t.Run(who, func(t *testing.T) {
-			before := w.Snapshot(t)
-			for _, a := range groups[who] {
-				tok := a.Tok
-				if tok == "" {
-					tok = w.Tok(t, a.Who)
-				}
-				wantStatus, wantAlt, wantCode, hdr := a.Status, a.Alt, a.Code, a.Hdr
-				if companyRoleWrite(a, tok) {
-					// Owner ruling 2026-11-25: a role write is LeadKart platform authority, so every company
-					// persona is answered by the route gate whatever the rank ladder would have said. The
-					// ladder itself is covered by the policy unit tests and the platform-actor scenarios.
-					wantStatus, wantAlt, wantCode = http.StatusForbidden, 0, "forbidden"
-					hdr = map[string]string{"X-HTTP-As-Company": "1"}
-					for k, v := range a.Hdr {
-						hdr[k] = v
-					}
-				}
-				r := w.F.DoWithHeaders(t, a.Method, a.Path, tok, a.Body, hdr)
-				if testing.Verbose() {
-					t.Logf("[%s] %s %s -> %d %s", a.What, a.Method, a.Path, r.Status, ErrCodeOf(r))
-				}
-				if r.Status != wantStatus && (wantAlt == 0 || r.Status != wantAlt) {
-					t.Errorf("[%s] %s %s: %d %s, want %d %s", a.What, a.Method, a.Path, r.Status, r.Body, wantStatus, wantCode)
-				} else if !codeMatches(wantCode, r.Body) {
-					t.Errorf("[%s] %s %s: %d %s, want code %s", a.What, a.Method, a.Path, r.Status, r.Body, wantCode)
-				}
-			}
-			if after := w.Snapshot(t); after != before {
-				t.Errorf("persona %s's refused requests changed the world: %s", who, SnapshotDiff(before, after))
-			}
-		})
-	}
-}
-
 // errCodeOf is the error code of a response body, "" when it carries none.
 func ErrCodeOf(r HttpResp) string {
 	var er ports.ErrorResponse
@@ -417,15 +358,6 @@ func codeMatches(want string, body []byte) bool {
 		return false
 	}
 	return slices.Contains(strings.Split(want, "|"), er.Error)
-}
-
-// companyRoleWrite: the row is a role write made with a company token (no operator scope header).
-func companyRoleWrite(a Attack, token string) bool {
-	if !IsPlatformRoleWrite(a.Method, a.Path) || a.Hdr["X-Tenant-Id"] != "" {
-		return false
-	}
-	tenantID, platform, impersonating := tokenFacts(token)
-	return tenantID != "" && !platform && !impersonating
 }
 
 // impersonationToken opens an impersonation session into the world's tenant and returns its access token:

@@ -11,17 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countTenantsBySlug = `-- name: CountTenantsBySlug :one
-SELECT count(*)::bigint AS tenants FROM identity.tenants WHERE slug = $1::text
-`
-
-func (q *Queries) CountTenantsBySlug(ctx context.Context, slug string) (int64, error) {
-	row := q.db.QueryRow(ctx, countTenantsBySlug, slug)
-	var tenants int64
-	err := row.Scan(&tenants)
-	return tenants, err
-}
-
 const failDividingByZero = `-- name: FailDividingByZero :exec
 SELECT 1 / 0
 `
@@ -45,58 +34,6 @@ func (q *Queries) FixtureClearMustChangePassword(ctx context.Context, email stri
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const fixtureCountFamilyTokens = `-- name: FixtureCountFamilyTokens :one
-SELECT count(*)::bigint AS tokens FROM identity.refresh_tokens
-WHERE family_id = (SELECT family_id FROM identity.refresh_tokens WHERE token_hash = $1::text)
-`
-
-func (q *Queries) FixtureCountFamilyTokens(ctx context.Context, tokenHash string) (int64, error) {
-	row := q.db.QueryRow(ctx, fixtureCountFamilyTokens, tokenHash)
-	var tokens int64
-	err := row.Scan(&tokens)
-	return tokens, err
-}
-
-const fixtureCountMfaFactors = `-- name: FixtureCountMfaFactors :one
-SELECT (count(*) FILTER (WHERE revoked_at IS NULL))::bigint AS live, (count(*) FILTER (WHERE revoked_at IS NOT NULL))::bigint AS revoked
-FROM identity.mfa_factors WHERE person_id = $1::uuid
-`
-
-type FixtureCountMfaFactorsRow struct {
-	Live    int64
-	Revoked int64
-}
-
-func (q *Queries) FixtureCountMfaFactors(ctx context.Context, personID pgtype.UUID) (FixtureCountMfaFactorsRow, error) {
-	row := q.db.QueryRow(ctx, fixtureCountMfaFactors, personID)
-	var i FixtureCountMfaFactorsRow
-	err := row.Scan(&i.Live, &i.Revoked)
-	return i, err
-}
-
-const fixtureCountPersonsWithEmail = `-- name: FixtureCountPersonsWithEmail :one
-SELECT count(*)::bigint AS persons FROM identity.persons WHERE email = lower($1::text)
-`
-
-func (q *Queries) FixtureCountPersonsWithEmail(ctx context.Context, email string) (int64, error) {
-	row := q.db.QueryRow(ctx, fixtureCountPersonsWithEmail, email)
-	var persons int64
-	err := row.Scan(&persons)
-	return persons, err
-}
-
-const fixtureCountUsedRecoveryCodes = `-- name: FixtureCountUsedRecoveryCodes :one
-SELECT count(*)::bigint AS used FROM identity.mfa_recovery_codes c
-JOIN identity.mfa_factors f ON f.id = c.factor_id WHERE f.person_id = $1::uuid AND c.used_at IS NOT NULL
-`
-
-func (q *Queries) FixtureCountUsedRecoveryCodes(ctx context.Context, personID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, fixtureCountUsedRecoveryCodes, personID)
-	var used int64
-	err := row.Scan(&used)
-	return used, err
 }
 
 const fixtureEnsureLogin = `-- name: FixtureEnsureLogin :exec
@@ -175,56 +112,6 @@ func (q *Queries) FixtureOpenSession(ctx context.Context, arg FixtureOpenSession
 	var session_id string
 	err := row.Scan(&session_id)
 	return session_id, err
-}
-
-const fixtureRestoreTemporaryPassword = `-- name: FixtureRestoreTemporaryPassword :execrows
-UPDATE identity.membership_logins SET must_change_password = true, temporary_password_expires_at = $1::timestamptz
-WHERE membership_id = $2::uuid
-`
-
-type FixtureRestoreTemporaryPasswordParams struct {
-	ExpiresAt    pgtype.Timestamptz
-	MembershipID pgtype.UUID
-}
-
-func (q *Queries) FixtureRestoreTemporaryPassword(ctx context.Context, arg FixtureRestoreTemporaryPasswordParams) (int64, error) {
-	result, err := q.db.Exec(ctx, fixtureRestoreTemporaryPassword, arg.ExpiresAt, arg.MembershipID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const fixtureSetPermissionRequestPermission = `-- name: FixtureSetPermissionRequestPermission :execrows
-UPDATE identity.permission_requests SET permission_constant = $1::text WHERE id = $2::uuid
-`
-
-type FixtureSetPermissionRequestPermissionParams struct {
-	Permission string
-	ID         pgtype.UUID
-}
-
-func (q *Queries) FixtureSetPermissionRequestPermission(ctx context.Context, arg FixtureSetPermissionRequestPermissionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, fixtureSetPermissionRequestPermission, arg.Permission, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const fixtureSettlePassword = `-- name: FixtureSettlePassword :execrows
-UPDATE identity.membership_logins l
-SET    password_set_at = now() - interval '1 hour'
-FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
-WHERE  m.id = l.membership_id AND p.email = lower($1::text)
-`
-
-func (q *Queries) FixtureSettlePassword(ctx context.Context, email string) (int64, error) {
-	result, err := q.db.Exec(ctx, fixtureSettlePassword, email)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const readGUC = `-- name: ReadGUC :one

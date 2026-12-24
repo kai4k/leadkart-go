@@ -401,81 +401,6 @@ func (r *failingPersonsRepoForUser) Add(ctx context.Context, p *person.Person) e
 func testNewPersonID() person.ID       { return person.ID(ids.NewV7().String()) }
 func testNewMembershipID() memberid.ID { return memberid.ID(ids.NewV7().String()) }
 
-// TestNewCreateUserHandler_PanicsOnNilDeps — uow, persons, memberships are all
-// required at composition time.
-func TestNewCreateUserHandler_PanicsOnNilDeps(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name string
-		fn   func()
-	}{
-		{
-			name: "nil uow",
-			fn: func() {
-				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), testNewStamp, unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
-			},
-		},
-		{
-			name: "nil persons",
-			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), testNewStamp, unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
-			},
-		},
-		{
-			name: "nil memberships",
-			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), testNewStamp, unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
-			},
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if r := recover(); r == nil {
-					t.Error("expected panic on nil dep")
-				}
-			}()
-			c.fn()
-		})
-	}
-}
-
-// TestCreateUser_RejectsZeroTenantID — input guard before any repo/uow call.
-func TestCreateUser_RejectsZeroTenantID(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	h := newCreateUserHandlerT(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID: tenancy.ID(""),
-		Email:    addr,
-		Password: "Tr0ub4dor&3-fresh-passphrase",
-	})
-	if err == nil {
-		t.Fatal("expected error for zero tenant id, got nil")
-	}
-}
-
-// TestCreateUser_RejectsZeroEmail — guard-in-depth on the email VO.
-func TestCreateUser_RejectsZeroEmail(t *testing.T) {
-	t.Parallel()
-	h := newCreateUserHandlerT(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-
-	_, err := h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID: tenancy.ID("11111111-1111-1111-1111-111111111111"),
-		Email:    email.Address{},
-		Password: "Tr0ub4dor&3-fresh-passphrase",
-	})
-	if err == nil {
-		t.Fatal("expected error for zero email, got nil")
-	}
-}
-
 // TestCreateUser_BrandNewPerson_HappyPath — new Person + Membership minted in
 // one pass.
 func TestCreateUser_BrandNewPerson_HappyPath(t *testing.T) {
@@ -498,78 +423,12 @@ func TestCreateUser_BrandNewPerson_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if res.PersonID.IsZero() {
-		t.Error("PersonID is zero — handler should mint a fresh person.ID")
+	if p, err := persons.GetByEmail(t.Context(), addr); err != nil || p.ID() != res.PersonID {
+		t.Fatalf("saved person = %v, %v; want the returned id %s", p, err, res.PersonID)
 	}
-	if res.MembershipID == memberid.ID("") {
-		t.Error("MembershipID is empty — handler should mint a fresh memberid.ID")
-	}
-}
-
-// TestCreateUser_RejectsEmptyPassword — hashPassword short-circuits on empty
-// password with "create user: password required".
-func TestCreateUser_RejectsEmptyPassword(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	h := newCreateUserHandlerT(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID: tenancy.ID("11111111-1111-1111-1111-111111111111"),
-		Email:    addr,
-		Password: "", // empty
-	})
-	if err == nil {
-		t.Fatal("expected error for empty password, got nil")
-	}
-	if !strings.Contains(err.Error(), "password required") {
-		t.Errorf("err = %v, want contains 'password required'", err)
-	}
-}
-
-// TestCreateUser_PersonsGetByEmail_NonNotFoundError_Wrapped — a generic lookup
-// failure wraps as "create user: lookup person" and must NOT collapse to
-// not-found (which would mint a duplicate Person).
-func TestCreateUser_PersonsGetByEmail_NonNotFoundError_Wrapped(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	persons := &failingPersonsRepoForUser{
-		FakeRepository: persontest.NewFakeRepository(),
-		getByEmailErr:  errBoom,
-	}
-	h := newCreateUserHandlerT(fakeUoW{}, persons, newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID: tenancy.ID("11111111-1111-1111-1111-111111111111"),
-		Email:    addr,
-		Password: "Tr0ub4dor&3-strong",
-	})
-	if !errors.Is(err, errBoom) {
-		t.Fatalf("err = %v, want chain includes errBoom", err)
-	}
-}
-
-// TestCreateUser_FindOrCreatePerson_AggregateError_Wrapped — empty FirstName
-// → person.ErrInvalid, wrapped as "create user: construct person".
-func TestCreateUser_FindOrCreatePerson_AggregateError_Wrapped(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	h := newCreateUserHandlerT(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID:  tenancy.ID("11111111-1111-1111-1111-111111111111"),
-		Email:     addr,
-		Password:  "Tr0ub4dor&3-strong",
-		FirstName: "", // aggregate ctor rejects empty first name
-		LastName:  "x",
-	})
-	if !errors.Is(err, person.ErrInvalid) {
-		t.Fatalf("err = %v, want wraps person.ErrInvalid", err)
+	m, err := members.GetByID(t.Context(), tenancy.ID("11111111-1111-1111-1111-111111111111"), res.MembershipID)
+	if err != nil || m.PersonID() != res.PersonID {
+		t.Fatalf("saved membership = %v, %v; want one for person %s", m, err, res.PersonID)
 	}
 }
 

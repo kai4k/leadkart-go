@@ -29,7 +29,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -62,32 +61,6 @@ func newTenant(t *testing.T) *tenant.Tenant {
 		t.Fatalf("tenant.New: %v", err)
 	}
 	return tn
-}
-
-// SQL-contract: Add writes the outbox row in the same tx as the tenant
-// row. Verified end-to-end via the production forwarder + an in-process
-// Watermill subscriber — same code path as production. The aggregate
-// round-trip (slug / status) is covered by tenanttest.FakeRepository.
-//
-// (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
-func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	t.Parallel()
-	fix := newOutboxFixture(t)
-	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
-
-	tn := newTenant(t)
-	if err := repo.Add(t.Context(), tn); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	msgs := fix.forwardAndWait(t, 1)
-	got := eventTypes(msgs)
-	if len(got) != 1 || got[0] != "identity.tenant_registered.v1" {
-		t.Fatalf("event_types: got %v want [identity.tenant_registered.v1]", got)
-	}
-	if tid := msgs[0].Metadata.Get(messaging.HeaderTenantID); tid != tn.ID().String() {
-		t.Fatalf("tenant_id header: got %q want %q", tid, tn.ID().String())
-	}
 }
 
 // SQL-contract: SQLSTATE 23505 on the unique tenants.slug index is

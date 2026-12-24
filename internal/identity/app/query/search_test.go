@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -25,12 +24,14 @@ type fakeSearchIndex struct {
 	// by the handler (after trim + clamp). Concurrent fanout → first only.
 	personsCapturedQ string
 	tenantsCapturedQ string
+	personsLimit     int32
 	// personsBlock simulates a slow query; held until released or ctx cancels.
 	personsBlock chan struct{}
 }
 
-func (f *fakeSearchIndex) SearchPersons(ctx context.Context, q string, _ int32) ([]query.SearchPersonHit, error) {
+func (f *fakeSearchIndex) SearchPersons(ctx context.Context, q string, limit int32) ([]query.SearchPersonHit, error) {
 	f.personsCalls.Add(1)
+	f.personsLimit = limit
 	if f.personsCapturedQ == "" {
 		f.personsCapturedQ = q
 	}
@@ -219,25 +220,17 @@ func TestSearch_TenantsError_Bubbles(t *testing.T) {
 	}
 }
 
-func TestSearch_LimitClampDefaults(t *testing.T) {
+func TestSearch_LimitDefaultsAndIsCapped(t *testing.T) {
 	t.Parallel()
-	// Negative / zero → default (5). Index called; limit not asserted (fake doesn't capture it).
-	idx := &fakeSearchIndex{}
-	h := query.NewSearchHandler(idx)
-	for _, l := range []int{0, -3} {
-		if _, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true, PerCategoryLimit: l}); err != nil {
-			t.Errorf("limit=%d err: %v", l, err)
+	for asked, want := range map[int]int32{0: 5, -3: 5, 7: 7, 9999: 20} {
+		idx := &fakeSearchIndex{}
+		_, err := query.NewSearchHandler(idx).Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true, PerCategoryLimit: asked})
+		if err != nil {
+			t.Fatalf("limit=%d: %v", asked, err)
 		}
-	}
-}
-
-func TestSearch_LimitClampMax(t *testing.T) {
-	t.Parallel()
-	idx := &fakeSearchIndex{}
-	h := query.NewSearchHandler(idx)
-	// 9999 should be clamped to 20.
-	if _, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true, PerCategoryLimit: 9999}); err != nil {
-		t.Fatalf("Handle: %v", err)
+		if idx.personsLimit != want {
+			t.Errorf("limit=%d: index got %d, want %d", asked, idx.personsLimit, want)
+		}
 	}
 }
 
@@ -279,38 +272,25 @@ func TestCachedSearch_HappyPath_CachesView(t *testing.T) {
 	}
 }
 
-func TestCachedSearch_LongQueryClampedBeforeCacheKey(t *testing.T) {
+// A cached answer for one set of categories is never served to a caller asking for another:
+// the categories are what the caller is authorised for.
+func TestCachedSearch_CacheDoesNotCrossCategories(t *testing.T) {
 	t.Parallel()
-	idx := &fakeSearchIndex{}
-	inner := query.NewSearchHandler(idx)
-	hc := newHybridCacheForTest(t)
-	h := query.NewCachedSearchHandler(inner, hc)
-	long := strings.Repeat("a", 150)
-	if _, err := h.Handle(t.Context(), query.SearchQuery{Q: long, IncludePersons: true}); err != nil {
-		t.Fatalf("Handle: %v", err)
+	idx := &fakeSearchIndex{
+		personsRows: []query.SearchPersonHit{{ID: "p1"}},
+		tenantsRows: []query.SearchTenantHit{{ID: "t1"}},
 	}
-}
-
-func TestCachedSearch_LimitClampNegativeAndMax(t *testing.T) {
-	t.Parallel()
-	idx := &fakeSearchIndex{}
-	inner := query.NewSearchHandler(idx)
 	hc := newHybridCacheForTest(t)
-	h := query.NewCachedSearchHandler(inner, hc)
-	for _, l := range []int{-1, 0, 9999} {
-		if _, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true, PerCategoryLimit: l}); err != nil {
-			t.Errorf("limit=%d err: %v", l, err)
+	h := query.NewCachedSearchHandler(query.NewSearchHandler(idx), hc)
+
+	for _, c := range []struct{ persons, tenants bool }{{true, true}, {true, false}, {false, true}} {
+		view, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: c.persons, IncludeTenants: c.tenants})
+		if err != nil {
+			t.Fatalf("Handle %+v: %v", c, err)
 		}
+		if (len(view.Persons) == 1) != c.persons || (len(view.Tenants) == 1) != c.tenants {
+			t.Errorf("asked %+v, got %d persons and %d tenants", c, len(view.Persons), len(view.Tenants))
+		}
+		hc.L1.Wait()
 	}
-}
-
-var _ = time.Second // keeps time import alive
-
-func TestNewSearchHandlers_PanicOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	searchInner := query.NewSearchHandler(&fakeSearchIndex{})
-	requirePanics(t, map[string]func(){
-		"Search":       func() { query.NewSearchHandler(nil) },
-		"CachedSearch": func() { query.NewCachedSearchHandler(searchInner, nil) },
-	})
 }

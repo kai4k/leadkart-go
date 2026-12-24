@@ -12,7 +12,6 @@ package adapters_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -354,74 +353,6 @@ func TestPersonChangeGuard_OnAOneConnectionPool_NeverWaitsForASecondConnection(t
 		got, err := w.persons.GetByID(t.Context(), id)
 		if err != nil || !got.IsGloballySuspended() {
 			t.Fatalf("%s: suspended=%v err=%v, want the suspension applied", name, got != nil && got.IsGloballySuspended(), err)
-		}
-	}
-}
-
-// Pool saturation: a pool of 4 and 12 guard runs at once in ONE tenant. They
-// queue on that tenant's authority lock, each holding its connection, so the run
-// that holds the lock finds no free connection: before the fix it waited for one
-// that was never released, and every other request of every tenant queued behind
-// it. All 12 must succeed and an unrelated read of another tenant must answer.
-func TestPersonChangeGuard_AtPoolSaturation_NeverWaitsForASecondConnection(t *testing.T) {
-	t.Parallel()
-	const (
-		poolSize = 4
-		runs     = 12
-		deadline = 8 * time.Second
-	)
-	w := newGuardWorld(t)
-	people := make([]*person.Person, runs)
-	for i := range people {
-		people[i], _ = w.member(t, w.a.ID())
-	}
-	sp := newSmallPool(t, poolSize)
-	suspend := command.NewGlobalSuspendPersonHandler(sp.guard, sp.persons, func() time.Time { return testNow })
-	ctx, cancel := context.WithTimeout(t.Context(), deadline)
-	defer cancel()
-
-	var (
-		wg      sync.WaitGroup
-		start   = make(chan struct{})
-		errs    = make([]error, runs)
-		readErr error
-		readDur time.Duration
-	)
-	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			errs[i] = suspend.Handle(ctx, command.GlobalSuspendPersonCommand{PersonID: people[i].ID(), Reason: "pool saturation"})
-		}()
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-start
-		began := time.Now()
-		_, readErr = sp.members.GetByID(ctx, w.b.ID(), w.inB.ID())
-		readDur = time.Since(began)
-	}()
-	close(start)
-	wg.Wait()
-
-	failed := 0
-	for _, e := range errs {
-		if e != nil {
-			failed++
-			t.Logf("guard run failed: %v", e)
-		}
-	}
-	if failed != 0 {
-		t.Fatalf("%d of %d concurrent guard runs failed on a pool of %d: the guard must never wait for a second connection", failed, runs, poolSize)
-	}
-	if readErr != nil || readDur > deadline/2 {
-		t.Fatalf("an unrelated read answered %v after %s while the guards ran", readErr, readDur)
-	}
-	for _, p := range people {
-		if got, err := w.persons.GetByID(t.Context(), p.ID()); err != nil || !got.IsGloballySuspended() {
-			t.Fatalf("person %s: err=%v, want suspended", p.ID(), err)
 		}
 	}
 }

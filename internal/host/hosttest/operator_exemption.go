@@ -12,10 +12,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
-	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
-	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // seededRole is a role added the way an operator repair would: through the repositories,
@@ -48,20 +46,4 @@ func (f HTTPFixture) AddSeededRoleMember(t *testing.T, owner RegisteredTenant, p
 		t.Fatalf("assign role %s: %v", sr.Name, err)
 	}
 	return m
-}
-
-// mintMemberToken issues a platform-tenant token for m carrying exactly perms
-// (the member keeps its real, role-less membership).
-func (f HTTPFixture) MintMemberToken(t *testing.T, plat RegisteredTenant, m CreatedMember, perms ...string) string {
-	t.Helper()
-	session, stamp := identitytest.Session(t, f.Pool, m.PersonID, tenancy.ID(plat.TenantID))
-	tok, err := f.Issuer.Issue(jwt.IssueArgs{
-		PersonID: m.PersonID, TenantID: plat.TenantID, TenantSlug: tenancy.PlatformSlug,
-		MembershipID: m.MembershipID, SecurityStamp: stamp,
-		IsPlatform: true, Permissions: perms, FamilyID: session,
-	})
-	if err != nil {
-		t.Fatalf("mint: %v", err)
-	}
-	return tok
 }

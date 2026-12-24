@@ -34,9 +34,6 @@ SELECT count(*) FROM imports.inbox_rows WHERE import_id = sqlc.arg(import_id)::u
 -- name: CountStockRequestsOfSource :one
 SELECT count(*) FROM inventory.stock_requests WHERE source_id = sqlc.arg(source_id)::text;
 
--- name: CountCommandIdempotency :one
-SELECT count(*) FROM common.command_idempotency;
-
 -- name: ListAuditRowsOfRoute :many
 -- One request's audit rows, oldest first: the rows naming the route whose path value (when a name is given) is value.
 SELECT action, coalesce(user_id::text, '')::text AS user_id, coalesce(tenant_id::text, '')::text AS tenant_id, succeeded,
@@ -46,16 +43,6 @@ SELECT action, coalesce(user_id::text, '')::text AS user_id, coalesce(tenant_id:
 FROM   common.audit_log_entry
 WHERE  payload->>'route' = sqlc.arg(route)::text AND (sqlc.arg(name)::text = '' OR payload->'path_ids'->>sqlc.arg(name)::text = sqlc.arg(value)::text)
 ORDER  BY occurred_at_utc, id;
-
--- name: HoldMembershipLoginLock :one
--- Takes the member's login row lock (the first lock of the known-device login) and holds it to the end of the transaction.
-SELECT 1::int AS held FROM identity.membership_logins WHERE membership_id = sqlc.arg(member_id)::uuid FOR NO KEY UPDATE;
-
--- name: BackendPid :one
-SELECT pg_backend_pid()::int AS pid;
-
--- name: DeleteLoginDeviceTrustOfMember :execrows
-DELETE FROM identity.login_device_trust WHERE membership_id = sqlc.arg(member_id)::uuid;
 
 -- name: AgeMemberHandover :exec
 UPDATE identity.member_handovers SET created_at = now() - interval '20 minutes' WHERE id = sqlc.arg(id)::uuid;

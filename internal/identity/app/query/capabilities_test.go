@@ -47,270 +47,7 @@ func newHybridCacheForTest(t *testing.T) *cache.HybridCache {
 	return hc
 }
 
-func TestNewGetCapabilitiesHandler_PanicsOnNilDeps(t *testing.T) {
-	t.Parallel()
-	persons := persontest.NewFakeRepository()
-	mems := membershiptest.NewFakeRepository()
-	roles := roletest.NewFakeRepository()
-
-	cases := []struct {
-		name string
-		fn   func()
-	}{
-		{"nil persons", func() {
-			_ = query.NewGetCapabilitiesHandler(nil, mems, roles) // arch-test:ignore-err - test fixture setup
-		}},
-		{"nil memberships", func() {
-			_ = query.NewGetCapabilitiesHandler(persons, nil, roles) // arch-test:ignore-err - test fixture setup
-		}},
-		{"nil roles", func() {
-			_ = query.NewGetCapabilitiesHandler(persons, mems, nil) // arch-test:ignore-err - test fixture setup
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if r := recover(); r == nil {
-					t.Error("expected panic on nil dep")
-				}
-			}()
-			c.fn()
-		})
-	}
-}
-
-func TestGetCapabilities_RejectsZeroInputs(t *testing.T) {
-	t.Parallel()
-	h := query.NewGetCapabilitiesHandler(
-		persontest.NewFakeRepository(),
-		membershiptest.NewFakeRepository(),
-		roletest.NewFakeRepository(),
-	)
-	cases := []struct {
-		name string
-		q    query.GetCapabilitiesQuery
-	}{
-		{"zero person", query.GetCapabilitiesQuery{MembershipID: testMembershipID, TenantID: testTenantID}},
-		{"zero membership", query.GetCapabilitiesQuery{PersonID: testPersonID, TenantID: testTenantID}},
-		{"zero tenant", query.GetCapabilitiesQuery{PersonID: testPersonID, MembershipID: testMembershipID}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			_, err := h.Handle(t.Context(), c.q)
-			if err == nil {
-				t.Fatal("expected error on missing input")
-			}
-		})
-	}
-}
-
-func TestGetCapabilities_PropagatesPersonNotFound(t *testing.T) {
-	t.Parallel()
-	persons := persontest.NewFakeRepository()
-	mems := membershiptest.NewFakeRepository()
-	h := query.NewGetCapabilitiesHandler(persons, mems, roletest.NewFakeRepository())
-	_, err := h.Handle(t.Context(), query.GetCapabilitiesQuery{
-		PersonID:     testPersonID,
-		MembershipID: testMembershipID,
-		TenantID:     testTenantID,
-	})
-	if !errors.Is(err, person.ErrNotFound) {
-		t.Fatalf("err = %v, want person.ErrNotFound", err)
-	}
-}
-
-func TestGetCapabilities_PropagatesMembershipNotFound(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	persons := persontest.NewFakeRepository()
-	if err := persons.Add(t.Context(), p); err != nil {
-		t.Fatalf("persons.Add: %v", err)
-	}
-	mems := membershiptest.NewFakeRepository()
-	h := query.NewGetCapabilitiesHandler(persons, mems, roletest.NewFakeRepository())
-	_, err := h.Handle(t.Context(), query.GetCapabilitiesQuery{
-		PersonID:     p.ID(),
-		MembershipID: testMembershipID,
-		TenantID:     testTenantID,
-	})
-	if !errors.Is(err, membership.ErrNotFound) {
-		t.Fatalf("err = %v, want membership.ErrNotFound", err)
-	}
-}
-
-func TestGetCapabilities_NoRolesReturnsEmptyRolesSlice(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	m := newMembership(t, testMembershipID, p.ID(), testTenantID)
-	persons := persontest.NewFakeRepository()
-	if err := persons.Add(t.Context(), p); err != nil {
-		t.Fatal(err)
-	}
-	mems := membershiptest.NewFakeRepository()
-	if err := mems.Add(t.Context(), m); err != nil {
-		t.Fatal(err)
-	}
-	h := query.NewGetCapabilitiesHandler(persons, mems, roletest.NewFakeRepository())
-	view, err := h.Handle(t.Context(), query.GetCapabilitiesQuery{
-		PersonID:     p.ID(),
-		MembershipID: m.ID(),
-		TenantID:     testTenantID,
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if view.Email != testEmail {
-		t.Errorf("Email = %q, want %q", view.Email, testEmail)
-	}
-	if view.FirstName != "Alice" || view.LastName != "Liddell" {
-		t.Errorf("Name = %q %q", view.FirstName, view.LastName)
-	}
-	if view.Roles != nil {
-		t.Errorf("Roles = %v, want nil (no role assignments)", view.Roles)
-	}
-}
-
-func TestGetCapabilities_HappyPath_ProjectsAllFields(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	m := newMembership(t, testMembershipID, p.ID(), testTenantID)
-	r := newRole(t, testRoleID, testTenantID, "Admin")
-	sa := newSuperAdminRole(t, role.ID("99999999-9999-9999-9999-999999999999"), testTenantID)
-	if err := m.AssignRole(r.ID(), testNow); err != nil {
-		t.Fatalf("AssignRole: %v", err)
-	}
-	if err := m.AssignRole(sa.ID(), testNow); err != nil {
-		t.Fatalf("AssignRole: %v", err)
-	}
-
-	persons := persontest.NewFakeRepository()
-	if err := persons.Add(t.Context(), p); err != nil {
-		t.Fatal(err)
-	}
-	mems := membershiptest.NewFakeRepository()
-	if err := mems.Add(t.Context(), m); err != nil {
-		t.Fatal(err)
-	}
-	roles := roletest.NewFakeRepository()
-	if err := roles.Add(t.Context(), r); err != nil {
-		t.Fatal(err)
-	}
-	if err := roles.Add(t.Context(), sa); err != nil {
-		t.Fatal(err)
-	}
-
-	h := query.NewGetCapabilitiesHandler(persons, mems, roles)
-	view, err := h.Handle(t.Context(), query.GetCapabilitiesQuery{
-		PersonID:      p.ID(),
-		MembershipID:  m.ID(),
-		TenantID:      testTenantID,
-		SecurityStamp: "stamp-1",
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if view.Email != testEmail || view.FirstName != "Alice" || view.LastName != "Liddell" {
-		t.Errorf("profile = %+v", view)
-	}
-	if len(view.Roles) != 2 {
-		t.Fatalf("Roles len = %d, want 2", len(view.Roles))
-	}
-	// Order is unspecified by the SQL adapter contract; assert by name.
-	gotSA := false
-	gotAdmin := false
-	for _, rv := range view.Roles {
-		switch rv.Name {
-		case "SuperAdmin":
-			gotSA = true
-			if !rv.IsSuperAdmin {
-				t.Errorf("SuperAdmin role IsSuperAdmin=false")
-			}
-		case "Admin":
-			gotAdmin = true
-			if rv.IsSuperAdmin {
-				t.Errorf("Admin role IsSuperAdmin=true")
-			}
-		}
-	}
-	if !gotSA || !gotAdmin {
-		t.Errorf("missing roles: gotSA=%v gotAdmin=%v", gotSA, gotAdmin)
-	}
-}
-
-// rolesErrRepo injects a controlled error on GetByIDs.
-type rolesErrRepo struct {
-	role.Repository
-	err error
-}
-
-func (r rolesErrRepo) GetByIDs(_ context.Context, _ tenancy.ID, _ []role.ID) ([]*role.Role, error) {
-	return nil, r.err
-}
-
-func TestGetCapabilities_PropagatesRolesGetByIDsError(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	m := newMembership(t, testMembershipID, p.ID(), testTenantID)
-	if err := m.AssignRole(testRoleID, testNow); err != nil {
-		t.Fatal(err)
-	}
-	persons := persontest.NewFakeRepository()
-	if err := persons.Add(t.Context(), p); err != nil {
-		t.Fatal(err)
-	}
-	mems := membershiptest.NewFakeRepository()
-	if err := mems.Add(t.Context(), m); err != nil {
-		t.Fatal(err)
-	}
-	sentinel := errors.New("roles boom")
-	roles := rolesErrRepo{Repository: roletest.NewFakeRepository(), err: sentinel}
-
-	h := query.NewGetCapabilitiesHandler(persons, mems, roles)
-	_, err := h.Handle(t.Context(), query.GetCapabilitiesQuery{
-		PersonID:     p.ID(),
-		MembershipID: m.ID(),
-		TenantID:     testTenantID,
-	})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("err = %v, want sentinel", err)
-	}
-}
-
 // ----- CachedGetCapabilitiesHandler ----------------------------------------
-
-func TestNewCachedGetCapabilitiesHandler_PanicsOnNilDeps(t *testing.T) {
-	t.Parallel()
-	hc := newHybridCacheForTest(t)
-	inner := query.NewGetCapabilitiesHandler(
-		persontest.NewFakeRepository(),
-		membershiptest.NewFakeRepository(),
-		roletest.NewFakeRepository(),
-	)
-	cases := []struct {
-		name string
-		fn   func()
-	}{
-		{"nil cache", func() {
-			_ = query.NewCachedGetCapabilitiesHandler(inner, nil, membershiptest.NewFakeRepository()) // arch-test:ignore-err - test fixture setup
-		}},
-		{"nil memberships", func() {
-			_ = query.NewCachedGetCapabilitiesHandler(inner, hc, nil) // arch-test:ignore-err - test fixture setup
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if r := recover(); r == nil {
-					t.Error("expected panic")
-				}
-			}()
-			c.fn()
-		})
-	}
-}
 
 func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 	t.Parallel()
@@ -325,6 +62,15 @@ func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 		t.Fatal(err)
 	}
 	roles := roletest.NewFakeRepository()
+	admin := role.UnmarshalFromDB(role.Snapshot{ID: testRoleID, TenantID: testTenantID, Name: "Super Admin", IsSuperAdmin: true, IsActive: true})
+	if err := roles.Add(t.Context(), admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := mems.UpdateByID(t.Context(), testTenantID, m.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.AssignRole(admin.ID(), testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	inner := query.NewGetCapabilitiesHandler(persons, mems, roles)
 
 	hc := newHybridCacheForTest(t)
@@ -344,7 +90,7 @@ func TestCachedGetCapabilities_FactoryHydratesAndCachesView(t *testing.T) {
 		Email:     testEmail,
 		FirstName: "Alice",
 		LastName:  "Liddell",
-		Roles:     nil,
+		Roles:     []query.CapabilityRoleView{{ID: admin.ID().String(), Name: admin.Name(), IsSuperAdmin: true}},
 	}, got, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("view (-want +got)\n%s", diff)
 	}

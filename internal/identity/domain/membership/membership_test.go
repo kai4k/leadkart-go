@@ -388,6 +388,9 @@ func TestMarkLeft_NeedsAReason(t *testing.T) {
 	if err := m.MarkLeft("  ", membership.HandoverPlan{}, testNow); !errors.Is(err, membership.ErrInvalid) {
 		t.Fatalf("MarkLeft with a blank reason = %v, want ErrInvalid", err)
 	}
+	if err := m.MarkLeft("left\u202etomorrow", membership.HandoverPlan{}, testNow); !errors.Is(err, humantext.ErrInvalidCharacters) {
+		t.Fatalf("MarkLeft with a direction override in the reason = %v, want ErrInvalidCharacters", err)
+	}
 	if m.Status() != membership.StatusActive || len(m.PullEvents()) != 0 {
 		t.Errorf("a refused MarkLeft changed the member: %v", m.Status())
 	}
