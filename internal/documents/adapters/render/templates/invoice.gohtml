@@ -1,0 +1,20 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Tax invoice</h2>
+<div class="facts">
+<div>Invoice number: {{.Data.Meta.Number}}</div>
+<div>Invoice date: {{date .Data.Meta.Date}}</div>
+{{with .Data.DueOn}}<div>Due date: {{date .}}</div>{{end}}
+{{with .Data.TermsDays}}<div>Payment terms: {{.}} days</div>{{end}}
+<div>Place of supply: {{.Data.PlaceName}} ({{.Data.PlaceOfSupply}})</div>
+</div>
+<div class="parties">{{template "party" .Data.BillTo}}{{template "party" .Data.ShipTo}}</div>
+{{template "lines" .Data.Lines}}
+{{template "taxSummary" .Data.TaxRows}}
+{{template "totals" .Data.Totals}}
+{{template "einvoice" .}}
+{{template "eway" .}}
+{{template "payment" .Data.Payment}}
+{{template "terms" .Data.Terms}}
+{{template "signature" .Data.Letterhead}}
+{{- end}}

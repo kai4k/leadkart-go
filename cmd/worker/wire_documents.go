@@ -1,4 +1,5 @@
-// wire_documents.go — the composition root of the documents module (ADR 0091): its object store.
+// wire_documents.go — the composition root of the documents module (ADR 0091): its object store and the
+// pre-render of the sales documents at issue.
 
 package main
 
@@ -6,9 +7,14 @@ import (
 	"context"
 	"fmt"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
+	documentssubscribers "github.com/leadkart/leadkart-go/internal/documents/ports/subscribers"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
 
 // wireObjectStore builds the documents' object store. In production it also checks the bucket keeps
@@ -28,4 +34,20 @@ func wireObjectStore(ctx context.Context, cfg config.AppConfig) (documentsapp.Ob
 		}
 	}
 	return store, nil
+}
+
+// wireDocuments subscribes the pre-render over the same engine the API prints with.
+func wireDocuments(deps hostDeps) (moduleWiring, error) {
+	store := deps.Files
+	if store == nil {
+		store = objectstore.Unconfigured{}
+	}
+	// The pre-render reads at all scope, so the reporting tree is only asked for by the API.
+	app, err := bridges.NewDocuments(deps.Documents, deps.Tx,
+		identityadapters.NewReportingTreePG(deps.Tx, deps.Log, otel.Meter(identityadapters.ReportingTreeMeterName)), store, deps.Now)
+	if err != nil {
+		return moduleWiring{}, err
+	}
+	return moduleWiring{handlers: documentssubscribers.Handlers(
+		documentssubscribers.NewPrerender(app.Commands.RenderDocument, deps.Log))}, nil
 }

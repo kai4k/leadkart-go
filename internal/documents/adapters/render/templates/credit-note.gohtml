@@ -1,0 +1,23 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>{{.Data.Meta.Title}}</h2>
+<div class="facts">
+<div>Number: {{.Data.Meta.Number}}</div>
+<div>Date: {{date .Data.Meta.Date}}</div>
+<div>Against invoice {{.Data.InvoiceNumber}} dated {{date .Data.InvoiceDate}}</div>
+{{with .Data.Reason}}<div>Reason: {{.}}</div>{{end}}
+</div>
+<div class="parties">{{template "party" .Data.BillTo}}</div>
+<table class="lines">
+<thead>
+<tr><th>Line</th><th>Item</th><th>HSN</th><th class="num">GST</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th></tr>
+</thead>
+<tbody>
+{{range .Data.Lines -}}
+<tr><td>{{.No}}</td><td>{{.Description}}</td><td>{{.HSN}}</td><td class="num">{{bps .GSTRateBps}}</td><td class="num">{{money .TaxablePaise}}</td><td class="num">{{money .CGSTPaise}}</td><td class="num">{{money .SGSTPaise}}</td><td class="num">{{money .IGSTPaise}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+{{template "totals" .Data.Totals}}
+{{template "signature" .Data.Letterhead}}
+{{- end}}

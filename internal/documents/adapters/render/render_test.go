@@ -215,3 +215,69 @@ func TestTemplates_PurchaseGolden(t *testing.T) {
 		})
 	}
 }
+
+func salesSamples() map[string]printdoc.Picturer {
+	sheet := func(title, number string) printdoc.Sheet {
+		return printdoc.Sheet{Letterhead: sampleData().Letterhead, Meta: printdoc.Meta{Title: title, Number: number, Date: "2026-12-01"}}
+	}
+	buyer := printdoc.Party{Title: "Bill to", Name: "City Medicos", AddressLines: []string{"Mall Road"}, StateCode: "02", GSTIN: "02AAACM1234A1Z5", DrugLicences: "HP-20B-1"}
+	line := printdoc.Line{
+		No: 1, Description: "Paracetamol", HSN: "3004", Unit: "PAC", Quantity: 10, UnitMRPPaise: 2000, RatePaise: 1000, GSTRateBps: 1200,
+		TaxablePaise: 10000, CGSTPaise: 600, SGSTPaise: 600, AmountPaise: 11200,
+		Batches: []printdoc.Batch{{Number: "B1", ExpiryMonth: "2028-05", ManufacturedOn: "2026-06-01", MRPPaise: 2000, Quantity: 10}},
+	}
+	invoiceSheet := sheet("Tax invoice", "INV/26-27/0001")
+	invoiceSheet.Payment = &printdoc.Payment{BankLines: []string{"Account number: 501000"}, UPIID: "acme@hdfc"}
+	totals := printdoc.Totals{SubtotalPaise: 10000, CGSTPaise: 600, SGSTPaise: 600, GrandTotalPaise: 11200}
+	return map[string]printdoc.Picturer{
+		"invoice": &sources.InvoiceData{
+			Sheet: invoiceSheet, BillTo: buyer, ShipTo: buyer, DueOn: "2026-12-31", TermsDays: 30,
+			PlaceOfSupply: "02", PlaceName: "Himachal Pradesh", Lines: []printdoc.Line{line},
+			TaxRows: []printdoc.TaxRow{{HSN: "3004", RateBps: 1200, TaxablePaise: 10000, CGSTPaise: 600, SGSTPaise: 600, TaxPaise: 1200}},
+			Totals:  totals, Terms: printdoc.Terms{Declaration: "True and correct.", Jurisdiction: "Solan"},
+		},
+		"credit-note": &sources.CreditNoteData{
+			Sheet: sheet("Cancellation note", "CN-0001"), BillTo: buyer, InvoiceNumber: "INV/26-27/0001", InvoiceDate: "2026-11-02",
+			Reason: "Order cancelled", Totals: totals,
+			Lines: []query.CreditLineFacts{{No: 1, Description: "Paracetamol", HSN: "3004", GSTRateBps: 1200, TaxablePaise: 10000, CGSTPaise: 600, SGSTPaise: 600}},
+		},
+		"receipt": &sources.ReceiptData{
+			Sheet: sheet("Receipt", "RCT-0001"), Customer: buyer, Cancelled: true, AmountPaise: 15000, Method: "upi", Reference: "UTR9",
+			Applications: []query.ApplicationFacts{{Number: "INV/26-27/0001", AmountPaise: 11200}}, OnAccountPaise: 3800,
+		},
+		"packing-slip": &sources.PackingSlipData{
+			Sheet: sheet("Packing slip", "SO-1"), ShipTo: buyer, OrderNumber: "SO-1", InvoiceNumber: "INV/26-27/0001",
+			Lines: []printdoc.Line{line}, Boxes: 2, WeightGrams: 1500, Carrier: "BlueDart", Docket: "D123", DispatchedOn: "2026-12-02",
+		},
+	}
+}
+
+func TestTemplates_SalesGolden(t *testing.T) {
+	t.Parallel()
+	kit, err := New()
+	require.NoError(t, err)
+	mustSay := map[string][]string{
+		"invoice":      {"Place of supply: Himachal Pradesh (02)", "Due date: 31 Dec 2026", "Mfg 1 Jun 2026", "B1", "acme@hdfc", "Solan"},
+		"credit-note":  {"Cancellation note", "Against invoice INV/26-27/0001 dated 2 Nov 2026", "Reason: Order cancelled"},
+		"receipt":      {"Cancelled", "UTR9", "INV/26-27/0001", "Kept on account"},
+		"packing-slip": {"Docket number: D123", "Boxes: 2", "B1 (10)", "Dispatch date: 2 Dec 2026"},
+	}
+	for name, data := range salesSamples() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			page, err := kit.Render(name, data, "Original")
+			require.NoError(t, err)
+			got := strings.ReplaceAll(string(page.Index), "\r\n", "\n")
+			golden := "testdata/golden/" + name + ".html"
+			if *update {
+				require.NoError(t, os.WriteFile(golden, []byte(got), 0o600))
+			}
+			want, err := os.ReadFile(golden)
+			require.NoError(t, err)
+			assert.Equal(t, strings.ReplaceAll(string(want), "\r\n", "\n"), got)
+			for _, line := range mustSay[name] {
+				assert.Contains(t, got, line)
+			}
+		})
+	}
+}

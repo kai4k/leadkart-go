@@ -31,6 +31,10 @@ var documentTemplates = map[string]sheetTemplate{
 	"debit-note":       {file: "debit-note.gohtml"},
 	"job-work-challan": {file: "job-work-challan.gohtml"},
 	"deposit-slip":     {file: "deposit-slip.gohtml"},
+	"invoice":          {file: "invoice.gohtml"},
+	"credit-note":      {file: "credit-note.gohtml"},
+	"receipt":          {file: "receipt.gohtml"},
+	"packing-slip":     {file: "packing-slip.gohtml"},
 }
 
 type parsed struct {

@@ -94,8 +94,10 @@ func upiURI(upiID, payee string, paise int64, note string) string {
 	return uri + "&cu=INR&tn=" + escape(note)
 }
 
-// upiQR draws the pay link as a QR code PNG.
-func upiQR(upiID, payee string, paise int64, note string) ([]byte, error) {
+// UPIQR draws the pay link as a QR code PNG.
+//
+// arch-test:exported-for-wiring
+func UPIQR(upiID, payee string, paise int64, note string) ([]byte, error) {
 	code, err := qr.Encode(upiURI(upiID, payee, paise, note), qr.M)
 	if err != nil {
 		return nil, fmt.Errorf("render: upi qr: %w", err)

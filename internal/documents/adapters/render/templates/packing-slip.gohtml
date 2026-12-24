@@ -1,0 +1,28 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Packing slip</h2>
+<div class="facts">
+<div>Order: {{.Data.OrderNumber}}</div>
+<div>Invoice: {{.Data.InvoiceNumber}}</div>
+{{with .Data.DispatchedOn}}<div>Dispatch date: {{date .}}</div>{{end}}
+{{with .Data.Carrier}}<div>Carrier: {{.}}</div>{{end}}
+{{with .Data.Docket}}<div>Docket number: {{.}}</div>{{end}}
+{{with .Data.Boxes}}<div>Boxes: {{.}}</div>{{end}}
+{{with .Data.WeightGrams}}<div>Weight: {{.}} g</div>{{end}}
+</div>
+<div class="parties">{{template "party" .Data.ShipTo}}</div>
+<table class="lines">
+<thead><tr><th>#</th><th>Item</th><th>Batch</th><th>Exp.</th><th class="num">Qty</th></tr></thead>
+<tbody>
+{{range .Data.Lines -}}
+<tr>
+<td>{{.No}}</td>
+<td>{{.Description}}</td>
+<td>{{range .Batches}}<div>{{.Number}} ({{.Quantity}})</div>{{end}}</td>
+<td>{{range .Batches}}<div>{{month .ExpiryMonth}}</div>{{end}}</td>
+<td class="num">{{.Quantity}} {{.Unit}}</td>
+</tr>
+{{end -}}
+</tbody>
+</table>
+{{- end}}
