@@ -101,25 +101,6 @@ func b2RegisterCmd(t *testing.T) command.RegisterTenantCommand {
 
 // ----- error-injecting fakes ----------------------------------------------
 
-// b2RegTenantRepo injects a per-call error on Add.
-type b2RegTenantRepo struct {
-	*tenanttest.FakeRepository
-	errOnAdd error
-}
-
-func newB2RegTenantRepo() *b2RegTenantRepo {
-	return &b2RegTenantRepo{FakeRepository: tenanttest.NewFakeRepository()}
-}
-
-func (r *b2RegTenantRepo) Add(ctx context.Context, t *tenant.Tenant) error {
-	if r.errOnAdd != nil {
-		err := r.errOnAdd
-		r.errOnAdd = nil
-		return err
-	}
-	return r.FakeRepository.Add(ctx, t)
-}
-
 // b2RegPersonRepo injects per-call errors on GetByEmail + Add.
 type b2RegPersonRepo struct {
 	*persontest.FakeRepository

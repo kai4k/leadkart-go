@@ -25,3 +25,13 @@ path (under internal/identity) | verdict | reason | proven now
 | app/command/saved_views_test.go | keep | payload whitelist and locked save | same file |
 | app/command/save_preferences_test.go | keep | concurrent save, invalid writes nothing | same file |
 | app/command/tenant_updates_test.go | keep, trimmed | only the platform-tenant guard (and its fail-closed error) is a handler rule | domain/tenant (TestUpdateProfile_*, TestNewStatutory_*, TestUpdateSettings_*, TestSuspend_*, TestActivate_*); common/gst |
+| app/command/transfer_reports_test.go | keep | bulk reassignment orchestration and authority | same file |
+| app/command/user_activation_test.go | keep | temporary passwords, takeover, impersonation, rollback | same file |
+| app/command/user_authz_test.go | keep, trimmed | authority, stale form, session rules; removed zero-id input table | same file; domain/membership (TestAssignManager_RejectsSelfReference) |
+| app/command/user_create_test.go | keep, trimmed | password policy, who may add users, e-mail disclosure; removed constructor-panic and error-wrapping tests | same file |
+| app/command/user_management_test.go | keep, trimmed | login ending, last owner, reset budget; removed input, nil-repo, not-found and forwarding tests | same file; domain/person (TestUpdateProfile_*) |
+| app/command/role_management_test.go | keep | role policy, tenant lock, token rotation | same file |
+| app/command/authority_support_test.go | keep, trimmed | shared helpers; unused ones removed | compile + lint |
+| app/command/fixture_integration_test.go | delete | no integration test left in app/command | adapters fixtures |
+| domain/companylicence/licence_test.go | merge | stale-version rule added (replaces the handler-level drug_licences test) | same file |
+| adapters/company_licence_repository_pg_integration_test.go | keep (new) | SQL: unique number, limit, tenant scope | same file |

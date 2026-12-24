@@ -3,6 +3,7 @@
 package adapters_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -16,9 +17,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 )
 
+// SQL-contract: the unique licence number, the per-company limit and tenant scoping.
 func TestCompanyLicenceRepository_LimitDuplicateAndTenantIsolation(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
 	tx := pg.NewTransactor(repoFixture(t))
 	tenants := adapters.NewTenantRepository(repoFixture(t), tx)
 	repo := adapters.NewCompanyLicenceRepository(tx)

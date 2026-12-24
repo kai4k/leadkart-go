@@ -221,12 +221,6 @@ func superActor(t *testing.T) authority.Actor {
 	return a
 }
 
-// testAdminActor is a rank-Admin actor for tests whose targets hold no role.
-func testAdminActor(t *testing.T) authority.Actor {
-	t.Helper()
-	return actorAs(t, memberid.ID(awID(9997)), authority.RankAdmin, tenantAdminEffective()...)
-}
-
 type handlers struct {
 	assign   command.AssignUserRoleHandler
 	revoke   command.RevokeUserRoleHandler
@@ -623,12 +617,6 @@ func TestRemoveUserManager_JuniorCannotUnlinkSenior(t *testing.T) {
 	if err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatalf("the manager themself: %v", err)
 	}
-}
-
-// emptyGuard is a PersonChangeGuard over repositories that hold no
-// memberships: for handler tests that do not exercise the last-owner guard.
-func emptyGuard() command.PersonChangeGuard {
-	return command.NewPersonChangeGuard(fakeUoW{}, &fakeAuthorityLock{}, membershiptest.NewFakeRepository(), roletest.NewFakeRepository(), anyPersons{}, logintest.NewFakeRepository(), testNewStamp, awClock)
 }
 
 // seedAdmin adds an Administrator role and an active member holding it to the
