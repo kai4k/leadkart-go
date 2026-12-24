@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -34,6 +35,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
 // testNow is the deterministic instant test fixtures pass to domain
@@ -174,10 +176,13 @@ func NewHTTPFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade b
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
+	purchase := host.WirePurchase(DepsOf(pool, time.Now))
 	srv := httptest.NewServer(host.ArgonClientContext(trusted)(host.NewServer(SilentLogger(), wiring.App, host.WirePlatform(DepsOf(pool, now)), host.WireInventory(DepsOf(pool, nil)), host.WireCrm(DepsOf(pool, now)), host.WireTasks(DepsOf(pool, nil)), host.WireDispatch(DepsOf(pool, nil)), host.WireOrders(DepsOf(pool, appsNow)), host.WireNotifications(DepsOf(pool, nil)), host.WireCompanySettings(DepsOf(pool, appsNow)), wiring.Issuer, wiring.StampValidator,
 		host.WithAudit(audit.NewWriter(pool, SilentLogger(), time.Now), SilentLogger(), otel.GetMeterProvider(), time.Now),
 		host.WithHome(host.WireHome(DepsOf(pool, homeNow))),
-		host.WithPurchase(host.WirePurchase(DepsOf(pool, time.Now))))))
+		host.WithPurchase(purchase),
+		host.WithExports(host.WireExports(DepsOf(pool, time.Now), &MemoryObjects{Objects: map[string][]byte{}},
+			exportsbuilders.From(exportfiles.ITC04(purchase.Queries.Itc04)))))))
 	t.Cleanup(srv.Close)
 	return HTTPFixture{
 		URL:     srv.URL,

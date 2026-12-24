@@ -14461,37 +14461,44 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-returns/export:
-    get:
+    post:
       tags: [purchase]
-      summary: Download one ITC-04 table as CSV
+      summary: Ask for one ITC-04 table as CSV
       x-required-permissions: [purchase.jobwork.read, purchase.jobwork.export]
       description: |
-        One table of the ITC-04 return of `from` to `to` (at most 366 days), one table per file, in the
-        offline tool's columns: rupees with two decimals, dd-mm-yyyy dates, the state only for an
-        unregistered job worker, every text cell neutralised against formula injection. Gates
-        `purchase.jobwork.read` and `purchase.jobwork.export`. The caller's own company only
-        (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation session
+        Asks for one table of the ITC-04 return of `from` to `to` (at most 366 days) as a file built by
+        a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then `GET /api/v1/exports/{id}/file`. One
+        table per file, in the offline tool's columns: rupees with two decimals, dd-mm-yyyy dates, the
+        state only for an unregistered job worker, every text cell neutralised against formula
+        injection. Gates `purchase.jobwork.read` and `purchase.jobwork.export`. The caller's own company
+        only (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation session
         (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
-        One export at a time per member, two per company, four per process. A client that reads
-        nothing for 30 seconds is cut off. `HEAD` answers `405`.
+        The same ask while it is pending answers the pending id.
       parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: table, in: query, required: true, schema: { type: string, enum: ['4', '5A'] } }
       responses:
-        '200':
-          description: The file, sent as an attachment
-          headers:
-            Content-Disposition:
-              schema: { type: string }
+        '202':
+          description: The export is queued
           content:
-            text/csv:
-              schema: { type: string }
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { description: "`export_too_large` (with `max_rows`), `period_too_large` or `missing_field` (the company's GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '429': { description: "`export_busy` (the member's, the company's or the process's export slots are taken, as `message` says; `Retry-After`) or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`period_too_large`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans/{challanId}:
     get:
@@ -15364,14 +15371,6 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/RowCapProblem' }
-    ExportBusy:
-      description: '`export_busy`: one export at a time per member, two per company, four per process; `message` says which is taken. Try again after `Retry-After`.'
-      headers:
-        Retry-After:
-          schema: { type: integer, example: 5 }
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
     MutationCommittedNoBody:
       description: >-
         The write committed and the caller gets no body (ADR 0074): the caller may write the resource

@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 
 	"github.com/xuri/excelize/v2"
-
-	"github.com/leadkart/leadkart-go/internal/common/listquery"
 )
 
 // BookSheet is one sheet of a book, its rows already read.
@@ -20,54 +17,22 @@ type BookSheet struct {
 	Totals  bool
 }
 
-// Book is an XLSX file of several sheets.
-type Book struct {
-	Stem       string
-	List       *listquery.ListSpec
-	TextParams []string
-	// Fail answers an error of the loader; nil is a 500.
-	Fail func(w http.ResponseWriter, r *http.Request, err error)
-}
-
 // BookLoader reads the sheets of a book, no more than limit rows in all.
 type BookLoader func(ctx context.Context, limit int) ([]BookSheet, error)
 
-// RunBook answers book as one XLSX file of at most [MaxXLSXRows] rows; format
-// may be left out. load runs inside the slot and under the deadline.
-func RunBook(ex *Exporter, w http.ResponseWriter, r *http.Request, book Book, load BookLoader, offsetMinutes int, note Note) {
-	q := r.URL.Query()
-	params := AuditParams(q, book.List, book.TextParams)
-	if raw := q.Get("format"); raw != "" {
-		if _, refusal := ParseFormat(raw, FormatXLSX); refusal != nil {
-			note(r.Context(), Outcome{Params: params, Refused: true})
-			refusal.Write(w)
-			return
-		}
+// WriteBook writes the sheets load reads as one XLSX file of at most [MaxXLSXRows] rows.
+func (ex *Exporter) WriteBook(ctx context.Context, w io.Writer, load BookLoader) (int, error) {
+	loaded, err := load(ctx, MaxXLSXRows+1)
+	if err != nil {
+		return 0, fmt.Errorf("tablehttp: load book: %w", err)
 	}
-	ex.send(w, r, download{
-		format: FormatXLSX, params: params, contentType: contentTypes[FormatXLSX], fail: book.Fail,
-		name: ex.fileName(book.Stem, FormatXLSX, offsetMinutes),
-		prepare: func(ctx context.Context) (writeFunc, *Refusal, error) {
-			loaded, err := load(ctx, MaxXLSXRows+1)
-			if err != nil {
-				return nil, nil, err
-			}
-			rows := 0
-			for _, s := range loaded {
-				rows += len(s.Rows)
-			}
-			if rows > MaxXLSXRows {
-				return nil, tooLarge(FormatXLSX, "narrow the filters"), nil
-			}
-			return func(_ context.Context, w io.Writer, flush func() error) (int, error) {
-				return writeSheets(w, flush, loaded)
-			}, nil, nil
-		},
-	}, note)
-}
-
-func writeSheets(w io.Writer, flush func() error, loaded []BookSheet) (int, error) {
 	total := 0
+	for _, s := range loaded {
+		total += len(s.Rows)
+	}
+	if total > MaxXLSXRows {
+		return 0, errOverCap
+	}
 	sheets := make([]sheet, len(loaded))
 	for i, s := range loaded {
 		sheets[i] = sheet{name: s.Name, columns: s.Columns, totals: s.Totals, rows: func(add func([]Cell) error) error {
@@ -75,15 +40,14 @@ func writeSheets(w io.Writer, flush func() error, loaded []BookSheet) (int, erro
 				if err := add(row); err != nil {
 					return err
 				}
-				total++
 			}
 			return nil
 		}}
 	}
 	if err := writeBook(w, sheets); err != nil {
-		return total, err
+		return 0, err
 	}
-	return total, flush()
+	return total, nil
 }
 
 // sheet is one sheet to write: rows hands each row to add.

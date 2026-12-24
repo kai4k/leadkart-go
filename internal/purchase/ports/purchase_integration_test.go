@@ -19,16 +19,19 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
@@ -38,6 +41,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
 func TestHTTP_Purchase_OrderToPaymentAndReturn(t *testing.T) {
@@ -265,12 +269,25 @@ func TestHTTP_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	if sent, _ := itc["sent"].([]any); sent[0].(map[string]any)["igst_rate_bps"].(float64) != 1800 {
 		t.Fatalf("ITC-04 table 4 rates: %v", sent[0])
 	}
-	csv := r.F.AuthedJSON(t, http.MethodGet, hosttest.PurchaseBase+"/job-work-returns/export"+q+"&table=4", r.Tok, nil)
-	if csv.Status != http.StatusOK || !strings.HasPrefix(csv.Header.Get("Content-Type"), "text/csv") ||
-		!strings.HasPrefix(string(csv.Body), "GSTIN of Job Worker,") || !strings.Contains(string(csv.Body), "800.00") {
-		t.Fatalf("ITC-04 csv table 4: %d %q %s", csv.Status, csv.Header.Get("Content-Type"), csv.Body)
+	ask := r.F.AuthedJSON(t, http.MethodPost, hosttest.PurchaseBase+"/job-work-returns/export"+q+"&table=4", r.Tok, nil)
+	if ask.Status != http.StatusAccepted {
+		t.Fatalf("ITC-04 export: %d %s", ask.Status, ask.Body)
 	}
-	if no := r.F.AuthedJSON(t, http.MethodGet, hosttest.PurchaseBase+"/job-work-returns/export"+q, r.Tok, nil); no.Status != http.StatusBadRequest {
+	// what the export job runs: the builder, as the requester (ADR 0094)
+	claims, err := r.F.Issuer.Verify(r.Tok)
+	if err != nil {
+		t.Fatalf("claims: %v", err)
+	}
+	var csv strings.Builder
+	builder := exportfiles.ITC04(host.WirePurchase(hosttest.DepsOf(r.F.Pool, time.Now)).Queries.Itc04)
+	params := url.Values{"from": {today}, "to": {today}, "table": {"4"}}
+	if _, err := builder.Build(authn.ActingAs(tenancy.WithID(t.Context(), tenancy.ID(claims.TenantID)), claims), tablehttp.FormatCSV, params, &csv); err != nil {
+		t.Fatalf("build ITC-04: %v", err)
+	}
+	if !strings.HasPrefix(csv.String(), "GSTIN of Job Worker,") || !strings.Contains(csv.String(), "800.00") {
+		t.Fatalf("ITC-04 csv table 4: %s", csv.String())
+	}
+	if no := r.F.AuthedJSON(t, http.MethodPost, hosttest.PurchaseBase+"/job-work-returns/export"+q, r.Tok, nil); no.Status != http.StatusBadRequest {
 		t.Fatalf("a csv export without its table: %d", no.Status)
 	}
 }

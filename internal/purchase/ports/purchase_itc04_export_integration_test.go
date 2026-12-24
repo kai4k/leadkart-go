@@ -24,7 +24,7 @@ import (
 
 const (
 	itc04File  = hosttest.PurchaseBase + "/job-work-returns/export"
-	itc04Route = "GET " + itc04File
+	itc04Route = "POST " + itc04File
 )
 
 func itc04Query() string {
@@ -46,10 +46,10 @@ func TestHTTP_ITC04Export_LeavesOneExportRow(t *testing.T) {
 	t.Parallel()
 	r := hosttest.NewPurchaseRig(t)
 
-	got := r.F.AuthedJSON(t, http.MethodGet, itc04File+itc04Query(), r.Tok, nil)
+	got := r.F.AuthedJSON(t, http.MethodPost, itc04File+itc04Query(), r.Tok, nil)
 
-	if got.Status != http.StatusOK || !strings.HasPrefix(got.Header.Get("Content-Type"), "text/csv") {
-		t.Fatalf("export: %d %q %s", got.Status, got.Header.Get("Content-Type"), got.Body)
+	if got.Status != http.StatusAccepted {
+		t.Fatalf("export: %d %s", got.Status, got.Body)
 	}
 	row := oneExportRow(t, r)
 	keys := make([]string, 0, len(row.Payload.Params))
@@ -57,7 +57,7 @@ func TestHTTP_ITC04Export_LeavesOneExportRow(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	if !row.Succeeded || row.Payload.Format != "csv" || row.Payload.Rows == nil || *row.Payload.Rows != 0 ||
+	if !row.Succeeded || row.Payload.Format != "csv" || row.Payload.Rows != nil ||
 		!slices.Equal(keys, []string{"from", "table", "to"}) || row.Payload.Params["table"] != "5A" {
 		t.Errorf("export row = %+v", row)
 	}
@@ -68,7 +68,7 @@ func TestHTTP_ITC04Export_ASearchTextIsNeverRecorded(t *testing.T) {
 	r := hosttest.NewPurchaseRig(t)
 	const phone = "9876543210"
 
-	r.F.AuthedJSON(t, http.MethodGet, itc04File+itc04Query()+"&q="+phone, r.Tok, nil)
+	r.F.AuthedJSON(t, http.MethodPost, itc04File+itc04Query()+"&q="+phone, r.Tok, nil)
 
 	row := oneExportRow(t, r)
 	if _, ok := row.Payload.Params["q"]; ok {
@@ -86,7 +86,7 @@ func TestHTTP_ITC04Export_NeedsTheExportPermission(t *testing.T) {
 	r := hosttest.NewPurchaseRig(t)
 	_, executive := r.Persona(t, "purchexec", role.SystemRoles.Tenant.PurchaseExecutive)
 
-	got := r.F.AuthedJSON(t, http.MethodGet, itc04File+itc04Query(), executive, nil)
+	got := r.F.AuthedJSON(t, http.MethodPost, itc04File+itc04Query(), executive, nil)
 
 	if got.Status != http.StatusForbidden {
 		t.Fatalf("export without the permission: %d %s", got.Status, got.Body)
@@ -101,7 +101,7 @@ func TestHTTP_ITC04Export_RefusedInsideOperatorScope(t *testing.T) {
 	r := hosttest.NewPurchaseRig(t)
 	operator := hosttest.MintOperatorJWT(t, r.F, "", nil, true)
 
-	got := r.F.DoWithHeaders(t, http.MethodGet, itc04File+itc04Query(), operator, nil,
+	got := r.F.DoWithHeaders(t, http.MethodPost, itc04File+itc04Query(), operator, nil,
 		map[string]string{"X-Tenant-Id": r.Reg.TenantID, "X-Tenant-Scope-Reason": hosttest.ScopeReason})
 
 	if got.Status != http.StatusForbidden || hosttest.ErrCodeOf(got) != "tenant_scope_not_supported" {
@@ -117,7 +117,7 @@ func TestHTTP_ITC04Export_RefusedToImpersonation(t *testing.T) {
 	r := hosttest.NewPurchaseRig(t)
 	_, session := r.F.OpenImpersonation(t, r.Reg.TenantID)
 
-	r.F.RequireImpersonationRefused(t, "ITC-04 export", http.MethodGet, itc04File+itc04Query(), session.AccessToken, nil)
+	r.F.RequireImpersonationRefused(t, "ITC-04 export", http.MethodPost, itc04File+itc04Query(), session.AccessToken, nil)
 
 	if row := oneExportRow(t, r); row.Succeeded || row.ActOperatorID == "" {
 		t.Errorf("refused row = %+v", row)

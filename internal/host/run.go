@@ -58,6 +58,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
+	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
+	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
 // HTTP server timeouts — public listener tuning per OWASP API Security
@@ -260,12 +262,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	// ADR 0087: the audit trail over the live route table; the writes the chain refuses before routing
 	// are audited too (decision 5), over the same writer.
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &RouteIndex{}
-	// ADR 0091: production does not start on a bucket that would not keep the documents.
-	documents, err := wireAPIDocuments(ctx, cfg, deps)
-	if err != nil {
-		return err
-	}
-	exportStore, err := wireExportStore(cfg.ObjectStore)
+	documents, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(exportfiles.ITC04(importing.Purchase.Queries.Itc04)))
 	if err != nil {
 		return err
 	}
@@ -281,8 +278,8 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 			WithHome(WireHome(deps)),
 			WithPurchase(importing.Purchase),
 			WithImports(importing.Imports),
-			WithDocuments(documents),
-			WithExports(WireExports(deps, exportStore, nil)),
+			documents,
+			exports,
 			WithBulkImports(wiring.BulkImport))),
 		"leadkart-api"))
 	srv := &http.Server{

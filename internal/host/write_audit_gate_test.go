@@ -65,7 +65,11 @@ func unauditedWrites(t *testing.T, h http.Handler, rows func() []audit.Entry, ro
 		var p struct {
 			Route string `json:"route"`
 		}
-		if json.Unmarshal(got[0].Payload, &p) != nil || p.Route != route || got[0].Action != audit.ActionAPIWrite {
+		want := audit.ActionAPIWrite
+		if authn.IsExportRoute(route) {
+			want = audit.ActionAPIExport // an export is asked for by a write (ADR 0094)
+		}
+		if json.Unmarshal(got[0].Payload, &p) != nil || p.Route != route || got[0].Action != want {
 			bad = append(bad, route+": row "+got[0].Action+" "+string(got[0].Payload))
 		}
 	}

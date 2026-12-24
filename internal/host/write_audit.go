@@ -21,7 +21,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
-	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 )
 
 // NewWriteRecorder returns the [authn.WriteRecorder] the API installs around its mux. A failed
@@ -114,17 +113,12 @@ func RowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (
 		Stage: stageOf(rec), Suppressed: rec.Suppressed,
 	}
 	succeeded := rec.Status >= http.StatusOK && rec.Status < http.StatusMultipleChoices
-	aborted := rec.Export != nil && rec.Export.Aborted
 	if ex := rec.Export; ex != nil {
 		body.Format, body.Params, body.ExportRoute = ex.Format, ex.Params, ex.Route
-		// a refused export sent nothing: it has no row count
-		if succeeded || ex.Rows > 0 {
+		// a refused export and an accepted ask sent nothing: neither has a row count
+		if ex.Rows > 0 || (succeeded && rec.Method == http.MethodGet) {
 			body.Rows = &ex.Rows
 		}
-	}
-	// a file cut short after its headers left answered 200 and is no success
-	if aborted {
-		body.Code, succeeded = tablehttp.CodeExportAborted, false
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
