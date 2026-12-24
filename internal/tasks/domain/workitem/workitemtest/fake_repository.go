@@ -252,6 +252,8 @@ func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenancy.ID, 
 		case workitem.StatePending, workitem.StateInProgress:
 			if w.State() == workitem.StatePending {
 				out.TotalPending++
+			} else {
+				out.TotalInProgress++
 			}
 			if dueDay.Equal(asOfDay) {
 				out.Today++
