@@ -4,9 +4,8 @@
 // identity/adapters integration test package.
 //
 // ONE database per package, cloned from the harness's migrated template by
-// pgtest.RunMain (the permanent test server when LK_TEST_DATABASE_URL is set —
-// docker/compose.testdb.yml locally and in CI — otherwise a container of its
-// own); ONE shared pgxpool reused by all tests. Per-test isolation via a fresh
+// pgtest.RunMain (on the permanent test server of docker/compose.testdb.yml);
+// ONE shared pgxpool reused by all tests. Per-test isolation via a fresh
 // tenant_id + RLS GUC binding, and every test's pool points at its own clone
 // database, so t.Parallel() is the default. Per-file factories (newTenant, newRole, etc.) live in
 // their own files; this file owns only the shared infrastructure.

@@ -359,7 +359,7 @@ free again after `docker:down`.
 
 ## 11. The test database
 
-Integration and end-to-end tests (`//go:build integration`) can use one permanent Postgres
+Integration and end-to-end tests (`//go:build integration`) use one permanent Postgres
 server, `lk-testdb` (`docker/compose.testdb.yml`, its own compose project on `127.0.0.1:5433`,
 test-only password written in the file). Unit tests never touch it.
 
@@ -368,15 +368,15 @@ task testdb:up       # start it; it stays up across runs and restarts with Docke
 task testdb:reset    # wipe it (templates and clones); not while a test run is using it
 ```
 
-The harness (`internal/common/pgtest`) uses it when `LK_TEST_DATABASE_URL` is set;
-`task test:int` and `task test:int:bootstrap` set it. For a plain `go test`:
+The harness (`internal/common/pgtest`) always uses it, so start it once and run `go test`:
 
 ```bash
-export LK_TEST_DATABASE_URL='postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable'
 go test -tags=integration ./internal/identity/...
 ```
 
-Unset (a fresh machine, CI), each test binary starts its own testcontainer instead.
+`LK_TEST_DATABASE_URL` points the harness at another server. It never starts one in its place:
+an unreachable server fails the run. Only tests that change server-wide roles or settings
+(`pgtest.NewThrowawayServer`: the migration tests and pgtest's own) start a container.
 
 - Every test gets its own database, a copy of a migrated template. The template is reused
   while the migration files are unchanged, extended when files were only added, and built from
