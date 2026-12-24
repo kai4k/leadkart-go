@@ -41,6 +41,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/scheme"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
@@ -132,6 +133,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx),
 		inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
+	schemes := ordersadapters.NewSchemeRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
 	balances := ordersadapters.NewReceivableBalances(pool, tx)
 	approvalReads := wireOrdersApprovalReads(deps)
@@ -169,8 +171,8 @@ func WireOrders(deps Deps) ordersapp.Application {
 		LeadTeam: team,
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
-			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, prices, policyReplica, supplyStates, standardTerms, now, newQuotationID),
-			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, prices, policyReplica, supplyStates, standardTerms, now),
+			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, prices, policyReplica, supplyStates, standardTerms, now, newQuotationID).WithSchemes(schemes),
+			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, prices, policyReplica, supplyStates, standardTerms, now).WithSchemes(schemes),
 			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policyReplica, leadAssignments, now, newOrderID),
 			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
@@ -225,8 +227,16 @@ func WireOrders(deps Deps) ordersapp.Application {
 			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, customerAccounts, depositSlips, cheques, now),
 			DepositSlip:           orderscommand.NewDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, policyReplica, now),
 			ClearDepositSlip:      orderscommand.NewClearDepositSlipHandler(tx, depositSlips, clearCheque),
+
+			CreateScheme:    orderscommand.NewCreateSchemeHandler(schemes, prices, now, func() scheme.ID { return scheme.ID(ids.NewV7().String()) }),
+			UpdateScheme:    orderscommand.NewUpdateSchemeHandler(schemes, now),
+			SetSchemeActive: orderscommand.NewSetSchemeActiveHandler(schemes, now),
 		},
 		Queries: ordersapp.Queries{
+			ListSchemes:            ordersquery.NewListSchemesHandler(schemes, leadAssignments, policyReplica, now),
+			GetScheme:              ordersquery.NewGetSchemeHandler(schemes, leadAssignments, crmDirectory, policyReplica, now),
+			UnknownSchemeCustomers: ordersquery.NewUnknownSchemeCustomersHandler(leadAssignments, crmDirectory),
+			ApplicableSchemes:      ordersquery.NewApplicableSchemesHandler(schemes, leadAssignments, policyReplica, now),
 			GetOrder: ordersquery.NewGetOrderHandler(orders, leadAssignments, customers, overriders, ordersquery.WithClock(now),
 				ordersquery.WithGateFacts(ordersadapters.NewGateFacts(pool, tx))),
 			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, overriders, ordersquery.WithClock(now), ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),

@@ -1713,6 +1713,35 @@ type OrdersSalesLedger struct {
 	CreatedByOperatorPersonID *uuid.UUID
 }
 
+type OrdersScheme struct {
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	Name                  string
+	ProductID             uuid.UUID
+	Sku                   string
+	ProductName           string
+	BuyQuantity           int32
+	FreeQuantity          int32
+	AppliesTo             string
+	ValidFrom             pgtype.Date
+	ValidTo               pgtype.Date
+	Status                string
+	Version               int64
+	CustomersVersion      int32
+	CreatedByMembershipID uuid.UUID
+	CreatedAt             pgtype.Timestamptz
+	UpdatedByMembershipID *uuid.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
+// no-author: the scheme row carries who changed the list
+type OrdersSchemeCustomer struct {
+	TenantID         uuid.UUID
+	SchemeID         uuid.UUID
+	CustomersVersion int32
+	CustomerLeadID   uuid.UUID
+}
+
 // A member's sales target for one month: a value in paise (NULL = cleared) and product lines. Never deleted; a team's target is the sum of its subtree, computed by the reads.
 type OrdersTargetPlan struct {
 	TenantID              uuid.UUID

@@ -420,7 +420,7 @@ func (o *Order) ConfirmedPerProduct() []ProductQuantity {
 			at[it.ProductID] = i
 			out = append(out, ProductQuantity{ProductID: it.ProductID})
 		}
-		out[i].Quantity += int64(it.Quantity)
+		out[i].Quantity += it.Units()
 	}
 	return out
 }

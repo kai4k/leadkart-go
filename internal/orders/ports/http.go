@@ -92,6 +92,8 @@ import (
 //	POST imports/{importId}/credit-applications   apply it for every customer that has not moved (payments.record)
 //	GET  customers/{customerLeadId}/credits                    a customer's credits still to apply (payments.read)
 //	GET  customers/{customerLeadId}/statements                  a customer's statement of account (payments.read)
+//	POST, GET schemes; GET, PATCH schemes/{id}; POST schemes/{id}/{activations,deactivations}; GET applicable-schemes
+//	                                         free schemes (quotations.read; writes schemes.manage)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
@@ -105,6 +107,16 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	orderManage := authn.RequirePermission(verifier, stampValidator, p.Orders.Manage)
 	invoiceRead := authn.RequirePermission(verifier, stampValidator, p.Invoices.Read)
 	paymentRecord := authn.RequirePermission(verifier, stampValidator, p.Payments.Record)
+
+	// Free schemes (schemes_http.go).
+	schemeManage := authn.RequirePermission(verifier, stampValidator, p.Schemes.Manage)
+	mux.Handle("POST /api/v1/orders/schemes", schemeManage(handleCreateScheme(log, a)))
+	mux.Handle("GET /api/v1/orders/schemes", quoteRead(handleListSchemes(log, a)))
+	mux.Handle("GET /api/v1/orders/applicable-schemes", quoteRead(handleApplicableSchemes(log, a)))
+	mux.Handle("GET /api/v1/orders/schemes/{schemeId}", quoteRead(handleGetScheme(log, a)))
+	mux.Handle("PATCH /api/v1/orders/schemes/{schemeId}", schemeManage(handleUpdateScheme(log, a)))
+	mux.Handle("POST /api/v1/orders/schemes/{schemeId}/activations", schemeManage(handleSetSchemeActive(log, a, true)))
+	mux.Handle("POST /api/v1/orders/schemes/{schemeId}/deactivations", schemeManage(handleSetSchemeActive(log, a, false)))
 
 	mux.Handle("POST /api/v1/orders/quotations", quoteManage(handleCreateQuotation(log, a)))
 	mux.Handle("GET /api/v1/orders/quotations", quoteRead(handleListQuotations(log, a)))

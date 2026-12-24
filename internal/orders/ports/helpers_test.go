@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
@@ -145,4 +146,17 @@ func TestAutoInvoice_AcksAnOrderNoLongerPacked_ManualRouteIs409(t *testing.T) {
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	require.Contains(t, rec.Body.String(), `"order_not_packed"`)
+}
+
+// Free units show at zero value; only discount_equivalent prints them as a discount.
+func TestViewItemsToDto_SchemeValuation(t *testing.T) {
+	t.Parallel()
+	line := query.LineItemView{Quantity: 10, FreeQuantity: 1, UnitSalePaise: 500, SchemeValuation: commercepolicy.SchemeDiscountEquivalent}
+	got := viewItemsToDto([]query.LineItemView{line})[0]
+	require.Equal(t, int32(11), got.DisplayQuantity)
+	require.Equal(t, int64(500), got.SchemeDiscountPaise)
+	line.SchemeValuation = ""
+	got = viewItemsToDto([]query.LineItemView{line})[0]
+	require.Zero(t, got.DisplayQuantity)
+	require.Zero(t, got.SchemeDiscountPaise)
 }

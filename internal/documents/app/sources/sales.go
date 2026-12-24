@@ -48,7 +48,8 @@ func linesOf(facts []query.LineFacts) []printdoc.Line {
 			No: f.No, Description: f.Description, HSN: f.HSN, Unit: f.Unit, Batches: batches, Quantity: f.Quantity,
 			UnitMRPPaise: f.UnitMRPPaise, RatePaise: f.RatePaise, DiscountBps: f.DiscountBps, GSTRateBps: f.GSTRateBps,
 			TaxablePaise: f.TaxablePaise, CGSTPaise: f.CGSTPaise, SGSTPaise: f.SGSTPaise, IGSTPaise: f.IGSTPaise,
-			AmountPaise: f.AmountPaise,
+			AmountPaise:  f.AmountPaise,
+			FreeQuantity: f.FreeQuantity, SchemeDiscountPaise: f.SchemeDiscountPaise,
 		}
 	}
 	return lines

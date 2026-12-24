@@ -56,7 +56,7 @@ type Terms struct {
 }
 
 // AssignBatches returns items with the batches each ships, taken in order from the product's
-// allocations; a product's batches must add up to its lines' quantity.
+// allocations; a product's batches must add up to its lines' units.
 func AssignBatches(items []quotation.LineItem, byProduct map[string][]quotation.LineBatch) ([]quotation.LineItem, error) {
 	left := make(map[string][]quotation.LineBatch, len(byProduct))
 	for p, bs := range byProduct {
@@ -64,7 +64,7 @@ func AssignBatches(items []quotation.LineItem, byProduct map[string][]quotation.
 	}
 	out := append([]quotation.LineItem(nil), items...)
 	for i := range out {
-		need := int64(out[i].Quantity)
+		need := out[i].Units()
 		out[i].Batches = nil
 		for need > 0 {
 			bs := left[out[i].ProductID]

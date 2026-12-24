@@ -2370,3 +2370,17 @@ All additive, except the two new 409s when a company turns `eway.enforcement` to
 | `PUT /dispatch/consignment-notes/{id}/eway-bills` `{number, date, valid_until, vehicle_number?, transporter_id?, transporter_name?}` (`dispatch.consignment_notes.manage`) | 200 note; 409 `note_closed`; 422 `invalid_consignment_note`; 400 `invalid_date` | Add / change form. |
 | `POST .../{id}/dispatch` and the bulk dispatch | 409 / skip code `eway_bill_required`, `invoice_pending` | Ask for the e-way bill, or to try once the invoice is out. |
 | `GET /dispatch/consignment-notes?eway=missing\|recorded` | 400 `invalid_filter` | List filter. |
+
+## 5jj. Free quantity schemes (branch `feat/pbi-25-schemes`; PBI-25)
+
+All additive. Needs `scheme.enabled` on in the company policy.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /orders/schemes` (`orders.schemes.manage`) `{name, product_id, buy_quantity, free_quantity, applies_to, customer_lead_ids?, valid_from, valid_to?}` | 201 `{id}`; 422 `validation_failed` | Create form. Product and buy/free cannot change afterwards. |
+| `GET /orders/schemes?status&product_id&customer_lead_id&q&cursor&page_size`, `GET /orders/schemes/{schemeId}` (`orders.quotations.read`) | 200; detail has `customers[]` and `customers_hidden` | List and detail. |
+| `PATCH /orders/schemes/{schemeId}` `{name?, valid_to?, applies_to?, customer_lead_ids?, expected_version}`; `POST .../activations`, `.../deactivations` | 200 scheme; 409 `version_conflict` | `valid_to: ""` removes the end. |
+| `GET /orders/applicable-schemes?customer_lead_id&product_ids=a,b&on` | 200 `{items:[{product_id, schemes[]}]}` | Offer per quote line; empty means hide the picker. |
+| Quotation line request `scheme_id` | 422 `schemes_off`, `scheme_not_applicable` on `items[i].scheme_id` | Send the chosen scheme. |
+| Lines gain `scheme_id`, `free_quantity`, `display_quantity`, `scheme_discount_paise` | 200 | Show "10 + 1 free"; under discount_equivalent show the quantity and discount given. |
+| Permission `orders.schemes.manage` | | Seeded on SalesManager and SeniorManager of new companies. |

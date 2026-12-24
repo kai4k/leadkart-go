@@ -31,3 +31,10 @@ func TestAggregateLines_EmptyItemsYieldsNoLines(t *testing.T) {
 	t.Parallel()
 	require.Empty(t, aggregateLines(nil))
 }
+
+// Free units are reserved with the billed ones.
+func TestAggregateLines_AddsFreeUnits(t *testing.T) {
+	t.Parallel()
+	lines := aggregateLines([]ordersevents.OrderLineItem{{ProductID: "p", Quantity: 10, FreeQuantity: 1}})
+	require.Equal(t, int64(11), lines[0].Quantity)
+}

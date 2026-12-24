@@ -8223,6 +8223,167 @@ paths:
         '422': { description: "`reason_too_long` — over 1000 characters; otherwise `invalid_body`; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/schemes:
+    post:
+      tags: [orders]
+      summary: Create a free-quantity scheme (buy x, get y free)
+      description: Requires `orders.schemes.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSchemeRequest' }
+      responses:
+        '201':
+          description: Scheme created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateSchemeResponse' }
+        '422': { description: "`validation_failed` (fields in `errors`; a customer outside your lead scope is `not_found`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [orders]
+      summary: List the company's schemes (cursor-paginated)
+      description: Requires `orders.quotations.read`.
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, inactive, upcoming, expired] } }
+        - { name: product_id, in: query, schema: { type: string, format: uuid } }
+        - { name: customer_lead_id, in: query, schema: { type: string, format: uuid } }
+        - { name: q, in: query, schema: { type: string }, description: "Name search." }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1 } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchemeListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/applicable-schemes:
+    get:
+      tags: [orders]
+      summary: The schemes a quotation line for this customer may take
+      description: Requires `orders.quotations.read`. A customer outside your lead scope, or schemes switched off, answers no items.
+      parameters:
+        - { name: customer_lead_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: product_ids, in: query, required: true, schema: { type: string }, description: "1 to 100 comma-separated product UUIDs." }
+        - { name: on, in: query, schema: { type: string, format: date }, description: "Default today." }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: Products that have a scheme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicableSchemesResponse' }
+        '422': { description: "`validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/schemes/{schemeId}:
+    get:
+      tags: [orders]
+      summary: One scheme with its named customers
+      description: Requires `orders.quotations.read`. Customers outside your lead scope are only counted (`customers_hidden`).
+      parameters:
+        - { name: schemeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The scheme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchemeDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [orders]
+      summary: Change a scheme's name, end date or customers
+      description: Requires `orders.schemes.manage`. Customers you cannot see are kept.
+      parameters:
+        - { name: schemeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateSchemeRequest' }
+      responses:
+        '200':
+          description: The scheme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchemeDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (fields in `errors`; a customer outside your lead scope is `not_found`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/schemes/{schemeId}/activations:
+    post:
+      tags: [orders]
+      summary: Switch a scheme on
+      description: Requires `orders.schemes.manage`.
+      parameters:
+        - { name: schemeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The scheme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchemeDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`, `tenant_not_active`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/schemes/{schemeId}/deactivations:
+    post:
+      tags: [orders]
+      summary: Switch a scheme off
+      description: Requires `orders.schemes.manage`.
+      parameters:
+        - { name: schemeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The scheme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchemeDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`, `tenant_not_active`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/quotations:
     post:
       tags: [orders]
@@ -20378,6 +20539,114 @@ components:
       properties:
         reason: { type: string, minLength: 1 }
 
+    CreateSchemeRequest:
+      type: object
+      additionalProperties: false
+      required: [name, product_id, buy_quantity, free_quantity, applies_to, valid_from]
+      properties:
+        name:              { type: string }
+        product_id:        { type: string, format: uuid }
+        buy_quantity:      { type: integer, format: int32, minimum: 1 }
+        free_quantity:     { type: integer, format: int32, minimum: 1 }
+        applies_to:        { type: string, enum: [all, customers] }
+        customer_lead_ids: { type: array, items: { type: string, format: uuid } }
+        valid_from:        { type: string, format: date }
+        valid_to:          { type: string, format: date }
+
+    CreateSchemeResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    UpdateSchemeRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_version]
+      properties:
+        name:              { type: string }
+        valid_to:          { type: string, description: 'A date; "" removes the end.' }
+        applies_to:        { type: string, enum: [all, customers] }
+        customer_lead_ids: { type: array, items: { type: string, format: uuid } }
+        expected_version:  { type: integer, format: int64 }
+
+    SchemeDto:
+      type: object
+      required: [id, name, product_id, sku, product_name, buy_quantity, free_quantity, applies_to, valid_from, status, display_status, version, created_at]
+      properties:
+        id:             { type: string, format: uuid }
+        name:           { type: string }
+        product_id:     { type: string, format: uuid }
+        sku:            { type: string }
+        product_name:   { type: string }
+        buy_quantity:   { type: integer, format: int32 }
+        free_quantity:  { type: integer, format: int32 }
+        applies_to:     { type: string, enum: [all, customers] }
+        valid_from:     { type: string, format: date }
+        valid_to:       { type: string, format: date }
+        status:         { type: string, enum: [active, inactive] }
+        display_status: { type: string, enum: [active, inactive, upcoming, expired] }
+        version:        { type: integer, format: int64 }
+        created_at:     { type: string, format: date-time }
+        updated_at:     { type: string, format: date-time }
+
+    SchemeListResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/SchemeDto' }
+              - type: object
+                required: [customer_count]
+                properties:
+                  customer_count: { type: integer }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    SchemeDetailDto:
+      allOf:
+        - { $ref: '#/components/schemas/SchemeDto' }
+        - type: object
+          required: [customers, customers_hidden]
+          properties:
+            customers:
+              type: array
+              items:
+                type: object
+                required: [lead_id, name]
+                properties:
+                  lead_id: { type: string, format: uuid }
+                  name:    { type: string }
+            customers_hidden: { type: integer }
+
+    ApplicableSchemesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [product_id, schemes]
+            properties:
+              product_id: { type: string, format: uuid }
+              schemes:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, buy_quantity, free_quantity, applies_to, valid_from]
+                  properties:
+                    id:            { type: string, format: uuid }
+                    name:          { type: string }
+                    buy_quantity:  { type: integer, format: int32 }
+                    free_quantity: { type: integer, format: int32 }
+                    applies_to:    { type: string, enum: [all, customers] }
+                    valid_from:    { type: string, format: date }
+                    valid_to:      { type: string, format: date }
+
     OrderLineItemDto:
       type: object
       description: A line as Go priced it from the product master (approvals, price integrity). `list_rate_paise` is the rate the discount is measured against (the product's sale rate, else its MRP); `unit_sale_paise` is the list rate less `discount_bps`, rounded half up to the paisa.
@@ -20393,6 +20662,10 @@ components:
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
         gst_rate_bps:    { type: integer, format: int32, enum: [0, 500, 1800, 4000], description: 'From the product master: a GST 2.0 slab (0, 5, 18 or 40%), the only rates the tax rule takes.' }
         hsn:             { type: string, example: '30049099', description: 'PUR-I26: the product''s HSN code from the product master, stamped when the line is priced. Every priced line carries one (a product without an HSN is 422 `missing_field`).' }
+        scheme_id:             { type: string, format: uuid, description: 'The free-quantity scheme the line took. Absent otherwise.' }
+        free_quantity:         { type: integer, format: int32, description: 'Units shipped free on top of `quantity`. Absent when 0. Invoice `batches` then add up to `quantity` plus this.' }
+        display_quantity:      { type: integer, format: int32, description: '`quantity` + `free_quantity`, only under `pricing.scheme_valuation` = discount_equivalent: the quantity to print.' }
+        scheme_discount_paise: { type: integer, format: int64, description: 'The free units at `unit_sale_paise`, shown as a discount; only with `display_quantity`.' }
         rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
         batches:
           type: array
@@ -20416,6 +20689,7 @@ components:
       properties:
         product_id:      { type: string, format: uuid }
         quantity:        { type: integer, format: int32, minimum: 1 }
+        scheme_id:       { type: string, format: uuid, description: 'A scheme from GET /orders/applicable-schemes; the server computes the free units. 422 `schemes_off` / `scheme_not_applicable` on `items[i].scheme_id`.' }
         discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999, description: 'The discount off the list rate, in basis points (500 = 5%). Bounded by the company''s `pricing.discount_enabled` and `pricing.discount_max_bps`; above the caller''s own limit the quotation needs an approval before it converts.' }
         unit_rate_paise: { type: integer, format: int64, minimum: 1, description: 'A typed sale rate in place of `discount_bps` (never both): taken only where the company allows it (`pricing.rate_override`) and the caller holds `orders.quotations.override_rate`, else 422 `rate_override_not_allowed` and nothing is written. At most the list rate (422 `validation_failed` above it). Its discount is measured from the list rate, rounded up to the basis point, and counts against the caller''s limit and the company''s rules like any discount.' }
 

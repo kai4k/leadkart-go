@@ -33,6 +33,13 @@ type LineItemDto struct {
 	// it was kept.
 	HSN            string `json:"hsn,omitzero"`
 	RateOverridden bool   `json:"rate_overridden,omitzero"`
+	// SchemeID is the free-quantity scheme the line was priced under; FreeQuantity the units it gives,
+	// worth nothing. Under discount-equivalent valuation DisplayQuantity (billed plus free) and
+	// SchemeDiscountPaise (the free units at the line's rate) say how to show them.
+	SchemeID            string `json:"scheme_id,omitzero"`
+	FreeQuantity        int32  `json:"free_quantity,omitzero"`
+	DisplayQuantity     int32  `json:"display_quantity,omitzero"`
+	SchemeDiscountPaise int64  `json:"scheme_discount_paise,omitzero"`
 	// Batches are the batches the line ships: invoice lines only.
 	Batches []LineBatchDto `json:"batches,omitzero"`
 }
@@ -72,6 +79,8 @@ type QuotationLineRequest struct {
 	Quantity      int32  `json:"quantity"`
 	DiscountBps   int32  `json:"discount_bps,omitzero"`
 	UnitRatePaise int64  `json:"unit_rate_paise,omitzero"`
+	// SchemeID picks a free-quantity scheme for the line; Go works out the free units.
+	SchemeID string `json:"scheme_id,omitzero"`
 }
 
 // ----- Quotation ------------------------------------------------------------

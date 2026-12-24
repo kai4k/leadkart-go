@@ -41,6 +41,8 @@ type QuotationLine struct {
 	Quantity    int32
 	DiscountBps int32
 	RatePaise   int64
+	// SchemeID is the free-quantity scheme picked for the line, "" when none.
+	SchemeID string
 }
 
 // SupplyStatesReader answers the two parties a sale is taxed between (PUR-I26), as recorded now: the
@@ -65,14 +67,17 @@ type pricedRevision struct {
 	basis quotation.TaxBasis
 }
 
-// priceRevision prices the lines ([priceLines]) and reads the revision's tax basis: the company's
+// priceRevision prices the lines ([priceLines]), adds their schemes' free units ([applySchemes]) and reads the revision's tax basis: the company's
 // and the customer's state now, and the company's round-off rule (invoice.round_off).
 func priceRevision(
-	ctx context.Context, prices CatalogReader, policy PolicyReader, states SupplyStatesReader,
-	tenantID tenancy.ID, leadID string, lines []QuotationLine, mayOverrideRate bool,
+	ctx context.Context, prices CatalogReader, policy PolicyReader, states SupplyStatesReader, schemes SchemeReader,
+	tenantID tenancy.ID, leadID string, lines []QuotationLine, mayOverrideRate bool, now time.Time,
 ) (pricedRevision, error) {
 	items, p, err := priceLines(ctx, prices, policy, tenantID, lines, mayOverrideRate)
 	if err != nil {
+		return pricedRevision{}, err
+	}
+	if err := applySchemes(ctx, schemes, p, tenantID, leadID, lines, items, now); err != nil {
 		return pricedRevision{}, err
 	}
 	seller, err := states.Seller(ctx, tenantID)
@@ -159,6 +164,7 @@ type CreateQuotationCommand struct {
 
 // CreateQuotationHandler creates the draft.
 type CreateQuotationHandler struct {
+	schemes    SchemeReader
 	uow        pg.UnitOfWork
 	quotations quotation.Repository
 	numbers    documentnumber.Allocator
@@ -199,7 +205,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	}
 	// Priced and its states read before the transaction: the catalogue, the company and the lead are
 	// other modules' reads and need no lock here.
-	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate)
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, h.schemes, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate, h.now())
 	if err != nil {
 		return "", fmt.Errorf("orders create_quotation: %w", err)
 	}
@@ -258,6 +264,7 @@ type ReviseQuotationCommand struct {
 
 // ReviseQuotationHandler runs the revise transition.
 type ReviseQuotationHandler struct {
+	schemes    SchemeReader
 	uow        pg.UnitOfWork
 	quotations quotation.Repository
 	approvals  approval.Repository
@@ -295,7 +302,7 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 	// The customer never changes on a quotation, so the revision is priced and its states read before
 	// the transaction (other modules' reads, on connections of their own), for the customer the command
 	// names; the locked quotation must name the same one.
-	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate)
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, h.schemes, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate, h.now())
 	if err != nil {
 		return fmt.Errorf("orders revise_quotation: %w", err)
 	}
