@@ -16,7 +16,9 @@ package host_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -459,4 +461,38 @@ func TestHTTP_Impersonation_AnExpiredSessionEndsAtTheJanitorOnly(t *testing.T) {
 	if again := hosttest.ImpersonationEndEvents(t, f.Pool, session.SessionID); len(again) != 1 {
 		t.Fatalf("after a second tick: %+v, want still the one end event", again)
 	}
+}
+
+// A lead's history is every audited write that named it, newest first, read with crm.leads.read; a
+// lead the caller cannot see is 404.
+func TestHTTP_LeadHistory_ListsTheLeadsWrites(t *testing.T) {
+	t.Parallel()
+	f := hosttest.NewHTTPFixtureAt(t, time.Now)
+	owner := f.RegisterAndLogin(t, "leadhistory")
+	created := f.AuthedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken,
+		crmports.CreateLeadRequest{ContactName: "History", PhoneE164: "+919876500072", City: "Indore", Pincode: "452001", BusinessType: "PCD"})
+	f.WantStatus(t, "create the lead", created, http.StatusCreated)
+	id := hosttest.DecodeInto[crmports.CreateLeadResponse](t, created.Body).ID
+	f.WantStatus(t, "move its stage", f.AuthedJSON(t, http.MethodPost, "/api/v1/crm/leads/"+id+"/stage", owner.AccessToken,
+		crmports.ChangeStageRequest{NewStage: "contacted"}), http.StatusOK)
+
+	got := f.AuthedJSON(t, http.MethodGet, "/api/v1/crm/leads/"+id+"/history", owner.AccessToken, nil)
+	f.WantStatus(t, "read the history", got, http.StatusOK)
+	history := hosttest.DecodeInto[crmports.ListLeadHistoryResponse](t, got.Body)
+	routes := make([]string, 0, len(history.Events))
+	for _, e := range history.Events {
+		var payload map[string]any
+		if err := json.Unmarshal(e.Payload, &payload); err != nil {
+			t.Fatalf("payload %s: %v", e.Payload, err)
+		}
+		if _, leaked := payload["record_ids"]; leaked {
+			t.Errorf("a history row names other records: %s", e.Payload)
+		}
+		routes = append(routes, fmt.Sprint(payload["route"]))
+	}
+	want := []string{"POST /api/v1/crm/leads/{leadId}/stage"} // the create names no lead in its path
+	if !slices.Equal(routes, want) {
+		t.Errorf("history routes = %v, want %v", routes, want)
+	}
+	f.WantStatus(t, "a lead that does not exist", f.AuthedJSON(t, http.MethodGet, "/api/v1/crm/leads/"+uuid.Must(uuid.NewV7()).String()+"/history", owner.AccessToken, nil), http.StatusNotFound)
 }

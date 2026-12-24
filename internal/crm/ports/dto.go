@@ -8,6 +8,7 @@
 package ports
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -449,4 +450,26 @@ type ListLeadNotesResponse struct {
 	Items      []LeadNoteDto `json:"items"`
 	HasMore    bool          `json:"has_more"`
 	NextCursor string        `json:"next_cursor,omitzero"`
+}
+
+// LeadHistoryEventDto is one row of GET /api/v1/crm/leads/{leadId}/history, shaped as the company
+// audit feed's rows without the person id.
+type LeadHistoryEventDto struct {
+	ID                string          `json:"id"`
+	Action            string          `json:"action"`
+	ActorMembershipID string          `json:"actor_membership_id,omitzero"`
+	ActorName         string          `json:"actor_name,omitzero"`
+	ChangedBySupport  bool            `json:"changed_by_support,omitzero"`
+	CorrelationID     string          `json:"correlation_id,omitzero"`
+	OccurredAt        time.Time       `json:"occurred_at"`
+	DurationMs        int64           `json:"duration_ms"`
+	Succeeded         bool            `json:"succeeded"`
+	Payload           json.RawMessage `json:"payload,omitzero"`
+}
+
+// ListLeadHistoryResponse is the page GET /api/v1/crm/leads/{leadId}/history returns.
+type ListLeadHistoryResponse struct {
+	Events     []LeadHistoryEventDto `json:"events"`
+	HasMore    bool                  `json:"has_more"`
+	NextCursor string                `json:"next_cursor,omitzero"`
 }

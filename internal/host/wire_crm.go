@@ -5,6 +5,8 @@ package host
 import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
@@ -89,7 +91,9 @@ func WireCrm(deps Deps) crmapp.Application {
 
 			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
 			ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
-			ListLeadNotes:         crmquery.NewListLeadNotesHandler(notes),
+			ListLeadHistory: crmquery.NewListLeadHistoryHandler(bridges.LeadHistory{Feed: identityquery.NewListAuditEventsByTenantHandler(
+				identityadapters.NewAuditReaderPG(pool, tx), identityquery.WithActors(identityadapters.NewActorDirectoryPG(pool, tx)))}),
+			ListLeadNotes: crmquery.NewListLeadNotesHandler(notes),
 
 			ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
 			ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),

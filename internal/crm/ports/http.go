@@ -53,6 +53,7 @@ var pincodeRE = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 //	POST   /api/v1/crm/leads/{leadId}/convert      terminal-convert
 //	POST   /api/v1/crm/leads/{leadId}/lose         terminal-lose
 //	POST   /api/v1/crm/leads/{leadId}/reopen       lost back to contacted
+//	GET    /api/v1/crm/leads/{leadId}/history      audited writes that named the lead
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
 //
@@ -88,6 +89,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/reminder-assignments", read(handleListLeadReminderAssignments(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/closed-reminders", read(handleListLeadClosedReminders(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}/calls", read(handleListLeadCalls(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/history", read(handleListLeadHistory(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/stage", manage(handleChangeStage(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/temperature", manage(handleChangeTemperature(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/calls", manage(handleLogCall(log, a)))
