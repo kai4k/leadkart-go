@@ -1,0 +1,46 @@
+rule_files: [../host.rules.yaml]
+evaluation_interval: 1m
+tests:
+  # A disk at 81% pages.
+  - interval: 1m
+    input_series:
+      - series: 'system_filesystem_utilization_ratio{mountpoint="/"}'
+        values: "0.81x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HostDiskFull
+        exp_alerts:
+          - exp_labels: { severity: page, mountpoint: "/" }
+            exp_annotations: { summary: "Disk over 80% full", runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/host.md }
+  # A disk at 79% does not.
+  - interval: 1m
+    input_series:
+      - series: 'system_filesystem_utilization_ratio{mountpoint="/"}'
+        values: "0.79x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: HostDiskFull
+        exp_alerts: []
+  # Two failures in three probes page.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="leadkart-healthz"}'
+        values: "1 1 1 0 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: UptimeProbeFailing
+        exp_alerts:
+          - exp_labels: { severity: page, job: "leadkart-healthz" }
+            exp_annotations: { summary: "The site fails its uptime probe", runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/host.md }
+  # One failure does not.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="leadkart-healthz"}'
+        values: "1 1 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: UptimeProbeFailing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: UptimeProbeFailing
+        exp_alerts: []

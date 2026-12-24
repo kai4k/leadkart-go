@@ -16,7 +16,7 @@ on every run.
 
 ## Current state — measured 2026-12-22
 
-**385 top-level tests in this package: 339 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
+**388 top-level tests in this package: 341 `TestArch_*`, 11 `TestMeta_*`, 36 supporting.**
 
 **Negative-fixture catalog — 301 directories under `testdata/negative/`: 301 live, 0 stubs.**
 

@@ -254,6 +254,14 @@ and run **every** migration as the same owner role (`POSTGRES_OWNER`): default p
 bind to the role that ran the migration, so tables created later by a different owner
 would not be granted to `leadkart_app`.
 
+The collector reads Postgres statistics as `leadkart_monitor`. `docker/postgres/init.sql` creates it on a new volume;
+on an existing one, as the owner role (the password is `POSTGRES_MONITOR_PASSWORD` in the host's env file):
+
+```sql
+CREATE ROLE leadkart_monitor WITH LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '<from the secrets store>';
+GRANT pg_monitor TO leadkart_monitor;
+```
+
 *Repair it* (the role was created late, or two owners migrated). As the owner role that
 ran the migrations, apply the Up block of the grants migration by hand, of each later
 module grants migration (a module added after it carries its own, today
@@ -356,6 +364,10 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 - **No self-service recovery (ADR 0078).** No email is sent, so a member who forgot their password waits for their admin, and an owner waits for LeadKart support. The temporary password is shown once to the admin, who hands it over out of band: whoever reads it can sign in once, and must change it at once.
 
 ## Alerts to configure
+
+The rules are in `docker/observability/alerts/` (metrics, unit-tested by `task ci:ops`) and `docker/observability/loki/`
+(logs); each names its runbook. Load them into the Grafana Cloud stack and set up the uptime probe and the 180-day log
+retention as `docs/runbooks/host.md` says. The edge (WAF) counts below have no rule in this repo.
 
 | Signal | Meaning | Alert when |
 |---|---|---|

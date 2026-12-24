@@ -1,0 +1,25 @@
+# Postgres alerts (PBI-13), from the collector's postgresql receiver. Tests: tests/postgres.test.yaml.
+groups:
+  - name: postgres
+    rules:
+      - alert: PostgresDown
+        expr: absent_over_time(postgresql_backends[5m])
+        labels: { severity: page }
+        annotations:
+          summary: "No telemetry from Postgres"
+          runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/host.md
+
+      - alert: PostgresConnections
+        expr: sum(postgresql_backends) > 0.8 * max(postgresql_connection_max)
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Postgres connections over 80% of the limit"
+          runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/host.md
+
+      - alert: PostgresDeadlocks
+        expr: increase(postgresql_deadlocks_total[5m]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "Postgres reported a deadlock"
+          runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/host.md

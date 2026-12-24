@@ -1,0 +1,78 @@
+rule_files: [../leadkart.rules.yaml]
+evaluation_interval: 1m
+tests:
+  # A backlog over 300 s for 5 minutes pages.
+  - interval: 1m
+    input_series:
+      - series: 'leadkart_outbox_oldest_unacked_age_seconds'
+        values: "301x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: OutboxBacklog
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutboxBacklog
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "Outbox events are not being delivered", runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/worker-down.md }
+  # At 299 s it stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'leadkart_outbox_oldest_unacked_age_seconds'
+        values: "299x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OutboxBacklog
+        exp_alerts: []
+  # A series born at 1 and a later increment both page.
+  - interval: 1m
+    input_series:
+      - series: 'leadkart_messaging_dead_lettered_total{replayable="false"}'
+        values: "_ _ 1x20 2x5"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DeadLetterNeedsPerson
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DeadLetterNeedsPerson
+        exp_alerts:
+          - exp_labels: { severity: page, replayable: "false" }
+            exp_annotations: { summary: "A message was dead-lettered and cannot be replayed", runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/dead-letters.md }
+      - eval_time: 15m
+        alertname: DeadLetterNeedsPerson
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: DeadLetterNeedsPerson
+        exp_alerts:
+          - exp_labels: { severity: page, replayable: "false" }
+            exp_annotations: { summary: "A message was dead-lettered and cannot be replayed", runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/dead-letters.md }
+  # A replayable dead letter is the replayer's job.
+  - interval: 1m
+    input_series:
+      - series: 'leadkart_messaging_dead_lettered_total{replayable="true"}'
+        values: "_ 1x3 2x3"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DeadLetterNeedsPerson
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DeadLetterNeedsPerson
+        exp_alerts: []
+  # No series at all means the worker is gone.
+  - interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WorkerDown
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "No telemetry from the worker", runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/worker-down.md }
+  # A reporting worker is up.
+  - interval: 1m
+    input_series:
+      - series: 'leadkart_saga_stalled'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WorkerDown
+        exp_alerts: []

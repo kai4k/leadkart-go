@@ -1,0 +1,25 @@
+name: Reusable — Telemetry config
+
+# Alert rule unit tests and the collector config check. Image pins live in Taskfile.yml.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Alert rules and collector config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          version: 3.x
+          repo-token: ${{ github.token }}
+
+      - name: promtool and otelcol (task ci:ops)
+        run: task ci:ops
