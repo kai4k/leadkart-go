@@ -726,6 +726,8 @@ type OpeningReceivableDto struct {
 	CreatedAt         time.Time `json:"created_at"`
 	// MissingFields is the entry's gaps; never null.
 	MissingFields []completeness.Gap `json:"missing_fields"`
+	// CreditNotes are the returns noted against the bill, oldest first; never null.
+	CreditNotes []CreditNoteDto `json:"credit_notes"`
 }
 
 // FillOpeningReceivableRequest is PATCH /orders/opening-receivables/{id}: the number of a bill imported
@@ -933,8 +935,8 @@ type ChequeNoticeRequest struct {
 // CreditNoteDto is one credit note of an order (LB-9).
 type CreditNoteDto struct {
 	ID                string              `json:"id"`
-	OrderID           string              `json:"order_id"`
-	InvoiceID         string              `json:"invoice_id"`
+	OrderID           string              `json:"order_id,omitzero"`
+	InvoiceID         string              `json:"invoice_id,omitzero"`
 	NumberDisplay     string              `json:"number_display"`
 	Kind              string              `json:"kind"`
 	Reason            string              `json:"reason"`
@@ -973,6 +975,15 @@ type CreditNoteLineDto struct {
 	CGSTPaise         int64  `json:"cgst_paise"`
 	SGSTPaise         int64  `json:"sgst_paise"`
 	IGSTPaise         int64  `json:"igst_paise"`
+	// Returns are the units taken back on the line; empty for a price correction.
+	Returns []CreditNoteReturnDto `json:"returns"`
+}
+
+// CreditNoteReturnDto is units of one batch taken back; condition is saleable, expired or damaged.
+type CreditNoteReturnDto struct {
+	BatchID   string `json:"batch_id"`
+	Qty       int64  `json:"qty"`
+	Condition string `json:"condition"`
 }
 
 // ListCreditNotesResponse wraps the credit notes of an order, oldest first.
@@ -995,7 +1006,25 @@ type MintCreditNoteRequest struct {
 // sale rate, or a correction).
 type MintCreditNoteLineRequest struct {
 	Line              int   `json:"line"`
-	TaxableValuePaise int64 `json:"taxable_value_paise"`
+	TaxableValuePaise int64 `json:"taxable_value_paise,omitzero"`
+	// Returns are the units that came back; with them a zero TaxableValuePaise credits them at the line's own rate.
+	Returns []CreditNoteReturnDto `json:"returns,omitzero"`
+}
+
+// MintOpeningCreditNoteRequest is the body for POST /api/v1/orders/opening-receivables/{id}/credit-notes: goods
+// billed before the books began here, taken back by batch.
+type MintOpeningCreditNoteRequest struct {
+	Reason string                             `json:"reason"`
+	Lines  []MintOpeningCreditNoteLineRequest `json:"lines"`
+}
+
+// MintOpeningCreditNoteLineRequest is one batch taken back and the taxable value credited per unit.
+type MintOpeningCreditNoteLineRequest struct {
+	ProductID        string `json:"product_id"`
+	BatchID          string `json:"batch_id"`
+	Qty              int64  `json:"qty"`
+	Condition        string `json:"condition"`
+	UnitTaxablePaise int64  `json:"unit_taxable_paise"`
 }
 
 // ----- Write-offs and approvals -----------------------------------------------

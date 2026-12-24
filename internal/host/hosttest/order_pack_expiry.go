@@ -137,6 +137,8 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 	}
 	shipStarted := inventorysubscribers.NewOrderDispatchStartedSubscriber(inventorycommand.NewShipOrderForDispatchHandler(
 		tx, inventoryRequests, shipBatches, movements, shipLedger, policy, inventoryOutbox, time.Now, newMID))
+	salesReturn := inventorysubscribers.NewSalesReturnRequestedSubscriber(inventorycommand.NewReceiveCustomerReturnHandler(
+		tx, inventoryRequests, batches, movements, time.Now, newMID))
 	dispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
 	dispatchOutbox := ordersadapters.NewOutboxEnqueuer()
 	ordersSaga := orderssubscribers.NewDispatchSagaSubscriber(
@@ -151,7 +153,7 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 		orderscommand.NewReturnChequeTokenHandler(tx, orderRepo, payments, time.Now))
 
 	var handlers []cqrs.EventHandler
-	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil, nil)...)
+	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil, nil, salesReturn)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchsubscribers.NewOrderReopenedSubscriber(

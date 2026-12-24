@@ -12,9 +12,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
@@ -35,8 +37,13 @@ func parseOpeningReceivableID(w http.ResponseWriter, r *http.Request) (openingre
 }
 
 func openingReceivableToDto(v query.OpeningReceivableView) OpeningReceivableDto {
+	notes := make([]CreditNoteDto, 0, len(v.CreditNotes))
+	for _, n := range v.CreditNotes {
+		notes = append(notes, creditNoteToDto(n))
+	}
 	return OpeningReceivableDto{
-		ID: v.ID, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
+		CreditNotes: notes,
+		ID:          v.ID, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
 		Kind: v.Kind, Number: v.Number, BillDate: v.BillDate.Format(dateLayout), DueOn: v.DueOn.Format(dateLayout),
 		TermsDays: v.TermsDays, BillAmountPaise: v.BillAmountPaise, OpenPaise: v.OpenPaise,
 		AppliedInPaise: v.AppliedInPaise, AppliedOutPaise: v.AppliedOutPaise, OutstandingPaise: v.OutstandingPaise, Status: string(v.Status),
@@ -138,5 +145,79 @@ func writeFillNumberRefusal(w http.ResponseWriter, r *http.Request, log *slog.Lo
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {"invalid"}})
 	default:
 		internal(w, log, r, "fill opening receivable number", err)
+	}
+}
+
+// handleMintOpeningCreditNote is POST /api/v1/orders/opening-receivables/{id}/credit-notes: goods billed before the
+// books began here come back. The bill must be in the caller's lead scope (404 opening_receivable_not_found).
+func handleMintOpeningCreditNote(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		id, ok := parseOpeningReceivableID(w, r)
+		if !ok {
+			return
+		}
+		var req MintOpeningCreditNoteRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		lines := make([]command.OpeningReturnLine, len(req.Lines))
+		for i, l := range req.Lines {
+			productID, ok := canonicalBodyID(w, "product_id", l.ProductID)
+			if !ok {
+				return
+			}
+			batchID, ok := canonicalBodyID(w, "batch_id", l.BatchID)
+			if !ok {
+				return
+			}
+			lines[i] = command.OpeningReturnLine{
+				ProductID: productID, UnitTaxablePaise: l.UnitTaxablePaise,
+				Return: creditnote.Return{BatchID: batchID, Qty: l.Qty, Condition: creditnote.Condition(l.Condition)},
+			}
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "mint opening credit note: scope", err)
+			return
+		}
+		_, err = a.Queries.GetOpeningReceivable.Handle(r.Context(), query.GetOpeningReceivableQuery{TenantID: tid, ID: id, Scope: scope})
+		if err == nil {
+			var res command.MintCreditNoteResult
+			res, err = a.Commands.MintOpeningCreditNote.Handle(r.Context(), command.MintOpeningCreditNoteCommand{
+				TenantID: tid, OpeningReceivableID: id, Reason: req.Reason, Lines: lines, IssuedByMembership: actor,
+			})
+			if err == nil {
+				httpanswer.WriteJSON(w, http.StatusCreated, MintCreditNoteResponse{CreditNoteID: res.CreditNoteID.String(), NumberDisplay: res.NumberDisplay})
+				return
+			}
+		}
+		writeOpeningCreditNoteRefusal(w, r, log, err)
+	})
+}
+
+func writeOpeningCreditNoteRefusal(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	switch {
+	case writeNoteLineRefusal(w, err), writeSeriesFull(w, err), completenesshttp.WriteProblem(w, err):
+	case errors.Is(err, openingreceivable.ErrNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOpeningReceivableNotFound, "")
+	case errors.Is(err, command.ErrOpeningNotBill):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOpeningNotBill, err.Error())
+	case errors.Is(err, command.ErrOpeningNumberMissing):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOpeningNumberMissing, err.Error())
+	case errors.Is(err, creditnote.ErrExceedsInvoice):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteExceedsInvoice, err.Error())
+	case errors.Is(err, creditnote.ErrTooManyCreditNotes):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteLimitReached, err.Error())
+	case errors.Is(err, textlimit.ErrInvalid):
+		te, _ := textlimit.Of(err)
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+	case errors.Is(err, creditnote.ErrInvalid):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteInvalid, err.Error())
+	default:
+		internal(w, log, r, "mint opening credit note", err)
 	}
 }

@@ -1,0 +1,69 @@
+package command_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+// batchesOf answers every batch as one of the product.
+type batchesOf string
+
+func (p batchesOf) ProductOfBatch(context.Context, tenancy.ID, string) (string, bool, error) {
+	return string(p), true, nil
+}
+
+func TestMintOpeningCreditNote(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	openings, notes, events := openingreceivabletest.NewFakeRepository(), creditnotetest.NewFakeRepository(), &fakeEnqueuer{}
+	billed := int64(100_000)
+	post := func(kind openingreceivable.Kind, open int64) openingreceivable.ID {
+		id := openingreceivable.ID(uuid.NewString())
+		r, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: id, TenantID: tid, CustomerLeadID: uuid.NewString(), Kind: kind, Number: "OLD-" + string(id[:4]),
+			BillDate: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), TermsDays: 30, BillAmountPaise: &billed, OpenPaise: open,
+			ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now(),
+		})
+		require.NoError(t, err)
+		require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{r}))
+		return id
+	}
+	product := uuid.NewString()
+	h := command.NewMintOpeningCreditNoteHandler(command.MintOpeningCreditNoteDeps{
+		UOW: fakeUoW{}, Money: &fakeMoneyLock{}, Openings: openings, CreditNotes: notes,
+		Allocator: invoicenumbertest.NewFakeAllocator(), Catalog: quotationtest.NewFakeCatalog(), Batches: batchesOf(product),
+		SupplyStates: quotationtest.SupplyStates{}, Events: events, Now: now, NewCreditNoteID: cnID,
+	})
+	mint := func(bill openingreceivable.ID, qty, unit int64) error {
+		_, err := h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{
+			TenantID: tid, OpeningReceivableID: bill, Reason: "goods came back", IssuedByMembership: memberid.ID(uuid.NewString()),
+			Lines: []command.OpeningReturnLine{{
+				ProductID: product, UnitTaxablePaise: unit,
+				Return: creditnote.Return{BatchID: uuid.NewString(), Qty: qty, Condition: creditnote.ConditionSaleable},
+			}},
+		})
+		return err
+	}
+
+	bill := post(openingreceivable.KindBill, 40_000)
+	require.NoError(t, mint(bill, 9, 10_000))
+	require.Len(t, events.events, 1)
+	require.IsType(t, integrationevents.SalesReturnRequestedV1{}, events.events[0])
+	require.ErrorIs(t, mint(bill, 1, 10_000), creditnote.ErrExceedsInvoice, "90,000 + tax noted, 10,500 more passes 100,000")
+	require.ErrorIs(t, mint(post(openingreceivable.KindDifference, 40_000), 1, 100), command.ErrOpeningNotBill)
+}

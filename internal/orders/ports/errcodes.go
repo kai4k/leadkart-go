@@ -53,6 +53,14 @@ const (
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
 	errCodeCreditNoteExceedsInvoice = "credit_note_exceeds_invoice" //nolint:gosec // G101: error code, not a credential
 	errCodeCreditNoteLimitReached   = "credit_note_limit_reached"   // creditnote.MaxCreditNotesPerInvoice (RG2-M11)
+	// Returns (422, per field): more units than the invoice shipped from the batch, or a batch it did not ship from.
+	errCodeReturnExceedsShipped = "return_exceeds_shipped"
+	errCodeBatchNotOnLine       = "batch_not_on_line"
+	// errCodeGoodsNotDispatched: units cannot come back before the order left (409).
+	errCodeGoodsNotDispatched = "goods_not_dispatched"
+	// A return against an opening bill: not a bill (409), or a bill still without its number (409).
+	errCodeOpeningNotBill       = "opening_not_bill"
+	errCodeOpeningNumberMissing = "opening_number_missing"
 	// List query errors (400): a bad filter or cursor names itself.
 	errCodeInvalidCursor       = "invalid_cursor"
 	errCodeInvalidStatusFilter = "invalid_status_filter"

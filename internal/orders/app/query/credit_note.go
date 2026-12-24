@@ -67,6 +67,9 @@ func (h GetCreditNoteHandler) Handle(ctx context.Context, q GetCreditNoteQuery) 
 	if err != nil {
 		return nil, fmt.Errorf("orders get_credit_note: %w", err)
 	}
+	if cn.InvoiceID() == "" { // a note on an opening bill has no document of ours; it is read with the bill
+		return nil, ErrCreditNoteNotFound
+	}
 	inv, err := h.invoices.GetByID(ctx, q.TenantID, cn.InvoiceID())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_credit_note: load invoice: %w", err)

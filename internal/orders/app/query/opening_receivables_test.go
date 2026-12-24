@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
@@ -42,7 +43,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))
 	figures := fakeOpeningFigures{o.ID(): {OutstandingPaise: 40000, AppliedInPaise: 40000}}
-	h := query.NewGetOpeningReceivableHandler(openings, figures, &leadsFake{},
+	h := query.NewGetOpeningReceivableHandler(openings, figures, openingNotes{}, &leadsFake{},
 		query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
 
 	v, err := h.Handle(t.Context(), query.GetOpeningReceivableQuery{TenantID: recTenant, ID: o.ID(), Scope: leadscope.All()})
@@ -86,7 +87,7 @@ func TestGetOpeningReceivable_NamesTheGapAndAnOnAccountReceipt(t *testing.T) {
 	figures := fakeOpeningFigures{
 		gap.ID(): {OutstandingPaise: 80000}, numbered.ID(): {OutstandingPaise: 80000}, onAccount.ID(): {OutstandingPaise: -20000},
 	}
-	h := query.NewGetOpeningReceivableHandler(openings, figures, &leadsFake{},
+	h := query.NewGetOpeningReceivableHandler(openings, figures, openingNotes{}, &leadsFake{},
 		query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
 	get := func(o *openingreceivable.OpeningReceivable) query.OpeningReceivableView {
 		v, err := h.Handle(t.Context(), query.GetOpeningReceivableQuery{TenantID: recTenant, ID: o.ID(), Scope: leadscope.All()})
@@ -99,4 +100,10 @@ func TestGetOpeningReceivable_NamesTheGapAndAnOnAccountReceipt(t *testing.T) {
 	v := get(onAccount)
 	require.Equal(t, receivable.StatusOnAccount, v.Status)
 	require.Equal(t, []string{}, v.MissingFields, "an on-account receipt's number is optional, never a gap")
+}
+
+type openingNotes struct{}
+
+func (openingNotes) ListByOpeningReceivable(context.Context, tenancy.ID, openingreceivable.ID) ([]*creditnote.CreditNote, error) {
+	return nil, nil
 }

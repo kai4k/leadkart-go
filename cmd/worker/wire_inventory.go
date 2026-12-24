@@ -65,6 +65,8 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, time.Now, newStockMovementID))
 	inventoryCancelRequestedSub := inventorysubscribers.NewGoodsReceiptCancelRequestedSubscriber(inventorycommand.NewReverseGoodsReceiptHandler(
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, time.Now, newStockMovementID))
+	inventorySalesReturnSub := inventorysubscribers.NewSalesReturnRequestedSubscriber(inventorycommand.NewReceiveCustomerReturnHandler(
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, time.Now, newStockMovementID))
 	inventoryReserveSub := inventorysubscribers.NewReserveStockSubscriber(inventoryReserve, logger)
 	inventoryReleaseSub := inventorysubscribers.NewReleaseStockSubscriber(inventoryRelease, inventoryReleaseReopened, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
@@ -101,7 +103,7 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		return moduleWiring{}, nil, fmt.Errorf("register inventory reorder scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: slices.Concat(inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryCancelRequestedSub),
+		handlers: slices.Concat(inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryCancelRequestedSub, inventorySalesReturnSub),
 			inventorysubscribers.MakerRelinkHandlers(inventoryMakerRelinkSub),
 			inventorysubscribers.StockFactsHandlers(inventoryStockFactsSub)),
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.

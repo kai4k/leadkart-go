@@ -23,7 +23,9 @@
 //     taxable value, each with the line's HSN, rate and heads worked out on the
 //     invoice's place of supply by the invoice's rule; amount = taxable + heads +
 //     round-off. No line is credited past what it still stands for.
-//   - Each CreditNote references EXACTLY ONE Invoice. Partial
+//   - It may carry the units returned, by batch and condition (returns.go).
+//   - Each CreditNote references EXACTLY ONE Invoice, or (a credit note for goods
+//     billed before the books began here) exactly one opening bill. Partial
 //     reversals (multiple CDNs against one invoice) are permitted —
 //     the partial unique index on (tenant_id, invoice_id, kind=cancellation_note)
 //     prevents a SECOND cancellation_note but allows multiple credit_notes
@@ -41,6 +43,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -114,6 +117,7 @@ type CreditNote struct {
 	id                 ID
 	tenantID           tenancy.ID
 	invoiceID          invoice.ID
+	openingID          openingreceivable.ID
 	number             invoicenumber.Number
 	kind               invoicenumber.Kind // credit_note OR cancellation_note
 	reason             string
@@ -124,12 +128,14 @@ type CreditNote struct {
 
 // NewInput is the ctor input.
 type NewInput struct {
-	ID        ID
-	TenantID  tenancy.ID
-	InvoiceID invoice.ID
-	Number    invoicenumber.Number
-	Kind      invoicenumber.Kind // KindCreditNote or KindCancellationNote
-	Reason    string
+	ID       ID
+	TenantID tenancy.ID
+	// InvoiceID and OpeningReceivableID: exactly one is set; an opening bill takes a credit note only.
+	InvoiceID           invoice.ID
+	OpeningReceivableID openingreceivable.ID
+	Number              invoicenumber.Number
+	Kind                invoicenumber.Kind // KindCreditNote or KindCancellationNote
+	Reason              string
 	// Credit is the note's money by line and head, worked out against the invoice by [Price] (GOR-I6).
 	Credit             Credit
 	IssuedAt           time.Time
@@ -144,8 +150,11 @@ func New(in NewInput) (*CreditNote, error) {
 	if in.TenantID == "" {
 		return nil, fmt.Errorf("%w: tenant_id required", ErrInvalid)
 	}
-	if in.InvoiceID == "" {
-		return nil, fmt.Errorf("%w: invoice_id required", ErrInvalid)
+	if (in.InvoiceID == "") == (in.OpeningReceivableID == "") {
+		return nil, fmt.Errorf("%w: exactly one of invoice_id and opening_receivable_id required", ErrInvalid)
+	}
+	if in.OpeningReceivableID != "" && in.Kind != invoicenumber.KindCreditNote {
+		return nil, fmt.Errorf("%w: an opening bill takes a credit note", ErrInvalid)
 	}
 	if in.Number.IsZero() {
 		return nil, fmt.Errorf("%w: number required (allocate via invoicenumber.Allocator)", ErrInvalid)
@@ -178,6 +187,7 @@ func New(in NewInput) (*CreditNote, error) {
 		id:                 in.ID,
 		tenantID:           in.TenantID,
 		invoiceID:          in.InvoiceID,
+		openingID:          in.OpeningReceivableID,
 		number:             in.Number,
 		kind:               in.Kind,
 		reason:             reason,
@@ -189,21 +199,30 @@ func New(in NewInput) (*CreditNote, error) {
 
 // cloneCredit copies the lines so the aggregate never shares a slice with its caller.
 func cloneCredit(c Credit) Credit {
-	c.Lines = append([]Line(nil), c.Lines...)
+	c.Lines = cloneLines(c.Lines)
 	return c
+}
+
+func cloneLines(lines []Line) []Line {
+	out := append([]Line(nil), lines...)
+	for i := range out {
+		out[i].Returns = append([]Return(nil), out[i].Returns...)
+	}
+	return out
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID                 ID
-	TenantID           tenancy.ID
-	InvoiceID          invoice.ID
-	Number             invoicenumber.Number
-	Kind               invoicenumber.Kind
-	Reason             string
-	Credit             Credit
-	IssuedAt           time.Time
-	IssuedByMembership memberid.ID
+	ID                  ID
+	TenantID            tenancy.ID
+	InvoiceID           invoice.ID
+	OpeningReceivableID openingreceivable.ID
+	Number              invoicenumber.Number
+	Kind                invoicenumber.Kind
+	Reason              string
+	Credit              Credit
+	IssuedAt            time.Time
+	IssuedByMembership  memberid.ID
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -212,6 +231,7 @@ func UnmarshalFromDB(s Snapshot) *CreditNote {
 		id:                 s.ID,
 		tenantID:           s.TenantID,
 		invoiceID:          s.InvoiceID,
+		openingID:          s.OpeningReceivableID,
 		number:             s.Number,
 		kind:               s.Kind,
 		reason:             s.Reason,
@@ -229,8 +249,11 @@ func (c *CreditNote) ID() ID { return c.id }
 // TenantID returns the owning tenant.
 func (c *CreditNote) TenantID() tenancy.ID { return c.tenantID }
 
-// InvoiceID returns the source invoice.
+// InvoiceID returns the source invoice, "" for a note against an opening bill.
 func (c *CreditNote) InvoiceID() invoice.ID { return c.invoiceID }
+
+// OpeningReceivableID returns the source opening bill, "" for a note against an invoice.
+func (c *CreditNote) OpeningReceivableID() openingreceivable.ID { return c.openingID }
 
 // Number returns the gapless display number.
 func (c *CreditNote) Number() invoicenumber.Number { return c.number }
@@ -254,7 +277,7 @@ func (c *CreditNote) Tax() quotation.Tax { return c.credit.Tax }
 func (c *CreditNote) RoundOffPaise() int64 { return c.credit.RoundOffPaise }
 
 // Lines returns a copy of the credited lines.
-func (c *CreditNote) Lines() []Line { return append([]Line(nil), c.credit.Lines...) }
+func (c *CreditNote) Lines() []Line { return cloneLines(c.credit.Lines) }
 
 // IssuedAt returns the issue timestamp.
 func (c *CreditNote) IssuedAt() time.Time { return c.issuedAt }

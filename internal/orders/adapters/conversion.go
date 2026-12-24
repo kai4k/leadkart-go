@@ -79,14 +79,21 @@ type jsonTaxLine struct {
 
 // jsonCreditLine is one credited line of a credit note (GOR-I6), stored in orders.credit_notes.lines.
 type jsonCreditLine struct {
-	Line              int    `json:"line"`
-	ProductID         string `json:"product_id"`
-	HSNCode           string `json:"hsn_code"`
-	GSTRateBps        int32  `json:"gst_rate_bps"`
-	TaxableValuePaise int64  `json:"taxable_value_paise"`
-	CGSTPaise         int64  `json:"cgst_paise"`
-	SGSTPaise         int64  `json:"sgst_paise"`
-	IGSTPaise         int64  `json:"igst_paise"`
+	Line              int          `json:"line"`
+	ProductID         string       `json:"product_id"`
+	HSNCode           string       `json:"hsn_code"`
+	GSTRateBps        int32        `json:"gst_rate_bps"`
+	TaxableValuePaise int64        `json:"taxable_value_paise"`
+	CGSTPaise         int64        `json:"cgst_paise"`
+	SGSTPaise         int64        `json:"sgst_paise"`
+	IGSTPaise         int64        `json:"igst_paise"`
+	Returns           []jsonReturn `json:"returns,omitzero"`
+}
+
+type jsonReturn struct {
+	BatchID   string `json:"batch_id"`
+	Qty       int64  `json:"qty"`
+	Condition string `json:"condition"`
 }
 
 func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
@@ -95,6 +102,9 @@ func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
 		out[i] = jsonCreditLine{
 			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
 			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
+		}
+		for _, r := range l.Returns {
+			out[i].Returns = append(out[i].Returns, jsonReturn{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
 		}
 	}
 	b, err := json.Marshal(out)
@@ -114,6 +124,9 @@ func unmarshalCreditLines(raw []byte) ([]creditnote.Line, error) {
 		out[i] = creditnote.Line{
 			Line: j.Line, ProductID: j.ProductID, HSN: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxablePaise: j.TaxableValuePaise,
 			Tax: quotation.Tax{CGST: j.CGSTPaise, SGST: j.SGSTPaise, IGST: j.IGSTPaise},
+		}
+		for _, r := range j.Returns {
+			out[i].Returns = append(out[i].Returns, creditnote.Return{BatchID: r.BatchID, Qty: r.Qty, Condition: creditnote.Condition(r.Condition)})
 		}
 	}
 	return out, nil

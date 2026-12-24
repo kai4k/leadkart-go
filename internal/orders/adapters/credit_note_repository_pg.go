@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -18,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -53,9 +55,12 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 		return err
 	}
 	q := r.q.WithTx(tx)
-	orderID, err := orderOfInvoice(ctx, q, params.TenantID, params.InvoiceID)
-	if err != nil {
-		return err
+	// a note against an opening bill has no order, and no row in the sales ledger
+	var orderID pgtype.UUID
+	if params.InvoiceID.Valid {
+		if orderID, err = orderOfInvoice(ctx, q, params.TenantID, params.InvoiceID); err != nil {
+			return err
+		}
 	}
 	if err := q.InsertCreditNote(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
@@ -63,6 +68,9 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 			return creditnote.ErrCancellationAlreadyExists
 		}
 		return fmt.Errorf("orders repo: insert credit note: %w", err)
+	}
+	if !params.InvoiceID.Valid {
+		return refreshOpeningReceivables(ctx, tx, params.TenantID, []pgtype.UUID{params.OpeningReceivableID})
 	}
 	if err := q.InsertSalesLedgerForCreditNote(ctx, db.InsertSalesLedgerForCreditNoteParams{TenantID: params.TenantID, CreditNoteID: params.ID}); err != nil {
 		return fmt.Errorf("orders repo: sales ledger of credit note: %w", err)
@@ -137,6 +145,38 @@ func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenan
 	return out, nil
 }
 
+// ListByOpeningReceivable returns every credit note on the opening bill in issue order.
+func (r *CreditNoteRepository) ListByOpeningReceivable(ctx context.Context, tenantID tenancy.ID, openingID openingreceivable.ID) ([]*creditnote.CreditNote, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: parse tenant id %q: %w", tenantID, err)
+	}
+	oid, err := uuid.Parse(openingID.String())
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: parse opening receivable id %q: %w", openingID, err)
+	}
+	var out []*creditnote.CreditNote
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		rows, gerr := r.q.WithTx(tx).ListCreditNotesByOpening(ctx, db.ListCreditNotesByOpeningParams{TenantID: pgconv.PgUUID(tid), OpeningReceivableID: pgconv.PgUUID(oid)})
+		if gerr != nil {
+			return fmt.Errorf("orders repo: list credit notes: %w", gerr)
+		}
+		out = make([]*creditnote.CreditNote, 0, len(rows))
+		for _, row := range rows {
+			hydrated, herr := creditNoteRowToAggregate(row)
+			if herr != nil {
+				return herr
+			}
+			out = append(out, hydrated)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ----- mappers --------------------------------------------------------------
 
 func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams, error) {
@@ -148,9 +188,21 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 	if err != nil {
 		return db.InsertCreditNoteParams{}, fmt.Errorf("orders repo: parse tenant id: %w", err)
 	}
-	invID, err := uuid.Parse(c.InvoiceID().String())
-	if err != nil {
-		return db.InsertCreditNoteParams{}, fmt.Errorf("orders repo: parse invoice id: %w", err)
+	// exactly one of the two, as the aggregate holds (orders_credit_notes_one_document_check)
+	var invID, openingID pgtype.UUID
+	if s := c.InvoiceID().String(); s != "" {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return db.InsertCreditNoteParams{}, fmt.Errorf("orders repo: parse invoice id: %w", err)
+		}
+		invID = pgconv.PgUUID(id)
+	}
+	if s := c.OpeningReceivableID().String(); s != "" {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return db.InsertCreditNoteParams{}, fmt.Errorf("orders repo: parse opening receivable id: %w", err)
+		}
+		openingID = pgconv.PgUUID(id)
 	}
 	issuedBy, err := uuid.Parse(c.IssuedByMembership().String())
 	if err != nil {
@@ -170,7 +222,8 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 		Lines:                lines,
 		ID:                   pgconv.PgUUID(cid),
 		TenantID:             pgconv.PgUUID(tid),
-		InvoiceID:            pgconv.PgUUID(invID),
+		InvoiceID:            invID,
+		OpeningReceivableID:  openingID,
 		NumberKind:           n.Kind().String(),
 		NumberFinancialYear:  n.FinancialYear().String(),
 		NumberSeq:            n.Seq(),
@@ -189,13 +242,21 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, 
 	if err != nil {
 		return nil, err
 	}
+	var invoiceID invoice.ID
+	var openingID openingreceivable.ID
+	if row.InvoiceID.Valid {
+		invoiceID = invoice.ID(pgconv.UUIDFromPg(row.InvoiceID).String())
+	}
+	if row.OpeningReceivableID.Valid {
+		openingID = openingreceivable.ID(pgconv.UUIDFromPg(row.OpeningReceivableID).String())
+	}
 	return creditnote.UnmarshalFromDB(creditnote.Snapshot{
 		ID:        creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		InvoiceID: invoice.ID(pgconv.UUIDFromPg(row.InvoiceID).String()),
-		Number:    num,
-		Kind:      invoicenumber.Kind(row.NumberKind),
-		Reason:    row.Reason,
+		InvoiceID: invoiceID, OpeningReceivableID: openingID,
+		Number: num,
+		Kind:   invoicenumber.Kind(row.NumberKind),
+		Reason: row.Reason,
 		Credit: creditnote.Credit{
 			Lines: lines, TaxablePaise: row.TaxableValuePaise,
 			Tax:           quotation.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},

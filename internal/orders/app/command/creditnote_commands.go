@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,9 @@ func cancellationNoteReason(cancelReason string) string {
 	}
 	return string(r)
 }
+
+// ErrGoodsNotDispatched says goods cannot come back before the order left; restocking them would invent stock.
+var ErrGoodsNotDispatched = errors.New("orders: the order's goods have not been dispatched")
 
 // MintCreditNoteCommand allocates a gapless credit-note / cancellation-note
 // number and mints the CreditNote against an invoice — one UoW tx (number +
@@ -96,7 +100,8 @@ func NewMintCreditNoteHandler(uow pg.UnitOfWork, money MoneyLocker, orders order
 // included, would pass its grand total. The customer's money lock is taken
 // first (the invoice and its order are read unlocked: neither changes whose it
 // is), so two concurrent notes on one invoice queue and the second counts the
-// first.
+// first. Lines with returns need a dispatched order ([ErrGoodsNotDispatched]) and ask the stock module, in the same
+// transaction, to take the goods back.
 func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCommand) (MintCreditNoteResult, error) {
 	if err := checkMintKind(cmd.Kind); err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("orders mint_credit_note: %w", err)
@@ -113,6 +118,9 @@ func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCom
 		o, err := h.orders.GetByID(ctx, cmd.TenantID, inv.OrderID())
 		if err != nil {
 			return fmt.Errorf("load the invoice's order: %w", err)
+		}
+		if o.DispatchedAt() == nil && slices.ContainsFunc(cmd.Lines, func(l creditnote.LineRequest) bool { return len(l.Returns) > 0 }) {
+			return ErrGoodsNotDispatched
 		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
@@ -202,7 +210,35 @@ func issueNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNote
 	if err := d.Events.EnqueueInTx(ctx, ev); err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("enqueue credit note issued: %w", err)
 	}
+	if err := enqueueSalesReturn(ctx, d.Events, cn, inv.OrderID().String()); err != nil {
+		return MintCreditNoteResult{}, err
+	}
 	return MintCreditNoteResult{CreditNoteID: cn.ID(), NumberDisplay: num.String()}, nil
+}
+
+// enqueueSalesReturn asks the stock module for the goods cn returns; a note without returns asks nothing.
+func enqueueSalesReturn(ctx context.Context, events OutboxEnqueuer, cn *creditnote.CreditNote, orderID string) error {
+	var lines []integrationevents.SalesReturnLine
+	for _, l := range cn.Lines() {
+		for _, r := range l.Returns {
+			lines = append(lines, integrationevents.SalesReturnLine{ProductID: l.ProductID, BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	tid, err := uuid.Parse(cn.TenantID().String())
+	if err != nil {
+		return fmt.Errorf("parse the tenant id: %w", err)
+	}
+	err = events.EnqueueInTx(ctx, integrationevents.SalesReturnRequestedV1{
+		TenantIDClaim: tid, CreditNoteID: cn.ID().String(), Number: cn.Number().String(), OrderID: orderID, Lines: lines,
+		RequestedByMembershipID: cn.IssuedByMembership().String(), OccurredAtUTC: cn.IssuedAt().UTC(),
+	})
+	if err != nil {
+		return fmt.Errorf("enqueue sales return requested: %w", err)
+	}
+	return nil
 }
 
 // creditNoteIssued is the event of a note just issued against inv.

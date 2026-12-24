@@ -5994,7 +5994,7 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['occurred:desc', 'occurred:asc']
             default: 'occurred:desc'
-        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine] } } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
@@ -6369,7 +6369,7 @@ paths:
         Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
       parameters:
         - { $ref: '#/components/parameters/ProductId' }
-        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine] }, description: 'Any other value is 400 `invalid_query`.' }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -6641,7 +6641,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in]
+            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine]
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -9455,6 +9455,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes:
+    post:
+      tags: [orders]
+      summary: Credit note for goods returned against an opening bill
+      description: |
+        Goods billed before the books began here came back. An opening bill has no invoice lines, so each
+        line names the product, its batch, the units, their condition and the taxable value credited per
+        unit. The line is taxed on the product's HSN and GST rate and the states recorded now; the note
+        takes a number in the credit-note series. The notes on one bill never add up to more than its
+        `bill_amount_paise`, or `open_paise` when the old books had no bill amount. The goods go back to
+        stock: saleable units to their batch, expired or damaged ones (and any past the printed expiry) to
+        quarantine. The note reduces what the bill still owes and is listed on the opening receivable
+        (`credit_notes`); it has no printed document and `GET /orders/credit-notes/{id}` answers 404.
+        Outside the caller's lead scope: 404 `opening_receivable_not_found`. Gate `orders.orders.manage`.
+      x-required-permissions: [orders.orders.manage]
+      parameters:
+        - { $ref: '#/components/parameters/OpeningReceivableId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MintOpeningCreditNoteRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Credit note minted (its id and gapless number)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MintCreditNoteResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`opening_not_bill` — a difference, on-account receipt or credit; `opening_number_missing` — fill the bill number first (PATCH); `number_series_full`; `tenant_not_active`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`credit_note_exceeds_invoice` — the notes on the bill would pass its amount; `credit_note_limit_reached`; `credit_note_invalid` — `errors: {\"lines[i].<field>\": [code]}` for an unknown product, no HSN or GST rate, a batch of another product, a bad condition, quantity or unit value; `missing_field` — the company or customer state is not recorded; `reason_too_long`; `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/opening-receivables/{openingReceivableId}:
     get:
       tags: [orders]
@@ -11942,6 +11982,14 @@ paths:
         line the invoice does not have, named twice, or with no value is `422
         credit_note_invalid` on the same field. The check counts the notes already issued
         and runs under a lock, so two concurrent notes cannot both fit.
+
+        Goods coming back: a line may carry `returns` (batch, units, condition), one entry per batch and
+        condition. The order must be dispatched (`409 goods_not_dispatched`). The units of a batch returned
+        on a line, earlier notes included, never pass the units shipped from it (`422
+        return_exceeds_shipped`); a batch the line did not ship from is `422 batch_not_on_line`. Both point
+        at `lines[i].returns[j].<field>`. Omit `taxable_value_paise` to credit the returned units' share of
+        the line (billed and free units together). Saleable units go back to their batch; expired or damaged
+        ones, and any past the printed expiry, go to quarantine, a moment after the note (by event).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -11963,8 +12011,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`tenant_not_active` — the company is suspended (see TenantNotActive); `number_series_full` — the company's credit-note series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is minted; a shorter `doc.credit_note_prefix` leaves room for more.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`goods_not_dispatched` — the note returns goods of an order not yet dispatched; `tenant_not_active` — the company is suspended (see TenantNotActive); `number_series_full` — the company's credit-note series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is minted; a shorter `doc.credit_note_prefix` leaves room for more.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `return_exceeds_shipped` / `batch_not_on_line` — see above; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/sales-targets:
@@ -21013,7 +21061,7 @@ components:
         batch_id:                 { type: string, format: uuid }
         product_id:               { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
-        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in] }
+        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine] }
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
@@ -23036,10 +23084,37 @@ components:
           minItems: 1
           items:
             type: object
-            required: [line, taxable_value_paise]
+            required: [line]
             properties:
               line:                { type: integer, minimum: 0, description: 'the invoice line, its 0-based position in `InvoiceDto.items`; each line at most once' }
-              taxable_value_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited on the line, before tax; at most what the line still stands for' }
+              taxable_value_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited on the line, before tax; at most what the line still stands for. Required without `returns`; with them, omit to credit the returned units'' share of the line' }
+              returns:             { type: array, items: { $ref: '#/components/schemas/CreditNoteReturnDto' }, description: 'goods coming back; omit for a price correction' }
+
+    MintOpeningCreditNoteRequest:
+      type: object
+      required: [reason, lines]
+      properties:
+        reason: { type: string, minLength: 1 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [product_id, batch_id, qty, condition, unit_taxable_paise]
+            properties:
+              product_id:         { type: string, format: uuid }
+              batch_id:           { type: string, format: uuid, description: 'a batch of the product' }
+              qty:                { type: integer, format: int64, minimum: 1 }
+              condition:          { type: string, enum: [saleable, expired, damaged] }
+              unit_taxable_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited per unit, before tax' }
+
+    CreditNoteReturnDto:
+      type: object
+      required: [batch_id, qty, condition]
+      properties:
+        batch_id:  { type: string, format: uuid }
+        qty:       { type: integer, format: int64, minimum: 1 }
+        condition: { type: string, enum: [saleable, expired, damaged] }
 
     MintCreditNoteResponse:
       type: object
@@ -23101,7 +23176,7 @@ components:
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields, credit_notes]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
@@ -23123,6 +23198,7 @@ components:
         import_id:            { type: string, format: uuid }
         created_at:           { type: string, format: date-time }
         missing_fields:       { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
+        credit_notes:         { type: array, items: { $ref: '#/components/schemas/CreditNoteDto' }, description: 'Credit notes for goods returned against this bill, oldest first.' }
 
     OpeningPayableDto:
       type: object
@@ -23602,7 +23678,7 @@ components:
 
     CreditNoteDto:
       type: object
-      required: [id, order_id, invoice_id, number_display, kind, reason, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, amount_paise, lines, issued_at]
+      required: [id, number_display, kind, reason, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, amount_paise, lines, issued_at]
       description: |
         GOR-I6: a credit note carries its GST like the invoice it reverses: the credited lines with their
         HSN, rate and heads, worked out on the invoice's place of supply (IGST between states, CGST + SGST
@@ -23611,8 +23687,8 @@ components:
         invoice's round-off, so the notes add up to the invoice to the paisa).
       properties:
         id:                  { type: string, format: uuid }
-        order_id:            { type: string, format: uuid }
-        invoice_id:          { type: string, format: uuid }
+        order_id:            { type: string, format: uuid, description: 'absent for a note against an opening bill' }
+        invoice_id:          { type: string, format: uuid, description: 'absent for a note against an opening bill' }
         number_display:      { type: string, description: 'gapless, e.g. CDN/26-27/00001 (the company prefix, the short financial year, at most 16 characters)' }
         kind:                { type: string, enum: [credit_note, cancellation_note] }
         reason:              { type: string }
@@ -23643,7 +23719,7 @@ components:
 
     CreditNoteLineDto:
       type: object
-      required: [line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise]
+      required: [line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, returns]
       properties:
         line:                { type: integer, minimum: 0, description: 'the invoice line credited (0-based position in `InvoiceDto.items`)' }
         product_id:          { type: string, format: uuid }
@@ -23653,6 +23729,7 @@ components:
         cgst_paise:          { type: integer, format: int64, minimum: 0 }
         sgst_paise:          { type: integer, format: int64, minimum: 0 }
         igst_paise:          { type: integer, format: int64, minimum: 0 }
+        returns:             { type: array, items: { $ref: '#/components/schemas/CreditNoteReturnDto' }, description: 'units taken back; empty for a price correction' }
 
     ListCreditNotesResponse:
       type: object

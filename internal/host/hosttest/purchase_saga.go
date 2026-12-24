@@ -87,7 +87,7 @@ func StartPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 
 	var handlers []cqrs.EventHandler
 	handlers = append(handlers, purchasesubscribers.ReceiptCancelHandlers(cancels)...)
-	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil, nil, nil, nil, receiptRecorded, noteRecorded, cancelRequested)...)
+	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil, nil, nil, nil, receiptRecorded, noteRecorded, cancelRequested, nil)...)
 	handlers = append(handlers, purchasesubscribers.StockOutcomeHandlers(outcomes)...)
 	handlers = append(handlers, purchasesubscribers.BillCancelledHandlers(purchasesubscribers.NewBillCancelledSubscriber(
 		purchasecommand.NewReleaseReceiptBillingHandler(receipts, time.Now)))...)

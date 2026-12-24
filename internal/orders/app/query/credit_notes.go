@@ -42,15 +42,28 @@ type CreditNoteLineView struct {
 	CGSTPaise         int64
 	SGSTPaise         int64
 	IGSTPaise         int64
+	Returns           []CreditNoteReturnView
+}
+
+// CreditNoteReturnView is units of one batch taken back on a line.
+type CreditNoteReturnView struct {
+	BatchID   string
+	Qty       int64
+	Condition string
 }
 
 // creditNoteView projects a credit note of orderID.
 func creditNoteView(orderID order.ID, n *creditnote.CreditNote) CreditNoteView {
 	lines := make([]CreditNoteLineView, 0, len(n.Lines()))
 	for _, l := range n.Lines() {
+		returns := make([]CreditNoteReturnView, 0, len(l.Returns))
+		for _, r := range l.Returns {
+			returns = append(returns, CreditNoteReturnView{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
+		}
 		lines = append(lines, CreditNoteLineView{
 			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
 			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
+			Returns: returns,
 		})
 	}
 	return CreditNoteView{

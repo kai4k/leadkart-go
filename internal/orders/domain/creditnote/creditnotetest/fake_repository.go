@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
 // FakeRepository is an in-memory [creditnote.Repository].
@@ -58,9 +59,20 @@ func (r *FakeRepository) GetByID(
 func (r *FakeRepository) ListByInvoice(
 	_ context.Context, tenantID tenancy.ID, invoiceID invoice.ID,
 ) ([]*creditnote.CreditNote, error) {
+	return r.list(tenantID, func(c *creditnote.CreditNote) bool { return c.InvoiceID() == invoiceID }), nil
+}
+
+// ListByOpeningReceivable satisfies [creditnote.Repository], in issue order.
+func (r *FakeRepository) ListByOpeningReceivable(
+	_ context.Context, tenantID tenancy.ID, openingID openingreceivable.ID,
+) ([]*creditnote.CreditNote, error) {
+	return r.list(tenantID, func(c *creditnote.CreditNote) bool { return c.OpeningReceivableID() == openingID }), nil
+}
+
+func (r *FakeRepository) list(tenantID tenancy.ID, match func(*creditnote.CreditNote) bool) []*creditnote.CreditNote {
 	out := make([]*creditnote.CreditNote, 0)
 	for _, c := range r.Store {
-		if c.TenantID() == tenantID && c.InvoiceID() == invoiceID {
+		if c.TenantID() == tenantID && match(c) {
 			out = append(out, c)
 		}
 	}
@@ -70,5 +82,5 @@ func (r *FakeRepository) ListByInvoice(
 			cmp.Compare(a.ID(), b.ID()),        // id ASC tiebreaker
 		)
 	})
-	return out, nil
+	return out
 }

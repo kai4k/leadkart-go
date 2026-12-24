@@ -16,7 +16,8 @@ SELECT id, tenant_id, invoice_id,
        number_kind, number_financial_year, number_seq, number_display,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
-       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines
+       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
+       opening_receivable_id
 FROM   orders.credit_notes
 WHERE  id = $1
 `
@@ -42,6 +43,7 @@ func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (Orders
 		&i.IgstPaise,
 		&i.RoundOffPaise,
 		&i.Lines,
+		&i.OpeningReceivableID,
 	)
 	return i, err
 }
@@ -53,13 +55,15 @@ INSERT INTO orders.credit_notes (
     number_kind, number_financial_year, number_seq, number_display,
     reason, amount_paise,
     issued_at, issued_by_membership_id,
-    taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines
+    taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
+    opening_receivable_id
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9,
     $10, $11,
-    $12, $13, $14, $15, $16, $17
+    $12, $13, $14, $15, $16, $17,
+    $18
 )
 `
 
@@ -81,6 +85,7 @@ type InsertCreditNoteParams struct {
 	IgstPaise            int64
 	RoundOffPaise        int64
 	Lines                []byte
+	OpeningReceivableID  pgtype.UUID
 }
 
 // Orders module — CreditNote queries (BRD §A-014). Append-only. Tenant
@@ -104,6 +109,7 @@ func (q *Queries) InsertCreditNote(ctx context.Context, arg InsertCreditNotePara
 		arg.IgstPaise,
 		arg.RoundOffPaise,
 		arg.Lines,
+		arg.OpeningReceivableID,
 	)
 	return err
 }
@@ -113,7 +119,8 @@ SELECT id, tenant_id, invoice_id,
        number_kind, number_financial_year, number_seq, number_display,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
-       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines
+       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
+       opening_receivable_id
 FROM   orders.credit_notes
 WHERE  tenant_id = $1
   AND  invoice_id = $2
@@ -155,6 +162,65 @@ func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNo
 			&i.IgstPaise,
 			&i.RoundOffPaise,
 			&i.Lines,
+			&i.OpeningReceivableID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCreditNotesByOpening = `-- name: ListCreditNotesByOpening :many
+SELECT id, tenant_id, invoice_id,
+       number_kind, number_financial_year, number_seq, number_display,
+       reason, amount_paise,
+       issued_at, issued_by_membership_id,
+       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
+       opening_receivable_id
+FROM   orders.credit_notes
+WHERE  tenant_id = $1
+  AND  opening_receivable_id = $2::uuid
+ORDER  BY issued_at, id
+`
+
+type ListCreditNotesByOpeningParams struct {
+	TenantID            pgtype.UUID
+	OpeningReceivableID pgtype.UUID
+}
+
+// The notes of one opening bill, oldest first, served by idx_orders_credit_notes_tenant_opening.
+func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNotesByOpeningParams) ([]OrdersCreditNote, error) {
+	rows, err := q.db.Query(ctx, listCreditNotesByOpening, arg.TenantID, arg.OpeningReceivableID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersCreditNote
+	for rows.Next() {
+		var i OrdersCreditNote
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.InvoiceID,
+			&i.NumberKind,
+			&i.NumberFinancialYear,
+			&i.NumberSeq,
+			&i.NumberDisplay,
+			&i.Reason,
+			&i.AmountPaise,
+			&i.IssuedAt,
+			&i.IssuedByMembershipID,
+			&i.TaxableValuePaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.Lines,
+			&i.OpeningReceivableID,
 		); err != nil {
 			return nil, err
 		}
