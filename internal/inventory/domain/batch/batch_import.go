@@ -227,6 +227,17 @@ type Fill struct {
 	ExpiryDate, ManufactureDate                  *time.Time
 	ManufacturerName, ManufacturingLicenceNumber *string
 	MRPPaise, PurchasePricePaise                 *int64
+	// PriceHidden says the author may not read the purchase price: a stored one then refuses any value,
+	// so a matching guess is never confirmed.
+	PriceHidden bool
+}
+
+// comparablePrice is the stored price a re-sent one may equal; -1, which no price is, when hidden.
+func (f Fill) comparablePrice(stored int64) int64 {
+	if f.PriceHidden {
+		return -1
+	}
+	return stored
 }
 
 // Fill sets the given fields the batch misses, as [product.Product.Fill]: a field it already has
@@ -301,7 +312,7 @@ func (b *Batch) Fill(actorID memberid.ID, f Fill, now time.Time) error {
 		apply func(int64)
 	}{
 		{FieldMRP, f.MRPPaise, b.mrpPaise, b.hasMRP, func(v int64) { next.mrpPaise, next.hasMRP = v, true }},
-		{FieldPurchasePrice, f.PurchasePricePaise, b.purchasePricePaise, b.hasPurchasePrice, func(v int64) { next.purchasePricePaise, next.hasPurchasePrice = v, true }},
+		{FieldPurchasePrice, f.PurchasePricePaise, f.comparablePrice(b.purchasePricePaise), b.hasPurchasePrice, func(v int64) { next.purchasePricePaise, next.hasPurchasePrice = v, true }},
 	} {
 		if m.in == nil {
 			continue
