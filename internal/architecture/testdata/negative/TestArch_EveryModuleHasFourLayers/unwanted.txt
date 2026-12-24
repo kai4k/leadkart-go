@@ -1,1 +1,2 @@
 demo/domain
+demo/service

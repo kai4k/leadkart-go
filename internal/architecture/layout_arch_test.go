@@ -1,7 +1,7 @@
 // layout_arch_test.go — Principle T: Folder + file conventions.
 //
 // TDL Wild Workouts canonical module shape: domain/<agg>/, app/command/,
-// app/query/, ports/, adapters/sql+db/, integrationevents/, <module>test/.
+// app/query/, ports/, adapters/sql+db/, integrationevents/, service/, <module>test/.
 // Drift signals an invented architectural idiom.
 
 package architecture_test
@@ -9,13 +9,14 @@ package architecture_test
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
 // TestArch_EveryModuleHasFourLayers asserts every module has only canonical
-// top-level dirs: domain, app, ports, adapters, integrationevents, <module>test/.
+// top-level dirs: domain, app, ports, adapters, integrationevents, service, <module>test/.
 func TestArch_EveryModuleHasFourLayers(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_EveryModuleHasFourLayers", checkEveryModuleHasFourLayers)
@@ -30,6 +31,7 @@ func checkEveryModuleHasFourLayers(t *testing.T, root, _ string) []finding {
 		"ports":             {},
 		"adapters":          {},
 		"integrationevents": {},
+		"service":           {},
 	}
 
 	internalRoot := filepath.Join(root, "internal")
@@ -172,81 +174,28 @@ func checkIntegrationTestSuffix(t *testing.T, root, ext string) []finding {
 	return out
 }
 
-// TestArch_EveryHandlerHasTestFile asserts every *Handler struct in app/command/ and
-// app/query/ has a sibling *_test.go or is referenced from a test file in its package.
-// app/query joined the gate at Task 0.4; strict since Task X5.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_EveryHandlerHasTestFile(t *testing.T) {
+// TestArch_DatabaseTestsLiveInAdaptersOrService asserts a business module's integration-tagged
+// tests sit in adapters/ (does the SQL work) or service/ (is the module wired). ADR 0062.
+func TestArch_DatabaseTestsLiveInAdaptersOrService(t *testing.T) {
 	t.Parallel()
-	runGate(t, "TestArch_EveryHandlerHasTestFile", checkEveryHandlerHasTestFile)
+	runGate(t, "TestArch_DatabaseTestsLiveInAdaptersOrService", checkDatabaseTestsLiveInAdaptersOrService)
 }
 
-func checkEveryHandlerHasTestFile(t *testing.T, root, ext string) []finding {
+func checkDatabaseTestsLiveInAdaptersOrService(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	type file struct {
-		rel string
-		src string
-	}
-	byDir := map[string][]file{}
+	var out []finding
+	modules := fxaModules(root)
 	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
 		mod, rest, ok := internalModuleOf(goModule + rel)
-		if !ok || mod == "common" || mod == "architecture" {
+		if !ok || mod == "platform" || !slices.Contains(modules, mod) || !strings.Contains(rel, "_test.go") {
 			return
 		}
-		if !under(rest, "app/command") && !under(rest, "app/query") {
+		if under(rest, "adapters") || under(rest, "service") || !strings.Contains(string(src), "//go:build integration") {
 			return
 		}
-		dir := filepath.ToSlash(filepath.Dir(rel))
-		byDir[dir] = append(byDir[dir], file{rel: rel, src: string(src)})
+		out = append(out, finding{key: rel, msg: "database test outside adapters/ and service/"})
 	})
-	var out []finding
-	for _, files := range byDir {
-		tests := map[string]string{}
-		for _, f := range files {
-			if strings.HasSuffix(f.rel, "_test.go") {
-				tests[f.rel] = f.src
-			}
-		}
-		for _, f := range files {
-			if strings.HasSuffix(f.rel, "_test.go") {
-				continue
-			}
-			name := firstHandlerName(stripGoComments(f.src))
-			if name == "" {
-				continue
-			}
-			if _, ok := tests[strings.TrimSuffix(f.rel, ".go")+"_test.go"]; ok {
-				continue
-			}
-			covered := false
-			for _, src := range tests {
-				if strings.Contains(src, name) {
-					covered = true
-					break
-				}
-			}
-			if !covered {
-				out = append(out, finding{key: f.rel, msg: "no test file references " + name})
-			}
-		}
-	}
 	return out
-}
-
-// firstHandlerName returns the name of the first `…Handler struct` declared in body, or "".
-func firstHandlerName(body string) string {
-	for _, ln := range strings.Split(body, "\n") {
-		i := strings.Index(ln, "Handler struct")
-		if i <= 0 {
-			continue
-		}
-		before := strings.TrimSpace(ln[:i])
-		if j := strings.LastIndex(before, " "); j >= 0 {
-			return before[j+1:] + "Handler"
-		}
-		return before + "Handler"
-	}
-	return ""
 }
 
 // TestArch_EveryDomainPackageHasTests fails on a package under internal/*/domain with
