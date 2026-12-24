@@ -118,6 +118,10 @@ const (
 	// CategoryMarketplaceAllowance — a company's free lead allowance is running low or used up, or its daily purchase cap is
 	// reached (platform.lead_purchase_charged.v1), told to the holders of marketplace.leads.purchase.
 	CategoryMarketplaceAllowance Category = "marketplace_allowance"
+
+	// CategoryExport — a file the recipient asked for is ready to download, or could not be built
+	// (exports.export_ready.v1 and exports.export_failed.v1, ADR 0094).
+	CategoryExport Category = "export"
 )
 
 // String returns the wire form.
@@ -132,7 +136,7 @@ func (c Category) IsValid() bool {
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
 		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryPurchaseJobWorkReturnDue, CategoryEmailChange, CategoryMembersAdded,
-		CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance:
+		CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance, CategoryExport:
 		return true
 	}
 	return false

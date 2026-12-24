@@ -57,6 +57,8 @@ const (
 	TargetOpeningPayable = "opening_payable"
 	// TargetMarketplace is the lead marketplace, the page of the company's allowance and purchases.
 	TargetMarketplace = "marketplace"
+	// TargetExport is a file the recipient asked for; ID is the export's id (GET /exports/{id}).
+	TargetExport = "export"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -65,7 +67,7 @@ func TargetKinds() []string {
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
-		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace, TargetJobWorkChallan,
+		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace, TargetJobWorkChallan, TargetExport,
 	}
 }
 
@@ -96,6 +98,7 @@ var recordKinds = map[string]string{
 	"opening_receivable_due_soon":    TargetOpeningReceivable,
 	"opening_receivable_overdue":     TargetOpeningReceivable,
 	"purchase_opening_payable_due":   TargetOpeningPayable,
+	"export":                         TargetExport,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.
