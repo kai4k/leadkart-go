@@ -10,9 +10,7 @@ import (
 
 const (
 	BulkGSTIN27      = "27AAACM1234C1Z5"
-	BulkTakenGSTIN   = "27AAACT1234C1Z5"
 	BulkDrugLicence  = "MH-W-20B-54321"
-	BulkMfgLicence   = "ML/MH/1"
 	SuppliersBulkURL = "/api/v1/purchase/suppliers/bulk"
 )
 

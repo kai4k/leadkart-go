@@ -76,3 +76,39 @@ func TestBillRepository_SameInvoiceAfterCancelIsAccepted(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, again(3))
 }
+
+// SQL-contract: every money column of a bill and its charges round trips.
+// Every money part of a bill (line discounts, taxable and exempt charges, TCS, tax by head) reads back as written.
+func TestBillRepository_ChargesDiscountsAndTCSRoundTrip(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	grn := b.receipt(b.supplier, 1, "DC-1", listDay(1), false)
+	repo, rate := adapters.NewBillRepository(purchasePool(t), b.tx), 1800
+	want, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), InvoiceNo: "CH/1", BillDate: listDay(2), InvoiceTotalPaise: 203500, TCSPaise: 200,
+		Terms: bill.Terms{SupplierState: "06", CompanyState: "29", SupplierRegistered: true, PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100,
+			TaxOf: func(taxable int64, bps int) (bill.Tax, error) {
+				return bill.Tax{IGST: taxable * int64(bps) / 10_000}, nil
+			}},
+		Lines: []bill.LineInput{{GRNID: grn.ID().String(), GRNLineNo: 1, Kind: "material", ItemID: ids.NewV7().String(), GSTRateBps: 500,
+			Qty: 40, RatePaise: 5000, ReferenceRatePaise: 5000, TradeDiscountBps: 1000}},
+		Charges: []bill.ChargeInput{{Kind: bill.ChargeFreight, Label: "freight", AmountPaise: 10_000, GSTRateBps: &rate},
+			{Kind: bill.ChargeInsurance, Label: "insurance", AmountPaise: 2_500}},
+		Now: creditNow()})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), want))
+	got, err := repo.GetByID(t.Context(), b.tid, want.ID())
+	require.NoError(t, err)
+
+	require.Equal(t, int64(203500), got.Total())
+	require.Equal(t, want.Lines(), got.Lines())
+	require.Equal(t, want.Charges(), got.Charges())
+	for name, f := range map[string]func(*bill.Bill) int64{
+		"taxable": (*bill.Bill).Taxable, "discount": (*bill.Bill).Discount, "charges_taxable": (*bill.Bill).ChargesTaxable,
+		"charges_exempt": (*bill.Bill).ChargesExempt, "tcs": (*bill.Bill).TCS, "round_off": (*bill.Bill).RoundOff,
+		"total": (*bill.Bill).Total, "outstanding": (*bill.Bill).Outstanding,
+	} {
+		require.Equal(t, f(want), f(got), name)
+	}
+	require.Equal(t, want.Tax(), got.Tax())
+}

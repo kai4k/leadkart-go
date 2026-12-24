@@ -33,3 +33,32 @@ func TestMaterialRepository_StoresTheFortyPercentSlab(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 4000, got.Details().GSTRateBps)
 }
+
+// A material name is taken once per company, whatever its case, on Add and on rename; another company may
+// use it.
+// SQL-contract: the unique key materials_tenant_id_name_key_key raises the 23505 the repository maps to material.ErrNameTaken.
+func TestMaterialRepository_TheNameIsUniquePerCompany(t *testing.T) {
+	t.Parallel()
+	repo := adapters.NewMaterialRepository(purchasePool(t), pg.NewTransactor(purchasePool(t)))
+	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
+	add := func(tid tenancy.ID, name string) (material.ID, error) {
+		t.Helper()
+		m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
+			Details: material.Details{Name: name, Unit: "nos", HSN: "7310", GSTRateBps: 1800}, Now: time.Now().UTC()})
+		require.NoError(t, err)
+		return m.ID(), repo.Add(t.Context(), m)
+	}
+	_, err := add(tid, "Gift tin")
+	require.NoError(t, err)
+	_, err = add(tid, "GIFT TIN")
+	require.ErrorIs(t, err, material.ErrNameTaken)
+	_, err = add(other, "Gift tin")
+	require.NoError(t, err)
+
+	second, err := add(tid, "Carton")
+	require.NoError(t, err)
+	err = repo.UpdateByID(t.Context(), tid, second, func(m *material.Material) (bool, error) {
+		return true, m.Update(material.Details{Name: "Gift tin", Unit: "nos", HSN: "7310", GSTRateBps: 1800}, time.Now().UTC())
+	})
+	require.ErrorIs(t, err, material.ErrNameTaken)
+}

@@ -185,6 +185,7 @@ func TestFromDomainEvent_TheRequestsCarryWhatInventoryDecidesOn(t *testing.T) {
 	require.Equal(t, "not_quarantined", nf.Reason)
 	require.Equal(t, uuid.MustParse(batchA), nf.BatchID)
 	require.Equal(t, "DN-0004", nf.Number)
+	require.Equal(t, uuid.MustParse(by.String()), nf.RequestedByMembership)
 
 	got, err = integrationevents.FromDomainEvent(bill.DebitReversed{BillID: bill.ID(newID()), TenantID: tid, SupplierID: sup, NoteID: batchB, AmountPaise: 840, At: at})
 	require.NoError(t, err)

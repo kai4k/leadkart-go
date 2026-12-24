@@ -37,6 +37,8 @@ func TestMoneyIDs_AreMintedAsUUIDv7InTimeOrder(t *testing.T) {
 func TestWires_EveryReceiptAndPaymentIDGeneratorIsNewV7(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("wire_*.go")
+	services, _ := filepath.Glob("../*/service/*.go") // a module may wire itself there
+	files = append(files, services...)
 	if err != nil || len(files) == 0 {
 		t.Fatalf("wire files: %v (%d)", err, len(files))
 	}

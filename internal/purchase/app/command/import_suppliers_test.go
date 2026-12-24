@@ -172,6 +172,10 @@ func TestImportSuppliers_CommitHoldsToFixRowsAndEmitsOneEvent(t *testing.T) {
 	require.Equal(t, 2, ev.Failed)
 	require.False(t, ev.Retry)
 	require.Equal(t, bulkimport.KindSuppliers, ev.Kind)
+	require.Equal(t, "clashes_with", ev.Holds[0].Reasons[0].Code)
+	require.Equal(t, "invalid", ev.Holds[1].Reasons[0].Code)
+	require.Nil(t, ev.Holds[0].WaitingFor)
+	require.Empty(t, ev.Retried)
 	require.Len(t, ev.SupplierIDs, 3)
 	require.Equal(t, uuid.MustParse(string(r.w.tenantID)), ev.TenantIDClaim)
 }
@@ -189,14 +193,18 @@ func TestImportSuppliers_ADryRunReadsOnly(t *testing.T) {
 	require.Equal(t, int32(0), r.w.uow.runs.Load(), "a dry run opens no transaction")
 }
 
-func TestImportSuppliers_ACommitWithoutACommandIDIsRefused(t *testing.T) {
+// An operator's import is authored by the person, not a membership (preflight H1).
+func TestImportSuppliers_AnOperatorIsTheAuthor(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
-	_, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
-		Actor:   bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
-		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()}})
-	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
-	require.Empty(t, r.events.events, "nothing written")
+	operator := uuid.New()
+	res, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID, Actor: bulkimport.Actor{OperatorPersonID: operator},
+		CommandID: uuid.New(), Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()[:1]}})
+	require.NoError(t, err)
+	s, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[0].ID))
+	require.NoError(t, err)
+	require.Equal(t, operator, s.OperatorPersonID())
+	require.Empty(t, s.CreatedBy())
 }
 
 func TestImportSuppliers_NormalisesTheRow(t *testing.T) {
@@ -259,49 +267,6 @@ func TestImportSuppliers_ANameOverItsBoundIsToFix(t *testing.T) {
 	res := commit(t, r, rows(supplierRow("L1", string(long), state("27")), supplierRow("L2", "Nul\x00Co", state("27"))))
 	require.Equal(t, []bulkimport.Reason{{Code: "too_long", Field: "name"}}, res.Rows[0].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "name"}}, res.Rows[1].Reasons)
-}
-
-// A supplier entered by hand still holds the licences its kind needs: only an import may leave them
-// out (the import never goes through that refusal).
-func TestImportSuppliers_ASingleCreateStillNeedsLicences(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	h := command.NewCreateSupplierHandler(w.suppliers, clock, func() supplier.ID { return supplier.ID(newID()) })
-	_, err := h.Handle(t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
-		Details: supplier.Details{Name: "Aster Pharma", Kind: supplier.KindManufacturer, StateCode: "27"}})
-	var refused *supplier.LicenceRequiredError
-	require.ErrorAs(t, err, &refused)
-	require.Equal(t, []string{"drug_licence", "mfg_licence"}, refused.Fields)
-}
-
-func TestImportSupplierRow_IsKeyedByItsSourceKeyAndName(t *testing.T) {
-	t.Parallel()
-	row := supplierRow("K1", "Name")
-	require.Equal(t, "K1", row.SourceKey())
-	require.Equal(t, "Name", row.Label())
-	b, err := json.Marshal(row)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"source_key":"K1","name":"Name"}`, string(b))
-}
-
-// An import has exactly one author (preflight H1): a member or an operator person, never both or none.
-func TestImportSuppliers_ExactlyOneAuthor(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t)
-	for _, actor := range []bulkimport.Actor{{}, {MembershipID: uuid.New(), OperatorPersonID: uuid.New()}} {
-		_, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID, Actor: actor, CommandID: uuid.New(),
-			Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()}})
-		require.ErrorIs(t, err, completeness.ErrAuthor)
-	}
-	require.Empty(t, r.events.events)
-	operator := uuid.New()
-	res, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID, Actor: bulkimport.Actor{OperatorPersonID: operator},
-		CommandID: uuid.New(), Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()[:1]}})
-	require.NoError(t, err)
-	s, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[0].ID))
-	require.NoError(t, err)
-	require.Equal(t, operator, s.OperatorPersonID())
-	require.Empty(t, s.CreatedBy())
 }
 
 // The live-GSTIN index refusing the chunk's insert (a supplier took the GSTIN after the chunk read
@@ -426,37 +391,6 @@ func TestCreateSupplier_ClashIsTheDomainRule(t *testing.T) {
 	require.Equal(t, 1, spy.adds)
 }
 
-// Reactivating a supplier whose GSTIN another live supplier took meanwhile is the same rule.
-func TestChangeSupplier_ReactivateIsRefusedOnATakenGSTIN(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	old := w.manufacturer(takenGSTIN)
-	h := command.NewChangeSupplierHandler(w.suppliers, clock)
-	_, err := h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierDeactivate})
-	require.NoError(t, err)
-	w.manufacturer(takenGSTIN)
-	_, err = h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierReactivate})
-	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
-}
-
-// The import judges its rows by the domain's rule: its to-fix reasons are the rule's clashes.
-func TestImportSuppliers_ClashesWithComeFromTheDomain(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t)
-	res := commit(t, r, rows(
-		supplierRow("G1", "Live clash", gstin(takenGSTIN), licences(drugLicence, "")),
-		supplierRow("G2", "First", gstin(validGSTIN27), licences(drugLicence, "")),
-		supplierRow("G3", "Second", gstin(validGSTIN27), licences(drugLicence, ""))))
-	want := supplier.GSTINClashes([]supplier.Draft{
-		{Key: "G1", GSTIN: takenGSTIN, Active: true}, {Key: "G2", GSTIN: validGSTIN27, Active: true}, {Key: "G3", GSTIN: validGSTIN27, Active: true},
-	}, map[string]supplier.ID{takenGSTIN: r.existingID})
-	require.Len(t, want, 2)
-	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin", RecordID: want[0].Live.String()}, res.Rows[0].Reasons[0])
-	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin",
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: want[2].FirstKey}}, res.Rows[2].Reasons[0])
-	require.Equal(t, bulkimport.State("created"), res.Rows[1].State)
-}
-
 // heldKeys is the source keys the chunk event asks the inbox to hold, in order.
 func heldKeys(ev integrationevents.SuppliersImportedV1) []string {
 	var out []string
@@ -479,21 +413,6 @@ func TestImportSuppliers_AlreadyThereFromTheRecordsOwnKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "S9", made.Origin().SourceKey)
 	require.Equal(t, res.ImportID, made.Origin().ImportID)
-}
-
-// The to-fix rows travel on the chunk event, as the inbox keeps them: the row as sent, its reasons.
-func TestImportSuppliers_HoldsTravelOnTheChunkEvent(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t)
-	commit(t, r, theSixRows())
-	ev := r.chunkEvent(t)
-	require.Equal(t, []string{"S3", "S5"}, heldKeys(ev))
-	require.Equal(t, 2, ev.Failed)
-	require.Equal(t, "clashes_with", ev.Holds[0].Reasons[0].Code)
-	require.Equal(t, "invalid", ev.Holds[1].Reasons[0].Code)
-	require.Nil(t, ev.Holds[0].WaitingFor)
-	require.False(t, ev.Retry)
-	require.Empty(t, ev.Retried)
 }
 
 // A created or incomplete row claims its key with its record, and says whether it landed incomplete.

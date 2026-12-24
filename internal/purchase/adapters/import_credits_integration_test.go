@@ -6,22 +6,30 @@
 package adapters_test
 
 import (
+	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
 // postImported posts one supplier's openings under the import: an opening difference credit of 1,000 when withCredit,
@@ -157,4 +165,105 @@ func TestPurchaseImportCreditDocuments_UsesTheImportIndexUnderCustomAndGenericPl
 			})
 		}
 	}
+}
+
+// A credit of 101 paise against 101 bills of 1 is two batches. A trigger fails the second batch's insert: nothing of the
+// first stays, the supplier is listed failed, and once the fault is gone the same fingerprint applies it in full.
+func TestApplyImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	ctx, pool, importID := t.Context(), purchasePool(t), uuid.NewString()
+	var os []*openingpayable.OpeningPayable
+	add := func(kind openingpayable.Kind, number string, open int64, on time.Time) {
+		o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(),
+			Kind: kind, Number: number, BillDate: on, TermsDays: 30, OpenPaise: open, ImportID: importID, Actor: b.actor, Now: creditNow()})
+		require.NoError(t, err)
+		os = append(os, o)
+	}
+	first := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	add(openingpayable.KindDifference, "", -101, first)
+	for i := range 101 { // ascending bill dates: the last is the youngest, so the one line of the second batch
+		add(openingpayable.KindBill, "B-"+strconv.Itoa(1000+i), 1, first.AddDate(0, 0, i))
+	}
+	require.NoError(t, b.openings.AddMany(ctx, b.tid, os))
+	outstanding := func() (sum int64) {
+		for _, o := range os {
+			got, err := b.openings.GetByID(ctx, b.tid, o.ID())
+			require.NoError(t, err)
+			sum += got.OutstandingPaise()
+		}
+		return sum
+	}
+	before := outstanding()
+
+	imports, names := adapters.NewImportCredits(pool, b.tx), adapters.NewReader(pool, b.tx)
+	preview, err := query.NewImportCreditPreviewHandler(imports, names).Handle(ctx, query.ImportCreditPreviewQuery{TenantID: b.tid, ImportID: importID, Today: creditDay})
+	require.NoError(t, err)
+	confirm := command.NewApplyImportCreditsHandler(b.applyCredit(b.tx), imports, names, slog.New(slog.DiscardHandler))
+	cmd := command.ApplyImportCreditsCommand{TenantID: b.tid, ImportID: importID, Fingerprint: preview.Fingerprint,
+		Author: creditapplication.Author{MembershipID: b.actor}, Today: creditDay}
+
+	lastBill := os[len(os)-1].ID().String()
+	fault := tsdb.New(ownerConn(t))
+	require.NoError(t, fault.CreateFailTargetsTable(ctx))
+	require.NoError(t, fault.CreateFailOnTargetFunction(ctx))
+	require.NoError(t, fault.CreateFailOnTargetTriggerPurchase(ctx))
+	require.NoError(t, fault.InsertFailTarget(ctx, &lastBill))
+
+	res, err := confirm.Handle(ctx, cmd)
+	require.NoError(t, err)
+	require.Len(t, res.Skipped, 1)
+	require.Equal(t, command.SkipFailed, res.Skipped[0].Reason)
+	require.Zero(t, res.Applications)
+	require.Equal(t, before, outstanding())
+	require.Empty(t, creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid))
+
+	require.NoError(t, fault.ClearFailTargets(ctx))
+	res, err = confirm.Handle(ctx, cmd)
+	require.NoError(t, err)
+	require.Equal(t, 101, res.Applications)
+	require.Len(t, creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid), 2, "one event a batch")
+}
+
+// A payment against one of the import's bills holds the supplier's money lock when the confirm arrives: the confirm
+// queues, re-reads under the lock and skips the supplier as changed, so the credit is never overdrawn.
+func TestApplyImportCredits_ARacingPaymentNeverOverdraws(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	ctx, pool, importID := t.Context(), purchasePool(t), uuid.NewString()
+	credit, bills := b.postImported(b.supplier, importID, true, 1_000)
+	pay := b.paidAdvance(800)
+	imports, names := adapters.NewImportCredits(pool, b.tx), adapters.NewReader(pool, b.tx)
+	preview, err := query.NewImportCreditPreviewHandler(imports, names).Handle(ctx, query.ImportCreditPreviewQuery{TenantID: b.tid, ImportID: importID, Today: creditDay})
+	require.NoError(t, err)
+
+	holder, release, paid := make(chan uint32, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		paid <- b.applyCredit(holdingUoW{tx: b.tx, holder: holder, release: release}).Handle(ctx,
+			b.applyPayment(pay, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: bills[0].String(), AmountPaise: 800}))
+	}()
+	pid := <-holder
+	proceeded, done := make(chan struct{}), make(chan command.ApplyImportCreditsResult, 1)
+	go func() {
+		res, err := command.NewApplyImportCreditsHandler(b.applyCredit(b.tx), imports, names, slog.New(slog.DiscardHandler)).
+			Handle(ctx, command.ApplyImportCreditsCommand{TenantID: b.tid, ImportID: importID, Fingerprint: preview.Fingerprint,
+				Author: creditapplication.Author{MembershipID: b.actor}, Today: creditDay})
+		assert.NoError(t, err)
+		close(proceeded)
+		done <- res
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded)
+	close(release)
+	errPaid, res := <-paid, <-done
+
+	require.NoError(t, queued, "the confirm must queue on the supplier's money lock")
+	require.NoError(t, errPaid)
+	require.Len(t, res.Skipped, 1)
+	require.Equal(t, command.SkipChanged, res.Skipped[0].Reason)
+	bill, err := b.openings.GetByID(ctx, b.tid, bills[0])
+	require.NoError(t, err)
+	advance, err := b.openings.GetByID(ctx, b.tid, credit)
+	require.NoError(t, err)
+	require.Equal(t, int64(200), bill.OutstandingPaise())
+	require.Equal(t, int64(-1_000), advance.OutstandingPaise(), "the credit is untouched")
 }

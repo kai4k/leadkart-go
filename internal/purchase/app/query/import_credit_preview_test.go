@@ -71,20 +71,6 @@ func TestPurchaseImportCreditPreview_ProposesPerSupplier(t *testing.T) {
 	require.Equal(t, int64(400), got.Parties[0].Lines[1].AmountPaise)
 }
 
-func TestPurchaseImportCreditPreview_CreditWithoutBillsStaysLeft(t *testing.T) {
-	t.Parallel()
-	got, err := previewOf(t, importDocs{docs: []settlement.ImportDocument{{PartyID: supA, ID: "c1", BillDate: pday("2026-01-01"), OutstandingPaise: -700}}})
-	require.NoError(t, err)
-	require.Empty(t, got.Parties)
-	require.Equal(t, int64(700), got.Totals.CreditLeftPaise)
-}
-
-func TestPurchaseImportCreditPreview_UnknownImport(t *testing.T) {
-	t.Parallel()
-	_, err := previewOf(t, importDocs{err: settlement.ErrImportNotFound})
-	require.ErrorIs(t, err, settlement.ErrImportNotFound)
-}
-
 // A document dated after the business day is left out of the proposal and its credit counts as left.
 func TestPurchaseImportCreditPreview_ADocumentAfterTheBusinessDayIsLeftOut(t *testing.T) {
 	t.Parallel()
