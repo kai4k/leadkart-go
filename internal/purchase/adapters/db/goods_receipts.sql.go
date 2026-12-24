@@ -40,7 +40,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  id = $1
 `
@@ -81,6 +81,7 @@ func (q *Queries) GetGoodsReceiptByID(ctx context.Context, id pgtype.UUID) (Purc
 		&i.CancelFailureShortQty,
 		&i.CancelledAt,
 		&i.ReleasedBillIds,
+		&i.SupplierRefKey,
 	)
 	return i, err
 }
@@ -91,7 +92,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE
@@ -133,6 +134,7 @@ func (q *Queries) GetGoodsReceiptByIDForUpdate(ctx context.Context, id pgtype.UU
 		&i.CancelFailureShortQty,
 		&i.CancelledAt,
 		&i.ReleasedBillIds,
+		&i.SupplierRefKey,
 	)
 	return i, err
 }
@@ -262,7 +264,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
 AND    status = 'received'
@@ -316,6 +318,7 @@ func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoo
 		&i.CancelFailureShortQty,
 		&i.CancelledAt,
 		&i.ReleasedBillIds,
+		&i.SupplierRefKey,
 	)
 	return i, err
 }
@@ -326,7 +329,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  id = ANY($1::uuid[])
 `
@@ -373,6 +376,7 @@ func (q *Queries) ListGoodsReceiptsByIDs(ctx context.Context, ids []pgtype.UUID)
 			&i.CancelFailureShortQty,
 			&i.CancelledAt,
 			&i.ReleasedBillIds,
+			&i.SupplierRefKey,
 		); err != nil {
 			return nil, err
 		}
@@ -452,15 +456,19 @@ JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
 AND    ($2::text IS NULL OR g.status = $2::text)
 AND    ($3::bigint IS NULL OR g.number_seq = $3::bigint)
-AND    (g.created_at, g.id) < ($4::timestamptz, $5::uuid)
+AND    ($4::date IS NULL OR g.received_on >= $4::date)
+AND    ($5::date IS NULL OR g.received_on <= $5::date)
+AND    (g.created_at, g.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $6
+LIMIT  $8
 `
 
 type ListGoodsReceiptsPageParams struct {
 	TenantID        pgtype.UUID
 	Status          *string
 	NumberSeq       *int64
+	DateFrom        pgtype.Date
+	DateTo          pgtype.Date
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -493,6 +501,8 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 		arg.TenantID,
 		arg.Status,
 		arg.NumberSeq,
+		arg.DateFrom,
+		arg.DateTo,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -532,6 +542,106 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 	return items, nil
 }
 
+const listGoodsReceiptsPageByIDs = `-- name: ListGoodsReceiptsPageByIDs :many
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
+       g.failed_at, g.requested_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = $1
+AND    g.id = ANY($2::uuid[])
+AND    (NOT $3::boolean OR (g.status = 'received' AND g.billing IN ('unbilled', 'part_billed')))
+AND    ($4::uuid IS NULL OR g.supplier_id = $4::uuid)
+AND    ($5::text IS NULL OR g.status = $5::text)
+AND    ($6::date IS NULL OR g.received_on >= $6::date)
+AND    ($7::date IS NULL OR g.received_on <= $7::date)
+AND    (g.created_at, g.id) < ($8::timestamptz, $9::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  $10
+`
+
+type ListGoodsReceiptsPageByIDsParams struct {
+	TenantID        pgtype.UUID
+	Ids             []pgtype.UUID
+	ToBill          bool
+	SupplierID      pgtype.UUID
+	Status          *string
+	DateFrom        pgtype.Date
+	DateTo          pgtype.Date
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListGoodsReceiptsPageByIDsRow struct {
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	PurchaseOrderID  pgtype.UUID
+	SupplierRef      string
+	ReceivedOn       pgtype.Date
+	Billing          string
+	CreatedAt        pgtype.Timestamptz
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
+}
+
+// ListGoodsReceiptsPage (to_bill: ListGoodsReceiptsToBillPage) of the receipts a search by the supplier's
+// number named (at most query.MaxSearchDocuments).
+func (q *Queries) ListGoodsReceiptsPageByIDs(ctx context.Context, arg ListGoodsReceiptsPageByIDsParams) ([]ListGoodsReceiptsPageByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listGoodsReceiptsPageByIDs,
+		arg.TenantID,
+		arg.Ids,
+		arg.ToBill,
+		arg.SupplierID,
+		arg.Status,
+		arg.DateFrom,
+		arg.DateTo,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGoodsReceiptsPageByIDsRow
+	for rows.Next() {
+		var i ListGoodsReceiptsPageByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.PurchaseOrderID,
+			&i.SupplierRef,
+			&i.ReceivedOn,
+			&i.Billing,
+			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGoodsReceiptsPageOfSuppliers = `-- name: ListGoodsReceiptsPageOfSuppliers :many
 WITH RECURSIVE walk AS (
     SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
@@ -543,6 +653,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = f.supplier_id
              AND    ($6::text IS NULL OR y.status = $6::text)
+             AND    ($7::date IS NULL OR y.received_on >= $7::date)
+             AND    ($8::date IS NULL OR y.received_on <= $8::date)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -555,6 +667,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = w.supplier_id
              AND    ($6::text IS NULL OR y.status = $6::text)
+             AND    ($7::date IS NULL OR y.received_on >= $7::date)
+             AND    ($8::date IS NULL OR y.received_on <= $8::date)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -576,6 +690,8 @@ type ListGoodsReceiptsPageOfSuppliersParams struct {
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
 	Status          *string
+	DateFrom        pgtype.Date
+	DateTo          pgtype.Date
 }
 
 type ListGoodsReceiptsPageOfSuppliersRow struct {
@@ -597,6 +713,8 @@ type ListGoodsReceiptsPageOfSuppliersRow struct {
 	RequestedAt      pgtype.Timestamptz
 }
 
+// shortcut: here the date range is a Filter on the supplier walk, bounded by those suppliers' history; index
+// (supplier_id, date) if one supplier's history makes it slow.
 // ListGoodsReceiptsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
 // query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_grn_tenant_supplier_created,
 // every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
@@ -617,6 +735,8 @@ func (q *Queries) ListGoodsReceiptsPageOfSuppliers(ctx context.Context, arg List
 		arg.CursorID,
 		arg.TenantID,
 		arg.Status,
+		arg.DateFrom,
+		arg.DateTo,
 	)
 	if err != nil {
 		return nil, err
@@ -663,14 +783,18 @@ WHERE  g.tenant_id = $1
 AND    g.status = 'received'
 AND    g.billing IN ('unbilled', 'part_billed')
 AND    ($2::bigint IS NULL OR g.number_seq = $2::bigint)
-AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
+AND    ($3::date IS NULL OR g.received_on >= $3::date)
+AND    ($4::date IS NULL OR g.received_on <= $4::date)
+AND    (g.created_at, g.id) < ($5::timestamptz, $6::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $5
+LIMIT  $7
 `
 
 type ListGoodsReceiptsToBillPageParams struct {
 	TenantID        pgtype.UUID
 	NumberSeq       *int64
+	DateFrom        pgtype.Date
+	DateTo          pgtype.Date
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -705,6 +829,8 @@ func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoods
 	rows, err := q.db.Query(ctx, listGoodsReceiptsToBillPage,
 		arg.TenantID,
 		arg.NumberSeq,
+		arg.DateFrom,
+		arg.DateTo,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -756,6 +882,8 @@ WITH RECURSIVE walk AS (
              AND    y.supplier_id = f.supplier_id
              AND    y.status = 'received'
              AND    y.billing IN ('unbilled', 'part_billed')
+             AND    ($6::date IS NULL OR y.received_on >= $6::date)
+             AND    ($7::date IS NULL OR y.received_on <= $7::date)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -769,6 +897,8 @@ WITH RECURSIVE walk AS (
              AND    y.supplier_id = w.supplier_id
              AND    y.status = 'received'
              AND    y.billing IN ('unbilled', 'part_billed')
+             AND    ($6::date IS NULL OR y.received_on >= $6::date)
+             AND    ($7::date IS NULL OR y.received_on <= $7::date)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -789,6 +919,8 @@ type ListGoodsReceiptsToBillPageOfSuppliersParams struct {
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
+	DateFrom        pgtype.Date
+	DateTo          pgtype.Date
 }
 
 type ListGoodsReceiptsToBillPageOfSuppliersRow struct {
@@ -830,6 +962,8 @@ func (q *Queries) ListGoodsReceiptsToBillPageOfSuppliers(ctx context.Context, ar
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.TenantID,
+		arg.DateFrom,
+		arg.DateTo,
 	)
 	if err != nil {
 		return nil, err
@@ -881,6 +1015,54 @@ type ReleaseGoodsReceiptKeysParams struct {
 func (q *Queries) ReleaseGoodsReceiptKeys(ctx context.Context, arg ReleaseGoodsReceiptKeysParams) error {
 	_, err := q.db.Exec(ctx, releaseGoodsReceiptKeys, arg.TenantID, arg.GoodsReceiptID, arg.ReleasedAt)
 	return err
+}
+
+const searchGoodsReceiptIDsByRef = `-- name: SearchGoodsReceiptIDsByRef :many
+SELECT g.id
+FROM   purchase.goods_receipts g
+WHERE  g.tenant_id = $2
+AND    g.supplier_ref_key >= $3::text
+AND    g.supplier_ref_key < $3::text || chr(1114111)
+UNION
+SELECT g.id
+FROM   purchase.goods_receipts g
+WHERE  g.tenant_id = $2
+AND    g.number_seq = $4::bigint
+LIMIT  $1
+`
+
+type SearchGoodsReceiptIDsByRefParams struct {
+	RowLimit  int32
+	TenantID  pgtype.UUID
+	RefKey    string
+	NumberSeq *int64
+}
+
+// The receipts the list's search names: the supplier's challan or invoice number (supplier_ref_key, its
+// validate.DocKey form) starts with ref_key, or number_seq is the receipt's own.
+func (q *Queries) SearchGoodsReceiptIDsByRef(ctx context.Context, arg SearchGoodsReceiptIDsByRefParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchGoodsReceiptIDsByRef,
+		arg.RowLimit,
+		arg.TenantID,
+		arg.RefKey,
+		arg.NumberSeq,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateGoodsReceipt = `-- name: UpdateGoodsReceipt :exec

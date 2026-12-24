@@ -12,6 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
@@ -152,6 +153,27 @@ func dateField(w http.ResponseWriter, field, raw string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return d, true
+}
+
+// dateRange reads a list's `<name>_from` and `<name>_to` (YYYY-MM-DD, either left out), answering 400
+// invalid_<name>_from, invalid_<name>_to or invalid_<name>_range.
+func dateRange(w http.ResponseWriter, r *http.Request, name string) (query.DateRange, bool) {
+	q := r.URL.Query()
+	from, ok := parseDay(q.Get(name + "_from"))
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, listquery.FromCode(name), name+"_from must be YYYY-MM-DD")
+		return query.DateRange{}, false
+	}
+	to, ok := parseDay(q.Get(name + "_to"))
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, listquery.ToCode(name), name+"_to must be YYYY-MM-DD")
+		return query.DateRange{}, false
+	}
+	if !from.IsZero() && !to.IsZero() && to.Before(from) {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, listquery.RangeCode(name), name+"_to is before "+name+"_from")
+		return query.DateRange{}, false
+	}
+	return query.DateRange{From: from, To: to}, true
 }
 
 // pageQuery reads the keyset position of a list from the query string, answering 400 for a bad cursor or page size;

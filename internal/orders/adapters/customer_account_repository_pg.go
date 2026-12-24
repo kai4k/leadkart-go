@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -396,7 +397,7 @@ func (r *CustomerAccountRepository) LockMoneyOfMany(ctx context.Context, tenantI
 var customersFirstDue = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // ListAccounts satisfies [query.CustomerAccountLister]: the customers who owe something or have an
-// account, oldest open due date first, in one statement.
+// account, oldest open due date first (or most outstanding, f.ByOutstanding), in one statement.
 func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID tenancy.ID, f query.CustomerAccountFilter, cursor pagination.Cursor, limit int) ([]query.CustomerAccountRow, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
@@ -409,6 +410,7 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 	params := db.ListCustomerAccountsPageParams{
 		TenantID: tid, RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs, OverdueBefore: pgconv.PgDate(f.OverdueBefore),
 		CursorDueOn: pgconv.PgDate(customersFirstDue), CursorID: pgconv.PgUUID(uuid.Nil),
+		ByOutstanding: f.ByOutstanding, CursorPaise: math.MaxInt64,
 		RowLimit: int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
 	}
 	if f.Hold != "" {
@@ -421,7 +423,11 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 		params.OverLimit, params.DefaultLimitPaise = &f.OverLimit, &f.DefaultLimitPaise
 	}
 	if cursor.ID != "" {
-		params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
+		if f.ByOutstanding {
+			params.CursorPaise = *cursor.Num // DecodeFor refuses an outstanding cursor without it
+		} else {
+			params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
+		}
 		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {
 			return nil, err
 		}

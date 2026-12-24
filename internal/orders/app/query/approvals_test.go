@@ -254,6 +254,12 @@ func TestListCustomerAccounts_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
 	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, scopeTenant), "oldest_due:asc", pagination.ValueTime)
+
+	page, err = h.Handle(t.Context(), query.ListCustomerAccountsQuery{TenantID: scopeTenant, PageSize: 1, Scope: leadscope.All(), Sort: query.CustomerOutstandingSort})
+	require.NoError(t, err)
+	require.True(t, rows.got.ByOutstanding)
+	cur := bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, scopeTenant), "outstanding:desc", pagination.ValueNum)
+	require.Equal(t, int64(500), *cur.Num)
 }
 
 type twoWriteOffs struct{ order *order.Order }

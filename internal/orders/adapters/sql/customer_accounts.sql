@@ -70,6 +70,10 @@ ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
 --
 -- The filters (hold, has_overdue, over_limit) judge the same aggregate before the page is cut; over_limit is the row's
 -- net outstanding above the customer's own limit, else the company's (default_limit_paise).
+--
+-- by_outstanding orders by the net balance, largest first (keyset cursor_paise, then lead id, both descending).
+-- shortcut: that order reads the credit to apply of EVERY listed customer before the page is cut (two key probes
+-- each), store the net balance per customer when a company's list outgrows a few thousand.
 WITH open AS (
     SELECT r.customer_lead_id,
            SUM(r.outstanding_paise)::bigint AS open_paise,
@@ -108,11 +112,21 @@ WITH open AS (
            a.terms_days, a.limit_paise,
            COALESCE(a.hold, 'auto')::text                       AS hold,
            COALESCE(a.hold_reason, '')::text                    AS hold_reason,
-           COALESCE(a.version, 0)::bigint                       AS version
+           COALESCE(a.version, 0)::bigint                       AS version,
+           n.net_paise
     FROM   customers c
     LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
     LEFT   JOIN orders.customer_accounts a ON a.tenant_id = sqlc.arg('tenant_id') AND a.customer_lead_id = c.customer_lead_id
-    WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+    CROSS  JOIN LATERAL (
+        -- 0 unless ordering by it, so the due-date order never calls the function here
+        SELECT CASE WHEN sqlc.arg('by_outstanding')::boolean
+                    THEN COALESCE(o.open_paise, 0) - orders.customer_credit_to_apply_paise(sqlc.arg('tenant_id'), c.customer_lead_id)
+                    ELSE 0 END::bigint AS net_paise
+        OFFSET 0) n
+    WHERE  CASE WHEN sqlc.arg('by_outstanding')::boolean
+                THEN (n.net_paise, c.customer_lead_id) < (sqlc.arg('cursor_paise')::bigint, sqlc.arg('cursor_id')::uuid)
+                ELSE (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+           END
     AND    (sqlc.narg('hold')::text IS NULL OR COALESCE(a.hold, 'auto') = sqlc.narg('hold')::text)
     AND    (NOT COALESCE(sqlc.narg('has_overdue')::boolean, false) OR COALESCE(o.overdue_paise, 0) > 0)
     AND    (NOT COALESCE(sqlc.narg('over_limit')::boolean, false)
@@ -122,7 +136,8 @@ WITH open AS (
                     THEN o.open_paise - orders.customer_credit_to_apply_paise(sqlc.arg('tenant_id'), c.customer_lead_id)
                          > COALESCE(a.limit_paise, sqlc.narg('default_limit_paise')::bigint)
                     ELSE false END)
-    ORDER  BY sort_due_on, c.customer_lead_id
+    ORDER  BY n.net_paise DESC, CASE WHEN sqlc.arg('by_outstanding')::boolean THEN c.customer_lead_id END DESC,
+              sort_due_on, c.customer_lead_id
     LIMIT  sqlc.arg('row_limit')
 )
 SELECT p.customer_lead_id,
@@ -136,7 +151,8 @@ FROM   page p
 CROSS  JOIN LATERAL (
     SELECT orders.customer_credit_to_apply_paise(sqlc.arg('tenant_id'), p.customer_lead_id)::bigint AS credit_to_apply_paise
     OFFSET 0) k
-ORDER  BY p.sort_due_on, p.customer_lead_id;
+ORDER  BY p.net_paise DESC, CASE WHEN sqlc.arg('by_outstanding')::boolean THEN p.customer_lead_id END DESC,
+          p.sort_due_on, p.customer_lead_id;
 
 -- name: InsertCustomerAccountHistory :exec
 INSERT INTO orders.customer_account_history (

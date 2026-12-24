@@ -131,7 +131,7 @@ func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handle
 			internal(w, log, r, "list customer accounts", err)
 			return
 		}
-		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: query.CustomerAccountSort.String()}
+		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: list.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, CustomerAccountRowDto{
 				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, CreditToApplyPaise: v.CreditToApplyPaise,

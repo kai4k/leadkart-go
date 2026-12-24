@@ -396,12 +396,12 @@ const listCustomerAccountsPage = `-- name: ListCustomerAccountsPage :many
 WITH open AS (
     SELECT r.customer_lead_id,
            SUM(r.outstanding_paise)::bigint AS open_paise,
-           COALESCE(SUM(r.outstanding_paise) FILTER (WHERE r.due_on < $2::date), 0)::bigint AS overdue_paise,
+           COALESCE(SUM(r.outstanding_paise) FILTER (WHERE r.due_on < $3::date), 0)::bigint AS overdue_paise,
            MIN(r.due_on)::date AS oldest_due_on
     FROM   orders.receivables r
     WHERE  r.tenant_id = $1
     AND    r.outstanding_paise >= 1
-    AND    (NOT $3::boolean OR r.customer_lead_id = ANY($4::uuid[]))
+    AND    (NOT $4::boolean OR r.customer_lead_id = ANY($5::uuid[]))
     GROUP  BY r.customer_lead_id
 ), customers AS (
     SELECT o.customer_lead_id FROM open o
@@ -410,18 +410,18 @@ WITH open AS (
     FROM   orders.receivables v
     WHERE  v.tenant_id = $1
     AND    v.outstanding_paise < 0
-    AND    (NOT $3::boolean OR v.customer_lead_id = ANY($4::uuid[]))
+    AND    (NOT $4::boolean OR v.customer_lead_id = ANY($5::uuid[]))
     UNION
     SELECT c.customer_lead_id
     FROM   orders.receipts c
     WHERE  c.tenant_id = $1
     AND    c.on_account_paise > 0 AND c.cancelled_at IS NULL AND c.earmark NOT IN ('pending', 'held')
-    AND    (NOT $3::boolean OR c.customer_lead_id = ANY($4::uuid[]))
+    AND    (NOT $4::boolean OR c.customer_lead_id = ANY($5::uuid[]))
     UNION
     SELECT a.customer_lead_id
     FROM   orders.customer_accounts a
     WHERE  a.tenant_id = $1
-    AND    (NOT $3::boolean OR a.customer_lead_id = ANY($4::uuid[]))
+    AND    (NOT $4::boolean OR a.customer_lead_id = ANY($5::uuid[]))
 ), page AS (
     SELECT c.customer_lead_id,
            COALESCE(o.open_paise, 0)::bigint                    AS open_paise,
@@ -431,22 +431,33 @@ WITH open AS (
            a.terms_days, a.limit_paise,
            COALESCE(a.hold, 'auto')::text                       AS hold,
            COALESCE(a.hold_reason, '')::text                    AS hold_reason,
-           COALESCE(a.version, 0)::bigint                       AS version
+           COALESCE(a.version, 0)::bigint                       AS version,
+           n.net_paise
     FROM   customers c
     LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
     LEFT   JOIN orders.customer_accounts a ON a.tenant_id = $1 AND a.customer_lead_id = c.customer_lead_id
-    WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > ($5::date, $6::uuid)
-    AND    ($7::text IS NULL OR COALESCE(a.hold, 'auto') = $7::text)
-    AND    (NOT COALESCE($8::boolean, false) OR COALESCE(o.overdue_paise, 0) > 0)
-    AND    (NOT COALESCE($9::boolean, false)
+    CROSS  JOIN LATERAL (
+        -- 0 unless ordering by it, so the due-date order never calls the function here
+        SELECT CASE WHEN $2::boolean
+                    THEN COALESCE(o.open_paise, 0) - orders.customer_credit_to_apply_paise($1, c.customer_lead_id)
+                    ELSE 0 END::bigint AS net_paise
+        OFFSET 0) n
+    WHERE  CASE WHEN $2::boolean
+                THEN (n.net_paise, c.customer_lead_id) < ($6::bigint, $7::uuid)
+                ELSE (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > ($8::date, $7::uuid)
+           END
+    AND    ($9::text IS NULL OR COALESCE(a.hold, 'auto') = $9::text)
+    AND    (NOT COALESCE($10::boolean, false) OR COALESCE(o.overdue_paise, 0) > 0)
+    AND    (NOT COALESCE($11::boolean, false)
             -- the credit is read only for a customer whose open bills alone pass a limit (0 is no limit)
-            OR CASE WHEN COALESCE(a.limit_paise, $10::bigint) > 0
-                     AND o.open_paise > COALESCE(a.limit_paise, $10::bigint)
+            OR CASE WHEN COALESCE(a.limit_paise, $12::bigint) > 0
+                     AND o.open_paise > COALESCE(a.limit_paise, $12::bigint)
                     THEN o.open_paise - orders.customer_credit_to_apply_paise($1, c.customer_lead_id)
-                         > COALESCE(a.limit_paise, $10::bigint)
+                         > COALESCE(a.limit_paise, $12::bigint)
                     ELSE false END)
-    ORDER  BY sort_due_on, c.customer_lead_id
-    LIMIT  $11
+    ORDER  BY n.net_paise DESC, CASE WHEN $2::boolean THEN c.customer_lead_id END DESC,
+              sort_due_on, c.customer_lead_id
+    LIMIT  $13
 )
 SELECT p.customer_lead_id,
        (p.open_paise - k.credit_to_apply_paise)::bigint AS outstanding_paise,
@@ -459,16 +470,19 @@ FROM   page p
 CROSS  JOIN LATERAL (
     SELECT orders.customer_credit_to_apply_paise($1, p.customer_lead_id)::bigint AS credit_to_apply_paise
     OFFSET 0) k
-ORDER  BY p.sort_due_on, p.customer_lead_id
+ORDER  BY p.net_paise DESC, CASE WHEN $2::boolean THEN p.customer_lead_id END DESC,
+          p.sort_due_on, p.customer_lead_id
 `
 
 type ListCustomerAccountsPageParams struct {
 	TenantID          pgtype.UUID
+	ByOutstanding     bool
 	OverdueBefore     pgtype.Date
 	RestrictLeads     bool
 	LeadIds           []pgtype.UUID
-	CursorDueOn       pgtype.Date
+	CursorPaise       int64
 	CursorID          pgtype.UUID
+	CursorDueOn       pgtype.Date
 	Hold              *string
 	HasOverdue        *bool
 	OverLimit         *bool
@@ -514,14 +528,20 @@ type ListCustomerAccountsPageRow struct {
 //
 // The filters (hold, has_overdue, over_limit) judge the same aggregate before the page is cut; over_limit is the row's
 // net outstanding above the customer's own limit, else the company's (default_limit_paise).
+//
+// by_outstanding orders by the net balance, largest first (keyset cursor_paise, then lead id, both descending).
+// shortcut: that order reads the credit to apply of EVERY listed customer before the page is cut (two key probes
+// each), store the net balance per customer when a company's list outgrows a few thousand.
 func (q *Queries) ListCustomerAccountsPage(ctx context.Context, arg ListCustomerAccountsPageParams) ([]ListCustomerAccountsPageRow, error) {
 	rows, err := q.db.Query(ctx, listCustomerAccountsPage,
 		arg.TenantID,
+		arg.ByOutstanding,
 		arg.OverdueBefore,
 		arg.RestrictLeads,
 		arg.LeadIds,
-		arg.CursorDueOn,
+		arg.CursorPaise,
 		arg.CursorID,
+		arg.CursorDueOn,
 		arg.Hold,
 		arg.HasOverdue,
 		arg.OverLimit,

@@ -37,6 +37,8 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = sqlc.arg('tenant_id')
 AND    o.state IN ('placed', 'part_received')
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR o.number_seq = sqlc.narg('number_seq')::bigint)
+AND    (sqlc.narg('created_from')::timestamptz IS NULL OR o.created_at >= sqlc.narg('created_from')::timestamptz)
+AND    (sqlc.narg('created_before')::timestamptz IS NULL OR o.created_at < sqlc.narg('created_before')::timestamptz)
 AND    (o.created_at, o.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');
@@ -64,6 +66,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
              AND    y.state IN ('placed', 'part_received')
+             AND    (sqlc.narg('created_from')::timestamptz IS NULL OR y.created_at >= sqlc.narg('created_from')::timestamptz)
+             AND    (sqlc.narg('created_before')::timestamptz IS NULL OR y.created_at < sqlc.narg('created_before')::timestamptz)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -76,6 +80,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
              AND    y.state IN ('placed', 'part_received')
+             AND    (sqlc.narg('created_from')::timestamptz IS NULL OR y.created_at >= sqlc.narg('created_from')::timestamptz)
+             AND    (sqlc.narg('created_before')::timestamptz IS NULL OR y.created_at < sqlc.narg('created_before')::timestamptz)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -100,11 +106,15 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('state')::text IS NULL OR o.state = sqlc.narg('state')::text)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR o.number_seq = sqlc.narg('number_seq')::bigint)
+AND    (sqlc.narg('created_from')::timestamptz IS NULL OR o.created_at >= sqlc.narg('created_from')::timestamptz)
+AND    (sqlc.narg('created_before')::timestamptz IS NULL OR o.created_at < sqlc.narg('created_before')::timestamptz)
 AND    (o.created_at, o.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListPurchaseOrdersPageOfSuppliers :many
+-- shortcut: here the date range is a Filter on the supplier walk, bounded by those suppliers' history; index
+-- (supplier_id, date) if one supplier's history makes it slow.
 -- ListPurchaseOrdersPage of one supplier (the supplier filter) or of the suppliers a search named (at most
 -- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_po_tenant_supplier_created (in a state:
 -- idx_purchase_po_tenant_supplier_state_created),
@@ -128,6 +138,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
              AND    (sqlc.narg('state')::text IS NULL OR y.state = sqlc.narg('state')::text)
+             AND    (sqlc.narg('created_from')::timestamptz IS NULL OR y.created_at >= sqlc.narg('created_from')::timestamptz)
+             AND    (sqlc.narg('created_before')::timestamptz IS NULL OR y.created_at < sqlc.narg('created_before')::timestamptz)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -140,6 +152,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
              AND    (sqlc.narg('state')::text IS NULL OR y.state = sqlc.narg('state')::text)
+             AND    (sqlc.narg('created_from')::timestamptz IS NULL OR y.created_at >= sqlc.narg('created_from')::timestamptz)
+             AND    (sqlc.narg('created_before')::timestamptz IS NULL OR y.created_at < sqlc.narg('created_before')::timestamptz)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x

@@ -163,10 +163,14 @@ func (s server) listOrders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := query.OrderFilter{View: r.URL.Query().Get("view"), Supplier: supplierID}
+	dates, ok := dateRange(w, r, "date")
+	if !ok {
+		return
+	}
+	filter := query.OrderFilter{View: r.URL.Query().Get("view"), Supplier: supplierID, Dates: dates}
 	states, _ := filter.States() // an unknown view is refused by the handler
 	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
-		return query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, supplierID, q)
+		return query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, filter, q)
 	})
 	if !ok {
 		return
