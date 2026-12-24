@@ -2320,3 +2320,14 @@ The document routes (`GET /documents/{kindId}/{sourceId}/pdf` and the share link
 | `packing-slip` / consignment note id | `dispatch.consignment_notes.read` | `409 document_not_ready` while the order has no invoice or the note is withdrawn. |
 
 All four follow the caller's lead scope (`404 document_not_found` outside it). Invoices, credit notes and receipts are archived by the worker at issue.
+
+## 5ff. Cancel a goods receipt (branch `feat/pbi-18-cancel-receipt`; PBI-18)
+
+All additive.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /purchase/goods-receipts/{id}/cancellations` `{reason}` (`purchase.receipts.manage`) | 200 the receipt (`cancelling`, or `cancelled` at once when nothing came in), 204; 409 `receipt_not_received`, `receipt_billed`, `already_cancelled`, `cancel_in_progress`, `material_used`; 422 `invalid_goods_receipt` | Offer it on a received, unbilled receipt; poll while `cancelling`. |
+| `POST …/cancellations/retry` | 200 / 204; 409 `not_cancelling` | "Try again" when `cancellation.stalled`. |
+| Receipt `status` gains `cancelling`, `cancelled`; the detail gains `cancellation` | a refused attempt leaves `received` with `cancellation.failure_code` `material_used`, `batch_not_found` or `stock_moved` (`failure_batch_number`, `failure_short_qty`) | Show the refusal; map both new statuses. |
+| Stock movement `type` gains `purchase_reversal` | read only | Add its label. |

@@ -767,3 +767,20 @@ func TestReturnToMaker_TakesQuarantinedUnitsOutAndIsAllowedPastExpiry(t *testing
 		t.Fatalf("returning more than is set apart: %v", err)
 	}
 }
+
+func TestApplyMovement_PurchaseReversalTakesOnlyFreeUnits(t *testing.T) {
+	t.Parallel()
+	b := freshBatch(t)
+	if err := b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := b.ApplyMovement(batch.MovementReservation, 25, fixedNow, fixedNow); err != nil {
+		t.Fatalf("reservation: %v", err)
+	}
+	if err := b.ApplyMovement(batch.MovementPurchaseReversal, 76, fixedNow, fixedNow); !errors.Is(err, batch.ErrInsufficientStock) {
+		t.Fatalf("reserved units are not free: %v", err)
+	}
+	if err := b.ApplyMovement(batch.MovementPurchaseReversal, 75, fixedNow, fixedNow); err != nil || b.QuantityOnHand() != 25 {
+		t.Fatalf("reversal: on-hand %d, %v", b.QuantityOnHand(), err)
+	}
+}

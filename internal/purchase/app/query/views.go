@@ -138,6 +138,8 @@ type ReceiptView struct {
 	Receipt      *goodsreceipt.GoodsReceipt
 	SupplierName string
 	Bills        []LinkedDoc
+	// CancelRequestedByName is who asked for the latest cancellation; empty when none was asked for.
+	CancelRequestedByName string
 }
 
 // BillRow is one line of the bill list.

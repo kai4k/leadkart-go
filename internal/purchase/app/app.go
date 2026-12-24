@@ -53,9 +53,12 @@ type Commands struct {
 	IssueDebitNote           command.IssueDebitNoteHandler
 	// ResendStockRequest sends a pending receipt's or debit note's request to Inventory again ("Try again").
 	ResendStockRequest command.ResendStockRequestHandler
-	RecordCreditNote   command.RecordCreditNoteHandler
-	SendJobWork        command.SendJobWorkHandler
-	ReceiveJobWork     command.ReceiveJobWorkHandler
+	// CancelGoodsReceipt starts cancelling a received receipt; ResendReceiptCancel is its "Try again".
+	CancelGoodsReceipt  command.CancelGoodsReceiptHandler
+	ResendReceiptCancel command.ResendReceiptCancelHandler
+	RecordCreditNote    command.RecordCreditNoteHandler
+	SendJobWork         command.SendJobWorkHandler
+	ReceiveJobWork      command.ReceiveJobWorkHandler
 }
 
 // Queries aggregates all Purchase query handlers.

@@ -124,7 +124,7 @@ func (h FailReceiptHandler) Handle(ctx context.Context, cmd FailReceiptCommand) 
 			if err := g.Fail(cmd.Failure, now); err != nil {
 				return false, err
 			}
-			return true, h.reverseOrder(ctx, g, now)
+			return true, reverseOrderReceipt(ctx, h.orders, g, now)
 		})
 		if err != nil {
 			return fmt.Errorf("purchase fail receipt: %w", err)
@@ -133,8 +133,8 @@ func (h FailReceiptHandler) Handle(ctx context.Context, cmd FailReceiptCommand) 
 	})
 }
 
-// reverseOrder takes the receipt's quantities off the order it was posted against, line by line.
-func (h FailReceiptHandler) reverseOrder(ctx context.Context, g *goodsreceipt.GoodsReceipt, now time.Time) error {
+// reverseOrderReceipt takes a failed or cancelled receipt's quantities off the order it was posted against.
+func reverseOrderReceipt(ctx context.Context, orders purchaseorder.Repository, g *goodsreceipt.GoodsReceipt, now time.Time) error {
 	if g.PurchaseOrderID() == "" {
 		return nil
 	}
@@ -142,7 +142,7 @@ func (h FailReceiptHandler) reverseOrder(ctx context.Context, g *goodsreceipt.Go
 	for _, l := range g.Lines() {
 		rs = append(rs, purchaseorder.LineReceipt{LineNo: l.POLineNo, Qty: l.ReceivedQty, Free: l.FreeQty})
 	}
-	return h.orders.UpdateByID(ctx, g.TenantID(), purchaseorder.ID(g.PurchaseOrderID()), func(po *purchaseorder.PurchaseOrder) (bool, error) {
+	return orders.UpdateByID(ctx, g.TenantID(), purchaseorder.ID(g.PurchaseOrderID()), func(po *purchaseorder.PurchaseOrder) (bool, error) {
 		return true, po.ReverseReceipt(g.ID().String(), rs, now)
 	})
 }

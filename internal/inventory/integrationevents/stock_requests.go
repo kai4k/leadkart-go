@@ -155,3 +155,51 @@ var (
 	_ TenantScoped = StockReturnRefusedV1{}
 	_              = register(StockReturnRefusedV1{})
 )
+
+// PurchasedStockReversedV1 — the units of a cancelled goods receipt left their batches. RequestID is the cancel attempt. Wire alias `inventory.purchased_stock_reversed.v1`. Tenant-scoped.
+type PurchasedStockReversedV1 struct {
+	RequestID     uuid.UUID `json:"request_id"`
+	ReceiptID     uuid.UUID `json:"receipt_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PurchasedStockReversedV1) Topic() string { return "inventory.purchased_stock_reversed.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PurchasedStockReversedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PurchasedStockReversedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PurchasedStockReversedV1{}
+	_              = register(PurchasedStockReversedV1{})
+)
+
+// PurchaseReversalRefusedV1 — nothing left: a batch is gone (batch_not_found) or holds fewer free units than the receipt brought (stock_moved, with the batch number and how many are missing). Wire alias `inventory.purchase_reversal_refused.v1`. Tenant-scoped.
+type PurchaseReversalRefusedV1 struct {
+	RequestID     uuid.UUID `json:"request_id"`
+	ReceiptID     uuid.UUID `json:"receipt_id"`
+	Reason        string    `json:"reason"`
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	BatchNumber   string    `json:"batch_number,omitzero"`
+	ShortQty      int64     `json:"short_qty,omitzero"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PurchaseReversalRefusedV1) Topic() string { return "inventory.purchase_reversal_refused.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PurchaseReversalRefusedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PurchaseReversalRefusedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PurchaseReversalRefusedV1{}
+	_              = register(PurchaseReversalRefusedV1{})
+)

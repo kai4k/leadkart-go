@@ -311,11 +311,29 @@ type GoodsReceiptDto struct {
 	Bills           []LinkedDocDto   `json:"bills"`
 	Version         int64            `json:"version"`
 	CreatedAt       time.Time        `json:"created_at"`
-	// the saga: pending (Inventory has not answered) | received | failed; stalled is a pending receipt that has waited
-	// five minutes or more (derived, never stored); failure is why a failed receipt failed
+	// the saga: pending (Inventory has not answered) | received | failed, and cancelling | cancelled; stalled is a
+	// pending receipt that has waited five minutes or more (derived, never stored); failure is why a failed receipt
+	// failed
 	Status  string             `json:"status"`
 	Stalled bool               `json:"stalled"`
 	Failure *ReceiptFailureDto `json:"failure,omitzero"`
+	// Cancellation is the latest attempt to cancel the receipt, absent when none was made.
+	Cancellation *ReceiptCancellationDto `json:"cancellation,omitzero"`
+}
+
+// ReceiptCancellationDto is a cancellation: under way (step), done (cancelled_at) or refused (failure_code, with
+// the receipt received again).
+type ReceiptCancellationDto struct {
+	Reason             string     `json:"reason"`
+	RequestedAt        time.Time  `json:"requested_at"`
+	RequestedByName    string     `json:"requested_by_name"`
+	Step               *string    `json:"step"`
+	CancelledAt        *time.Time `json:"cancelled_at"`
+	FailureCode        string     `json:"failure_code,omitzero"`
+	FailureBatchNumber string     `json:"failure_batch_number,omitzero"`
+	FailureShortQty    int64      `json:"failure_short_qty,omitzero"`
+	// Stalled is a cancellation that has waited five minutes or more for its step (derived, never stored).
+	Stalled bool `json:"stalled"`
 }
 
 // ReceiptFailureDto is why Inventory refused a receipt: the code, the line it refused and, for a printed-field

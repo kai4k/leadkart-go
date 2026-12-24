@@ -5900,7 +5900,7 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['occurred:desc', 'occurred:asc']
             default: 'occurred:desc'
-        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal] } } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
@@ -6275,7 +6275,7 @@ paths:
         Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
       parameters:
         - { $ref: '#/components/parameters/ProductId' }
-        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal] }, description: 'Any other value is 400 `invalid_query`.' }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -6545,7 +6545,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker]
+            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal]
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -13728,6 +13728,55 @@ paths:
         '409': { description: "`not_pending` (Inventory already answered)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/goods-receipts/{receiptId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel a goods receipt
+      description: |
+        Cancels a `received` receipt no bill has taken from, gate `purchase.receipts.manage`. The receipt is kept.
+        It turns `cancelling`: its packing material leaves first, then Inventory takes the units out of the batches,
+        all or nothing, and the receipt turns `cancelled` and its order gets the quantities back. If a step is
+        refused the receipt is `received` again and `cancellation.failure_code` says why. A receipt that brought
+        nothing in is `cancelled` at once. Poll the receipt while it is `cancelling`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseReasonRequest' } } }
+      responses:
+        '200': { description: The receipt as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseGoodsReceipt' } } } }
+        '204': { description: Written; the caller may not read receipts }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`receipt_not_received`, `receipt_billed`, `already_cancelled`, `cancel_in_progress`, `material_used` (`errors[\"lines[i]\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_goods_receipt`: the reason is missing or over 500 characters", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/goods-receipts/{receiptId}/cancellations/retry:
+    post:
+      tags: [purchase]
+      summary: Try a stalled receipt cancellation again
+      description: |
+        Sends the step in hand again under the same attempt, so the stock moves once. For a receipt that is
+        `cancelling` and `cancellation.stalled`. Gate `purchase.receipts.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: The receipt as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseGoodsReceipt' } } } }
+        '204': { description: Sent; the caller may not read receipts }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_cancelling`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills:
     post:
       tags: [purchase]
@@ -19855,7 +19904,7 @@ components:
         batch_id:                 { type: string, format: uuid }
         product_id:               { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
-        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker] }
+        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal] }
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
@@ -22382,6 +22431,21 @@ components:
         field_code: { type: string, description: "The refusal of that field: required, too_long, invalid_characters" }
         failed_at: { type: string, format: date-time }
 
+    PurchaseReceiptCancellation:
+      type: object
+      description: The last cancellation of a receipt, under way (`step`), done (`cancelled_at`) or refused (`failure_code`). Absent if none was asked for.
+      required: [reason, requested_at, requested_by_name, step, cancelled_at, stalled]
+      properties:
+        reason: { type: string }
+        requested_at: { type: string, format: date-time }
+        requested_by_name: { type: string }
+        step: { type: [string, 'null'], description: "materials or stock while cancelling, else null" }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        failure_code: { type: string, enum: [material_used, batch_not_found, stock_moved] }
+        failure_batch_number: { type: string }
+        failure_short_qty: { type: integer, format: int64 }
+        stalled: { type: boolean, description: "The step has waited five minutes or more (derived on read): offer Try again" }
+
     PurchaseDebitNoteFailure:
       type: object
       description: Why Inventory did not send a note's goods back; the bill's outstanding amount is restored.
@@ -22756,9 +22820,10 @@ components:
         bills: { type: array, items: { $ref: '#/components/schemas/PurchaseLinkedDoc' } }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
-        status: { type: string, enum: [pending, received, failed], description: "pending = Inventory has not answered; only a received receipt can be billed. A failed receipt is final and keeps its number." }
+        status: { type: string, enum: [pending, received, failed, cancelling, cancelled], description: "pending = Inventory has not answered; only a received receipt can be billed. A failed receipt is final and keeps its number." }
         stalled: { type: boolean, description: "A pending receipt that has waited five minutes or more (derived on read): offer Try again" }
         failure: { $ref: '#/components/schemas/PurchaseReceiptFailure' }
+        cancellation: { $ref: '#/components/schemas/PurchaseReceiptCancellation' }
 
     PurchaseGoodsReceiptPage:
       type: object
@@ -22779,7 +22844,7 @@ components:
               received_on: { type: string, format: date }
               billing: { type: string, enum: [unbilled, part_billed, billed, nothing_to_bill] }
               created_at: { type: string, format: date-time }
-              status: { type: string, enum: [pending, received, failed] }
+              status: { type: string, enum: [pending, received, failed, cancelling, cancelled] }
               stalled: { type: boolean }
               failure: { $ref: '#/components/schemas/PurchaseReceiptFailure' }
         has_more: { type: boolean }

@@ -149,7 +149,21 @@ func receiptDto(v query.ReceiptView, now time.Time) GoodsReceiptDto {
 	return GoodsReceiptDto{ID: g.ID().String(), Number: number(docnumber.KindGoodsReceipt, g.NumberSeq()), SupplierID: g.SupplierID(), SupplierName: v.SupplierName,
 		PurchaseOrderID: g.PurchaseOrderID(), SupplierRef: g.SupplierRef(), ReceivedOn: day(g.ReceivedOn()), Billing: string(g.Billing()), Notes: g.Notes(),
 		Lines: lines, Bills: linked(v.Bills), Version: g.Version(), CreatedAt: g.CreatedAt(),
-		Status: string(g.Status()), Stalled: messaging.SagaStalled(g.Status() == goodsreceipt.StatusPending, g.RequestedAt(), now), Failure: receiptFailure(g.Status(), g.Failure(), g.FailedAt())}
+		Status: string(g.Status()), Stalled: messaging.SagaStalled(g.Status() == goodsreceipt.StatusPending, g.RequestedAt(), now), Failure: receiptFailure(g.Status(), g.Failure(), g.FailedAt()), Cancellation: receiptCancellation(g, v.CancelRequestedByName, now)}
+}
+
+func receiptCancellation(g *goodsreceipt.GoodsReceipt, byName string, now time.Time) *ReceiptCancellationDto {
+	c := g.Cancellation()
+	if c.RequestedAt.IsZero() {
+		return nil
+	}
+	var step *string
+	if c.Step != "" {
+		step = new(string(c.Step))
+	}
+	return &ReceiptCancellationDto{Reason: c.Reason, RequestedAt: c.RequestedAt, RequestedByName: byName, Step: step,
+		CancelledAt: instantPtr(c.CancelledAt), FailureCode: c.FailureCode, FailureBatchNumber: c.FailureBatchNumber,
+		FailureShortQty: c.FailureShortQty, Stalled: messaging.SagaStalled(g.Status() == goodsreceipt.StatusCancelling, c.RequestedAt, now)}
 }
 
 func receiptRowDto(now time.Time) func(query.ReceiptRow) GoodsReceiptRowDto {

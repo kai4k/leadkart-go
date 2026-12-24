@@ -86,6 +86,9 @@ const (
 	// MovementWriteOff removes quarantined units from the books. The batch row
 	// and the ledger keep the history: it is a state change, never a delete.
 	MovementWriteOff MovementType = "write_off"
+	// MovementPurchaseReversal takes the free units of a cancelled goods receipt back out. Allowed past
+	// expiry: the goods were never ours to keep.
+	MovementPurchaseReversal MovementType = "purchase_reversal"
 )
 
 // IsValid reports whether m is in the closed catalogue.
@@ -93,7 +96,7 @@ func (m MovementType) IsValid() bool {
 	switch m {
 	case MovementInbound, MovementOutbound, MovementAdjustment,
 		MovementReservation, MovementRelease,
-		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker:
+		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal:
 		return true
 	default:
 		return false
@@ -107,7 +110,7 @@ func (m MovementType) IsValid() bool {
 // true-hold reservation semantics adopted per ADR 0063 §4.
 func (m MovementType) IsMutating() bool {
 	switch m {
-	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker:
+	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal:
 		return true
 	default:
 		return false
@@ -715,7 +718,7 @@ func (l stockLevels) after(movement MovementType, quantity int64, pastExpiry boo
 	return l, nil
 }
 
-// afterQuarantine applies quarantine, release_quarantine, write_off and return_to_maker.
+// afterQuarantine applies quarantine, release_quarantine, write_off, return_to_maker and purchase_reversal.
 func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, pastExpiry bool, expired error) (stockLevels, error) {
 	if quantity <= 0 {
 		return l, fmt.Errorf("%w: %s quantity must be > 0 (got %d)", ErrInvalid, movement, quantity)
@@ -742,6 +745,12 @@ func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, past
 			return l, fmt.Errorf("%w: requested %d, quarantined %d", ErrInsufficientQuarantined, quantity, l.quarantined)
 		}
 		l.quarantined -= quantity
+		l.onHand -= quantity
+	case MovementPurchaseReversal:
+		// Only free units: reserved and quarantined ones were already used.
+		if quantity > l.available() {
+			return l, fmt.Errorf("%w: requested %d, available %d", ErrInsufficientStock, quantity, l.available())
+		}
 		l.onHand -= quantity
 	default:
 		return l, fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)

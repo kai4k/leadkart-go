@@ -418,14 +418,15 @@ type GetReceiptQuery struct {
 
 // GetReceiptHandler reads one receipt with its supplier and the bills that cover it.
 type GetReceiptHandler struct {
-	repo  ReceiptGetter
-	r     ReceiptReader
-	names SupplierNamer
+	repo    ReceiptGetter
+	r       ReceiptReader
+	names   SupplierNamer
+	members MemberNamer
 }
 
 // NewGetReceiptHandler wires the handler.
-func NewGetReceiptHandler(repo ReceiptGetter, r ReceiptReader, names SupplierNamer) GetReceiptHandler {
-	return GetReceiptHandler{repo: repo, r: r, names: names}
+func NewGetReceiptHandler(repo ReceiptGetter, r ReceiptReader, names SupplierNamer, members MemberNamer) GetReceiptHandler {
+	return GetReceiptHandler{repo: repo, r: r, names: names, members: members}
 }
 
 // Handle returns the receipt or goodsreceipt.ErrNotFound.
@@ -442,7 +443,15 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 	if err != nil {
 		return ReceiptView{}, fmt.Errorf("purchase query: bills of receipt: %w", err)
 	}
-	return ReceiptView{Receipt: g, SupplierName: name, Bills: bills}, nil
+	v := ReceiptView{Receipt: g, SupplierName: name, Bills: bills}
+	if by := g.Cancellation().RequestedBy.String(); by != "" {
+		members, err := h.members.MemberNames(ctx, q.TenantID, []string{by})
+		if err != nil {
+			return ReceiptView{}, err
+		}
+		v.CancelRequestedByName = members[by]
+	}
+	return v, nil
 }
 
 // ----- bills and payables -----------------------------------------------------------

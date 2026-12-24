@@ -105,7 +105,7 @@ func NewConformanceRig(t *testing.T, opts ConformanceOpts) *ConformanceRig {
 	rig := &ConformanceRig{F: fx, ImportPool: importPool, CancelRequests: func() { once.Do(func() { close(abort) }) }}
 	rig.Inventory = inventorysubscribers.NewHeldRowsReleasedSubscriber(apps.Inventory.Commands.ImportProducts, apps.Inventory.Commands.ImportBatches, SilentLogger())
 	cascade := [][]cqrs.EventHandler{
-		inventorysubscribers.Handlers(nil, nil, nil, rig.Inventory, nil, nil, nil),
+		inventorysubscribers.Handlers(nil, nil, nil, rig.Inventory, nil, nil, nil, nil),
 		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.Relinks}, SilentLogger())),
 		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, SilentLogger()).WithLeads(*crm.Commands.ImportLeads).WithFollowUps(*crm.Commands.ImportFollowUps)),
 		crmsubscribers.LeadProjectionHandlers(crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(importPool, pg.NewTransactor(importPool)))),
