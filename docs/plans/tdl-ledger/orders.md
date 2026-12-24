@@ -6,42 +6,42 @@ Verdicts per test file. Component level: internal/orders/service/component_test.
 
 - internal/orders/domain/advancerefund/advancerefund_test.go | keep | table-driven New/NewReversal/CheckNew rules + fake contract
 - internal/orders/domain/approval/approval_test.go | keep | state rules; added New refusal + ParseKind table
-- internal/orders/domain/approval/decide_test.go | keep | who may decide, ceiling and state rules
+- internal/orders/domain/approval/decide_test.go | keep | who may decide, ceiling and state rules, caller facts carried onto the decider
 - internal/orders/domain/cancelsettlement/settlement_test.go | keep | table of settlement row rules and MoneyOf
 - internal/orders/domain/cheque/cheque_test.go | keep | register, deposit dates, lifecycle, bounce, notice, dating rules
 - internal/orders/domain/creditapplication/check_test.go | keep | line refusals and ordering
 - internal/orders/domain/creditapplication/creditapplication_test.go | keep | batch/reversal rules + fake contract
 - internal/orders/domain/depositslip/depositslip_test.go | keep | draft/deposit rules; added missing required facts and line refusals
 - internal/orders/domain/documentnumber/documentnumber_test.go | keep | numbering rules
-- internal/orders/domain/scheme/scheme_test.go | keep | offer rules; added New refusals and activate/deactivate/status
+- internal/orders/domain/scheme/scheme_test.go | keep | free quantity, applicability, version conflict, refusals, on/off
 - internal/orders/domain/dispatchrequest/request_test.go | keep | transition and reason rules; added required-fact table
 - internal/orders/domain/dispatchrequest/dispatchrequesttest/fake_repository_test.go | keep | fake fidelity: copies, rollback, no-change not persisted
-- internal/orders/domain/creditnote/creditnote_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/creditnote/gst_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/creditnote/returns_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/customeraccount/account_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/customeraccount/terms_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/invoice/invoice_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/invoice/parties_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/invoicenumber/invoicenumber_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/openingreceivable/openingreceivable_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/order/advance_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/order/cancel_money_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/order/order_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/order/stock_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/order/token_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/payment/payment_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/quotation/pricing_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/quotation/quotation_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/quotation/tax_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/receipt/receipt_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/receipteffect/effect_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/receivable/alert_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/receivable/duedate_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/receivable/duestatus_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/targetplan/targetplan_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/tokenanswer/answer_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
-- internal/orders/domain/writeoff/writeoff_test.go | keep | pure table/rule tests on the aggregate or its fake contract, no mocks
+- internal/orders/domain/creditnote/creditnote_test.go | keep | New refusals, one cancellation note per invoice, notes never exceed the invoice total, 50-note cap
+- internal/orders/domain/creditnote/gst_test.go | keep | per-head GST on a note
+- internal/orders/domain/creditnote/returns_test.go | keep | returns bounded by shipped batch units
+- internal/orders/domain/customeraccount/account_test.go | keep | terms, limit, hold, credit gate, exposure, overrides and events
+- internal/orders/domain/customeraccount/terms_test.go | keep | terms rules
+- internal/orders/domain/invoice/invoice_test.go | keep, trimmed | issue rules, parties kept; deleted UnmarshalFromDB_Roundtrip (field copy; round trip: adapters/invoice_repository_pg_integration_test.go SnapshotRoundTripsAndIsTenantOwned)
+- internal/orders/domain/invoice/parties_test.go | keep | buyer/seller snapshot rules
+- internal/orders/domain/invoicenumber/invoicenumber_test.go | keep, trimmed | prefix, format and series rules; deleted a test of the test helper itself (production: TestPrefixFor, TestNewInSeries_Format)
+- internal/orders/domain/openingreceivable/openingreceivable_test.go | keep | opening balance rules
+- internal/orders/domain/order/advance_test.go | keep | confirm/advance gate, waiver needs override, idempotence
+- internal/orders/domain/order/cancel_money_test.go | keep | money choice on cancel, freed money, cancel request, offer
+- internal/orders/domain/order/order_test.go | keep, trimmed | lifecycle, tax basis, state edges, dispatch saga, reopen/release, resend (holds a try-again marker); deleted UnmarshalFromDB_DoesNotEmit (rehydration glue; round trip: adapters/repositories_integration_test.go)
+- internal/orders/domain/order/stock_test.go | keep | reservation answers and retry (holds a try-again marker)
+- internal/orders/domain/order/token_test.go | keep | token record/withdraw rules
+- internal/orders/domain/payment/payment_test.go | keep | New, cheque, limit, transfer_out and retired-kind refusals; fake dedup contract the app tests rely on
+- internal/orders/domain/quotation/pricing_test.go | keep | price and discount rules
+- internal/orders/domain/quotation/quotation_test.go | keep, trimmed | revise/approve/reject rules; deleted UnmarshalFromDB_Roundtrip (round trip: adapters/quotation_update_integration_test.go ReviseApproveReject)
+- internal/orders/domain/quotation/tax_test.go | keep | tax basis and GST per line
+- internal/orders/domain/receipt/receipt_test.go | keep | receipt rules, earmarks, order-choice table; fake contract the app tests rely on
+- internal/orders/domain/receipteffect/effect_test.go | keep | one outcome per receipt, dismiss rules
+- internal/orders/domain/receivable/alert_test.go | keep | alert cadence
+- internal/orders/domain/receivable/duedate_test.go | keep | due-date change and reminder rules
+- internal/orders/domain/receivable/duestatus_test.go | keep | status, bucket and range rules
+- internal/orders/domain/targetplan/targetplan_test.go | keep | period, set refusals, versioning, events
+- internal/orders/domain/tokenanswer/answer_test.go | keep | one answer per token
+- internal/orders/domain/writeoff/writeoff_test.go | keep | write-off rules
 - internal/orders/domain/receipt/receipt_test.go (TestOrderChoicesFor) | new | OrderChoicesFor table (F10) had no domain proof
 - internal/orders/integrationevents/arch_test.go | keep | catalogue/marker/alias/no-framework contract rules; no DB
 - internal/orders/integrationevents/credit_events_test.go | keep | domain-event to wire mapping (own logic); no DB
@@ -81,7 +81,6 @@ Verdicts per test file. Component level: internal/orders/service/component_test.
 - internal/orders/ports/stalled_registry_test.go | keep | registry drift gate; WARNING reads orders_credit_integration_test.go for scenarios, must be repointed when that file is removed
 - internal/orders/ports/targets_http_test.go | keep | error/cursor mapping incl. other-tenant cursor
 - internal/orders/ports/export_http_test.go | out of scope (integration tag) | FLAG: imports internal/host/bridges; belongs to the integration-test removal
-- internal/orders/domain/approval/decide_test.go | new (added by another worker during this run) | keep: caller facts carried onto the decider
 
 ## TDL ledger: internal/orders/app
 
