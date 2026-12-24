@@ -33,6 +33,7 @@
 #   LEADKART_PAGINATION__CURSOR_KEYS          — list-cursor keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_OBJECT_STORE__ENDPOINT, _REGION, _BUCKET, _ACCESS_KEY_ID, _SECRET_ACCESS_KEY
 #                                             — the documents bucket (Object Lock, compliance, 8 years)
+#   LEADKART_OBJECT_STORE__EXPORTS_BUCKET     — export files (ADR 0094): no Object Lock, expire after 1 day
 #   IMAGE_REGISTRY                            — ghcr.io/<org>
 #   LEADKART_RELEASE                          — tag of every leadkart-go image, e.g. 1.2.3
 #   WEB_RELEASE                               — tag of the leadkart-web image, e.g. 1.2.3 or sha-1a2b3c4
@@ -286,6 +287,7 @@ services:
       LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:?set to the S3 host, e.g. s3.ap-south-1.amazonaws.com}"
       LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:?set to the bucket's region, e.g. ap-south-1}"
       LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:?set to the documents bucket}"
+      LEADKART_OBJECT_STORE__EXPORTS_BUCKET: "${LEADKART_OBJECT_STORE__EXPORTS_BUCKET:?set to the export files bucket (no Object Lock, 1-day lifecycle)}"
       LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:?set to the access key of the documents bucket}"
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:?set to the secret key of the documents bucket}"
       LEADKART_OBJECT_STORE__USE_TLS: "true"
@@ -340,6 +342,7 @@ services:
       LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:?set to the S3 host, e.g. s3.ap-south-1.amazonaws.com}"
       LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:?set to the bucket's region, e.g. ap-south-1}"
       LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:?set to the documents bucket}"
+      LEADKART_OBJECT_STORE__EXPORTS_BUCKET: "${LEADKART_OBJECT_STORE__EXPORTS_BUCKET:?set to the export files bucket (no Object Lock, 1-day lifecycle)}"
       LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:?set to the access key of the documents bucket}"
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:?set to the secret key of the documents bucket}"
       LEADKART_OBJECT_STORE__USE_TLS: "true"

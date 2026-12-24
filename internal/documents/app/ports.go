@@ -2,21 +2,20 @@ package app
 
 import (
 	"context"
-	"errors"
 	"io"
 
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
-	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 )
 
 // Errors of the object store.
 var (
 	// ErrObjectExists: the key already holds an object; an object is never overwritten.
-	ErrObjectExists = errors.New("documents: object already exists")
+	ErrObjectExists = objectstore.ErrObjectExists
 	// ErrObjectNotFound: the key holds no object.
-	ErrObjectNotFound = query.ErrObjectNotFound
+	ErrObjectNotFound = objectstore.ErrObjectNotFound
 	// ErrRetentionNotConfigured: the bucket does not keep its objects for long enough.
-	ErrRetentionNotConfigured = errors.New("documents: the bucket has no compliance-mode Object Lock retention of the required length")
+	ErrRetentionNotConfigured = objectstore.ErrRetentionNotConfigured
 )
 
 // ObjectStore is the S3-compatible bucket that holds uploaded images and rendered documents. It has

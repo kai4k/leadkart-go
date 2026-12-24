@@ -133,6 +133,9 @@ their inbox, and the deciders of a request in theirs.
     `s3:GetObjectLockConfiguration` and `s3:GetBucketObjectLockConfiguration` on it. Set `LEADKART_OBJECT_STORE__*` for both `api` and `worker`
     (`docker/.env.example` lists them). In production both refuse to start when the retention is missing or shorter. Compliance retention cannot be
     shortened afterwards, so try the setup in a staging bucket with no default retention first.
+- [ ] **Exports bucket (ADR 0094).** A second bucket in the same region, **without** Object Lock or versioning, server-side encryption on, and a
+    lifecycle rule that expires objects after 1 day. The same key may `s3:PutObject` and `s3:GetObject` on it. Set
+    `LEADKART_OBJECT_STORE__EXPORTS_BUCKET` for both `api` and `worker`.
 
 
 1. **Deploy order: `migrate`, then the worker, then the api.** `compose.prod.yml`

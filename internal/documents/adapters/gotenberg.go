@@ -1,3 +1,4 @@
+// Package adapters holds the documents module's outbound implementations (ADR 0091).
 package adapters
 
 import (

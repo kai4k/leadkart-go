@@ -170,6 +170,7 @@ The conformance redesign (design §4.9, I1, I2) closes `internal/common`: every 
 - `audit`, `audit/audittest`: the audit trail and its test helper
 - `actor`: audit and outbox actor plumbing (`audit` and `messaging` consume it, so it is not single-module)
 - `actclaim`: the acting-as claim
+- `objectstore`, `objectstore/objectstoretest`: the S3 object store (documents, exports) and its test helper
 - `csvsafe`: CSV-injection escape. It has one consumer today; that is recorded, not hidden, and it stays substrate because it is a generic concern
 
 **Ports-only helpers** (importable only from `*/ports` and `cmd`; `TestArch_PortsOnlyHelpersImportedFromPorts`):

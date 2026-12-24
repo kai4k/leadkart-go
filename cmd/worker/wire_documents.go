@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
-	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 )
 
@@ -16,9 +16,9 @@ import (
 // when it does not. A development run with no store configured gets one whose calls fail.
 func wireObjectStore(ctx context.Context, cfg config.AppConfig) (documentsapp.ObjectStore, error) {
 	if cfg.ObjectStore.Endpoint == "" {
-		return documentsadapters.UnconfiguredObjectStore{}, nil
+		return objectstore.Unconfigured{}, nil
 	}
-	store, err := documentsadapters.NewS3ObjectStore(cfg.ObjectStore)
+	store, err := objectstore.NewS3(cfg.ObjectStore)
 	if err != nil {
 		return nil, err
 	}

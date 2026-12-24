@@ -399,10 +399,13 @@ type RateLimitConfig struct {
 // rendered documents (ADR 0091). Objects are written once; in production the bucket has Object
 // Lock in compliance mode for at least RetentionYears, which the start-up checks. Every field is
 // required in staging and production; elsewhere an empty Endpoint means no object store.
+// ExportsBucket is a second bucket, without Object Lock and with a one-day lifecycle: it holds export
+// files (ADR 0094).
 type ObjectStoreConfig struct {
 	Endpoint        string `koanf:"endpoint"` // host[:port], no scheme
 	Region          string `koanf:"region"`
 	Bucket          string `koanf:"bucket"`
+	ExportsBucket   string `koanf:"exports_bucket"`
 	AccessKeyID     string `koanf:"access_key_id"`
 	SecretAccessKey string `koanf:"secret_access_key" secret:"strong"`
 	UseTLS          bool   `koanf:"use_tls"`
