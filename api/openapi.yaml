@@ -5614,7 +5614,8 @@ paths:
         (no `cursor`) also carries `status_counts`.
         On the shared list grammar (ADR 0089): `sort` (default `created:desc`, newest first), then id. The
         other orders are `name:asc` (case and outer spaces ignored), `on_hand:desc`, `on_hand:asc`,
-        `nearest_expiry:asc` (medicines with nothing to expire last) and `stock_value:desc`. The stock orders
+        `nearest_expiry:asc` (medicines with nothing to expire last) and `stock_value:desc`. `stock_value:desc` orders by
+        what the company paid, so it also needs `purchase.bills.read` (403 `forbidden` without it). The stock orders
         read a projection of the batches that follows a stock change by a moment; the figures on each row are
         live. A read that spends the list scan budget before the page fills answers a short page with
         `has_more` and a `next_cursor`. The
@@ -6381,6 +6382,8 @@ paths:
         (`FillBatchRequest`), the batch number included: fill-only, a value is never changed or cleared.
         Once the batch has its number and an expiry it may be reserved and sold (and, with an MRP, FEFO
         offers it).
+        Without `purchase.bills.read`, sending `purchase_price_paise` for a batch that already has one is
+        `field_already_set` even when equal.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - { $ref: '#/components/parameters/BatchId' }

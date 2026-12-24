@@ -603,6 +603,7 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 			MRPPaise:    req.MRPPaise, PurchasePricePaise: req.PurchasePricePaise,
 			ManufacturerName: req.ManufacturerName, ManufacturingLicenceNumber: req.ManufacturingLicenceNumber,
 			ManufactureDate: req.ManufactureDate,
+			PriceHidden:     !authn.Satisfies(r.Context(), permission.IdentityPermissions.Purchase.Bills.Read),
 		}
 		if req.Expiry != nil {
 			exp, err := expiry.ParsePrintedMonth(*req.Expiry)

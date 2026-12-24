@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
@@ -32,6 +33,8 @@ func TestHTTP_Inventory_PurchasePriceNeedsPurchaseBillsRead(t *testing.T) {
 	id, _ := hosttest.InvObj(t, add.Body)["batch_id"].(string)
 	m := f.CreateMember(t, owner, "dispatcher")
 	f.AssignRole(t, tok, m.MembershipID, f.RoleIDByName(t, tok, role.SystemRoles.Tenant.DispatchManager))
+	// No seeded role writes stock without reading bills, so grant it alone.
+	f.GrantOverrides(t, tok, m.MembershipID, []string{permission.IdentityPermissions.Inventory.Stock.Manage}, nil)
 	dispatcher := f.LoginToken(t, m.Email, m.Password)
 
 	for _, path := range []string{"/batches/" + id, "/products/" + p + "/batches", "/batches", "/products/" + p + "/fefo-batches?quantity=1"} {
@@ -46,6 +49,32 @@ func TestHTTP_Inventory_PurchasePriceNeedsPurchaseBillsRead(t *testing.T) {
 			if strings.Contains(string(r.Body), "purchase_price_paise") != c.sees {
 				t.Errorf("%s %s: purchase price present = %v, want %v: %s", who, path, !c.sees, c.sees, r.Body)
 			}
+		}
+	}
+
+	// A guess of the stored price is answered the same, right or wrong, to someone who may not read it.
+	fill := func(tok string, paise int64) (int, string) {
+		r := f.AuthedJSON(t, http.MethodPatch, "/api/v1/inventory/batches/"+id, tok, map[string]any{"purchase_price_paise": paise})
+		return r.Status, string(r.Body)
+	}
+	priced := hosttest.InvObj(t, f.AuthedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+id, tok, nil).Body)
+	price, ok := priced["purchase_price_paise"].(float64)
+	if !ok {
+		t.Fatalf("no stored price: %v", priced)
+	}
+	rightStatus, right := fill(dispatcher, int64(price))
+	wrongStatus, wrong := fill(dispatcher, int64(price)+1)
+	if rightStatus != http.StatusUnprocessableEntity || rightStatus != wrongStatus || right != wrong {
+		t.Errorf("right guess %d %s, wrong guess %d %s: want one identical 422", rightStatus, right, wrongStatus, wrong)
+	}
+	if status, body := fill(tok, int64(price)); status != http.StatusOK {
+		t.Errorf("owner repeats the price: %d %s", status, body)
+	}
+
+	// Stock value is quantity times price, so its order is refused too.
+	for tok, want := range map[string]int{tok: http.StatusOK, dispatcher: http.StatusForbidden} {
+		if r := f.AuthedJSON(t, http.MethodGet, "/api/v1/inventory/products?sort=stock_value:desc", tok, nil); r.Status != want {
+			t.Errorf("stock_value sort = %d, want %d: %s", r.Status, want, r.Body)
 		}
 	}
 }
