@@ -14,9 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	identitysubscribers "github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
-	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
-	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	taskssubscribers "github.com/leadkart/leadkart-go/internal/tasks/ports/subscribers"
+	tasksservice "github.com/leadkart/leadkart-go/internal/tasks/service"
 )
 
 // HandoverSubscribers are the subscribers of a leaver's hand-over (ADR 0077) as the worker runs them:
@@ -48,13 +47,9 @@ func NewHandoverSubscribers(tx *pg.Transactor, tree *identityadapters.ReportingT
 		UoW: tx, Enqueuer: crmadapters.NewOutboxEnqueuer(), Now: time.Now,
 	}))
 
-	tasksRepo := tasksadapters.NewWorkItemRepository(pool, tx)
-	tasks := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(taskscommand.MemberHandoverDeps{
-		Bulk: taskscommand.NewBulkReassignWorkItemsHandler(
-			taskscommand.NewReassignWorkItemHandler(tasksRepo, TaskMembers{Query: identityquery.NewIsCurrentMemberHandler(tree)}, time.Now), tasksRepo, newBatch),
-		Repo: tasksRepo, Reads: tasksadapters.NewHandoverReadsPG(pool, tx), Perms: perms, Team: tree,
-		UoW: tx, Enqueuer: tasksadapters.NewOutboxEnqueuer(), Now: time.Now,
-	}))
+	tasks := tasksservice.NewMemberHandover(pool, tx, tasksservice.Neighbours{
+		Members: TaskMembers{Query: identityquery.NewIsCurrentMemberHandler(tree)}, Team: tree, Perms: perms,
+	})
 
 	store := identityadapters.NewMemberHandoverPG(pool, tx)
 	results := identitysubscribers.NewHandoverResults(store, store, identityadapters.NewMemberNamesPG(pool, tx), identityadapters.NewOutboxEnqueuer(), tx, log)

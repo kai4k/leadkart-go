@@ -3,15 +3,9 @@
 package host
 
 import (
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
-
-	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	tasksapp "github.com/leadkart/leadkart-go/internal/tasks/app"
-	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
-	tasksquery "github.com/leadkart/leadkart-go/internal/tasks/app/query"
-	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
+	tasksservice "github.com/leadkart/leadkart-go/internal/tasks/service"
 )
 
 // ----- Tasks wiring ----------------------------------------------------------
@@ -21,34 +15,6 @@ import (
 // binds to the identity-side composition-root adapter declared in
 // wire_host.go; the work-item scope reads the shared reporting-tree reader.
 func WireTasks(deps Deps) tasksapp.Application {
-	pool, tx, now := deps.Pool, deps.Tx, deps.Now
-
-	repo := tasksadapters.NewWorkItemRepository(pool, tx)
-	tree := NewProductionHierarchyReader(tx)
-	members := bridges.NewTaskMembers(tree)
-	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
-	reassign := taskscommand.NewReassignWorkItemHandler(repo, members, now)
-
-	return tasksapp.Application{
-		// the team tier of the work-item scope walks the reporting tree (ADR 0076 section 2.3)
-		Team: tree,
-		Commands: tasksapp.Commands{
-			CreateWorkItem:       taskscommand.NewCreateWorkItemHandler(repo, members, now, newWorkItemID),
-			StartWorkItem:        taskscommand.NewStartWorkItemHandler(repo, now),
-			CompleteWorkItem:     taskscommand.NewCompleteWorkItemHandler(repo, now),
-			CancelWorkItem:       taskscommand.NewCancelWorkItemHandler(repo, now),
-			ReassignWorkItem:     reassign,
-			BulkReassign:         taskscommand.NewBulkReassignWorkItemsHandler(reassign, repo, func() string { return ids.NewV7().String() }),
-			MarkOverdue:          taskscommand.NewMarkOverdueHandler(repo, now),
-			AutoCompleteBySource: taskscommand.NewAutoCompleteBySourceHandler(repo, now),
-		},
-		Queries: tasksapp.Queries{
-			GetWorkItem:   tasksquery.NewGetWorkItemHandler(repo),
-			ListWorkItems: tasksquery.NewListWorkItemsHandler(repo),
-			Dashboard:     tasksquery.NewDashboardHandler(repo, now),
-
-			HandoverSummary: tasksquery.NewHandoverSummaryHandler(repo),
-			ListAssignments: tasksquery.NewListAssignmentsHandler(tasksadapters.NewAssignmentHistoryPG(pool, tx)),
-		},
-	}
+	tree := NewProductionHierarchyReader(deps.Tx)
+	return tasksservice.NewApplication(deps.Pool, deps.Tx, tasksservice.Neighbours{Members: bridges.NewTaskMembers(tree), Team: tree}, deps.Now)
 }
