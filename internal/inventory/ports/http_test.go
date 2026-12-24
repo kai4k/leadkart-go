@@ -139,6 +139,35 @@ func TestBatchDto_CarriesMissingFields(t *testing.T) {
 	}
 }
 
+// A fill takes the caller's right to read purchase prices into account: without it the stored price
+// is refused like a wrong guess.
+func TestInventoryHTTP_PatchBatchNeverConfirmsAHiddenPrice(t *testing.T) {
+	t.Parallel()
+	tid := uuid.NewString()
+	repo := batchtest.NewFakeRepository()
+	clock := func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) }
+	paid := int64(150)
+	b, err := batch.NewImported(batch.ID(uuid.NewString()), product.ID(uuid.NewString()), tenancy.ID(tid), "", uuid.New(),
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, batch.ImportSpec{BatchNumber: "NB24", PurchasePricePaise: &paid}, clock())
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), b))
+	a := app.Application{
+		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, policytest.Default(), clock)},
+		Queries:  app.Queries{GetBatch: query.NewGetBatchHandler(repo, policytest.Default(), clock)},
+	}
+	patch := func(body string, perms ...string) int {
+		rec := httptest.NewRecorder()
+		r := importRequest(t, http.MethodPatch, "/", body, tid, perms...)
+		r.SetPathValue("batchId", b.ID().String())
+		handleFillBatch(discardLog(), a).ServeHTTP(rec, r)
+		return rec.Code
+	}
+	manage := permission.IdentityPermissions.Inventory.Stock.Manage
+	require.Equal(t, http.StatusUnprocessableEntity, patch(`{"purchase_price_paise":150}`, manage))
+	require.Equal(t, http.StatusUnprocessableEntity, patch(`{"purchase_price_paise":151}`, manage))
+	require.Equal(t, http.StatusNoContent, patch(`{"purchase_price_paise":150}`, manage, permission.IdentityPermissions.Purchase.Bills.Read), "no read permission, so no body")
+}
+
 // An imported batch names its row (its name while it has no number, review M-2) and the opening stock it
 // could not take in (review I-1).
 func TestBatchDto_CarriesItsSourceKeyAndUncountedOpeningStock(t *testing.T) {
