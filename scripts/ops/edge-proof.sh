@@ -39,6 +39,8 @@ sleep 11
 out=$(codes POST /must-change-password 20)
 passed "$out" || fail "refused before the 21st password change in a minute"
 [ "$(codes POST /must-change-password 1)" = 429 ] || fail "the 21st password change in a minute was not refused"
+# The same change through the web's API proxy shares the count.
+[ "$(codes POST /api/v1/auth/change-password 1)" = 429 ] || fail "the API password change is not counted"
 echo "R3 ok"
 
 out=$(codes GET /healthz 601)

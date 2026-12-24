@@ -37,5 +37,30 @@ xff=*) echo "client address ok" ;;
 *) echo "FAIL: unexpected answer: $body" >&2; docker logs "$name-caddy" >&2; exit 1 ;;
 esac
 
+# A share token must reach no log: proxied, refused upstream (502, the error log) and percent-encoded.
+marker=EdgeShareTokenMustNeverReachAnyLog_123456789
+share() {
+	for path in "/d/$marker" "/%64/$marker" "/api/v1/shared-documents/$marker"; do
+		curl -sk -o /dev/null -H "Referer: $origin/d/$marker" "$origin$path"
+	done
+}
 unset MSYS_NO_PATHCONV
+share
+docker stop "$name-web" >/dev/null
+share
+docker start "$name-web" >/dev/null
+for _ in $(seq 30); do
+	curl -skf -o /dev/null "$origin/healthz" && break
+	sleep 1
+done
+logs=$(docker logs "$name-caddy" 2>&1)
+# The 502s must be in the log, or the absence below proves nothing.
+grep -q '"status":502' <<<"$logs" || { echo "FAIL: no error was logged" >&2; exit 1; }
+if grep -q "$marker" <<<"$logs"; then
+	echo "FAIL: a share token is in the logs" >&2
+	grep -m 3 "$marker" <<<"$logs" >&2
+	exit 1
+fi
+echo "share token not logged ok"
+
 CURL_OPTS=-k "$root/scripts/ops/edge-proof.sh" "$origin"

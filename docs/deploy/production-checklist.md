@@ -33,7 +33,8 @@ address (the edge is the first hop; item 7's `ADDRESS_HEADER` / `XFF_DEPTH` must
 
 *What the edge of this repo does* (`docker/caddy/Caddyfile`, proven in CI by
 `scripts/ops/edge-test.sh`): R1, R3, R4 and R6 at these numbers, the sign-in second step counted
-with `POST /signin`, and a burst limit of **50** (not 21) in 10 seconds so that 40 reps pass. Over a
+with `POST /signin`, `POST /api/v1/auth/change-password` (the web's API proxy) counted with the
+password changes, share-link tokens kept out of the logs, and a burst limit of **50** (not 21) in 10 seconds so that 40 reps pass. Over a
 limit the answer is 429 with `Retry-After`: there is **no bot challenge and no 10-minute block**, so
 those parts of R1 and R5 stay open until the owner accepts that or puts a WAF in front. After the
 first deploy run `scripts/ops/edge-proof.sh https://<host>`. Publish no AAAA record: the compose

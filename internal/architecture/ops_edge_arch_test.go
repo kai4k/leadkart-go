@@ -21,7 +21,8 @@ func TestArch_CaddyfileCoversTheLaunchGate(t *testing.T) {
 	caddyfile := string(raw)
 	for _, want := range []string{
 		"path /signin /signin/verify /signin/setup",
-		"path /must-change-password /settings/account/security*",
+		"path /must-change-password /settings/account/security* /api/v1/auth/change-password*",
+		"log_skip @share",
 		"events 60\n", "events 20\n", "events 50\n", "events 600\n", "ipv6_prefix 48",
 		"reverse_proxy web:3000",
 		":2020 {",

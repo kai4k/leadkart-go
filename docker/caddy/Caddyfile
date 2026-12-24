@@ -1,8 +1,21 @@
 # The public edge (compose.prod.yml service caddy): TLS and the sign-in limits of
 # docs/deploy/production-checklist.md L1. It routes to the web BFF only, never to the Go API.
+# A share link's token is the only key to its document: it must reach no log. The 43+ rule blanks
+# it in any logged URI (error logs included); the site also skips the share routes altogether.
+(redact) {
+	format filter {
+		wrap json
+		request>uri regexp [A-Za-z0-9_-]{43,} REDACTED
+		request>headers>Referer delete
+	}
+}
+
 {
 	email {$ACME_EMAIL}
 	metrics
+	log default {
+		import redact
+	}
 }
 
 # Internal only: no published port.
@@ -13,8 +26,10 @@
 {$PUBLIC_HOST} {
 	log {
 		output stdout
-		format json
+		import redact
 	}
+	@share path /d/* /api/v1/shared-documents/*
+	log_skip @share
 	header Strict-Transport-Security "max-age=31536000"
 
 	# A source is one IPv4 address or one IPv6 /64; the *_net zones also count an IPv6 /48 at 10x.
@@ -43,7 +58,7 @@
 		zone password {
 			match {
 				method POST
-				path /must-change-password /settings/account/security*
+				path /must-change-password /settings/account/security* /api/v1/auth/change-password*
 			}
 			key {remote_host}
 			ipv6_prefix 64
@@ -53,7 +68,7 @@
 		zone password_net {
 			match {
 				method POST
-				path /must-change-password /settings/account/security*
+				path /must-change-password /settings/account/security* /api/v1/auth/change-password*
 			}
 			key {remote_host}
 			ipv6_prefix 48
@@ -64,7 +79,7 @@
 		zone burst {
 			match {
 				method POST
-				path /signin /signin/verify /signin/setup /must-change-password /settings/account/security*
+				path /signin /signin/verify /signin/setup /must-change-password /settings/account/security* /api/v1/auth/change-password*
 			}
 			key {remote_host}
 			ipv6_prefix 64
