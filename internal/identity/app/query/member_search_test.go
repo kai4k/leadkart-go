@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
-	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -262,26 +261,6 @@ func newRole(t *testing.T, id role.ID, tenantID tenancy.ID, name string) *role.R
 	return r
 }
 
-// newSuperAdminRole builds a role with isSuperAdmin=true, isSystemDefault=true.
-func newSuperAdminRole(t *testing.T, id role.ID, tenantID tenancy.ID) *role.Role {
-	t.Helper()
-	r, err := role.New(id, tenantID, "SuperAdmin", true, role.HierarchyLevelMin, true, testNow)
-	if err != nil {
-		t.Fatalf("role.New SuperAdmin: %v", err)
-	}
-	return r
-}
-
-// newEdge builds an active rolehierarchy.Edge for the child → parent pair.
-func newEdge(t *testing.T, id rolehierarchy.ID, tenantID tenancy.ID, child, parent role.ID) *rolehierarchy.Edge {
-	t.Helper()
-	e, err := rolehierarchy.New(id, tenantID, child, parent, memberid.ID(""), "", testNow)
-	if err != nil {
-		t.Fatalf("rolehierarchy.New: %v", err)
-	}
-	return e
-}
-
 // newTenant builds a minimal Tenant (no statutory/contact/settings/prefs).
 func newTenant(t *testing.T, id tenancy.ID, slugStr string) *tenant.Tenant {
 	t.Helper()
@@ -346,15 +325,4 @@ func newFullyPopulatedTenant(t *testing.T) *tenant.Tenant {
 		t.Fatalf("UpdateDisplayPreferences: %v", err)
 	}
 	return tn
-}
-
-// requestablePermission returns a catalogue permission a request may name
-// (tenant.admin is not requestable).
-func requestablePermission(t *testing.T) *permission.Permission {
-	t.Helper()
-	p, err := permission.Create(permission.IdentityPermissions.Users.View)
-	if err != nil {
-		t.Fatalf("permission.Create: %v", err)
-	}
-	return p
 }

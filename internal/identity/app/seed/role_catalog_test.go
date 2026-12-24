@@ -1,14 +1,13 @@
 package seed_test
 
 import (
-	"context"
-	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/seed"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/stretchr/testify/require"
 	"slices"
 	"strings"
@@ -353,83 +352,6 @@ func TestDefaultRoleCatalog_OnlyKnownTenantPermissions(t *testing.T) {
 
 // ----- ApplyDefaultRoles — pure-Go fake repo -------------------------------
 
-// fakeRoleRepo is a minimal in-memory role.Repository for catalog-apply
-// tests. Tests Apply's idempotency + permission grant + ID minting
-// without spinning Postgres. Adapter integration tests live in
-// adapters/role_repository_pg_test.go.
-type fakeRoleRepo struct {
-	roles map[role.ID]*role.Role
-}
-
-func newFakeRoleRepo() *fakeRoleRepo {
-	return &fakeRoleRepo{roles: map[role.ID]*role.Role{}}
-}
-
-func (f *fakeRoleRepo) Add(_ context.Context, r *role.Role) error {
-	for _, existing := range f.roles {
-		if existing.TenantID() == r.TenantID() && existing.Name() == r.Name() {
-			return role.ErrNameTaken
-		}
-	}
-	// Drain events so subsequent Apply calls don't re-emit them.
-	_ = r.PullEvents()
-	f.roles[r.ID()] = r
-	return nil
-}
-
-func (f *fakeRoleRepo) UpdateByID(_ context.Context, _ tenancy.ID, _ role.ID, _ func(*role.Role) (bool, error)) error {
-	return errors.New("fake: UpdateByID not used by ApplyDefaultRoles tests")
-}
-
-func (f *fakeRoleRepo) GetByID(_ context.Context, tenantID tenancy.ID, id role.ID) (*role.Role, error) {
-	r, ok := f.roles[id]
-	if !ok || r.TenantID() != tenantID {
-		return nil, role.ErrNotFound
-	}
-	return r, nil
-}
-
-func (f *fakeRoleRepo) GetByTenantAndName(
-	_ context.Context, tenantID tenancy.ID, name string,
-) (*role.Role, error) {
-	for _, r := range f.roles {
-		if r.TenantID() == tenantID && r.Name() == name {
-			return r, nil
-		}
-	}
-	return nil, role.ErrNotFound
-}
-
-func (f *fakeRoleRepo) GetByIDs(_ context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
-	out := make([]*role.Role, 0, len(ids))
-	for _, id := range ids {
-		if r, ok := f.roles[id]; ok && r.IsActive() && r.TenantID() == tenantID {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (f *fakeRoleRepo) GetByIDsIncludingInactive(_ context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
-	out := make([]*role.Role, 0, len(ids))
-	for _, id := range ids {
-		if r, ok := f.roles[id]; ok && r.TenantID() == tenantID {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (f *fakeRoleRepo) ListByTenant(_ context.Context, tenantID tenancy.ID) ([]*role.Role, error) {
-	out := []*role.Role{}
-	for _, r := range f.roles {
-		if r.TenantID() == tenantID {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
 func freshTenantID(t *testing.T) tenancy.ID {
 	t.Helper()
 	return tenancy.ID(ids.NewV7().String())
@@ -437,7 +359,7 @@ func freshTenantID(t *testing.T) tenancy.ID {
 
 func TestApplyDefaultRoles_FreshTenant_CreatesAllSpecs(t *testing.T) {
 	t.Parallel()
-	repo := newFakeRoleRepo()
+	repo := roletest.NewFakeRepository()
 	tid := freshTenantID(t)
 
 	roles, err := seed.ApplyDefaultRoles(t.Context(), repo, tid, testNow)
@@ -481,7 +403,7 @@ func TestApplyDefaultRoles_FreshTenant_CreatesAllSpecs(t *testing.T) {
 
 func TestApplyDefaultRoles_Idempotent_SecondCallNoOps(t *testing.T) {
 	t.Parallel()
-	repo := newFakeRoleRepo()
+	repo := roletest.NewFakeRepository()
 	tid := freshTenantID(t)
 
 	first, err := seed.ApplyDefaultRoles(t.Context(), repo, tid, testNow)
@@ -504,7 +426,7 @@ func TestApplyDefaultRoles_Idempotent_SecondCallNoOps(t *testing.T) {
 
 func TestApplyDefaultRoles_RejectsZeroTenantID(t *testing.T) {
 	t.Parallel()
-	repo := newFakeRoleRepo()
+	repo := roletest.NewFakeRepository()
 	if _, err := seed.ApplyDefaultRoles(t.Context(), repo, tenancy.ID(""), testNow); err == nil {
 		t.Fatal("ApplyDefaultRoles with zero tenantID: expected error")
 	}

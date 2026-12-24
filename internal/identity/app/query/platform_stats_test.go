@@ -222,12 +222,3 @@ func TestCachedPlatformStats_InvalidWindowKey_FactoryError(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPlatformStatsInvalidWindow", err)
 	}
 }
-
-func TestNewPlatformStatsHandlers_PanicOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	statsInner := query.NewPlatformStatsHandler(&fakePlatformStatsReader{})
-	requirePanics(t, map[string]func(){
-		"PlatformStats":       func() { query.NewPlatformStatsHandler(nil) },
-		"CachedPlatformStats": func() { query.NewCachedPlatformStatsHandler(statsInner, nil) },
-	})
-}

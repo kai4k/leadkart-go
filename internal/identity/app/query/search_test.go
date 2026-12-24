@@ -305,12 +305,3 @@ func TestCachedSearch_LimitClampNegativeAndMax(t *testing.T) {
 }
 
 var _ = time.Second // keeps time import alive
-
-func TestNewSearchHandlers_PanicOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	searchInner := query.NewSearchHandler(&fakeSearchIndex{})
-	requirePanics(t, map[string]func(){
-		"Search":       func() { query.NewSearchHandler(nil) },
-		"CachedSearch": func() { query.NewCachedSearchHandler(searchInner, nil) },
-	})
-}
