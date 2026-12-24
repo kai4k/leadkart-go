@@ -1,6 +1,6 @@
 //go:build integration
 
-package ports_test
+package service_test
 
 import (
 	"os"

@@ -13,7 +13,7 @@
 // owner (the whole company) and by a rep (the own scope over 80 customers, review RG1-I3).
 // The 150 ms target is logged; the test fails only at five times it (review RG1-M10).
 
-package ports_test
+package service_test
 
 import (
 	"context"

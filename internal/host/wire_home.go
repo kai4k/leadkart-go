@@ -11,6 +11,7 @@ import (
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
+	homeservice "github.com/leadkart/leadkart-go/internal/home/service"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -24,16 +25,9 @@ import (
 )
 
 // homeWiring is what newServer needs to serve the Home summary.
-type homeWiring struct {
-	handler   homequery.SummaryHandler
-	team      homequery.TeamReader
-	approvals homequery.ApprovalQueueHandler
-	// completeness answers GET /data-completeness (workbook importer Task 12): each module counts its own
-	// records' gaps; Identity's tenant states the company's.
-	completeness *homequery.CompletenessHandler
-}
+type homeWiring = homeservice.Application
 
-// WireHome wires the Home summary.
+// WireHome passes the Home its real neighbours.
 func WireHome(deps Deps) homeWiring {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	identityFacts := identityadapters.NewHomeFacts(pool, tx)
@@ -44,41 +38,36 @@ func WireHome(deps Deps) homeWiring {
 		identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx))
 	approverQueue := identityquery.NewOldestDecidablePermissionRequestsHandler(tx,
 		identityadapters.NewPermissionRequestRepository(pool, tx), authorityReads, now)
-	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{
-		// The kinds are answered in this order: products and batches, suppliers, customers, then the opening
-		// bills customers owe and those owed to suppliers.
-		Counters: []homequery.CompletenessCounter{
-			inventoryadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewCompletenessCounts(pool, tx), crmadapters.NewCompletenessCounts(pool, tx),
-			ordersadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewOpeningPayableCompletenessCounts(pool, tx),
-		},
-		ToFix:   importsadapters.NewToFixCounts(pool, tx),
-		Company: bridges.NewCompanyGaps(tx),
+	return homeservice.NewApplication(homeservice.Neighbours{
+		Orders:    ordersadapters.NewHomeFacts(pool, tx),
+		Leads:     crmadapters.NewLeadDirectory(pool, tx),
+		Companies: bridges.NewCompanyName(tx),
+		Assigned:  bridges.NewLeadAssignments(tx),
+		Reminders: crmadapters.NewHomeFacts(pool, tx),
+		Identity:  identityFacts,
+		// A consignment note follows its order's lead scope (ADR 0076 N-9, review RG1-C2) by
+		// the customer lead it carries (RG2-I2), as the dispatch list does.
+		Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
+		Inventory: inventoryadapters.NewHomeFacts(pool, tx),
+		// "targets to set" counts exactly the people the targets grid offers (Orders' count over
+		// Identity's members and CRM's lead owners)
+		Targets: bridges.NewHomeTargets(tx),
+		Team:    NewProductionHierarchyReader(tx),
+
+		PermissionRequests: bridges.HomePermissionRequests{Queue: approverQueue},
+		OrderApprovals:     bridges.HomeOrderApprovals{Queue: ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps))},
+		EmailChanges:       bridges.HomeEmailChanges{List: identityquery.NewDecidableEmailChangeRequestsHandler(tx, identityadapters.NewEmailChangeRequestRepository(pool, tx), authorityReads, now)},
+
+		ProductGaps:           inventoryadapters.NewCompletenessCounts(pool, tx),
+		SupplierGaps:          purchaseadapters.NewCompletenessCounts(pool, tx),
+		CustomerGaps:          crmadapters.NewCompletenessCounts(pool, tx),
+		OpeningReceivableGaps: ordersadapters.NewCompletenessCounts(pool, tx),
+		OpeningPayableGaps:    purchaseadapters.NewOpeningPayableCompletenessCounts(pool, tx),
+		ToFix:                 importsadapters.NewToFixCounts(pool, tx),
+		CompanyGaps:           bridges.NewCompanyGaps(tx),
+
+		Now: now,
 	})
-	approvals := homequery.NewApprovalQueueHandler(
-		bridges.HomePermissionRequests{Queue: approverQueue},
-		bridges.HomeOrderApprovals{Queue: ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps))},
-		bridges.HomeEmailChanges{List: identityquery.NewDecidableEmailChangeRequestsHandler(tx, identityadapters.NewEmailChangeRequestRepository(pool, tx), authorityReads, now)}, identityFacts)
-	return homeWiring{
-		approvals: approvals,
-		handler: homequery.NewSummaryHandler(homequery.Deps{
-			Orders:    ordersadapters.NewHomeFacts(pool, tx),
-			Leads:     crmadapters.NewLeadDirectory(pool, tx),
-			Companies: bridges.NewCompanyName(tx),
-			Assigned:  bridges.NewLeadAssignments(tx),
-			Reminders: crmadapters.NewHomeFacts(pool, tx),
-			Identity:  identityFacts,
-			// A consignment note follows its order's lead scope (ADR 0076 N-9, review RG1-C2) by
-			// the customer lead it carries (RG2-I2), as the dispatch list does.
-			Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
-			Inventory: inventoryadapters.NewHomeFacts(pool, tx),
-			// "targets to set" counts exactly the people the targets grid offers (Orders' count over
-			// Identity's members and CRM's lead owners)
-			Targets: bridges.NewHomeTargets(tx),
-			Now:     now,
-		}),
-		team:         NewProductionHierarchyReader(tx),
-		completeness: &dataCompleteness,
-	}
 }
 
 // homeTargetReach is Orders' sales-target reach as the Home asks it: the Home's TeamReader port
