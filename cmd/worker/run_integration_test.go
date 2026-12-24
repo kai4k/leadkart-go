@@ -41,8 +41,9 @@ func TestMain(m *testing.M) {
 func TestRun_BootsReportsHealthyAndShutsDownCleanly(t *testing.T) {
 	// arch-test:no-synctest — real Postgres, Redis and sockets; a fake clock cannot drive them.
 	s := httptest.NewServer(http.NotFoundHandler())
-	admin := s.URL[strings.LastIndex(s.URL, ":"):] // ":port": healthcheck probes 127.0.0.1 + this
-	s.Close()                                      // the port httptest just released is free for the admin listener
+	// Loopback, not ":port": Windows asks for a firewall exception for each rebuilt test binary that listens wider.
+	admin := strings.TrimPrefix(s.URL, "http://")
+	s.Close() // the port httptest just released is free for the admin listener
 	db := pgtest.Shared().Database(t)
 	// River's tables are made by cmd/migrate as the owner role; the worker only checks they exist.
 	ownerPool, err := pgxpool.New(t.Context(), db.OwnerDSN)
@@ -80,7 +81,7 @@ func TestRun_BootsReportsHealthyAndShutsDownCleanly(t *testing.T) {
 		case <-give:
 			t.Fatal("worker admin /ready never answered 200")
 		case <-tick.C:
-			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1"+admin+"/ready", nil)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+admin+"/ready", nil)
 			if resp, err := http.DefaultClient.Do(req); err == nil {
 				_ = resp.Body.Close()
 				ready = resp.StatusCode == http.StatusOK
