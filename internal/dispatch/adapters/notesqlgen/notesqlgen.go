@@ -17,13 +17,14 @@ const (
 )
 
 // columns are what a step reads: the id (the first, the tiebreak), the sort key and the residuals' columns.
-var columns = []string{"id", "created_at", "status", "carrier_name", "dispatched_at", "failure_reason", "dispatch_failure_code", "expected_delivery_at"}
+var columns = []string{"id", "created_at", "status", "carrier_name", "dispatched_at", "failure_reason", "dispatch_failure_code", "expected_delivery_at", "eway_bill_number", "eway_value_paise"}
 
 // Every walk carries every residual, so all the statements bind the same parameters and return the same columns.
 var residuals = []string{
 	"(cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))",
 	"(cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))",
 	"(cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))",
+	"(sqlc.arg(eway)::text = '' OR CASE sqlc.arg(eway)::text WHEN 'recorded' THEN s.eway_bill_number IS NOT NULL ELSE s.eway_bill_number IS NULL AND s.eway_value_paise > 5000000 END)",
 	"(sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)",
 	"(sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)",
 }

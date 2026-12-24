@@ -2359,3 +2359,14 @@ All additive.
 |---|---|---|
 | `per_share_bps` or `cap_bps` outside 0 to 5000; no `reason` | 422 `validation_failed` naming the field | Show on the field. |
 | A changed rule | A lead's price follows it from that lead's next purchase or listing change | Say so beside the form. |
+
+## 5ii. E-way bill capture and gate (branch `feat/pbi-24-eway-bill`; PBI-24)
+
+All additive, except the two new 409s when a company turns `eway.enforcement` to `block`.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `ConsignmentNoteDto` gains `invoice_number`, `eway_value_paise`, `eway_bill`, `eway_needed`; a single note's answer also `eway_enforcement` (`warn`\|`block`) | 200 | Show the invoice and the e-way block; over ₹50,000 without one, warn or disable Dispatch. |
+| `PUT /dispatch/consignment-notes/{id}/eway-bills` `{number, date, valid_until, vehicle_number?, transporter_id?, transporter_name?}` (`dispatch.consignment_notes.manage`) | 200 note; 409 `note_closed`; 422 `invalid_consignment_note`; 400 `invalid_date` | Add / change form. |
+| `POST .../{id}/dispatch` and the bulk dispatch | 409 / skip code `eway_bill_required`, `invoice_pending` | Ask for the e-way bill, or to try once the invoice is out. |
+| `GET /dispatch/consignment-notes?eway=missing\|recorded` | 400 `invalid_filter` | List filter. |

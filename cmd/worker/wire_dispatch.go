@@ -37,9 +37,13 @@ func wireDispatch(deps hostDeps) moduleWiring {
 	)
 	dispatchOrderReopened := dispatchsubscribers.NewOrderReopenedSubscriber(
 		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens))
+	// the value of each order's invoice, which the e-way rule reads
+	dispatchInvoiceIssued := dispatchsubscribers.NewInvoiceIssuedSubscriber(
+		dispatchcommand.NewRecordInvoiceValueHandler(tx, dispatchLock, dispatchadapters.NewOrderInvoiceRepository(pool)))
 	handlers := dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchOrderReopened)...)
+	handlers = append(handlers, dispatchsubscribers.InvoiceIssuedHandlers(dispatchInvoiceIssued)...)
 	return moduleWiring{
 		handlers: handlers,
 		// The dispatch saga (design X4E §2): a note dispatching past the stall bound.

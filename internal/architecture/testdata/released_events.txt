@@ -1722,6 +1722,7 @@ orders.invoice_due_soon.v1 scanned_at_utc string required
 orders.invoice_due_soon.v1 tenant_id string required
 orders.invoice_issued.v1 $ object required
 orders.invoice_issued.v1 customer_lead_id string required
+orders.invoice_issued.v1 eway_value_paise integer optional
 orders.invoice_issued.v1 grand_total_paise integer required
 orders.invoice_issued.v1 invoice_id string required
 orders.invoice_issued.v1 issued_at_utc string required

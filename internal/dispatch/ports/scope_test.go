@@ -67,6 +67,7 @@ func TestNotes_OutsideTheOrdersScopeAreNotFoundAndNoCommandRuns(t *testing.T) {
 	// the zero command handlers panic if reached: a refused write must never run them
 	build := func(assignee string) app.Application {
 		return app.Application{
+			EwayRule:        ewayWarns{},
 			Queries:         app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo), GetConsignmentNoteByOrder: query.NewGetConsignmentNoteByOrderHandler(repo)},
 			OrderLeads:      fakeOrderLeads{order: orderID, lead: lead},
 			LeadAssignments: fakeAssignments{lead: lead, assignee: assignee},

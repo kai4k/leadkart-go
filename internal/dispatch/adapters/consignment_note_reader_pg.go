@@ -43,7 +43,7 @@ type noteBounds struct {
 	statuses, carriers, failures     []string
 	createdFrom, createdBefore       pgtype.Timestamptz
 	dispatchedFrom, dispatchedBefore pgtype.Timestamptz
-	docket                           string
+	docket, eway                     string
 	leadIDs                          []pgtype.UUID
 }
 
@@ -79,7 +79,7 @@ func boundsOf(tenantID tenancy.ID, f query.NoteListFilter, sort listquery.Sort, 
 	b.failures = append([]string{}, f.FailureReasons...)
 	b.createdFrom, b.createdBefore = orZero(f.CreatedFrom), orZero(f.CreatedBefore)
 	b.dispatchedFrom, b.dispatchedBefore = orZero(f.DispatchedFrom), orZero(f.DispatchedBefore)
-	b.docket = f.Docket
+	b.docket, b.eway = f.Docket, f.Eway
 	return b, nil
 }
 
@@ -121,7 +121,7 @@ func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenancy.
 				docket = &b.docket
 			}
 			rows, qerr = q.ListConsignmentNotesPageOfLeads(ctx, db.ListConsignmentNotesPageOfLeadsParams{
-				TenantID: b.tenant, LeadIds: b.leadIDs, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+				TenantID: b.tenant, LeadIds: b.leadIDs, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 				CreatedFrom: b.createdFrom, CreatedBefore: b.createdBefore,
 				DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore, Docket: docket,
 				CursorCreatedAt: b.curAt, CursorID: b.curID, RowLimit: rowLimit,
@@ -131,7 +131,7 @@ func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenancy.
 				break
 			}
 			rows, qerr = q.ListConsignmentNotesPageOfDocket(ctx, db.ListConsignmentNotesPageOfDocketParams{
-				TenantID: b.tenant, Docket: b.docket, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+				TenantID: b.tenant, Docket: b.docket, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 				CreatedFrom: b.createdFrom, CreatedBefore: b.createdBefore,
 				DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore,
 				CursorCreatedAt: b.curAt, CursorID: b.curID, RowLimit: rowLimit, MatchCap: query.MaxDocketMatches,
@@ -172,10 +172,10 @@ func walkNotes(ctx context.Context, q *db.Queries, b noteBounds, limit int) (key
 	one := len(b.statuses) == 1
 	a := db.WalkNotesCreatedDescParams{
 		ScanBudget: int32(pagination.ScanBudget), CursorAt: b.curAt, CursorID: b.curID,
-		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 		DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore,
 		WalkTenant: b.tenant, CreatedFrom: b.createdFrom,
-		HasResidual: len(b.carriers) > 0 || len(b.failures) > 0 || len(b.statuses) > 1 ||
+		HasResidual: len(b.carriers) > 0 || len(b.failures) > 0 || b.eway != "" || len(b.statuses) > 1 ||
 			b.dispatchedFrom.Valid || b.dispatchedBefore.Valid,
 		PageSize: int32(limit), //nolint:gosec // a clamped page size + 1
 	}

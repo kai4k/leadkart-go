@@ -186,6 +186,24 @@ func TestInvoice_New_RoundOffInTheGrandTotal(t *testing.T) {
 	}
 }
 
+// The e-way value counts taxed goods with their tax; exempt goods and the round-off stay out.
+func TestInvoice_EwayValueExcludesUntaxedLinesAndRoundOff(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.LineItems = []quotation.LineItem{
+		{ProductID: ids.NewV7().String(), SKU: "A", Quantity: 1, UnitSalePaise: 4035, GstRateBps: 500, HSN: "3004"},
+		{ProductID: ids.NewV7().String(), SKU: "B", Quantity: 1, UnitSalePaise: 1000, HSN: "3002"},
+	}
+	in.TaxBasis = quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29", RoundOff: true}
+	totals, err := quotation.ComputeTotals(in.LineItems, in.TaxBasis, gsttax.Sales{})
+	require.NoError(t, err)
+	in.Totals = totals
+	inv, err := invoice.New(in)
+	require.NoError(t, err)
+	require.NotZero(t, totals.RoundOffPaise)
+	require.Equal(t, int64(4237), inv.EwayValuePaise())
+}
+
 // The per-HSN summary of a B2B GST invoice (GSTR-1): one row per (HSN, rate), each head the sum of the
 // lines' own heads (each line rounded per head), so the rows add up to the invoice's taxable value and
 // tax exactly; lines of one HSN at two rates are two rows.

@@ -40,6 +40,9 @@ type Application struct {
 	LeadTeam        query.TeamReader
 	LeadAssignments query.LeadSource
 	OrderLeads      OrderLeadResolver
+
+	// EwayRule tells the note's read how its company treats a missing e-way bill.
+	EwayRule command.EwayRuleReader
 }
 
 // Commands aggregates all Dispatch command handlers.
@@ -50,6 +53,7 @@ type Commands struct {
 	MarkInTransit         command.MarkInTransitHandler
 	MarkDelivered         command.MarkDeliveredHandler
 	MarkFailed            command.MarkFailedHandler
+	RecordEwayBill        command.RecordEwayBillHandler
 }
 
 // Queries aggregates all Dispatch query handlers.

@@ -84,6 +84,11 @@ func parseNoteList(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid
 	if out.FailureReasons, err = consignmentNotesSpec.Multi(q, "failure_reason", func(v string) bool { return utf8.RuneCountInString(v) <= maxCarrierChars }); err != nil {
 		return fail(err)
 	}
+	switch out.Eway = q.Get("eway"); out.Eway {
+	case "", "missing", "recorded":
+	default:
+		return refuse(errCodeInvalidFilter, "eway must be missing or recorded")
+	}
 	if out.Created, err = consignmentNotesSpec.ParseDateRange(q, "created"); err != nil {
 		return fail(err)
 	}
@@ -100,14 +105,22 @@ func parseNoteList(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid
 		return fail(err)
 	}
 	out.Customer = strings.TrimSpace(q.Get("customer"))
-	switch n := utf8.RuneCountInString(out.Customer); {
-	case n == 0:
-	case n < minCustomerQueryChars:
-		return refuse(errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
-	case n > maxCustomerQueryChars:
-		return refuse(errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
+	if code, msg := refusedCustomerQuery(out.Customer); code != "" {
+		return refuse(code, msg)
 	}
 	return noteListParams{query: out, sort: opt.Sort.String()}, true
+}
+
+// refusedCustomerQuery answers the code and message of a customer search out of bounds, or two empty strings.
+func refusedCustomerQuery(customer string) (code, msg string) {
+	switch n := utf8.RuneCountInString(customer); {
+	case n == 0:
+	case n < minCustomerQueryChars:
+		return errCodeCustomerQueryTooShort, "customer must be at least 3 characters"
+	case n > maxCustomerQueryChars:
+		return errCodeCustomerQueryTooLong, "customer must be at most 100 characters"
+	}
+	return "", ""
 }
 
 func validStatus(s string) bool {

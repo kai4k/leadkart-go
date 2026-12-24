@@ -7,12 +7,15 @@ INSERT INTO dispatch.consignment_notes (
     id, tenant_id, order_id, status, carrier_name, docket_number,
     box_count, weight_grams, expected_delivery_at,
     dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-    created_at, created_by_membership_id, customer_lead_id, packed_at, withdrawn_at
+    created_at, created_by_membership_id, customer_lead_id, packed_at, withdrawn_at,
+    invoice_number, eway_value_paise
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10, $11, $12, $13, $14,
-    $15, $16, $17, $18, $19
+    $15, $16, $17, $18, $19,
+    (SELECT i.invoice_number FROM dispatch.order_invoices i WHERE i.tenant_id = $2 AND i.order_id = $3),
+    (SELECT i.eway_value_paise FROM dispatch.order_invoices i WHERE i.tenant_id = $2 AND i.order_id = $3)
 );
 
 -- name: GetConsignmentNoteByID :one
@@ -23,7 +26,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
 FROM   dispatch.consignment_notes
 WHERE  id = $1;
 
@@ -35,7 +38,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
 
@@ -61,7 +64,7 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
        n.packed_at, n.withdrawn_at,
        n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
-       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key, n.invoice_number, n.eway_value_paise, n.eway_bill_number, n.eway_bill_date, n.eway_valid_until, n.vehicle_number, n.transporter_id, n.transporter_name, n.eway_recorded_at, n.eway_recorded_by
 FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
@@ -71,13 +74,15 @@ CROSS  JOIN LATERAL (
                 c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
                 c.packed_at, c.withdrawn_at,
                 c.pending_repack_packed_at, c.pending_repack_carrier_name, c.pending_repack_box_count, c.pending_repack_weight_grams,
-                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id, c.docket_number_key
+                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id, c.docket_number_key, c.invoice_number, c.eway_value_paise, c.eway_bill_number, c.eway_bill_date, c.eway_valid_until, c.vehicle_number, c.transporter_id, c.transporter_name, c.eway_recorded_at, c.eway_recorded_by
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = sqlc.arg('tenant_id')
          AND    c.customer_lead_id = l.lead_id
          AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
          AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
          AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+
+         AND    (sqlc.arg('eway')::text = '' OR CASE sqlc.arg('eway')::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
          AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
          AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
          AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
@@ -101,7 +106,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
 FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
@@ -109,7 +114,7 @@ FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
        FROM   dispatch.consignment_notes
        WHERE  tenant_id = sqlc.arg('tenant_id')
        AND    docket_number_key >= lower(sqlc.arg('docket')::text)
@@ -118,6 +123,8 @@ FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
 WHERE  (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
 AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
 AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+
+AND    (sqlc.arg('eway')::text = '' OR CASE sqlc.arg('eway')::text WHEN 'recorded' THEN c.eway_bill_number IS NOT NULL ELSE c.eway_bill_number IS NULL AND c.eway_value_paise > 5000000 END)
 AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
 AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
 AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
@@ -136,7 +143,7 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
        n.packed_at, n.withdrawn_at,
        n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
-       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key, n.invoice_number, n.eway_value_paise, n.eway_bill_number, n.eway_bill_date, n.eway_valid_until, n.vehicle_number, n.transporter_id, n.transporter_name, n.eway_recorded_at, n.eway_recorded_by
 FROM   unnest(sqlc.arg('ids')::uuid[]) AS wanted(note_id)
 CROSS  JOIN LATERAL (SELECT * FROM dispatch.consignment_notes c
                      WHERE  c.id = wanted.note_id AND c.tenant_id = sqlc.arg('tenant_id')
@@ -152,7 +159,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE;
@@ -186,7 +193,15 @@ UPDATE dispatch.consignment_notes SET
     pending_repack_box_count            = $22,
     pending_repack_weight_grams         = $23,
     pending_repack_expected_delivery_at = $24,
-    pending_repack_by_membership_id     = $25
+    pending_repack_by_membership_id     = $25,
+    eway_bill_number = $26,
+    eway_bill_date = $27,
+    eway_valid_until = $28,
+    vehicle_number = $29,
+    transporter_id = $30,
+    transporter_name = $31,
+    eway_recorded_at = $32,
+    eway_recorded_by = $33
 WHERE id = $1;
 
 -- name: CountConsignmentNotesOfDocket :one
@@ -198,3 +213,16 @@ FROM  (SELECT 1
        AND    docket_number_key >= lower(sqlc.arg('docket')::text)
        AND    docket_number_key < lower(sqlc.arg('docket')::text) || chr(1114111)
        LIMIT  sqlc.arg('cap')) m;
+
+-- name: InsertOrderInvoice :exec
+-- The order's invoice as Dispatch knows it: recorded once, so the first value wins.
+INSERT INTO dispatch.order_invoices (tenant_id, order_id, invoice_number, eway_value_paise)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id, order_id) DO NOTHING;
+
+-- name: CopyOrderInvoiceToNote :exec
+UPDATE dispatch.consignment_notes n
+SET    invoice_number = i.invoice_number, eway_value_paise = i.eway_value_paise
+FROM   dispatch.order_invoices i
+WHERE  i.tenant_id = $1 AND i.order_id = $2
+AND    n.tenant_id = i.tenant_id AND n.order_id = i.order_id AND n.invoice_number IS NULL;

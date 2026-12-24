@@ -221,7 +221,7 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 	if err != nil {
 		return err
 	}
-	err = q.UpdateConsignmentNoteState(ctx, db.UpdateConsignmentNoteStateParams{
+	params := db.UpdateConsignmentNoteStateParams{
 		ID:                              pgconv.PgUUID(id),
 		Status:                          cn.Status().String(),
 		DocketNumber:                    cn.DocketNumber(),
@@ -247,7 +247,11 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 		PendingRepackWeightGrams:        pending.weightGrams,
 		PendingRepackExpectedDeliveryAt: pending.expectedDeliveryAt,
 		PendingRepackByMembershipID:     pending.by,
-	})
+	}
+	if err := setEwayParams(&params, cn.EwayBill()); err != nil {
+		return err
+	}
+	err = q.UpdateConsignmentNoteState(ctx, params)
 	if err != nil {
 		return fmt.Errorf("consignment note repo: update: %w", err)
 	}
@@ -281,6 +285,9 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		PackedAt:              pgconv.TimeFromPg(row.PackedAt),
 		WithdrawnAt:           pgconv.TimePtrFromPg(row.WithdrawnAt),
 		PendingRepack:         pendingRepackOf(row),
+		InvoiceNumber:         deref(row.InvoiceNumber),
+		EwayValuePaise:        deref(row.EwayValuePaise),
+		EwayBill:              ewayBillOf(row),
 	})
 }
 

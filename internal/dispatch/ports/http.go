@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -35,6 +37,7 @@ import (
 //	POST /api/v1/dispatch/consignment-notes/{id}/in-transit    dispatched → in_transit
 //	POST /api/v1/dispatch/consignment-notes/{id}/delivered     → delivered (terminal)
 //	POST /api/v1/dispatch/consignment-notes/{id}/failed        → failed (terminal)
+//	PUT  /api/v1/dispatch/consignment-notes/{id}/eway-bills     record or replace the e-way bill
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
 //
@@ -55,6 +58,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit", manage(handleMarkInTransit(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/delivered", manage(handleMarkDelivered(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/failed", manage(handleMarkFailed(log, a)))
+	mux.Handle("PUT /api/v1/dispatch/consignment-notes/{consignmentNoteId}/eway-bills", manage(handleRecordEwayBill(log, a)))
 }
 
 // ----- Handlers -------------------------------------------------------------
@@ -172,7 +176,21 @@ func readNoteDto(ctx context.Context, a app.Application, tid tenancy.ID, id cons
 	if !visible {
 		return ConsignmentNoteDto{}, query.ErrConsignmentNoteNotFound
 	}
-	return consignmentNoteToDto(*got), nil
+	return noteWithEwayRule(ctx, a, tid, *got)
+}
+
+// noteWithEwayRule is a single note's wire shape with how its company treats a missing e-way bill.
+func noteWithEwayRule(ctx context.Context, a app.Application, tid tenancy.ID, v query.ConsignmentNoteView) (ConsignmentNoteDto, error) {
+	blocks, err := a.EwayRule.EwayBlocks(ctx, tid)
+	if err != nil {
+		return ConsignmentNoteDto{}, err
+	}
+	dto := consignmentNoteToDto(v)
+	dto.EwayEnforcement = commercepolicy.EwayWarn
+	if blocks {
+		dto.EwayEnforcement = commercepolicy.EwayBlock
+	}
+	return dto, nil
 }
 
 func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
@@ -213,6 +231,10 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 		got, err := a.Queries.GetConsignmentNoteByOrder.Handle(r.Context(), query.GetConsignmentNoteByOrderQuery{
 			TenantID: tid, OrderID: consignmentnote.OrderID(orderID),
 		})
+		var dto ConsignmentNoteDto
+		if err == nil {
+			dto, err = noteWithEwayRule(r.Context(), a, tid, *got)
+		}
 		switch {
 		case errors.Is(err, query.ErrConsignmentNoteNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
@@ -220,7 +242,7 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 			log.ErrorContext(r.Context(), "dispatch: get consignment note by order", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 		default:
-			httpanswer.WriteJSON(w, http.StatusOK, consignmentNoteToDto(*got))
+			httpanswer.WriteJSON(w, http.StatusOK, dto)
 		}
 	})
 }
@@ -313,6 +335,37 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+func handleRecordEwayBill(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantID(w, r)
+		if !ok {
+			return
+		}
+		var req RecordEwayBillRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		date, dateErr := time.Parse(time.DateOnly, req.Date)
+		until, untilErr := time.Parse(time.DateOnly, req.ValidUntil)
+		if dateErr != nil || untilErr != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidEwayDate, "date and valid_until are days, YYYY-MM-DD")
+			return
+		}
+		if !requireNoteInScope(w, log, r, a, tid, id, "record e-way bill") {
+			return
+		}
+		err := a.Commands.RecordEwayBill.Handle(r.Context(), command.RecordEwayBillCommand{
+			TenantID: tid, ConsignmentNoteID: id, By: actor,
+			Bill: consignmentnote.EwayBill{
+				Number: req.Number, Date: date, ValidUntil: until, VehicleNumber: req.VehicleNumber,
+				TransporterID: req.TransporterID, TransporterName: req.TransporterName,
+			},
+		})
+		writeNoteResult(w, log, r, a, tid, id, "record e-way bill", err)
+	})
+}
+
 // ----- Helpers --------------------------------------------------------------
 
 // actorTenantID resolves the actor membership + tenant + path id common
@@ -393,6 +446,12 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidStatusTransition, err.Error())
 	case errors.Is(err, consignmentnote.ErrDispatchInProgress):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeDispatchInProgress, "the note is being dispatched: the order and the stock are still moving; wait for the result")
+	case errors.Is(err, consignmentnote.ErrEwayBillRequired):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeEwayBillRequired, "goods over ₹50,000 need an e-way bill before dispatch: record it on the note")
+	case errors.Is(err, consignmentnote.ErrInvoicePending):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoicePending, "the order's invoice is not issued yet: dispatch once it is")
+	case errors.Is(err, consignmentnote.ErrNoteClosed):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeNoteClosed, "the note is delivered, failed or withdrawn")
 	case errors.Is(err, consignmentnote.ErrInvalid):
 		writeInvalid(w, err)
 	default:
@@ -427,7 +486,20 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		PendingRepack:         pendingRepackDtoOf(v.PendingRepack),
 		CreatedAt:             v.CreatedAt,
 		CreatedByMembershipID: v.CreatedByMembershipID,
+		InvoiceNumber:         v.InvoiceNumber,
+		EwayValuePaise:        v.EwayValuePaise,
+		EwayBill:              ewayBillDtoOf(v.EwayBill),
+		EwayNeeded:            v.EwayNeeded,
 	}
+}
+
+// ewayBillDtoOf is the wire shape of the recorded bill; nil when none.
+func ewayBillDtoOf(b *consignmentnote.EwayBill) *EwayBillDto {
+	if b == nil {
+		return nil
+	}
+	return &EwayBillDto{Number: b.Number, Date: b.Date.Format(time.DateOnly), ValidUntil: b.ValidUntil.Format(time.DateOnly),
+		VehicleNumber: b.VehicleNumber, TransporterID: b.TransporterID, TransporterName: b.TransporterName, RecordedAt: b.RecordedAt}
 }
 
 // pendingRepackDtoOf is the wire shape of a pack recorded on the note; nil when none.

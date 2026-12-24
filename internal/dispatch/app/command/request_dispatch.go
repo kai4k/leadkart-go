@@ -65,6 +65,7 @@ type RequestDispatchCommand struct {
 type RequestDispatchHandler struct {
 	notes        consignmentnote.Repository
 	address      CustomerAddressReader
+	eway         EwayRuleReader
 	newAttemptID func() string
 	now          func() time.Time
 	stalled      consignmentnote.StallRule
@@ -73,13 +74,13 @@ type RequestDispatchHandler struct {
 // NewRequestDispatchHandler wires the handler. newAttemptID mints a UUID per accepted request;
 // stalled is the one stall rule (messaging.SagaStalled): it decides when an unanswered request is sent again
 // by the same press.
-func NewRequestDispatchHandler(notes consignmentnote.Repository, address CustomerAddressReader, newAttemptID func() string,
+func NewRequestDispatchHandler(notes consignmentnote.Repository, address CustomerAddressReader, eway EwayRuleReader, newAttemptID func() string,
 	now func() time.Time, stalled consignmentnote.StallRule,
 ) RequestDispatchHandler {
-	if notes == nil || address == nil || newAttemptID == nil || now == nil || stalled == nil {
-		panic("command: NewRequestDispatchHandler notes, address, newAttemptID, now and stalled required")
+	if notes == nil || address == nil || eway == nil || newAttemptID == nil || now == nil || stalled == nil {
+		panic("command: NewRequestDispatchHandler notes, address, eway, newAttemptID, now and stalled required")
 	}
-	return RequestDispatchHandler{notes: notes, address: address, newAttemptID: newAttemptID, now: now, stalled: stalled}
+	return RequestDispatchHandler{notes: notes, address: address, eway: eway, newAttemptID: newAttemptID, now: now, stalled: stalled}
 }
 
 // Handle takes a dispatch request, in this order:
@@ -87,7 +88,8 @@ func NewRequestDispatchHandler(notes consignmentnote.Repository, address Custome
 //  1. the docket rule, before anything is read (a 422 changes nothing);
 //  2. the customer's address and pincode, through CRM's query and on no transaction: a lead that lacks
 //     them is the [*completeness.MissingError] of dispatch, before the note moves;
-//  3. the note's own UpdateByID (its row lock serialises concurrent presses): a pending or dispatch_failed
+//  3. the company's e-way rule, through the commerce policy and on no transaction;
+//  4. the note's own UpdateByID (its row lock serialises concurrent presses): a pending or dispatch_failed
 //     note starts a new attempt; a dispatching note with the same docket starts nothing and sends the
 //     request again only when it is stalled; another docket is the domain's refusal.
 //
@@ -103,12 +105,15 @@ func (h RequestDispatchHandler) Handle(ctx context.Context, cmd RequestDispatchC
 	// A note that can still start an attempt is checked against the customer's address. A dispatching note
 	// is read too: it may fail between this read and the update below, and the new attempt must not skip it.
 	var facts AddressFacts
-	var checked bool
+	var checked, ewayBlocks bool
 	switch cn.Status() {
 	case consignmentnote.StatusPending, consignmentnote.StatusDispatching, consignmentnote.StatusDispatchFailed:
 		facts, err = h.address.AddressFacts(ctx, cmd.TenantID, cn.CustomerLeadID().String())
 		if err != nil {
 			return fmt.Errorf("request dispatch: read the customer's address: %w", err)
+		}
+		if ewayBlocks, err = h.eway.EwayBlocks(ctx, cmd.TenantID); err != nil {
+			return fmt.Errorf("request dispatch: read the e-way rule: %w", err)
 		}
 		checked = true
 	}
@@ -119,6 +124,9 @@ func (h RequestDispatchHandler) Handle(ctx context.Context, cmd RequestDispatchC
 				return false, fmt.Errorf("request dispatch: %w: the note changed under the request, ask again", consignmentnote.ErrInvalidTransition)
 			}
 			if err := facts.require(cn.CustomerLeadID().String()); err != nil {
+				return false, fmt.Errorf("request dispatch: %w", err)
+			}
+			if err := cn.CheckEway(ewayBlocks); err != nil {
 				return false, fmt.Errorf("request dispatch: %w", err)
 			}
 		}

@@ -387,6 +387,16 @@ type DispatchConsignmentNote struct {
 	PendingRepackExpectedDeliveryAt pgtype.Timestamptz
 	PendingRepackByMembershipID     *uuid.UUID
 	DocketNumberKey                 *string
+	InvoiceNumber                   *string
+	EwayValuePaise                  *int64
+	EwayBillNumber                  *string
+	EwayBillDate                    pgtype.Date
+	EwayValidUntil                  pgtype.Date
+	VehicleNumber                   *string
+	TransporterID                   *string
+	TransporterName                 *string
+	EwayRecordedAt                  pgtype.Timestamptz
+	EwayRecordedBy                  *uuid.UUID
 }
 
 // An order cancelled before its consignment note existed (apply credit plan 2 T8): a late create of that order's note lands failed. Recorded once under the order's note lock; never changed or deleted. Tenant-scoped, FORCE RLS.
@@ -396,6 +406,14 @@ type DispatchOrderCancellation struct {
 	Reason                string
 	CancelledAt           pgtype.Timestamptz
 	CreatedByMembershipID uuid.UUID
+}
+
+// no-author: event-fed read model (orders.invoice_issued.v1)
+type DispatchOrderInvoice struct {
+	TenantID       uuid.UUID
+	OrderID        uuid.UUID
+	InvoiceNumber  string
+	EwayValuePaise int64
 }
 
 // The latest reopen (sent back to quotation) of each order, upserted to the greater time: a late create of an older pack's note lands withdrawn (apply credit plan 2 T8). Tenant-scoped, FORCE RLS.

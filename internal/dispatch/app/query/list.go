@@ -50,6 +50,8 @@ type NoteListFilter struct {
 	// The instants the asked days span in the company's business day, half open.
 	CreatedFrom, CreatedBefore       *time.Time
 	DispatchedFrom, DispatchedBefore *time.Time
+	// Eway is "" (any), "recorded", or "missing": over the e-way threshold with no bill.
+	Eway string
 	// Docket is the start of a docket number, any case.
 	Docket string
 	// Leads limits the list to the caller's orders scope. The handler sets it; the port never does.
@@ -116,6 +118,7 @@ type ListConsignmentNotesPageQuery struct {
 	PageSize int
 
 	Statuses, Carriers, FailureReasons []string
+	Eway                               string
 	Created, Dispatched                listquery.DateRange
 	Owners                             listquery.OwnerQuery
 	Docket, Customer                   string
@@ -162,7 +165,7 @@ func (h ListConsignmentNotesPageHandler) Handle(ctx context.Context, q ListConsi
 		return pagination.Page[ConsignmentNoteView]{Items: []ConsignmentNoteView{}}, nil
 	}
 	filter := NoteListFilter{
-		Statuses: q.Statuses, Carriers: q.Carriers, FailureReasons: q.FailureReasons, Docket: q.Docket, Leads: leads,
+		Statuses: q.Statuses, Carriers: q.Carriers, FailureReasons: q.FailureReasons, Eway: q.Eway, Docket: q.Docket, Leads: leads,
 	}
 	if err := h.days(ctx, q, &filter); err != nil {
 		return none, fmt.Errorf("dispatch list_consignment_notes: %w", err)

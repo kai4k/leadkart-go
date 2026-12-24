@@ -70,7 +70,7 @@ func nullableKeys(ctx context.Context, q *db.Queries, b noteBounds, sort listque
 
 func (b noteBounds) ofLeads(docket *string, limit int32) db.ListConsignmentNoteKeysByDispatchedOfLeadsParams {
 	return db.ListConsignmentNoteKeysByDispatchedOfLeadsParams{
-		TenantID: b.tenant, LeadIds: b.leadIDs, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+		TenantID: b.tenant, LeadIds: b.leadIDs, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 		CreatedFrom: b.createdFrom, CreatedBefore: b.createdBefore,
 		DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore, Docket: docket,
 		CursorAt: b.curAt, CursorID: b.curID, RowLimit: limit,
@@ -80,7 +80,7 @@ func (b noteBounds) ofLeads(docket *string, limit int32) db.ListConsignmentNoteK
 func (b noteBounds) ofDocket(limit int32) db.ListConsignmentNoteKeysByDispatchedOfDocketParams {
 	return db.ListConsignmentNoteKeysByDispatchedOfDocketParams{
 		TenantID: b.tenant, Docket: b.docket, MatchCap: query.MaxDocketMatches,
-		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 		CreatedFrom: b.createdFrom, CreatedBefore: b.createdBefore,
 		DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore,
 		CursorAt: b.curAt, CursorID: b.curID, RowLimit: limit,
@@ -130,7 +130,7 @@ type dateWalk struct {
 func walkByDate(ctx context.Context, q *db.Queries, b noteBounds, sort listquery.Sort, inNulls bool, limit int) ([]query.NoteKey, *pagination.Cursor, error) {
 	w := dateWalk{q: q, b: b, sort: sort, dispatched: sort.Key == sortByDispatched, budget: pagination.ScanBudget, limit: limit, keys: []query.NoteKey{}}
 	ranged := b.dispatchedFrom.Valid || b.dispatchedBefore.Valid
-	w.residual = len(b.statuses) > 0 || len(b.carriers) > 0 || len(b.failures) > 0 ||
+	w.residual = len(b.statuses) > 0 || len(b.carriers) > 0 || len(b.failures) > 0 || b.eway != "" ||
 		b.createdFrom.Valid || b.createdBefore.Valid || (!w.dispatched && ranged)
 	if w.dispatched {
 		w.startBeforeDispatchRange()
@@ -195,14 +195,14 @@ func (w *dateWalk) run(ctx context.Context, nulls bool) (resume *pagination.Curs
 func segment(ctx context.Context, q *db.Queries, b noteBounds, dispatched, nulls, residual bool, budget, page int32) ([]db.WalkNotesDispatchedDescRow, error) {
 	a := db.WalkNotesDispatchedDescParams{
 		ScanBudget: budget, CursorAt: b.curAt, CursorID: b.curID,
-		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 		DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore,
 		CreatedFrom: b.createdFrom, CreatedBefore: b.createdBefore,
 		WalkTenant: b.tenant, HasResidual: residual, PageSize: page,
 	}
 	n := db.WalkNotesNotDispatchedDescParams{
 		ScanBudget: budget, CursorID: b.curID,
-		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
+		Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures, Eway: b.eway,
 		DispatchedFrom: b.dispatchedFrom, DispatchedBefore: b.dispatchedBefore,
 		CreatedFrom: b.createdFrom, CreatedBefore: b.createdBefore,
 		WalkTenant: b.tenant, HasResidual: residual, PageSize: page,

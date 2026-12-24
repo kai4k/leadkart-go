@@ -38,13 +38,17 @@ func WireDispatch(deps Deps) dispatchapp.Application {
 	// goods leave only for a customer with an address and a pincode (CRM's query, read before the note's own tx)
 	customerAddress := bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(pool, tx))}
 
-	request := dispatchcommand.NewRequestDispatchHandler(repo, customerAddress, newAttemptID, now, messaging.SagaStalled)
+	// whether the company blocks a dispatch over ₹50,000 without an e-way bill (Orders' policy replica)
+	ewayRule := bridges.DispatchEwayRule{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}
+
+	request := dispatchcommand.NewRequestDispatchHandler(repo, customerAddress, ewayRule, newAttemptID, now, messaging.SagaStalled)
 
 	return dispatchapp.Application{
 		// a consignment note follows its order's lead scope (ADR 0076 N-9)
 		LeadTeam:        NewProductionHierarchyReader(tx),
 		LeadAssignments: bridges.NewLeadAssignments(tx),
 		OrderLeads:      bridges.NewOrderLeads(tx),
+		EwayRule:        ewayRule,
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, dispatchadapters.NewOrderNotesLocker(pool),
 				dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderCancellationRepository(pool), now, newID),
@@ -53,6 +57,7 @@ func WireDispatch(deps Deps) dispatchapp.Application {
 			MarkInTransit:   dispatchcommand.NewMarkInTransitHandler(repo, now),
 			MarkDelivered:   dispatchcommand.NewMarkDeliveredHandler(repo, now),
 			MarkFailed:      dispatchcommand.NewMarkFailedHandler(repo, now),
+			RecordEwayBill:  dispatchcommand.NewRecordEwayBillHandler(repo, now),
 		},
 		Queries: dispatchapp.Queries{
 			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo, noteReads...),
