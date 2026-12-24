@@ -80,7 +80,8 @@ SELECT
           AND date_trunc('day', completed_at AT TIME ZONE 'UTC')
               = date_trunc('day', $1::timestamptz AT TIME ZONE 'UTC')
     ) AS completed_today,
-    COUNT(*) FILTER (WHERE state = 'pending') AS total_pending
+    COUNT(*) FILTER (WHERE state = 'pending') AS total_pending,
+    COUNT(*) FILTER (WHERE state = 'in_progress') AS total_in_progress
 FROM scoped
 `
 
@@ -92,11 +93,12 @@ type DashboardCountsParams struct {
 }
 
 type DashboardCountsRow struct {
-	Today          int64
-	Upcoming       int64
-	Overdue        int64
-	CompletedToday int64
-	TotalPending   int64
+	Today           int64
+	Upcoming        int64
+	Overdue         int64
+	CompletedToday  int64
+	TotalPending    int64
+	TotalInProgress int64
 }
 
 // Single-query CTE produces the BRD §6.8 dashboard counts:
@@ -106,6 +108,7 @@ type DashboardCountsRow struct {
 //	overdue         — tasks in StateOverdue
 //	completed_today — tasks completed on the same UTC day as as_of
 //	total_pending   — tasks in StatePending
+//	total_in_progress — tasks in StateInProgress
 //
 // visible_membership_ids is an optional uuid[] — when non-NULL the
 // counts span only those memberships plus the work items also_assigned_by
@@ -125,6 +128,7 @@ func (q *Queries) DashboardCounts(ctx context.Context, arg DashboardCountsParams
 		&i.Overdue,
 		&i.CompletedToday,
 		&i.TotalPending,
+		&i.TotalInProgress,
 	)
 	return i, err
 }

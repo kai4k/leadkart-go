@@ -266,6 +266,10 @@ func TestDashboard_CountsFollowTheScope(t *testing.T) {
 	if code, got := get(w.claims(), "/api/v1/tasks/work-items/dashboard"); code != 200 || got.TotalPending != 4 {
 		t.Errorf("own: %d pending %d, want 200 and 4", code, got.TotalPending)
 	}
+	// mine: only what is assigned to me, not what I assigned to others
+	if code, got := get(w.claims(p.ReadTeam), "/api/v1/tasks/work-items/dashboard?mine=true"); code != 200 || got.TotalPending != 1 || got.TotalInProgress != 0 {
+		t.Errorf("mine: %d pending %d in progress %d, want 200, 1 and 0", code, got.TotalPending, got.TotalInProgress)
+	}
 	// team: me, my report and the leaver under me (inactive members stay counted, H4), plus assigned by me
 	if code, got := get(w.claims(p.ReadTeam), "/api/v1/tasks/work-items/dashboard?include_team=true"); code != 200 || got.TotalPending != 5 {
 		t.Errorf("team: %d pending %d, want 200 and 5", code, got.TotalPending)

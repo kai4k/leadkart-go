@@ -7472,8 +7472,14 @@ paths:
         caller's own tasks; pass `?include_team=true` to count the caller's scope
         (requires `tasks.work_items.read_team` or `tasks.work_items.read_all`): the
         reporting subtree for a team caller, the whole company for an all-scope caller.
+        `?mine=true` counts only the tasks assigned to the caller (what the list shows for
+        `assignee=` the caller) and wins over `include_team`.
       parameters:
         - name: include_team
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: mine
           in: query
           required: false
           schema: { type: boolean, default: false }
@@ -19889,13 +19895,14 @@ components:
 
     DashboardResponse:
       type: object
-      required: [today, upcoming, overdue, completed_today, total_pending]
+      required: [today, upcoming, overdue, completed_today, total_pending, total_in_progress]
       properties:
         today:           { type: integer, minimum: 0 }
         upcoming:        { type: integer, minimum: 0 }
         overdue:         { type: integer, minimum: 0 }
         completed_today: { type: integer, minimum: 0 }
         total_pending:   { type: integer, minimum: 0 }
+        total_in_progress: { type: integer, minimum: 0 }
 
     ListConsignmentNotesResponse:
       type: object

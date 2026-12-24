@@ -427,17 +427,21 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// the counts follow the list's scope (ADR 0076 V8): without include_team the caller's own
-		// work items, with it the whole scope (leavers included); both add "assigned by me"
+		// work items, with it the whole scope (leavers included); both add "assigned by me" unless `mine`
 		me, _ := authn.CanonicalID(c.MembershipID)
 		members := []string{noMember}
 		if me != "" {
 			members = []string{me}
 		}
-		if includeTeam {
+		assignedBy := me
+		switch {
+		case strings.EqualFold(r.URL.Query().Get("mine"), "true"):
+			assignedBy = "" // assigned to me only, what the list shows for `assignee=me`
+		case includeTeam:
 			members = scopeMembers(scope) // nil = the whole company
 		}
 		counts, err := a.Queries.Dashboard.Handle(r.Context(), query.DashboardQuery{
-			TenantID: tid, Members: members, AssignedBy: me,
+			TenantID: tid, Members: members, AssignedBy: assignedBy,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: dashboard", "err", err)
@@ -445,11 +449,12 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, DashboardResponse{
-			Today:          counts.Today,
-			Upcoming:       counts.Upcoming,
-			Overdue:        counts.Overdue,
-			CompletedToday: counts.CompletedToday,
-			TotalPending:   counts.TotalPending,
+			Today:           counts.Today,
+			Upcoming:        counts.Upcoming,
+			Overdue:         counts.Overdue,
+			CompletedToday:  counts.CompletedToday,
+			TotalPending:    counts.TotalPending,
+			TotalInProgress: counts.TotalInProgress,
 		})
 	})
 }

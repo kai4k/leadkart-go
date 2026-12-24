@@ -144,11 +144,12 @@ type ListFilter struct {
 
 // DashboardCounts is the BRD §6.8 dashboard tally bundle.
 type DashboardCounts struct {
-	Today          int // open tasks due on the same calendar day as asOf
-	Upcoming       int // open tasks due after asOf's calendar day
-	Overdue        int // tasks in StateOverdue
-	CompletedToday int // tasks completed on the same calendar day as asOf
-	TotalPending   int // tasks in StatePending
+	Today           int // open tasks due on the same calendar day as asOf
+	Upcoming        int // open tasks due after asOf's calendar day
+	Overdue         int // tasks in StateOverdue
+	CompletedToday  int // tasks completed on the same calendar day as asOf
+	TotalPending    int // tasks in StatePending
+	TotalInProgress int // tasks in StateInProgress
 }
 
 // Compile-time guarantee that the sentinel errors are wrapped-comparable.

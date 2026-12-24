@@ -12,8 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -126,4 +128,43 @@ func (r *ReceivableScanRepository) EmitAndStamp(ctx context.Context, tenantID uu
 		return fmt.Errorf("receivable scan repo: emit: %w", err)
 	}
 	return nil
+}
+
+// StallCounters is the orders sagas' waits for the leadkart.saga.stalled gauge, one per [query.StallCause]. Each counts
+// across every company (platform scope): the gauge has no company.
+func (r *ReceivableScanRepository) StallCounters() map[string]messaging.StallCounter {
+	reads := map[query.StallCause]func(*db.Queries, context.Context, pgtype.Timestamptz) (int64, error){
+		query.StallTokenPending: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledTokenPending(ctx, at)
+		},
+		query.StallTokenHeld: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledTokenHeld(ctx, at)
+		},
+		query.StallReceiptCancel: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledReceiptCancels(ctx, at)
+		},
+		query.StallCancelSettlement: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledCancelSettlements(ctx, at)
+		},
+		query.StallStockRelease: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledStockReleases(ctx, at)
+		},
+		query.StallStockReservation: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledStockReservations(ctx, at)
+		},
+	}
+	out := make(map[string]messaging.StallCounter, len(reads))
+	for cause, read := range reads {
+		out["orders."+string(cause)] = func(ctx context.Context, cutoff time.Time) (n int64, err error) {
+			err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+				n, err = read(r.q.WithTx(tx), ctx, pgconv.PgRequiredTimestamp(cutoff))
+				return err
+			})
+			if err != nil {
+				return 0, fmt.Errorf("orders stall count %s: %w", cause, err)
+			}
+			return n, nil
+		}
+	}
+	return out
 }
