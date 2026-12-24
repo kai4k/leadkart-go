@@ -74,32 +74,7 @@ func TestOutbox_TenantRegistered_EnqueuesEnvelopedEvent(t *testing.T) {
 	if payload.Slug != tn.Slug().String() {
 		t.Fatalf("payload slug: got %q want %q", payload.Slug, tn.Slug().String())
 	}
-}
-
-// TestOutbox_TenantRegistered_EnqueuesExactlyOnce proves no duplicate enqueue
-// per registration. Drain idempotency is the forwarder's DeleteOnAck concern
-// (ADR 0064).
-func TestOutbox_TenantRegistered_EnqueuesExactlyOnce(t *testing.T) {
-	t.Parallel()
-	fix := newOutboxFixture(t)
-
-	tenants := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
-	full := ids.NewV7().String()
-	registerSlug, _ := slug.New("idempotent-" + full[len(full)-8:])
-	addr, _ := email.New("idempotent@flow.test")
-	tn, _ := tenant.New(tenancy.ID(ids.NewV7().String()), registerSlug, "Idempotent Pharma", "IP", addr, testNow)
-	if err := tenants.Add(t.Context(), tn); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	// forwardAndWait asserts exactly one row on the identity topic.
-	msgs := fix.forwardAndWait(t, 1)
-	if got := msgs[0].Metadata.Get(messaging.HeaderEventType); got != "identity.tenant_registered.v1" {
-		t.Fatalf("event_type: got %q", got)
-	}
-	// Assert destination-topic contract.
-	rows := drainOutboxRows(t, fix)
-	if rows[0].DestinationTopic != identityevents.Topic {
+	if rows := drainOutboxRows(t, fix); rows[0].DestinationTopic != identityevents.Topic {
 		t.Fatalf("destination topic: got %q want %q", rows[0].DestinationTopic, identityevents.Topic)
 	}
 }

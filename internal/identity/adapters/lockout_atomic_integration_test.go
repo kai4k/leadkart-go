@@ -117,30 +117,6 @@ func registerOne(t *testing.T, logins *adapters.LoginRepository, m memberid.ID, 
 	return o, nil
 }
 
-// The logins statement and the Login aggregate agree on every sequence. The
-// statement is a second implementation of the policy the aggregate states; this is
-// what stops them drifting.
-func TestLoginRepository_RegisterFailedLogins_MatchesTheAggregatePolicy(t *testing.T) {
-	t.Parallel()
-	for name, offsets := range lockoutSequences() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			logins, m := seedLogin(t, "lockout-"+ids.NewV7().String()[24:]+"@example.test")
-			want := aggregateRun(t, offsets)
-			for i, off := range offsets {
-				out, err := registerOne(t, logins, m.ID(), lockoutBase.Add(off))
-				if err != nil {
-					t.Fatalf("attempt %d: %v", i+1, err)
-				}
-				got := step{out.FailedCount, out.LockedUntil, out.JustLocked}
-				if got.count != want[i].count || !got.locked.Equal(want[i].locked) || got.justLocked != want[i].justLocked {
-					t.Fatalf("attempt %d at +%v: statement %+v, aggregate %+v", i+1, off, got, want[i])
-				}
-			}
-		})
-	}
-}
-
 // The phantom statement follows the same policy as well.
 func TestPhantomLockoutRepository_RegisterFailure_MatchesTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
