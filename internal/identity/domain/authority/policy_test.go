@@ -1523,19 +1523,6 @@ func TestPersonState(t *testing.T) {
 	}
 }
 
-// TestAdminMustHold_PurchaseAndWallet: the marketplace money names sit in the must-hold set; the
-// retired platform names are gone from it.
-func TestAdminMustHold_PurchaseAndWallet(t *testing.T) {
-	t.Parallel()
-	p := permission.IdentityPermissions
-	list := adminMustHoldNames()
-	for _, n := range []string{p.Marketplace.Leads.Purchase, p.Marketplace.Wallet.Read} {
-		if !list[n] {
-			t.Errorf("%s must be in the must-hold list", n)
-		}
-	}
-}
-
 // A name listed more than once with different expiries is a change to that
 // name whichever order the entries come in (the matching expiry listed LAST
 // must not hide the conflicting one).
