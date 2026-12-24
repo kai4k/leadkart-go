@@ -24,9 +24,9 @@ import (
 // carries (ghcr.io/<org>/leadkart-go-<target>).
 const composeImageRepoPrefix = "leadkart-go-"
 
-// composeImageRef matches the default of ${VAR:-ghcr.io/org/leadkart-go-api:latest}
+// composeImageRef matches ${REGISTRY}/leadkart-go-api:${RELEASE:?...}, a ${VAR:-...} default
 // or a literal reference, capturing the target name.
-var composeImageRef = regexp.MustCompile(`leadkart-go-([a-z0-9]+)(?::[A-Za-z0-9_.-]{1,128})?\}?$`)
+var composeImageRef = regexp.MustCompile(`leadkart-go-([a-z0-9]+)(?::(?:[A-Za-z0-9_.-]{1,128}|\$\{[^}]*\}))?\}?$`)
 
 // composeLeadkartTargets returns the Dockerfile targets of every LeadKart
 // image referenced by the compose document, keyed by service name.
@@ -118,7 +118,7 @@ func TestArch_ProdComposeImagesAreReleased(t *testing.T) {
 	targets := dockerfileTargets(read("docker/Dockerfile"))
 
 	// Floor: the gate is meaningless if it stops seeing the services.
-	for _, want := range []string{"api", "worker", "migrate"} {
+	for _, want := range []string{"api", "worker", "migrate", "caddy"} {
 		if !slices.Contains(slices.Collect(maps.Values(compose)), want) {
 			t.Errorf("compose.prod.yml no longer references the %s image; the scan or the file changed shape", want)
 		}
@@ -134,7 +134,7 @@ services:
   postgres: {image: "postgres:17-alpine"}
   api: {image: "${API_IMAGE:-ghcr.io/leadkart/leadkart-go-api:latest}"}
   worker: {image: "${WORKER_IMAGE:-ghcr.io/leadkart/leadkart-go-worker:latest}"}
-  odd: {image: "ghcr.io/leadkart/leadkart-go-reports:1.2"}
+  odd: {image: "${IMAGE_REGISTRY:?}/leadkart-go-reports:${LEADKART_RELEASE:?set it}"}
 `
 	got := composeLeadkartTargets(t, []byte(composeDoc))
 	want := map[string]string{"api": "api", "worker": "worker", "odd": "reports"}

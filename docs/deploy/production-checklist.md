@@ -26,9 +26,18 @@ address (the edge is the first hop; item 7's `ADDRESS_HEADER` / `XFF_DEPTH` must
 | What | Browser request (web origin) | Go call the BFF makes |
 |---|---|---|
 | Sign-in | `POST /signin` | `POST /api/v1/auth/login` |
+| Sign-in second step | `POST /signin/verify`, `POST /signin/setup` | the code check of the sign-in |
 | First sign-in password change | `POST /must-change-password` | `POST /api/v1/auth/change-password` |
 | Change password (signed in) | `POST /settings/account/security?/changePassword` | `POST /api/v1/auth/change-password` |
 | Refresh | **any** request (page or `/api/*`) that carries an `lk_refresh` cookie and no live access cookie: `hooks.server.ts` refreshes before the request runs, the proxy once more on a Go 401. Anyone can set any `lk_refresh` value, so a refresh flood rides arbitrary paths. | `POST /api/v1/auth/refresh` |
+
+*What the edge of this repo does* (`docker/caddy/Caddyfile`, proven in CI by
+`scripts/ops/edge-test.sh`): R1, R3, R4 and R6 at these numbers, the sign-in second step counted
+with `POST /signin`, and a burst limit of **50** (not 21) in 10 seconds so that 40 reps pass. Over a
+limit the answer is 429 with `Retry-After`: there is **no bot challenge and no 10-minute block**, so
+those parts of R1 and R5 stay open until the owner accepts that or puts a WAF in front. After the
+first deploy run `scripts/ops/edge-proof.sh https://<host>`. Publish no AAAA record: the compose
+network has no IPv6, so every IPv6 client would share one address.
 
 *The rules* (minimums; tune them from the monitoring below, never below what an office
 needs: 40 reps behind one address signing in in the same minute must pass untouched):
@@ -130,9 +139,9 @@ their inbox, and the deciders of a request in theirs.
    service_completed_successfully`); when deploying by hand, never start a new api or
    worker against an old schema, and start the worker before the api so the first rows
    the new api writes to the outbox (stamp evictions, family revocations, the tenant
-   suspension cascade) find a consumer. All three images (`API_IMAGE`, `WORKER_IMAGE`,
-   `MIGRATE_IMAGE`) must carry the SAME release tag: `.github/workflows/release.yml`
-   builds, signs and publishes the three together, and
+   suspension cascade) find a consumer. The api, worker, migrate and
+   caddy images are all pulled by one `LEADKART_RELEASE` tag: `.github/workflows/release.yml`
+   builds, signs and publishes the four together, and
    `TestArch_ProdComposeImagesAreReleased` fails when the compose file pulls an image
    the release does not build.
 
@@ -177,7 +186,7 @@ their inbox, and the deciders of a request in theirs.
    (ADR 0089 §3). Rotate by putting a new key in front and keeping the old one until its cursors are
    stale; a cursor that no longer opens answers `400 invalid_cursor` and the web restarts the list.
 5. **The worker is deployed and healthy.** It is part of `compose.prod.yml`
-   (`worker`, image `WORKER_IMAGE` = `ghcr.io/<org>/leadkart-go-worker:<tag>`, health
+   (`worker`, image `WORKER_IMAGE` = `$IMAGE_REGISTRY/leadkart-go-worker:$LEADKART_RELEASE`, health
    check `/worker -healthcheck`). Without it: no outbox row is delivered (stamp-cache
    and family-revocation backstops, cascades, audit, inbox notifications, **the tenant-suspension
    revocation of live sessions**) and the phantom failed-login table is never purged.

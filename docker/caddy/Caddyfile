@@ -1,0 +1,86 @@
+# The public edge (compose.prod.yml service caddy): TLS and the sign-in limits of
+# docs/deploy/production-checklist.md L1. It routes to the web BFF only, never to the Go API.
+{
+	email {$ACME_EMAIL}
+	metrics
+}
+
+# Internal only: no published port.
+:2020 {
+	metrics /metrics
+}
+
+{$PUBLIC_HOST} {
+	log {
+		output stdout
+		format json
+	}
+	header Strict-Transport-Security "max-age=31536000"
+
+	# A source is one IPv4 address or one IPv6 /64; the *_net zones also count an IPv6 /48 at 10x.
+	# Over any limit: 429 with Retry-After.
+	rate_limit {
+		zone signin {
+			match {
+				method POST
+				path /signin /signin/verify /signin/setup
+			}
+			key {remote_host}
+			ipv6_prefix 64
+			events 60
+			window 1m
+		}
+		zone signin_net {
+			match {
+				method POST
+				path /signin /signin/verify /signin/setup
+			}
+			key {remote_host}
+			ipv6_prefix 48
+			events 600
+			window 1m
+		}
+		zone password {
+			match {
+				method POST
+				path /must-change-password /settings/account/security*
+			}
+			key {remote_host}
+			ipv6_prefix 64
+			events 20
+			window 1m
+		}
+		zone password_net {
+			match {
+				method POST
+				path /must-change-password /settings/account/security*
+			}
+			key {remote_host}
+			ipv6_prefix 48
+			events 200
+			window 1m
+		}
+		# 50 and not 21: 40 people behind one office address must be able to sign in at once.
+		zone burst {
+			match {
+				method POST
+				path /signin /signin/verify /signin/setup /must-change-password /settings/account/security*
+			}
+			key {remote_host}
+			ipv6_prefix 64
+			events 50
+			window 10s
+		}
+		zone general {
+			key {remote_host}
+			ipv6_prefix 64
+			events 600
+			window 1m
+		}
+	}
+
+	# X-Forwarded-For is Caddy's default: with no trusted_proxies it replaces whatever the client sent.
+	reverse_proxy web:3000 {
+		header_up X-Request-Id {http.request.uuid}
+	}
+}

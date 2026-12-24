@@ -6,15 +6,16 @@
 # one-shot before api comes up).
 #
 # First-time setup on VPS:
-#   1. Create /etc/leadkart/.env (see docs/deploy/.env.example)
-#   2. Copy this file + Caddyfile to /opt/leadkart/
+#   1. Create /etc/leadkart/.env (the keys below; docker/.env.example explains the Go settings)
+#   2. Copy this file, caddy/ and postgres/ to /opt/leadkart/
+#   2b. Point PUBLIC_HOST's DNS A record at the host; ports 80 and 443 open (Caddy gets the certificate).
 #   3. docker compose -f compose.prod.yml --env-file /etc/leadkart/.env up -d
 #
 # Startup order (orchestrated by depends_on + healthcheck conditions):
 #   postgres → redis → migrate (applies migrations as owner, exits)
 #                  └─→ api (connects as leadkart_app under FORCE RLS)
 #                  └─→ worker (outbox forwarder + subscribers + River jobs; NOT optional)
-#                  └─→ caddy (when Web BFF lands; reverse-proxy + auto-SSL)
+#   api ← web (SvelteKit BFF) ← caddy (TLS + sign-in limits; the only public ports)
 #
 # CI is NOT re-run here — branch protection on main + green CI gate the
 # release tag that produced these images. By the time this file pulls,
@@ -30,18 +31,39 @@
 #   LEADKART_IDENTITY__CAPTCHA_KEY            — sign-in captcha HMAC key; only when SIGN_IN_CAPTCHA=required (off by default)
 #   LEADKART_IDENTITY__MFA_KEYS               — MFA keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_PAGINATION__CURSOR_KEYS          — list-cursor keyring, <id>:<openssl rand -base64 32>[,...], front key first
-#   LEADKART_HTTP__TRUSTED_PROXIES            — the BFF's address / dedicated subnet, or "none"
 #   LEADKART_OBJECT_STORE__ENDPOINT, _REGION, _BUCKET, _ACCESS_KEY_ID, _SECRET_ACCESS_KEY
 #                                             — the documents bucket (Object Lock, compliance, 8 years)
-#   API_IMAGE                                 — ghcr.io/<org>/leadkart-go-api:<tag>
-#   WORKER_IMAGE                              — ghcr.io/<org>/leadkart-go-worker:<tag>
-#   MIGRATE_IMAGE                             — ghcr.io/<org>/leadkart-go-migrate:<tag>
+#   IMAGE_REGISTRY                            — ghcr.io/<org>
+#   LEADKART_RELEASE                          — tag of every leadkart-go image, e.g. 1.2.3
+#   WEB_RELEASE                               — tag of the leadkart-web image, e.g. 1.2.3 or sha-1a2b3c4
+#   PUBLIC_HOST                               — the site's host name only, e.g. app.example.in
+#   ACME_EMAIL                                — where the certificate authority writes
+#   SCOPE_COOKIE_SECRET                       — the web app's cookie key (openssl rand -base64 48)
+#   PUBLIC_SUPPORT_WHATSAPP                   — 10-15 digits, no +
+#   PUBLIC_SUPPORT_PHONE                      — + and 10-15 digits
+#   PUBLIC_SUPPORT_HOURS                      — up to 80 characters
 #
-# All three images are built, signed and published by .github/workflows/release.yml
-# (TestArch_ProdComposeImagesAreReleased fails when this file pulls an image the
-# release does not build).
+# The api, worker, migrate and caddy images are built, signed and published by
+# .github/workflows/release.yml (TestArch_ProdComposeImagesAreReleased fails when this file
+# pulls an image the release does not build); leadkart-web publishes its own.
 # Deployment checklist (one page, with the alerts to set): docs/deploy/production-checklist.md
 # ============================================================================
+
+# A request's address reaches the api only through the web app, so its address is fixed. Other
+# containers take theirs from the upper half.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.77.0.0/24
+          ip_range: 10.77.0.128/25
+
+# The edge and the web app log every request: cap what the host keeps.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
 
 services:
 
@@ -125,7 +147,7 @@ services:
   # api uses leadkart_app (non-owner, FORCE RLS active). One-shot per
   # database.md "Single schema writer" doctrine.
   migrate:
-    image: ${MIGRATE_IMAGE:-ghcr.io/leadkart/leadkart-go-migrate:latest}
+    image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-migrate:${LEADKART_RELEASE:?set to the release tag}
     container_name: leadkart-migrate
     restart: "no"
     environment:
@@ -161,7 +183,7 @@ services:
 
   # ---- API (HTTP only: the outbox forwarder, subscribers and jobs run in the worker below) ----
   api:
-    image: ${API_IMAGE:-ghcr.io/leadkart/leadkart-go-api:latest}
+    image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-api:${LEADKART_RELEASE:?set to the release tag}
     container_name: leadkart-api
     restart: unless-stopped
     ports:
@@ -269,12 +291,8 @@ services:
       LEADKART_OBJECT_STORE__USE_TLS: "true"
       LEADKART_OBJECT_STORE__RETENTION_YEARS: "8"
       LEADKART_DOCUMENTS__GOTENBERG_URL: "http://gotenberg:3000"
-      # REQUIRED: the address or CIDR of the BFF / ingress in front of the api
-      # (private, loopback, link-local, CGNAT or ULA; nothing wider than /8 IPv4 or
-      # /32 IPv6), or the word "none" when the api is directly exposed. Unset = the
-      # container does not start: an unset list puts every user in one rate-limit
-      # bucket per credential route.
-      LEADKART_HTTP__TRUSTED_PROXIES: "${LEADKART_HTTP__TRUSTED_PROXIES:?set to the BFF's fixed address or a dedicated subnet (NOT 172.16.0.0/12: that trusts every Docker network on the host), or none if the api is directly exposed}"
+      # The web service's fixed address below, and nothing wider (config.Validate).
+      LEADKART_HTTP__TRUSTED_PROXIES: "10.77.0.10/32"
       TZ: "UTC"
     healthcheck:
       test: ["CMD", "/api", "-healthcheck"]
@@ -305,7 +323,7 @@ services:
   # The worker validates only what it uses (config.ValidateWorker): it needs no
   # trusted-proxy list, no lockout key and no Argon2 settings.
   worker:
-    image: ${WORKER_IMAGE:-ghcr.io/leadkart/leadkart-go-worker:latest}
+    image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-worker:${LEADKART_RELEASE:?set to the release tag}
     container_name: leadkart-worker
     restart: unless-stopped
     environment:
@@ -349,35 +367,79 @@ services:
           memory: 512M
           cpus: "0.5"
 
-  # ---- Web (Svelte SPA) — image pulled from a SEPARATE repo per ADR 0025 ---
-  # Per the master plan: frontend lives in its OWN git repo (e.g.
-  # leadkart-web), publishes to GHCR independently, gets composed into the
-  # production stack here via WEB_IMAGE. Go API stays a pure JSON backend
-  # — no co-located frontend code, no Blazor-style server-render coupling,
-  # no CSRF (bearer-token JWT only). Independent FE/BE deploy cycles.
-  #
-  # Uncomment once the leadkart-web repo cuts its first GHCR-published
-  # image; until then operators can deploy api-only and run the SPA via
-  # Vercel / Cloudflare Pages / Netlify pointing at this Caddy frontend.
-  #
-  # web:
-  #   image: ${WEB_IMAGE:-ghcr.io/leadkart/leadkart-web:latest}
-  #   container_name: leadkart-web
-  #   restart: unless-stopped
-  #   ports:
-  #     - "127.0.0.1:8081:8080"
-  #   depends_on:
-  #     api:
-  #       condition: service_healthy
+  # ---- Web (SvelteKit BFF; image from leadkart-web, ADR 0025) ----------------
+  # No published port: Caddy is the only way in.
+  web:
+    image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-web:${WEB_RELEASE:?set to the leadkart-web image tag}
+    container_name: leadkart-web
+    restart: unless-stopped
+    networks:
+      default:
+        ipv4_address: 10.77.0.10
+    environment:
+      NODE_ENV: "production"
+      WEB_RELEASE: "${WEB_RELEASE}"
+      GO_API_URL: "http://api:8080"
+      ORIGIN: "https://${PUBLIC_HOST:?set to the site's host name}"
+      PUBLIC_SITE_URL: "https://${PUBLIC_HOST}"
+      SCOPE_COOKIE_SECRET: "${SCOPE_COOKIE_SECRET:?set to openssl rand -base64 48}"
+      # One hop: Caddy sets X-Forwarded-For to the client's address.
+      ADDRESS_HEADER: "x-forwarded-for"
+      XFF_DEPTH: "1"
+      # The largest upload the app takes (leadkart-web body-limits.ts); it refuses to start below it.
+      BODY_SIZE_LIMIT: "24M"
+      PUBLIC_SUPPORT_WHATSAPP: "${PUBLIC_SUPPORT_WHATSAPP:?set to the support WhatsApp number, digits only}"
+      PUBLIC_SUPPORT_PHONE: "${PUBLIC_SUPPORT_PHONE:?set to the support phone, +<digits>}"
+      PUBLIC_SUPPORT_HOURS: "${PUBLIC_SUPPORT_HOURS:?set to the support hours}"
+      TZ: "UTC"
+    healthcheck:
+      test: ["CMD", "node", "server.ts", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
 
-  # ---- Caddy (reverse proxy + auto-SSL) — placeholder until Web ships ------
-  # The .NET prod compose has Caddy fronting api + web. Go-side waits for
-  # the SEPARATE leadkart-web repo to cut its first image (per ADR 0025);
-  # until then `127.0.0.1:8080` is fronted by whatever the host VPS
-  # already runs (typically nginx during initial provisioning, Caddy after).
+  # ---- Caddy: TLS and the sign-in limits (caddy/Caddyfile) -------------------
+  # The only public ports. Its image carries the rate limit module (docker/Dockerfile target caddy).
+  caddy:
+    image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-caddy:${LEADKART_RELEASE:?set to the release tag}
+    container_name: leadkart-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PUBLIC_HOST: "${PUBLIC_HOST:?set to the site's host name}"
+      ACME_EMAIL: "${ACME_EMAIL:?set to the certificate contact address}"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
 
 volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
     driver: local

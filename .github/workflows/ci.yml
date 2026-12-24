@@ -124,6 +124,7 @@ jobs:
             docker:
               - 'docker/**'
               - 'scripts/smoke.sh'
+              - 'scripts/ops/**'
               - 'cmd/**'
               - 'migrations/**'
               - 'go.mod'
