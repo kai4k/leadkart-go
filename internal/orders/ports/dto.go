@@ -1290,6 +1290,49 @@ type CustomerCreditsDto struct {
 	Credits            []CustomerCreditDto `json:"credits"`
 }
 
+// CustomerStatementDto is GET /orders/customers/{customerLeadId}/statements: what the customer owes and why over
+// [from, to]. A positive balance is owed by the customer (Dr), a negative one is held for them (Cr).
+type CustomerStatementDto struct {
+	CustomerLeadID      string              `json:"customer_lead_id"`
+	CustomerName        string              `json:"customer_name"`
+	CustomerPhoneE164   string              `json:"customer_phone_e164,omitempty"`
+	From                string              `json:"from"`
+	To                  string              `json:"to"`
+	OpeningBalancePaise int64               `json:"opening_balance_paise"`
+	TotalDebitPaise     int64               `json:"total_debit_paise"`
+	TotalCreditPaise    int64               `json:"total_credit_paise"`
+	ClosingBalancePaise int64               `json:"closing_balance_paise"`
+	Entries             []StatementEntryDto `json:"entries"`
+	OpenBills           []StatementBillDto  `json:"open_bills"`
+	AsOf                time.Time           `json:"as_of"`
+}
+
+// StatementEntryDto is one line of a statement. An application has no debit or credit: applied_paise is what it moved.
+type StatementEntryDto struct {
+	Date         string `json:"date"`
+	Kind         string `json:"kind"`
+	DocumentKind string `json:"document_kind"`
+	DocumentID   string `json:"document_id"`
+	Number       string `json:"number"`
+	Narration    string `json:"narration"`
+	DebitPaise   int64  `json:"debit_paise"`
+	CreditPaise  int64  `json:"credit_paise"`
+	AppliedPaise int64  `json:"applied_paise,omitempty"`
+	BalancePaise int64  `json:"balance_paise"`
+}
+
+// StatementBillDto is one unpaid bill of the statement's customer now.
+type StatementBillDto struct {
+	DocumentKind     string `json:"document_kind"`
+	DocumentID       string `json:"document_id"`
+	Number           string `json:"number"`
+	Date             string `json:"date"`
+	DueOn            string `json:"due_on"`
+	AmountPaise      int64  `json:"amount_paise"`
+	OutstandingPaise int64  `json:"outstanding_paise"`
+	DaysOverdue      int    `json:"days_overdue"`
+}
+
 // ReceiptCancelDto is what cancelling a receipt offers now, from the rules `POST /receipts/{id}/cancellations` runs:
 // Refusal is the code the cancel would answer (receipt_already_cancelled, receipt_token_pending, receipt_refunded,
 // order_transfer_not_returned, order_settling) when it cannot be cancelled, else absent; OrderChoices the `order` values

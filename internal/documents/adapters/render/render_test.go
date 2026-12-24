@@ -245,6 +245,16 @@ func salesSamples() map[string]printdoc.Picturer {
 			Sheet: sheet("Receipt", "RCT-0001"), Customer: buyer, Cancelled: true, AmountPaise: 15000, Method: "upi", Reference: "UTR9",
 			Applications: []query.ApplicationFacts{{Number: "INV/26-27/0001", AmountPaise: 11200}}, OnAccountPaise: 3800,
 		},
+		"customer-statement": sources.NewCustomerStatementData(sheet("Statement of account", "SOA-20261201"), query.StatementFacts{
+			From: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			Customer: query.PartyFacts{Name: "City Medicos"}, OpeningPaise: -500, TotalDebitPaise: 11200, TotalCreditPaise: 5000, ClosingPaise: 5700,
+			Entries: []query.StatementEntryFacts{
+				{Date: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), Number: "INV/26-27/0001", Narration: "Invoice", DebitPaise: 11200, BalancePaise: 10700},
+				{Date: time.Date(2026, 5, 3, 0, 0, 0, 0, time.UTC), Number: "RCT-0001", Narration: "Payment received", CreditPaise: 5000, BalancePaise: 5700},
+				{Date: time.Date(2026, 5, 4, 0, 0, 0, 0, time.UTC), Number: "RCT-0001", Narration: "Credit applied to INV/26-27/0001", AppliedPaise: 5000, BalancePaise: 5700},
+			},
+			OpenBills: []query.StatementBillFacts{{Number: "INV/26-27/0001", Date: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), DueOn: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), AmountPaise: 11200, OutstandingPaise: 6200, DaysOverdue: 183}},
+		}),
 		"packing-slip": &sources.PackingSlipData{
 			Sheet: sheet("Packing slip", "SO-1"), ShipTo: buyer, OrderNumber: "SO-1", InvoiceNumber: "INV/26-27/0001",
 			Lines: []printdoc.Line{line}, Boxes: 2, WeightGrams: 1500, Carrier: "BlueDart", Docket: "D123", DispatchedOn: "2026-12-02",
@@ -257,10 +267,11 @@ func TestTemplates_SalesGolden(t *testing.T) {
 	kit, err := New()
 	require.NoError(t, err)
 	mustSay := map[string][]string{
-		"invoice":      {"Place of supply: Himachal Pradesh (02)", "Due date: 31 Dec 2026", "Mfg 1 Jun 2026", "B1", "acme@hdfc", "Solan"},
-		"credit-note":  {"Cancellation note", "Against invoice INV/26-27/0001 dated 2 Nov 2026", "Reason: Order cancelled"},
-		"receipt":      {"Cancelled", "UTR9", "INV/26-27/0001", "Kept on account"},
-		"packing-slip": {"Docket number: D123", "Boxes: 2", "B1 (10)", "Dispatch date: 2 Dec 2026"},
+		"invoice":            {"Place of supply: Himachal Pradesh (02)", "Due date: 31 Dec 2026", "Mfg 1 Jun 2026", "B1", "acme@hdfc", "Solan"},
+		"credit-note":        {"Cancellation note", "Against invoice INV/26-27/0001 dated 2 Nov 2026", "Reason: Order cancelled"},
+		"receipt":            {"Cancelled", "UTR9", "INV/26-27/0001", "Kept on account"},
+		"customer-statement": {"Period: 1 Apr 2026 to 1 Dec 2026", "Credit applied to INV/26-27/0001 (", "Closing balance", "Unpaid bills", " Cr", " Dr"},
+		"packing-slip":       {"Docket number: D123", "Boxes: 2", "B1 (10)", "Dispatch date: 2 Dec 2026"},
 	}
 	for name, data := range salesSamples() {
 		t.Run(name, func(t *testing.T) {

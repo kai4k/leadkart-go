@@ -97,7 +97,7 @@ func documentLoaders(tx *pg.Transactor, letterheads sources.Letterheads, now fun
 			inventoryadapters.NewPolicyReplicaRepository(pool, tx), now),
 	}
 	slips := ordersadapters.NewDepositSlipRepository(pool, tx)
-	sales := documentSales(tx)
+	sales := documentSales(tx, now)
 
 	return printdoc.Loaders{
 		kind.PurchaseOrder:  sources.PurchaseOrder{Orders: purchases, Letterheads: letterheads},
@@ -110,14 +110,15 @@ func documentLoaders(tx *pg.Transactor, letterheads sources.Letterheads, now fun
 			},
 			Letterheads: letterheads,
 		},
-		kind.Invoice:     sources.Invoice{Sales: sales, Letterheads: letterheads, QR: documentsrender.UPIQR},
-		kind.CreditNote:  sources.CreditNote{Sales: sales, Letterheads: letterheads},
-		kind.Receipt:     sources.Receipt{Sales: sales, Letterheads: letterheads},
-		kind.PackingSlip: sources.PackingSlip{Sales: sales, Letterheads: letterheads},
+		kind.Invoice:           sources.Invoice{Sales: sales, Letterheads: letterheads, QR: documentsrender.UPIQR},
+		kind.CreditNote:        sources.CreditNote{Sales: sales, Letterheads: letterheads},
+		kind.Receipt:           sources.Receipt{Sales: sales, Letterheads: letterheads},
+		kind.PackingSlip:       sources.PackingSlip{Sales: sales, Letterheads: letterheads},
+		kind.CustomerStatement: sources.CustomerStatement{Statements: sales, Letterheads: letterheads},
 	}
 }
 
-func documentSales(tx *pg.Transactor) DocumentSales {
+func documentSales(tx *pg.Transactor, now func() time.Time) DocumentSales {
 	pool := tx.Pool()
 	orders := ordersadapters.NewOrderRepository(pool, tx)
 	invoices := ordersadapters.NewInvoiceRepository(pool, tx)
@@ -139,5 +140,8 @@ func documentSales(tx *pg.Transactor) DocumentSales {
 		Notes: dispatchquery.NewGetConsignmentNoteHandler(dispatchadapters.NewConsignmentNoteRepository(pool, tx),
 			dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), directory)),
 		Customers: crmquery.NewLeadPartyHandler(crmadapters.NewLeadReads(pool, tx)),
+		Statements: ordersquery.NewGetCustomerStatementHandler(ordersadapters.NewCreditReader(pool, tx), leads,
+			ordersquery.WithPolicy(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			ordersquery.WithCustomers(directory), ordersquery.WithClock(now)),
 	}
 }

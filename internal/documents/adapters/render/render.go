@@ -27,14 +27,15 @@ type sheetTemplate struct {
 
 // documentTemplates lists the shipped document templates by name.
 var documentTemplates = map[string]sheetTemplate{
-	"purchase-order":   {file: "purchase-order.gohtml"},
-	"debit-note":       {file: "debit-note.gohtml"},
-	"job-work-challan": {file: "job-work-challan.gohtml"},
-	"deposit-slip":     {file: "deposit-slip.gohtml"},
-	"invoice":          {file: "invoice.gohtml"},
-	"credit-note":      {file: "credit-note.gohtml"},
-	"receipt":          {file: "receipt.gohtml"},
-	"packing-slip":     {file: "packing-slip.gohtml"},
+	"purchase-order":     {file: "purchase-order.gohtml"},
+	"debit-note":         {file: "debit-note.gohtml"},
+	"job-work-challan":   {file: "job-work-challan.gohtml"},
+	"deposit-slip":       {file: "deposit-slip.gohtml"},
+	"invoice":            {file: "invoice.gohtml"},
+	"credit-note":        {file: "credit-note.gohtml"},
+	"receipt":            {file: "receipt.gohtml"},
+	"packing-slip":       {file: "packing-slip.gohtml"},
+	"customer-statement": {file: "customer-statement.gohtml"},
 }
 
 type parsed struct {

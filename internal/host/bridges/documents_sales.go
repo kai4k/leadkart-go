@@ -37,6 +37,7 @@ type DocumentSales struct {
 	Applications ordersquery.ListCreditApplicationsHandler
 	Notes        dispatchquery.GetConsignmentNoteHandler
 	Customers    crmquery.LeadPartyHandler
+	Statements   ordersquery.GetCustomerStatementHandler
 }
 
 // Invoice answers one invoice as issued.
@@ -137,17 +138,8 @@ func (b DocumentSales) Receipt(ctx context.Context, q documentsquery.SalesQuery)
 		Method: strings.ReplaceAll(v.Method, "_", " "), Reference: v.Reference, Cancelled: v.CancelledAt != nil,
 		Customer: documentsquery.PartyFacts{Name: v.CustomerName}, OrderNumber: v.OrderNumber,
 	}
-	party, err := b.Customers.Handle(ctx, crmquery.LeadPartyQuery{TenantID: q.TenantID, LeadID: crmlead.ID(v.CustomerLeadID)})
-	if err != nil {
+	if facts.Customer, err = b.customer(ctx, q.TenantID, v.CustomerLeadID, facts.Customer); err != nil {
 		return none, fmt.Errorf("customer of the receipt: %w", err)
-	}
-	if party.Found {
-		facts.Customer = buyerParty(invoice.Buyer{
-			Name: party.Name, ContactPerson: party.ContactPerson, PhoneE164: party.PhoneE164, Email: party.Email,
-			AddressLine1: party.AddressLine1, AddressLine2: party.AddressLine2, City: party.City, District: party.District,
-			Pincode: party.Pincode, StateCode: party.StateCode, GSTIN: party.GSTIN, PAN: party.PAN,
-			DrugLicenceNumbers: party.DrugLicenceNumbers,
-		})
 	}
 	// A cancelled receipt holds no money anywhere.
 	if facts.Cancelled {
@@ -175,6 +167,58 @@ func (b DocumentSales) Receipt(ctx context.Context, q documentsquery.SalesQuery)
 			return none, fmt.Errorf("applications of the receipt: %w", err)
 		}
 	}
+}
+
+// Statement answers one customer's statement of account.
+func (b DocumentSales) Statement(ctx context.Context, q documentsquery.SalesQuery, from, to time.Time) (documentsquery.StatementFacts, error) {
+	var none documentsquery.StatementFacts
+	v, err := b.Statements.Handle(ctx, ordersquery.GetCustomerStatementQuery{
+		TenantID: q.TenantID, CustomerLeadID: q.SourceID, Scope: q.Scope, From: from, To: to,
+	})
+	switch {
+	case errors.Is(err, ordersquery.ErrCustomerNotFound):
+		return none, documentsquery.ErrFactsNotFound
+	case errors.Is(err, ordersquery.ErrStatementFromAfterTo), errors.Is(err, ordersquery.ErrStatementRangeTooLong),
+		errors.Is(err, ordersquery.ErrStatementTooLong):
+		return none, documentsquery.ErrFactsNotReady
+	case err != nil:
+		return none, err
+	}
+	facts := documentsquery.StatementFacts{
+		From: v.From, To: v.To, Customer: documentsquery.PartyFacts{Name: v.CustomerName},
+		OpeningPaise: v.OpeningBalancePaise, TotalDebitPaise: v.TotalDebitPaise,
+		TotalCreditPaise: v.TotalCreditPaise, ClosingPaise: v.ClosingBalancePaise,
+	}
+	if facts.Customer, err = b.customer(ctx, q.TenantID, q.SourceID, facts.Customer); err != nil {
+		return none, fmt.Errorf("customer of the statement: %w", err)
+	}
+	for _, e := range v.Entries {
+		facts.Entries = append(facts.Entries, documentsquery.StatementEntryFacts{
+			Date: e.Date, Number: e.Number, Narration: e.Narration, DebitPaise: e.DebitPaise,
+			CreditPaise: e.CreditPaise, AppliedPaise: e.AppliedPaise, BalancePaise: e.BalancePaise,
+		})
+	}
+	for _, o := range v.OpenBills {
+		facts.OpenBills = append(facts.OpenBills, documentsquery.StatementBillFacts{
+			Number: o.Number, Date: o.Date, DueOn: o.DueOn, AmountPaise: o.AmountPaise,
+			OutstandingPaise: o.OutstandingPaise, DaysOverdue: o.DaysOverdue,
+		})
+	}
+	return facts, nil
+}
+
+// customer answers the lead's current party, or fallback when the lead has none.
+func (b DocumentSales) customer(ctx context.Context, tenantID tenancy.ID, leadID string, fallback documentsquery.PartyFacts) (documentsquery.PartyFacts, error) {
+	party, err := b.Customers.Handle(ctx, crmquery.LeadPartyQuery{TenantID: tenantID, LeadID: crmlead.ID(leadID)})
+	if err != nil || !party.Found {
+		return fallback, err
+	}
+	return buyerParty(invoice.Buyer{
+		Name: party.Name, ContactPerson: party.ContactPerson, PhoneE164: party.PhoneE164, Email: party.Email,
+		AddressLine1: party.AddressLine1, AddressLine2: party.AddressLine2, City: party.City, District: party.District,
+		Pincode: party.Pincode, StateCode: party.StateCode, GSTIN: party.GSTIN, PAN: party.PAN,
+		DrugLicenceNumbers: party.DrugLicenceNumbers,
+	}), nil
 }
 
 // PackingSlip answers one consignment note with what the invoice of its order ships.

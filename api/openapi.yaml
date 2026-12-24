@@ -10115,6 +10115,42 @@ paths:
         '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/customers/{customerLeadId}/statements:
+    get:
+      tags: [orders]
+      summary: A customer's statement of account
+      description: |
+        PBI-15. What the customer owes and why, over `[from, to]` (company business days): the opening balance brought
+        forward, then every invoice, opening balance, credit or cancellation note, cheque payment, refund, returned
+        cheque, bounce charge, write-off, receipt, advance refund and credit application in order, each with the running
+        balance. A positive balance is owed by the customer, a negative one is held for them. An application moves credit
+        between the customer's documents: it has `applied_paise` and no debit or credit. The closing balance of a range
+        ending today is the customer account's outstanding less its money on account (a cancelled, pending or held
+        receipt is left out). `open_bills` are the bills unpaid now (at most 500, oldest due first). `to` defaults to
+        today, `from` to 1 April of its financial year; a range holds at most 366 days. 422 `validation_failed`
+        (`errors.from`: `invalid_format`, `after_to`; `errors.to`: `invalid_format`, `range_too_long`); 422
+        `statement_too_long` for more than 5000 entries; 400 `invalid_id`; 404 `lead_not_found` (ADR 0075). Gate
+        `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: customerLeadId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The statement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerStatementDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` or `statement_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/imports/{importId}/credit-application-proposals:
     get:
       tags: [orders]
@@ -15085,7 +15121,7 @@ paths:
         and are ignored otherwise. Requires the kind's own read permission; a kind that follows leads also
         answers `document_not_found` for a document outside the caller's lead scope.
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] }, description: "The document kind" }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] }, description: "The document kind" }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: variant, in: query, required: false, schema: { type: string, enum: [print, share], default: print } }
         - { name: disposition, in: query, required: false, schema: { type: string, enum: [inline, attachment], default: inline } }
@@ -15141,7 +15177,7 @@ paths:
         `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
         own read permission and, for a kind that follows leads, the document in the caller's lead scope.
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] } }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] } }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
         - $ref: '#/components/parameters/XCommandId'
@@ -15184,7 +15220,7 @@ paths:
       summary: List a document's share links
       description: The document's links, newest first, at most 100. No token is ever listed.
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] } }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] } }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -15201,7 +15237,7 @@ paths:
       tags: [documents]
       summary: Revoke a share link
       parameters:
-        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip] } }
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] } }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: linkId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
@@ -21340,6 +21376,52 @@ components:
               date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
               settling: { type: boolean, description: 'An invoice credit of a cancelled order with no settlement yet: frozen, it cannot be a source (applying it is 409 `order_settling`). False for a receipt or an opening, and again once the order is settled.' }
+
+    CustomerStatementDto:
+      type: object
+      additionalProperties: false
+      required: [customer_lead_id, customer_name, from, to, opening_balance_paise, total_debit_paise, total_credit_paise, closing_balance_paise, entries, open_bills, as_of]
+      properties:
+        customer_lead_id: { type: string, format: uuid }
+        customer_name: { type: string }
+        customer_phone_e164: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        opening_balance_paise: { type: integer, format: int64, description: 'Brought forward to `from`; positive is owed by the customer.' }
+        total_debit_paise: { type: integer, format: int64, minimum: 0 }
+        total_credit_paise: { type: integer, format: int64, minimum: 0 }
+        closing_balance_paise: { type: integer, format: int64 }
+        entries: { type: array, items: { $ref: '#/components/schemas/StatementEntryDto' } }
+        open_bills: { type: array, items: { $ref: '#/components/schemas/StatementBillDto' } }
+        as_of: { type: string, format: date-time }
+    StatementEntryDto:
+      type: object
+      additionalProperties: false
+      required: [date, kind, document_kind, document_id, number, narration, debit_paise, credit_paise, balance_paise]
+      properties:
+        date: { type: string, format: date }
+        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, cheque_payment, refund, cheque_return, bounce_charge, write_off, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
+        document_kind: { type: string, enum: [invoice, opening, credit_note, receipt] }
+        document_id: { type: string, format: uuid }
+        number: { type: string, description: 'The line''s own number as people know it; maybe empty.' }
+        narration: { type: string }
+        debit_paise: { type: integer, format: int64, minimum: 0 }
+        credit_paise: { type: integer, format: int64, minimum: 0 }
+        applied_paise: { type: integer, format: int64, minimum: 1, description: 'Only on an application or its reversal.' }
+        balance_paise: { type: integer, format: int64, description: 'The running balance after this line.' }
+    StatementBillDto:
+      type: object
+      additionalProperties: false
+      required: [document_kind, document_id, number, date, due_on, amount_paise, outstanding_paise, days_overdue]
+      properties:
+        document_kind: { type: string, enum: [invoice, opening] }
+        document_id: { type: string, format: uuid }
+        number: { type: string }
+        date: { type: string, format: date }
+        due_on: { type: string, format: date }
+        amount_paise: { type: integer, format: int64 }
+        outstanding_paise: { type: integer, format: int64, minimum: 1 }
+        days_overdue: { type: integer, minimum: 0 }
 
     ImportCreditPreviewDto:
       type: object

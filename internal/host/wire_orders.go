@@ -255,6 +255,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 			CreditDocumentsScope:     ordersquery.NewCreditDocumentsScopeHandler(receipts, creditBalances, leadAssignments),
 			ListCreditApplications:   ordersquery.NewListCreditApplicationsHandler(creditReader, receipts, creditBalances, leadAssignments),
 			GetCustomerCredits:       ordersquery.NewGetCustomerCreditsHandler(creditReader, leadAssignments, businessDay),
+			GetCustomerStatement:     ordersquery.NewGetCustomerStatementHandler(creditReader, leadAssignments, businessDay, customers),
 			ImportCreditPreview:      ordersquery.NewImportCreditPreviewHandler(importCredits, importBusinessDay, customers),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),

@@ -1,0 +1,36 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Statement of account</h2>
+<div class="facts">
+<div>Period: {{date .Data.From}} to {{date .Data.To}}</div>
+<div>Opening balance: {{money .Data.Opening.Paise}} {{.Data.Opening.Side}}</div>
+</div>
+<div class="parties">{{template "party" .Data.Customer}}</div>
+<table class="lines">
+<thead><tr><th>Date</th><th>Document</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
+<tbody>
+{{range .Data.Rows -}}
+<tr><td>{{date .On}}</td><td>{{.Number}}</td><td>{{.Narration}}{{with .AppliedPaise}} ({{money .}}){{end}}</td><td class="num">{{with .DebitPaise}}{{money .}}{{end}}</td><td class="num">{{with .CreditPaise}}{{money .}}{{end}}</td><td class="num">{{money .Running.Paise}} {{.Running.Side}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+<section class="totals">
+<table>
+<tr><th>Total debit</th><td class="num">{{money .Data.TotalDebitPaise}}</td></tr>
+<tr><th>Total credit</th><td class="num">{{money .Data.TotalCreditPaise}}</td></tr>
+<tr class="grand"><th>Closing balance</th><td class="num">{{money .Data.Closing.Paise}} {{.Data.Closing.Side}}</td></tr>
+</table>
+</section>
+{{if .Data.Bills -}}
+<h2>Unpaid bills</h2>
+<table class="lines">
+<thead><tr><th>Document</th><th>Date</th><th>Due date</th><th class="num">Amount</th><th class="num">Outstanding</th><th class="num">Days overdue</th></tr></thead>
+<tbody>
+{{range .Data.Bills -}}
+<tr><td>{{.Number}}</td><td>{{date .On}}</td><td>{{date .Due}}</td><td class="num">{{money .AmountPaise}}</td><td class="num">{{money .OutstandingPaise}}</td><td class="num">{{.DaysOverdue}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+{{- end}}
+{{template "signature" .Data.Letterhead}}
+{{- end}}

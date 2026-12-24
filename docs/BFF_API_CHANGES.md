@@ -2331,3 +2331,13 @@ All additive.
 | `POST …/cancellations/retry` | 200 / 204; 409 `not_cancelling` | "Try again" when `cancellation.stalled`. |
 | Receipt `status` gains `cancelling`, `cancelled`; the detail gains `cancellation` | a refused attempt leaves `received` with `cancellation.failure_code` `material_used`, `batch_not_found` or `stock_moved` (`failure_batch_number`, `failure_short_qty`) | Show the refusal; map both new statuses. |
 | Stock movement `type` gains `purchase_reversal` | read only | Add its label. |
+
+## 5gg. Customer statement (PBI-15)
+
+All additive.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `GET /orders/customers/{customerLeadId}/statements?from=&to=` (`orders.payments.read`) | 200 `CustomerStatementDto`; 422 `validation_failed` (`errors.from` / `errors.to`), 422 `statement_too_long`; 404 `lead_not_found` | Show opening balance, lines with running balance, closing balance and open bills. Leave both dates out for the current financial year. |
+| Document kind `customer-statement` / customer lead id, with `from` and `to` | `404 document_not_found` outside the lead scope; `409 document_not_ready` for a bad or too long range | Offer Print, Download and Share with the range on screen. |
+
