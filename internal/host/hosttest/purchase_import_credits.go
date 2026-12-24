@@ -24,25 +24,6 @@ func (r PurchaseRig) OpeningOwes(t *testing.T, id string) int64 {
 	return int64(Num(r.Get(t, "/opening-payables/"+id), "outstanding_paise"))
 }
 
-// authors lists who wrote each of the company's credit applications.
-func (r PurchaseRig) authors(t *testing.T) []purchasetest.ApplicationAuthors {
-	t.Helper()
-	return r.AuthorsOf(t, r.SupplierID)
-}
-
-// authorsOf is authors for one supplier.
-func (r PurchaseRig) AuthorsOf(t *testing.T, supplierID string) []purchasetest.ApplicationAuthors {
-	t.Helper()
-	var out []purchasetest.ApplicationAuthors
-	if err := pg.NewTransactor(r.F.Pool).WithinTxPgxTenant(t.Context(), tenancy.ID(r.Reg.TenantID), func(ctx context.Context, tx pgx.Tx) (err error) {
-		out, err = purchasetest.CreditApplicationAuthors(ctx, tx, tenancy.ID(r.Reg.TenantID), supplierID)
-		return err
-	}); err != nil {
-		t.Fatalf("list the applications: %v", err)
-	}
-	return out
-}
-
 // seedBigImport posts one import of n suppliers: per supplier an on-account payment of 10.00 and two bills of 6.00. The
 // suppliers are real; the openings are written as the schema owner (the confirm, not the import, is under test).
 func (r PurchaseRig) SeedBigImport(t *testing.T, importID string, n int) (supplierIDs []string) {

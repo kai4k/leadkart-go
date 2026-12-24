@@ -74,55 +74,9 @@ func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, 
 // NewOpeningID is a fresh opening payable id.
 func NewOpeningID() string { return uuid.NewString() }
 
-// ApplicationAuthors is who wrote each of a supplier's credit applications.
-type ApplicationAuthors struct{ CreatedBy, OperatorPerson string }
-
-// CreditApplicationAuthors lists the authors of every credit application of one supplier ("" for the
-// author that is not set).
-func CreditApplicationAuthors(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, supplierID string) ([]ApplicationAuthors, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
-	if err != nil {
-		return nil, err
-	}
-	party, err := pgconv.ParseUUID("supplier id", supplierID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.New(tx).ListCreditApplicationsByParty(ctx, db.ListCreditApplicationsByPartyParams{
-		TenantID: tid, PartyID: party, CursorCreatedAt: farFuture(), CursorID: maxUUID(), RowLimit: 100000,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ApplicationAuthors, len(rows))
-	for i, r := range rows {
-		if r.CreatedByMembershipID.Valid {
-			out[i].CreatedBy = pgconv.UUIDFromPg(r.CreatedByMembershipID).String()
-		}
-		if r.OperatorPersonID.Valid {
-			out[i].OperatorPerson = pgconv.UUIDFromPg(r.OperatorPersonID).String()
-		}
-	}
-	return out, nil
-}
-
 // The newest-first keyset starts past every row: a cursor in the far future.
 func farFuture() pgtype.Timestamptz { return pgconv.PgRequiredTimestamp(time.Now().AddDate(100, 0, 0)) }
 
 func maxUUID() pgtype.UUID {
 	return pgtype.UUID{Bytes: [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, Valid: true}
-}
-
-func listBySource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) ([]db.ListCreditApplicationsBySourceRow, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
-	if err != nil {
-		return nil, err
-	}
-	src, err := pgconv.ParseUUID("source id", sourceID)
-	if err != nil {
-		return nil, err
-	}
-	return db.New(tx).ListCreditApplicationsBySource(ctx, db.ListCreditApplicationsBySourceParams{
-		TenantID: tid, SourceID: src, CursorCreatedAt: farFuture(), CursorID: maxUUID(), RowLimit: 100000,
-	})
 }

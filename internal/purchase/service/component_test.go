@@ -286,6 +286,7 @@ func newStack(t *testing.T, conns int32) *stack {
 	neighbours := purchaseservice.Neighbours{
 		Products: fakeProducts{}, Judge: fakeJudge{}, Quarantine: s.quarantine, LowStock: fakeLowStock{},
 		Company: fakeCompany{}, Members: fakeMembers{}, HeldRows: fakeHeldRows{},
+		Log: slog.New(slog.DiscardHandler),
 	}
 	tx := pg.NewTransactor(app)
 	s.app = purchaseservice.NewApplication(app, tx, time.Now, neighbours)

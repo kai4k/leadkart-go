@@ -3,6 +3,8 @@
 package host
 
 import (
+	"log/slog"
+
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 	purchaseservice "github.com/leadkart/leadkart-go/internal/purchase/service"
@@ -19,5 +21,6 @@ func WirePurchase(deps Deps) purchaseapp.Application {
 		Company:    bridges.NewPurchaseCompany(tx),
 		Members:    bridges.NewMemberNames(tx),
 		HeldRows:   deps.HeldRows,
+		Log:        slog.Default(),
 	})
 }

@@ -45,6 +45,7 @@ type Neighbours struct {
 	Company    Company                          // Company settings
 	Members    purchasequery.MemberNamer        // Identity: the member directory
 	HeldRows   purchasecommand.HeldRowReader    // the Import inbox
+	Log        *slog.Logger
 }
 
 // NewApplication builds Purchase. A goods receipt and a debit note that returns goods are sagas (design
@@ -118,7 +119,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			CancelBill:               purchasecommand.NewCancelBillHandler(tx, money, bills, now),
 			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, parties, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
 			ApplyCredit:              applyCredit,
-			ApplyImportCredits:       purchasecommand.NewApplyImportCreditsHandler(applyCredit, importCredits, base, slog.Default()),
+			ApplyImportCredits:       purchasecommand.NewApplyImportCreditsHandler(applyCredit, importCredits, base, n.Log),
 			ReverseCreditApplication: purchasecommand.NewReverseCreditApplicationHandler(tx, money, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
 			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, money, creditApplications, payments, bills, openingPayables, now, newApplicationID),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),
