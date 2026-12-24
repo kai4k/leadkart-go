@@ -6,8 +6,9 @@ A handler that fails every retry, or runs past its attempt timeout twice, is dea
 handler its module marked with `messaging.ReplaySafe`. Every other handler's dead letter waits for a person: this page
 says, per handler, what the missed event leaves and how to put it right.
 
-A saga record (a goods receipt, a goods-return debit note, a consignment note being dispatched) that waits more than
-5 minutes for its answer is stalled; "Stuck sagas" below says what the person sees and what they press.
+A saga record (a goods receipt, a goods-return debit note, a consignment note being dispatched, an order's or a
+receipt's next step, a lead purchase) that waits more than 5 minutes for its answer is stalled; "Stuck sagas" below says
+what the person sees and what they press.
 
 ## Symptoms
 
@@ -117,6 +118,67 @@ module answers from its ledger and nothing moves twice.
 - **Check:** `SELECT id, tenant_id, order_id, dispatch_requested_at FROM dispatch.consignment_notes WHERE status =
   'dispatching' AND dispatch_requested_at < now() - interval '5 minutes';`
 - **If it stays stuck:** Orders or Inventory is not answering: check the worker and their dead letters.
+
+#### `orders.token_pending`
+
+- **The person sees:** a receipt for an order that the order has not answered past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/receipts/{receiptId}/retry`).
+- **Check:** `SELECT id, tenant_id, number_seq, order_id FROM orders.receipts WHERE cancelled_at IS NULL AND earmark =
+  'pending' AND COALESCE(token_requested_at, created_at) < now() - interval '5 minutes';`
+- **If it stays stuck:** check the worker (`worker-down.md`) and the dead letters of the token handlers of Orders.
+
+#### `orders.token_held`
+
+- **The person sees:** a token held for an order that is invoiced, still not applied past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/receipts/{receiptId}/retry`).
+- **Check:** `SELECT r.id, r.tenant_id, r.order_id FROM orders.receipts r JOIN orders.orders o ON o.tenant_id =
+  r.tenant_id AND o.id = r.order_id WHERE r.cancelled_at IS NULL AND r.earmark = 'held' AND
+  GREATEST(o.invoiced_at, COALESCE(r.token_requested_at, r.created_at)) < now() - interval '5 minutes' AND
+  o.invoiced_at IS NOT NULL;`
+- **If it stays stuck:** check the worker and the dead letters of Orders' invoice-receivable handler.
+
+#### `orders.receipt_cancel`
+
+- **The person sees:** a cancelled receipt whose order has not applied the choice past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/receipts/{receiptId}/cancellations/retry`).
+- **Check:** `SELECT r.id, r.tenant_id, r.order_id FROM orders.receipts r JOIN orders.orders o ON o.tenant_id =
+  r.tenant_id AND o.id = r.order_id AND o.token_receipt_id = r.id WHERE r.status = 'cancelled' AND
+  COALESCE(r.cancel_requested_at, r.cancelled_at) < now() - interval '5 minutes' AND NOT EXISTS (SELECT 1 FROM
+  orders.receipt_order_effects e WHERE e.tenant_id = r.tenant_id AND e.receipt_id = r.id);`
+- **If it stays stuck:** check the worker and the dead letters of Orders' receipt-cancelled handler.
+
+#### `orders.cancel_settlement`
+
+- **The person sees:** a cancelled order whose money is not settled past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/orders/{orderId}/cancellations/retry`).
+- **Check:** `SELECT o.id, o.tenant_id, o.cancel_requested_at FROM orders.orders o WHERE o.cancel_requested_at < now() -
+  interval '5 minutes' AND NOT EXISTS (SELECT 1 FROM orders.order_cancel_settlements s WHERE s.tenant_id = o.tenant_id
+  AND s.order_id = o.id);`
+- **If it stays stuck:** check the worker and the dead letters of Orders' cancel-compensation handler.
+
+#### `orders.stock_release`
+
+- **The person sees:** an order whose stock release Inventory has not answered past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/orders/{orderId}/stock-releases/retry`).
+- **Check:** `SELECT id, tenant_id, stock_release_requested_at FROM orders.orders WHERE stock_release_requested_at <
+  now() - interval '5 minutes';`
+- **If it stays stuck:** Inventory is not answering: check the worker and the dead letters of its stock handlers.
+
+#### `orders.stock_reservation`
+
+- **The person sees:** a confirmed order still waiting for its stock reservation past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/orders/{orderId}/stock-reservations`).
+- **Check:** `SELECT id, tenant_id, stock_requested_at FROM orders.orders WHERE stock_state = 'awaiting' AND
+  stock_requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** as for a stock release.
+
+#### `platform.lead_purchase`
+
+- **The person sees:** a lead purchase "Pending" past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/marketplace/purchases/{purchaseId}/retry`, `marketplace.leads.purchase`); it restarts the 5 minutes.
+- **Check:** `SELECT id, tenant_id, lead_id, requested_at FROM platform.lead_purchases WHERE state = 'pending' AND
+  requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** check the worker and the dead letters of the purchase saga handlers of Platform.
 
 ## Replay-safe handlers that failed without timing out
 

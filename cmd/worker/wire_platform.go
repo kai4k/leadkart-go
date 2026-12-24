@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -41,7 +42,7 @@ func wirePlatform(deps hostDeps) moduleWiring {
 		uploadVerifyPage))
 	reverify := platformsubscribers.NewReverifyLeadOnContactReverified(platformcommand.NewReverifyLeadHandler(leads))
 	linkPurchase := platformcommand.NewLinkPurchaseToCrmHandler(leads, leads)
-	return moduleWiring{handlers: slices.Concat(platformsubscribers.Handlers(registered, renamed, purchases,
+	return moduleWiring{stalls: map[string]messaging.StallCounter{"platform.lead_purchase": leads.CountStalledPurchases}, handlers: slices.Concat(platformsubscribers.Handlers(registered, renamed, purchases,
 		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))),
 		platformsubscribers.SupplyHandlers(publish, verifyUpload, reverify),
 		platformsubscribers.CrmPurchaseLinkHandlers(platformsubscribers.NewLinkPurchaseOnCrmLeadRegistered(linkPurchase), platformsubscribers.NewLinkPurchaseOnCrmPurchaseAttached(linkPurchase)))}

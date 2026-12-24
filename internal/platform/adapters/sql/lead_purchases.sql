@@ -56,3 +56,8 @@ FROM   platform.lead_purchases lp
 WHERE  lp.tenant_id = sqlc.arg(tenant_id)::uuid
 AND    lp.state = 'pending'
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_account_entries e WHERE e.purchase_id = lp.id);
+
+-- name: CountStalledLeadPurchases :one
+-- Purchases pending past the cutoff, across every company (platform scope): the leadkart.saga.stalled gauge.
+SELECT count(*)::bigint AS stalled FROM platform.lead_purchases
+WHERE  state = 'pending' AND requested_at <= sqlc.arg(cutoff)::timestamptz;

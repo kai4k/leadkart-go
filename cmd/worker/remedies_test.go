@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
 // deadLettersRunbook is the on-call page every dead letter that waits for a person points at.
@@ -169,7 +170,11 @@ func TestWorker_EverySagaReportsItsStall(t *testing.T) {
 		}
 	}
 	slices.Sort(sagas)
-	want := []string{"dispatch.consignment_note", "purchase.debit_note", "purchase.goods_receipt"}
+	want := []string{"dispatch.consignment_note", "platform.lead_purchase", "purchase.debit_note", "purchase.goods_receipt"}
+	for _, s := range ordersports.StalledStates { // a new way to stall fails here until it is counted
+		want = append(want, "orders."+string(s.Cause))
+	}
+	slices.Sort(want)
 	if !slices.Equal(sagas, want) {
 		t.Fatalf("saga stall counters = %v, want %v", sagas, want)
 	}

@@ -153,6 +153,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 			ordersadapters.NewOrderMoney(pool, tx), time.Now, func() string { return ids.NewV7().String() })))...)
 	return moduleWiring{
 		handlers:  handlers,
+		stalls:    ordersadapters.NewReceivableScanRepository(pool, tx).StallCounters(),
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},
 	}, nil
 }
