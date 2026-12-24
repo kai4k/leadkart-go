@@ -248,46 +248,13 @@ func NewListLeadsHandler(leads LeadPager, team TeamReader, business BusinessDayR
 	return ListLeadsHandler{leads: leads, team: team, business: business, now: now}
 }
 
-// Handle returns the sorted, paginated lead list. The owner filter is the union of `owner` and the
-// `team` subtree, narrowed by the scope (Scope.Narrow); nothing asked is the scope's own leads, plus the
-// unassigned pool for a scope that sees it.
+// Handle returns the sorted, paginated lead list.
 func (h ListLeadsHandler) Handle(ctx context.Context, q ListLeadsQuery) (pagination.Page[LeadView], error) {
-	if q.TenantID.IsZero() {
-		return pagination.Page[LeadView]{}, errors.New("crm list_leads: tenant id required")
+	filter, empty, err := h.filterOf(ctx, q)
+	if err != nil {
+		return pagination.Page[LeadView]{}, err
 	}
-	requested := slices.Clone(q.Owners.Owners)
-	if q.Owners.Team != "" {
-		if h.team == nil {
-			return pagination.Page[LeadView]{}, errors.New("crm list_leads: a team filter needs a team reader")
-		}
-		nodes, err := h.team.Subtree(ctx, tenancy.ID(q.TenantID), q.Owners.Team)
-		if err != nil {
-			return pagination.Page[LeadView]{}, fmt.Errorf("crm list_leads: team: %w", err)
-		}
-		for _, n := range nodes {
-			requested = append(requested, n.ID)
-		}
-	}
-	if q.Owners.Team != "" && len(requested) == 0 && !q.Owners.Unassigned {
-		return pagination.Page[LeadView]{Items: []LeadView{}}, nil // a team of nobody asks for nobody: an empty page, never the whole scope
-	}
-	members, pool, restricted := q.Scope.Narrow(requested, q.Owners.Unassigned)
-	if len(requested) == 0 && !q.Owners.Unassigned {
-		pool = restricted && q.Scope.SeesUnassigned()
-	}
-	filter := q.Filter
-	if q.Days.any() {
-		offset, err := h.business.OffsetMinutes(ctx, q.TenantID)
-		if err != nil {
-			return pagination.Page[LeadView]{}, fmt.Errorf("crm list_leads: business day: %w", err)
-		}
-		q.Days.apply(&filter, offset, h.now())
-	}
-	filter.Owner = crmlead.OwnerFilter{Restricted: restricted, Members: members, Pool: pool}
-	if q.Left != nil {
-		filter.Owner = filter.Owner.Intersect(crmlead.OwnerFilter{Restricted: true, Members: q.Left})
-	}
-	if filter.Owner.Restricted && len(filter.Owner.Members) == 0 && !filter.Owner.Pool {
+	if empty {
 		return pagination.Page[LeadView]{Items: []LeadView{}}, nil
 	}
 	page, err := h.leads.ListSorted(ctx, q.TenantID, filter, q.Sort, q.Cursor, pagination.ClampPageSize(q.PageSize))
@@ -299,6 +266,69 @@ func (h ListLeadsHandler) Handle(ctx context.Context, q ListLeadsQuery) (paginat
 		views = append(views, projectListed(l))
 	}
 	return pagination.Page[LeadView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
+}
+
+// Count counts what the list would show over all its pages, reading at most limit of them.
+func (h ListLeadsHandler) Count(ctx context.Context, q ListLeadsQuery, limit int) (int, error) {
+	filter, empty, err := h.filterOf(ctx, q)
+	if err != nil || empty {
+		return 0, err
+	}
+	n, err := h.leads.CountCapped(ctx, q.TenantID, filter, limit)
+	if err != nil {
+		return 0, fmt.Errorf("crm list_leads: count: %w", err)
+	}
+	return n, nil
+}
+
+// CompanyOffsetMinutes is the company's clock, for the export's dates.
+func (h ListLeadsHandler) CompanyOffsetMinutes(ctx context.Context, tenantID tenancy.ID) (int, error) {
+	return h.business.OffsetMinutes(ctx, tenantID)
+}
+
+// filterOf is the query as the store reads it; empty says it can hold nothing. The owner filter is the
+// union of `owner` and the `team` subtree, narrowed by the scope (Scope.Narrow); nothing asked is the
+// scope's own leads, plus the unassigned pool for a scope that sees it.
+func (h ListLeadsHandler) filterOf(ctx context.Context, q ListLeadsQuery) (filter crmlead.ListFilter, empty bool, err error) {
+	if q.TenantID.IsZero() {
+		return filter, false, errors.New("crm list_leads: tenant id required")
+	}
+	requested := slices.Clone(q.Owners.Owners)
+	if q.Owners.Team != "" {
+		if h.team == nil {
+			return filter, false, errors.New("crm list_leads: a team filter needs a team reader")
+		}
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(q.TenantID), q.Owners.Team)
+		if err != nil {
+			return filter, false, fmt.Errorf("crm list_leads: team: %w", err)
+		}
+		for _, n := range nodes {
+			requested = append(requested, n.ID)
+		}
+	}
+	if q.Owners.Team != "" && len(requested) == 0 && !q.Owners.Unassigned {
+		return filter, true, nil // a team of nobody asks for nobody: an empty page, never the whole scope
+	}
+	members, pool, restricted := q.Scope.Narrow(requested, q.Owners.Unassigned)
+	if len(requested) == 0 && !q.Owners.Unassigned {
+		pool = restricted && q.Scope.SeesUnassigned()
+	}
+	filter = q.Filter
+	if q.Days.any() {
+		offset, err := h.business.OffsetMinutes(ctx, q.TenantID)
+		if err != nil {
+			return filter, false, fmt.Errorf("crm list_leads: business day: %w", err)
+		}
+		q.Days.apply(&filter, offset, h.now())
+	}
+	filter.Owner = crmlead.OwnerFilter{Restricted: restricted, Members: members, Pool: pool}
+	if q.Left != nil {
+		filter.Owner = filter.Owner.Intersect(crmlead.OwnerFilter{Restricted: true, Members: q.Left})
+	}
+	if filter.Owner.Restricted && len(filter.Owner.Members) == 0 && !filter.Owner.Pool {
+		return filter, true, nil
+	}
+	return filter, false, nil
 }
 
 // projectListed is [projectLead] plus the two projections the list sorts by.

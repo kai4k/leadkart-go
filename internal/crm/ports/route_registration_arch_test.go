@@ -46,7 +46,7 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 	}()
 	mux := http.NewServeMux()
 	log := slog.New(slog.NewTextHandler(discardWriter{}, nil))
-	ports.AddRoutes(mux, log, app.Application{}, stubVerifier{}, stubStampValidator{})
+	ports.AddRoutes(mux, log, app.Application{}, stubVerifier{}, stubStampValidator{}, nil, nil)
 	// Smoke-test that at least one route exists post-registration.
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/crm/leads", nil)
 	_, pattern := mux.Handler(req)

@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -65,7 +66,7 @@ var pincodeRE = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 // callers WITHOUT crm.leads.read_all see a SelfFilter-narrowed list,
 // callers WITH it see the full set. Per ADR 0060 + Auth0 "read:any"
 // canon.
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	if verifier == nil || stampValidator == nil {
 		// Test-fixture entry — caller only wants route-conflict
 		// detection. Skipping the registrations is intentional.
@@ -76,6 +77,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	assign := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.Leads.Assign)
 
 	mux.Handle("GET /api/v1/crm/leads", read(handleListLeads(log, a)))
+	addExportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
 	mux.Handle("POST /api/v1/crm/leads", manage(handleCreateLead(log, a)))
 	mux.Handle("PATCH /api/v1/crm/leads/{leadId}", manage(handleUpdateLead(log, a)))
 	mux.Handle("GET /api/v1/crm/leads/{leadId}", read(handleGetLead(log, a)))

@@ -11,6 +11,290 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countBatchLeadsCapped = `-- name: CountBatchLeadsCapped :one
+SELECT count(*) FROM (
+  SELECT 1
+  FROM   crm.crm_leads
+  WHERE  tenant_id = $1::uuid
+    AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
+              WHERE h.tenant_id = $1::uuid AND h.batch_id = $2::uuid)
+  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
+  AND  ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+  AND  (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+  AND  ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+  AND  ($10::text[] IS NULL OR district = ANY($10::text[]))
+  AND  ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+  AND  ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+  AND  ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+  AND  ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+  AND  ($15::text[] IS NULL OR product_ranges @> $15::text[])
+  AND  ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+  AND  ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+  AND  ($18::text IS NULL OR phone_key = $18::text)
+  AND  ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+  AND  ($20::text IS NULL OR gstin_key = $20::text)
+  AND  ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+  AND  ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+  AND  (NOT $30::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $31::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $32::bool OR has_gst)
+  AND  (NOT $33::bool OR has_drug_licence)
+  AND  (NOT $34::bool
+        OR assignee_membership_id = ANY($35::uuid[])
+        OR ($36::bool AND assignee_membership_id IS NULL))
+  AND  CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END
+  LIMIT  $38::int) capped
+`
+
+type CountBatchLeadsCappedParams struct {
+	TenantID           pgtype.UUID
+	BatchID            pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	RowCap             int32
+}
+
+// The same within one handover batch.
+func (q *Queries) CountBatchLeadsCapped(ctx context.Context, arg CountBatchLeadsCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countBatchLeadsCapped,
+		arg.TenantID,
+		arg.BatchID,
+		arg.Stages,
+		arg.Temperatures,
+		arg.SourceSet,
+		arg.WantPurchased,
+		arg.WantManual,
+		arg.WantImported,
+		arg.Cities,
+		arg.Districts,
+		arg.States,
+		arg.Pincodes,
+		arg.BusinessTypes,
+		arg.MedicineSystems,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.NamePrefix,
+		arg.PhoneExact,
+		arg.PhonePrefix,
+		arg.Gstin,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.ConvertedFrom,
+		arg.ConvertedTo,
+		arg.LastContactedFrom,
+		arg.LastContactedTo,
+		arg.NotContactedSince,
+		arg.FollowUpFrom,
+		arg.FollowUpTo,
+		arg.NoFollowUp,
+		arg.HasPhone,
+		arg.HasGstFlag,
+		arg.HasDrugLicenceFlag,
+		arg.OwnerRestricted,
+		arg.OwnerMembers,
+		arg.OwnerPool,
+		arg.Missing,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countLeadsCapped = `-- name: CountLeadsCapped :one
+SELECT count(*) FROM (
+  SELECT 1
+  FROM   crm.crm_leads
+  WHERE  tenant_id = $1::uuid
+  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
+  AND  (NOT $4::bool
+        OR ($5::bool AND source_purchase_id IS NOT NULL)
+        OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($7::bool AND import_id IS NOT NULL))
+  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
+  AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
+  AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
+  AND  ($12::text[] IS NULL OR business_type = ANY($12::text[]))
+  AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
+  AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
+  AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
+  AND  ($17::text IS NULL OR phone_key = $17::text)
+  AND  ($18::text IS NULL
+        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
+  AND  ($19::text IS NULL OR gstin_key = $19::text)
+  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $31::bool OR has_gst)
+  AND  (NOT $32::bool OR has_drug_licence)
+  AND  (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+  AND  CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END
+  LIMIT  $37::int) capped
+`
+
+type CountLeadsCappedParams struct {
+	TenantID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	RowCap             int32
+}
+
+// The matches of the list's filters, counted up to row_cap.
+func (q *Queries) CountLeadsCapped(ctx context.Context, arg CountLeadsCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLeadsCapped,
+		arg.TenantID,
+		arg.Stages,
+		arg.Temperatures,
+		arg.SourceSet,
+		arg.WantPurchased,
+		arg.WantManual,
+		arg.WantImported,
+		arg.Cities,
+		arg.Districts,
+		arg.States,
+		arg.Pincodes,
+		arg.BusinessTypes,
+		arg.MedicineSystems,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.NamePrefix,
+		arg.PhoneExact,
+		arg.PhonePrefix,
+		arg.Gstin,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.ConvertedFrom,
+		arg.ConvertedTo,
+		arg.LastContactedFrom,
+		arg.LastContactedTo,
+		arg.NotContactedSince,
+		arg.FollowUpFrom,
+		arg.FollowUpTo,
+		arg.NoFollowUp,
+		arg.HasPhone,
+		arg.HasGstFlag,
+		arg.HasDrugLicenceFlag,
+		arg.OwnerRestricted,
+		arg.OwnerMembers,
+		arg.OwnerPool,
+		arg.Missing,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const listBatchCrmLeadsPage = `-- name: ListBatchCrmLeadsPage :many
 
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,

@@ -7159,6 +7159,134 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/crm/leads/export:
+    post:
+      tags: [crm]
+      summary: Export the lead list
+      x-required-permissions: [crm.leads.read, crm.leads.export]
+      description: |
+        Asks for every row the list `GET /crm/leads` would show for these filters, as a CSV or XLSX file
+        built by a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then `GET /api/v1/exports/{id}/file`.
+        Takes the list's own query parameters (not `cursor` or `page_size`) with the same errors, and follows
+        the caller's lead scope (ADR 0075). `sort` is taken too, default `created:desc`. Columns: name,
+        mobile, city, district, state, pincode, business type, medicine system, stage, temperature, owner,
+        assigned on, GSTIN, drug licence numbers, source, created on, converted on, lost reason. An Indian
+        mobile is written as its ten digits. Gates `crm.leads.read` and `crm.leads.export`. The caller's own
+        company only (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation
+        session (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
+        The same ask while it is pending answers the pending id.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: ['created:desc', 'created:asc', 'last_contacted:desc', 'last_contacted:asc', 'next_follow_up:asc', 'name:asc', 'name:desc', 'temperature:desc'] } }
+        - name: stage
+          in: query
+          schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
+        - name: temperature
+          in: query
+          schema: { type: array, items: { type: string, enum: [hot, warm, cold, dead] } }
+        - name: source
+          in: query
+          description: "Where the lead came from (LB-2). `purchased`: minted from a marketplace purchase; `imported`: by a workbook import; `manual`: entered by hand."
+          schema: { type: array, items: { type: string, enum: [purchased, manual, imported] } }
+        - name: city
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: district
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: state
+          in: query
+          description: A GST state code (`GstStateCode`).
+          schema: { type: array, items: { type: string } }
+        - name: pincode
+          in: query
+          schema: { type: array, items: { type: string, pattern: '^[1-9][0-9]{5}$' } }
+        - name: business_type
+          in: query
+          schema: { type: array, items: { type: string, enum: [PCD, ThirdParty] } }
+        - name: medicine_system
+          in: query
+          schema: { type: array, items: { type: string, enum: [Allopathic, Ayurvedic] } }
+        - name: product_range
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: dosage_form
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: name
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: phone
+          in: query
+          schema: { type: string }
+        - name: gstin
+          in: query
+          schema: { type: string, minLength: 15, maxLength: 15 }
+        - { name: created_from, in: query, schema: { type: string, format: date } }
+        - { name: created_to, in: query, schema: { type: string, format: date } }
+        - { name: converted_from, in: query, schema: { type: string, format: date } }
+        - { name: converted_to, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_from, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_to, in: query, schema: { type: string, format: date } }
+        - { name: not_contacted_since, in: query, schema: { type: string, format: date } }
+        - name: follow_up
+          in: query
+          schema: { type: string, enum: [overdue, today, week, none] }
+        - { name: has_phone, in: query, schema: { type: boolean } }
+        - { name: has_gst, in: query, schema: { type: boolean } }
+        - { name: has_drug_licence, in: query, schema: { type: boolean } }
+        - name: owner
+          in: query
+          description: A member id, or `none` for the unassigned pool; repeatable.
+          schema: { type: array, items: { type: string } }
+        - name: team
+          in: query
+          description: A member id; the leads of that member and everyone under them.
+          schema: { type: string, format: uuid }
+        - name: assignee_status
+          in: query
+          schema: { type: string, enum: [left] }
+          description: |
+            `left` is the handover queue (ADR 0076): the leads held by members who have
+            left, within the caller's scope (every leaver of the company for an all-scope
+            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400
+            `invalid_assignee_status`. Not with `owner=none`.
+        - name: handover
+          in: query
+          schema: { type: string, format: uuid }
+          description: |
+            The id of a handover (a leaver's `UserDto.handover.id`) or of a bulk call (its
+            `batch_id`): lists the leads that batch moved, "the book X left", wherever they sit
+            now, within the caller's scope (ADR 0077). Combines with the other filters; not with
+            `owner=none` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
+        - name: missing
+          in: query
+          schema: { type: string, enum: [phone, pincode, address, state_code, owner] }
+          description: |
+            Keeps the customers (leads at stage `converted`) missing this field (a gap
+            `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/leads/{leadId}:
     patch:
       tags: [crm]

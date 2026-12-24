@@ -60,6 +60,8 @@ type Statement struct {
 	// Unordered is a bounded read of the matches in no order: no keyset and no ORDER BY, the first page_size rows the predicates find
 	// (the caller orders them). Order, Desc and Fenced are not used.
 	Unordered bool
+	// Count counts the matches up to sqlc.arg('row_cap') (:one). Order, Desc and Fenced are not used.
+	Count bool
 }
 
 // Sort is one offered sort of a list: its order columns and, when its first column can be NULL, that
@@ -129,9 +131,13 @@ func (s Spec) SQL() (string, error) {
 }
 
 func (s Spec) statement(st Statement) (string, error) {
-	if st.Unordered {
+	if st.Unordered || st.Count {
+		tmpl := unorderedTmpl
+		if st.Count {
+			tmpl = countTmpl
+		}
 		var out bytes.Buffer
-		err := unorderedTmpl().Execute(&out, map[string]any{
+		err := tmpl().Execute(&out, map[string]any{
 			"Name": st.Name, "Doc": strings.Split(strings.TrimSpace(st.Doc), "\n"), "Columns": s.Columns, "Table": s.Table,
 			"Tenant": s.Tenant, "Where": st.Where, "Filter": strings.Trim(cmpOr(st.Filter, s.Filter), "\n"),
 		})
@@ -191,6 +197,19 @@ WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
 {{range .Where}}  AND  {{.}}
 {{end}}{{.Filter}}
 LIMIT  sqlc.arg('page_size')::int;
+`))
+}
+
+func countTmpl() *template.Template {
+	return template.Must(template.New("count").Parse(`-- name: {{.Name}} :one
+{{range .Doc}}{{if .}}-- {{.}}
+{{end}}{{end}}SELECT count(*) FROM (
+  SELECT 1
+  FROM   {{.Table}}
+  WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
+{{range .Where}}    AND  {{.}}
+{{end}}{{.Filter}}
+  LIMIT  sqlc.arg('row_cap')::int) capped;
 `))
 }
 

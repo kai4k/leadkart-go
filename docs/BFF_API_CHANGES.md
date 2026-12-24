@@ -2468,3 +2468,13 @@ New routes, nothing else changes. Each takes its list's own query (no `cursor` o
 
 Refusals: the list's own 400s, `400 invalid_format`, `422 export_too_large` (`max_rows`), `429 export_pending_limit`, `403 tenant_scope_not_supported` / `impersonation_not_allowed`. The Orders file has no seller, paid or outstanding column and the Customers file has no GSTIN: the lists do not carry them.
 
+
+## 5ii. Leads export (branch `feat/gst-exports-wave-a`)
+
+A new route, nothing else changes. It takes the lead list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `POST /crm/leads/export` | `crm.leads.read` and `crm.leads.export` | Offer Export on Leads to those who hold both; send the list's filters and sort. |
+
+Refusals are those of 5hh. The file follows the list's lead scope and names each owner. An Indian mobile is written as ten digits; a lead with no phone has a blank one.

@@ -33,6 +33,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	"log/slog"
 	"net/http"
@@ -266,6 +268,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &RouteIndex{}
 	files := append([]tablehttp.Builder{exportfiles.ITC04(importing.Purchase.Queries.Itc04)},
 		ordersports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Orders, logger)...)
+	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
 	documents, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
 	if err != nil {
 		return err

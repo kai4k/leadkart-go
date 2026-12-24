@@ -278,6 +278,12 @@ var batchStatement = listsqlgen.Statement{
 	Order: []string{"created_at", "id"}, Desc: true,
 }
 
+// countStatements count the list up to a cap for its export (ADR 0094): the walks' filter block, the batch view's set.
+var countStatements = []listsqlgen.Statement{
+	{Name: "CountLeadsCapped", Doc: "The matches of the list's filters, counted up to row_cap.", Count: true},
+	{Name: "CountBatchLeadsCapped", Doc: "The same within one handover batch.", Where: batchStatement.Where, Count: true},
+}
+
 // spec is the list as listsqlgen renders it.
 func spec() (listsqlgen.Spec, error) {
 	walks, _, err := walkStatements()
@@ -296,7 +302,7 @@ saying which. The handover batch is the one statement that is not a walk.`,
 			"created_at": "sqlc.arg('cursor_time')::timestamptz",
 			"id":         "sqlc.arg('cursor_id')::uuid",
 		},
-		Statements: []listsqlgen.Statement{batchStatement},
+		Statements: append([]listsqlgen.Statement{batchStatement}, countStatements...),
 		Walks:      listsqlgen.WalkSet{Table: "crm.crm_leads", Columns: strings.Split(stepColumns, ", "), Statements: walks},
 		Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "leadListArgs"},
 	}, nil

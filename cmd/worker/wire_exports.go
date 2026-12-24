@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
 	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
@@ -44,6 +45,8 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
 	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
 		ordersports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists, deps.Log)...)
+	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
 	builders := exportsbuilders.From(files...)
 	if err := river.AddWorkerSafely(workers, exportsjobs.NewBuildWorker(requests, deps.ExportFiles, builders, deps.Now, deps.Log)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export build worker: %w", err)
