@@ -34,147 +34,143 @@ func trustRowCount(t *testing.T, m memberid.ID) int {
 	return seedtest.DeviceTrustCount(t.Context(), t, sharedPG.Pool(t), m.String())
 }
 
-// A trust is read back at the password epoch it was written at, a login the browser is not trusted on is
-// absent, a renewal moves the epoch, and a login with no row is skipped.
-func TestDeviceTrust_RoundTripsTheEpochAndRenews(t *testing.T) {
+// TestDeviceTrust shares one database between its cases, which run one at a time and seed what they read.
+func TestDeviceTrust(t *testing.T) {
 	t.Parallel()
-	pool := repoFixture(t)
-	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
-	_, a := seedLogin(t, "trust-a-"+ids.NewV7().String()[24:]+"@example.test")
-	_, b := seedLogin(t, "trust-b-"+ids.NewV7().String()[24:]+"@example.test")
-	d, other := newDigest(t), newDigest(t)
-	epoch := lockoutBase.Add(-time.Hour).UTC()
-	require.NoError(t, devices.Trust(t.Context(), d, []login.TrustGrant{
-		{Login: a.ID(), PasswordSetAt: epoch},
-		{Login: memberid.ID(ids.NewV7().String()), PasswordSetAt: epoch}, // no login row: skipped
-	}, lockoutBase))
-	got, err := devices.Trusted(t.Context(), d, []memberid.ID{a.ID(), b.ID()}, lockoutBase)
-	require.NoError(t, err)
-	require.Len(t, got, 1, "a login the browser is not trusted on is absent")
-	require.True(t, got[a.ID()].Equal(epoch), "epoch %v, want %v", got[a.ID()], epoch)
-	none, err := devices.Trusted(t.Context(), other, []memberid.ID{a.ID()}, lockoutBase)
-	require.NoError(t, err)
-	require.Empty(t, none, "another browser is trusted on nothing")
+	repoFixture(t) // holds the database from the first case to the last
+	// A trust is read back at the password epoch it was written at, a login the browser is not trusted on is
+	// absent, a renewal moves the epoch, and a login with no row is skipped.
+	t.Run("RoundTripsTheEpochAndRenews", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
+		_, a := seedLogin(t, "trust-a-"+ids.NewV7().String()[24:]+"@example.test")
+		_, b := seedLogin(t, "trust-b-"+ids.NewV7().String()[24:]+"@example.test")
+		d, other := newDigest(t), newDigest(t)
+		epoch := lockoutBase.Add(-time.Hour).UTC()
+		require.NoError(t, devices.Trust(t.Context(), d, []login.TrustGrant{
+			{Login: a.ID(), PasswordSetAt: epoch},
+			{Login: memberid.ID(ids.NewV7().String()), PasswordSetAt: epoch}, // no login row: skipped
+		}, lockoutBase))
+		got, err := devices.Trusted(t.Context(), d, []memberid.ID{a.ID(), b.ID()}, lockoutBase)
+		require.NoError(t, err)
+		require.Len(t, got, 1, "a login the browser is not trusted on is absent")
+		require.True(t, got[a.ID()].Equal(epoch), "epoch %v, want %v", got[a.ID()], epoch)
+		none, err := devices.Trusted(t.Context(), other, []memberid.ID{a.ID()}, lockoutBase)
+		require.NoError(t, err)
+		require.Empty(t, none, "another browser is trusted on nothing")
 
-	later := epoch.Add(48 * time.Hour)
-	require.NoError(t, devices.Trust(t.Context(), d, []login.TrustGrant{{Login: a.ID(), PasswordSetAt: later}}, lockoutBase.Add(time.Hour)))
-	got, err = devices.Trusted(t.Context(), d, []memberid.ID{a.ID()}, lockoutBase)
-	require.NoError(t, err)
-	require.True(t, got[a.ID()].Equal(later), "a renewal moves the epoch")
-	require.Equal(t, 1, trustRowCount(t, a.ID()))
-}
-
-// A right password deletes the browser's counter row: a counter is not a record, and a deleted row leaves
-// no zero row for the purge to sort.
-func TestDeviceCounts_ARightPasswordDeletesTheRow(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
-	_, m := seedLogin(t, "dev-delete-"+ids.NewV7().String()[24:]+"@example.test")
-	dg := newDigest(t)
-	deviceRegister(t, devices.On(dg), m.ID(), lockoutBase)
-	got, err := devices.On(dg).UpdateByIDOnSuccessfulLogin(t.Context(), m.ID(), lockoutBase.Add(time.Second), time.Time{})
-	require.NoError(t, err)
-	require.True(t, got.Cleared)
-	if _, ok := deviceRow(t, m.ID(), dg); ok {
-		t.Fatal("the cleared counter's row is still there")
-	}
-}
-
-// The trust purge keeps what was renewed within 180 days and deletes older rows in bounded batches.
-//
-// arch-test:serial — counts the purge's own deletions; runs alone so no other test's rows are in it.
-func TestDeviceTrust_PurgeKeepsTheRenewedAndIsBounded(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
-	_, m := seedLogin(t, "trust-purge-"+ids.NewV7().String()[24:]+"@example.test")
-	now := lockoutBase.Add(adapters.DeviceTrustTTL + 24*time.Hour)
-	fresh, stale := newDigest(t), newDigest(t)
-	epoch := lockoutBase.Add(-time.Hour)
-	require.NoError(t, devices.Trust(t.Context(), stale, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, lockoutBase))
-	require.NoError(t, devices.Trust(t.Context(), fresh, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-time.Hour)))
-	n, err := devices.TrustPurger().PurgeExpired(t.Context(), now, 1000)
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, n, int64(1))
-	got, err := devices.Trusted(t.Context(), fresh, []memberid.ID{m.ID()}, now)
-	require.NoError(t, err)
-	require.Len(t, got, 1, "a trust renewed within 180 days was purged")
-	got, err = devices.Trusted(t.Context(), stale, []memberid.ID{m.ID()}, now)
-	require.NoError(t, err)
-	require.Empty(t, got, "a trust last renewed 181 days ago survived")
-
-	for range 3 {
-		require.NoError(t, devices.Trust(t.Context(), newDigest(t), []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, lockoutBase))
-	}
-	n, err = devices.TrustPurger().PurgeExpired(t.Context(), now, 1)
-	require.NoError(t, err)
-	require.LessOrEqual(t, n, int64(1), "a batch of 1 deleted more than 1")
-}
-
-// The two purges read their rows by their age index, with no sort, however many dead rows there are (review
-// M3p: the counter purge used to sort every dead row, NULLs first, on each batch).
-//
-// Serial on purpose: the gate bulk-loads rows and runs ANALYZE as the owner; the planner statistics are
-// shared by every test (see keyset_explain_integration_test.go).
-func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	ctx := t.Context()
-	// The foreign keys point at logins this gate does not create: the owner session skips them (a
-	// planner gate over 60,000 rows, not a test of the keys).
-	seedtest.LoginDeviceBulk(ctx, t, replicaOwner(t))
-	sharedPG.Analyze(t, "identity.login_device_failures")
-	sharedPG.Analyze(t, "identity.login_device_trust")
-
-	now := time.Now().UTC()
-	cases := []struct {
-		name, index string
-		args        map[string]any
-	}{
-		{"PurgeLoginDeviceFailures", "idx_login_device_failures_last_failed", map[string]any{
-			"window_cutoff": now.Add(-15 * time.Minute), "now": now, "batch_size": int32(500)}},
-		{"PurgeLoginDeviceTrust", "idx_login_device_trust_trusted_at", map[string]any{
-			"cutoff": now.Add(-adapters.DeviceTrustTTL), "batch_size": int32(500)}},
-	}
-	for _, tc := range cases {
-		st := pgtest.ShippedStatement(t, "sql/login_devices.sql", tc.name)
-		args := st.Args(t, nil, tc.args)
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
-			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
-		} {
-			dbtx, err := pool.Begin(ctx)
-			require.NoError(t, err)
-			rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
-			got, err := plan(dbtx)
-			require.NoError(t, dbtx.Rollback(ctx))
-			require.NoError(t, err)
-			t.Logf("EXPLAIN %s (%s):\n%s", tc.name, mode, got)
-			require.Contains(t, got, `"Index Name": "`+tc.index+`"`, "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
-			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts:\n%s", tc.name, mode, got)
-			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
+		later := epoch.Add(48 * time.Hour)
+		require.NoError(t, devices.Trust(t.Context(), d, []login.TrustGrant{{Login: a.ID(), PasswordSetAt: later}}, lockoutBase.Add(time.Hour)))
+		got, err = devices.Trusted(t.Context(), d, []memberid.ID{a.ID()}, lockoutBase)
+		require.NoError(t, err)
+		require.True(t, got[a.ID()].Equal(later), "a renewal moves the epoch")
+		require.Equal(t, 1, trustRowCount(t, a.ID()))
+	})
+	// A right password deletes the browser's counter row: a counter is not a record, and a deleted row leaves
+	// no zero row for the purge to sort.
+	t.Run("ARightPasswordDeletesTheRow", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
+		_, m := seedLogin(t, "dev-delete-"+ids.NewV7().String()[24:]+"@example.test")
+		dg := newDigest(t)
+		deviceRegister(t, devices.On(dg), m.ID(), lockoutBase)
+		got, err := devices.On(dg).UpdateByIDOnSuccessfulLogin(t.Context(), m.ID(), lockoutBase.Add(time.Second), time.Time{})
+		require.NoError(t, err)
+		require.True(t, got.Cleared)
+		if _, ok := deviceRow(t, m.ID(), dg); ok {
+			t.Fatal("the cleared counter's row is still there")
 		}
-	}
-}
+	})
+	// The trust purge keeps what was renewed within 180 days and deletes older rows in bounded batches.
+	//
+	// arch-test:serial — counts the purge's own deletions; runs alone so no other test's rows are in it.
+	t.Run("PurgeKeepsTheRenewedAndIsBounded", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
+		_, m := seedLogin(t, "trust-purge-"+ids.NewV7().String()[24:]+"@example.test")
+		now := lockoutBase.Add(adapters.DeviceTrustTTL + 24*time.Hour)
+		fresh, stale := newDigest(t), newDigest(t)
+		epoch := lockoutBase.Add(-time.Hour)
+		require.NoError(t, devices.Trust(t.Context(), stale, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, lockoutBase))
+		require.NoError(t, devices.Trust(t.Context(), fresh, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-time.Hour)))
+		n, err := devices.TrustPurger().PurgeExpired(t.Context(), now, 1000)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, n, int64(1))
+		got, err := devices.Trusted(t.Context(), fresh, []memberid.ID{m.ID()}, now)
+		require.NoError(t, err)
+		require.Len(t, got, 1, "a trust renewed within 180 days was purged")
+		got, err = devices.Trusted(t.Context(), stale, []memberid.ID{m.ID()}, now)
+		require.NoError(t, err)
+		require.Empty(t, got, "a trust last renewed 181 days ago survived")
 
-// The read ignores a trust last renewed more than 180 days ago, whether or not the purge job has run (F7
-// re-review N6): the token's own life is renewed by any login's sign-in, so a login whose trust was last
-// renewed long ago must not count while the worker is down.
-func TestDeviceTrust_TheReadIgnoresATrustOlderThanTheTokensLife(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
-	_, m := seedLogin(t, "trust-age-"+ids.NewV7().String()[24:]+"@example.test")
-	now := lockoutBase.Add(adapters.DeviceTrustTTL + 24*time.Hour)
-	epoch := lockoutBase.Add(-time.Hour)
-	young, old := newDigest(t), newDigest(t)
-	require.NoError(t, devices.Trust(t.Context(), young, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-adapters.DeviceTrustTTL+time.Minute)))
-	require.NoError(t, devices.Trust(t.Context(), old, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-adapters.DeviceTrustTTL-time.Minute)))
-	got, err := devices.Trusted(t.Context(), young, []memberid.ID{m.ID()}, now)
-	require.NoError(t, err)
-	require.Len(t, got, 1, "a trust renewed inside 180 days was ignored")
-	got, err = devices.Trusted(t.Context(), old, []memberid.ID{m.ID()}, now)
-	require.NoError(t, err)
-	require.Empty(t, got, "a trust last renewed over 180 days ago counted with no purge")
+		for range 3 {
+			require.NoError(t, devices.Trust(t.Context(), newDigest(t), []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, lockoutBase))
+		}
+		n, err = devices.TrustPurger().PurgeExpired(t.Context(), now, 1)
+		require.NoError(t, err)
+		require.LessOrEqual(t, n, int64(1), "a batch of 1 deleted more than 1")
+	})
+	// The two purges read their rows by their age index, with no sort, however many dead rows there are (review
+	// M3p: the counter purge used to sort every dead row, NULLs first, on each batch).
+	//
+	// Serial on purpose: the gate bulk-loads rows and runs ANALYZE as the owner; the planner statistics are
+	// shared by every test (see keyset_explain_integration_test.go).
+	t.Run("ThePurgesUseTheirAgeIndexes", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		ctx := t.Context()
+		// The foreign keys point at logins this gate does not create: the owner session skips them (a
+		// planner gate over 60,000 rows, not a test of the keys).
+		seedtest.LoginDeviceBulk(ctx, t, replicaOwner(t))
+		sharedPG.Analyze(t, "identity.login_device_failures")
+		sharedPG.Analyze(t, "identity.login_device_trust")
+
+		now := time.Now().UTC()
+		cases := []struct {
+			name, index string
+			args        map[string]any
+		}{
+			{"PurgeLoginDeviceFailures", "idx_login_device_failures_last_failed", map[string]any{
+				"window_cutoff": now.Add(-15 * time.Minute), "now": now, "batch_size": int32(500)}},
+			{"PurgeLoginDeviceTrust", "idx_login_device_trust_trusted_at", map[string]any{
+				"cutoff": now.Add(-adapters.DeviceTrustTTL), "batch_size": int32(500)}},
+		}
+		for _, tc := range cases {
+			st := pgtest.ShippedStatement(t, "sql/login_devices.sql", tc.name)
+			args := st.Args(t, nil, tc.args)
+			for mode, plan := range map[string]func(pgx.Tx) (string, error){
+				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+			} {
+				dbtx, err := pool.Begin(ctx)
+				require.NoError(t, err)
+				rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
+				got, err := plan(dbtx)
+				require.NoError(t, dbtx.Rollback(ctx))
+				require.NoError(t, err)
+				t.Logf("EXPLAIN %s (%s):\n%s", tc.name, mode, got)
+				require.Contains(t, got, `"Index Name": "`+tc.index+`"`, "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
+				require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts:\n%s", tc.name, mode, got)
+				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
+			}
+		}
+	})
+	// The read ignores a trust last renewed more than 180 days ago, whether or not the purge job has run (F7
+	// re-review N6): the token's own life is renewed by any login's sign-in, so a login whose trust was last
+	// renewed long ago must not count while the worker is down.
+	t.Run("TheReadIgnoresATrustOlderThanTheTokensLife", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
+		_, m := seedLogin(t, "trust-age-"+ids.NewV7().String()[24:]+"@example.test")
+		now := lockoutBase.Add(adapters.DeviceTrustTTL + 24*time.Hour)
+		epoch := lockoutBase.Add(-time.Hour)
+		young, old := newDigest(t), newDigest(t)
+		require.NoError(t, devices.Trust(t.Context(), young, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-adapters.DeviceTrustTTL+time.Minute)))
+		require.NoError(t, devices.Trust(t.Context(), old, []login.TrustGrant{{Login: m.ID(), PasswordSetAt: epoch}}, now.Add(-adapters.DeviceTrustTTL-time.Minute)))
+		got, err := devices.Trusted(t.Context(), young, []memberid.ID{m.ID()}, now)
+		require.NoError(t, err)
+		require.Len(t, got, 1, "a trust renewed inside 180 days was ignored")
+		got, err = devices.Trusted(t.Context(), old, []memberid.ID{m.ID()}, now)
+		require.NoError(t, err)
+		require.Empty(t, got, "a trust last renewed over 180 days ago counted with no purge")
+	})
 }

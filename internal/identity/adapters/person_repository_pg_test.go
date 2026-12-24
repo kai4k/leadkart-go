@@ -62,127 +62,180 @@ func newPerson(t *testing.T, addr string) *person.Person {
 	return p
 }
 
-// SQL-contract: Add writes outbox row identity.person_created.v1 in the
-// same tx as the person row, verified end-to-end via the production
-// forwarder + an in-process Watermill subscriber.
-//
-// (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
-func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
+// TestPersonRepository shares one database between its cases, which run one at a time and seed what they read.
+func TestPersonRepository(t *testing.T) {
 	t.Parallel()
-	fix := newOutboxFixture(t)
-	repo := adapters.NewPersonRepository(fix.pool, pg.NewTransactor(fix.pool))
+	repoFixture(t) // holds the database from the first case to the last
+	// SQL-contract: Add writes outbox row identity.person_created.v1 in the
+	// same tx as the person row, verified end-to-end via the production
+	// forwarder + an in-process Watermill subscriber.
+	//
+	// (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
+	t.Run("Add_PersistsOutboxEventInSameTx", func(t *testing.T) { // arch-test:serial shares the parent's database
+		fix := newOutboxFixture(t)
+		repo := adapters.NewPersonRepository(fix.pool, pg.NewTransactor(fix.pool))
 
-	p := newPerson(t, faketest.New(t).Email("alice"))
-	if err := repo.Add(t.Context(), p); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	msgs := fix.forwardAndWait(t, 1)
-	got := eventTypes(msgs)
-	if len(got) != 1 || got[0] != "identity.person_created.v1" {
-		t.Fatalf("event_types: got %v want [identity.person_created.v1]", got)
-	}
-	// Persons are global — identity has no tenant for a person, so the
-	// outbox writer passes uuid.Nil. Per ADR 0059 C3 + the shared
-	// PublishOutbox contract, global/platform-scoped events carry NO
-	// tenant_id on the wire: the uuid.Nil sentinel was retired precisely so
-	// consumers don't try to resolve "00000000…" as a real tenant, so
-	// PublishOutbox OMITS the tenant_id header when the tenant is Nil.
-	// (Matches platform's unverified_contact C3 assertion — one canon.)
-	if tid := msgs[0].Metadata.Get(messaging.HeaderTenantID); tid != "" {
-		t.Fatalf("tenant_id header: got %q; want empty for a global person (ADR 0059 C3 — no uuid.Nil sentinel on the wire)", tid)
-	}
-}
-
-// SQL-contract: SQLSTATE 23505 from the unique index on the email_lc
-// GENERATED ALWAYS column is translated to person.ErrEmailTaken.
-// Case-insensitive uniqueness is enforced at the SQL layer (the fake
-// approximates it but the generated-column behavior is Postgres-specific).
-//
-// No cross-tenant scan, no process-global mutation.
-func TestPersonRepository_Add_DuplicateEmail_ReturnsErrEmailTaken(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-
-	first := newPerson(t, "dup@example.test")
-	if err := repo.Add(ctx, first); err != nil {
-		t.Fatalf("first Add: %v", err)
-	}
-
-	second := newPerson(t, "dup@example.test")
-	err := repo.Add(ctx, second)
-	if !errors.Is(err, person.ErrEmailTaken) {
-		t.Fatalf("expected ErrEmailTaken, got %v", err)
-	}
-}
-
-// SQL-contract: GetByEmail resolves through the email_lc GENERATED
-// ALWAYS column index — the lookup path is SQL-specific (the fake
-// approximates by normalising in-memory).
-func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-
-	p := newPerson(t, "router@example.test")
-	if err := repo.Add(ctx, p); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	addr, _ := email.New("router@example.test")
-	got, err := repo.GetByEmail(ctx, addr)
-	if err != nil {
-		t.Fatalf("GetByEmail: %v", err)
-	}
-	if got.ID() != p.ID() {
-		t.Fatalf("id round-trip: got %q want %q", got.ID(), p.ID())
-	}
-}
-
-// SQL-contract (ADR 0078): an email change is written by UpdateByID and found by the
-// new address only; a change to an address another person holds is the unique index's
-// refusal, translated to person.ErrEmailTaken, and writes nothing.
-func TestPersonRepository_UpdateByID_EmailChangeRoundTripAndTakenAddress(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-
-	p := newPerson(t, "change-from@example.test")
-	other := newPerson(t, "change-held@example.test")
-	for _, x := range []*person.Person{p, other} {
-		if err := repo.Add(ctx, x); err != nil {
+		p := newPerson(t, faketest.New(t).Email("alice"))
+		if err := repo.Add(t.Context(), p); err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-	}
-	change := func(to string) error {
-		addr, err := email.New(to)
+
+		msgs := fix.forwardAndWait(t, 1)
+		got := eventTypes(msgs)
+		if len(got) != 1 || got[0] != "identity.person_created.v1" {
+			t.Fatalf("event_types: got %v want [identity.person_created.v1]", got)
+		}
+		// Persons are global — identity has no tenant for a person, so the
+		// outbox writer passes uuid.Nil. Per ADR 0059 C3 + the shared
+		// PublishOutbox contract, global/platform-scoped events carry NO
+		// tenant_id on the wire: the uuid.Nil sentinel was retired precisely so
+		// consumers don't try to resolve "00000000…" as a real tenant, so
+		// PublishOutbox OMITS the tenant_id header when the tenant is Nil.
+		// (Matches platform's unverified_contact C3 assertion — one canon.)
+		if tid := msgs[0].Metadata.Get(messaging.HeaderTenantID); tid != "" {
+			t.Fatalf("tenant_id header: got %q; want empty for a global person (ADR 0059 C3 — no uuid.Nil sentinel on the wire)", tid)
+		}
+	})
+	// SQL-contract: SQLSTATE 23505 from the unique index on the email_lc
+	// GENERATED ALWAYS column is translated to person.ErrEmailTaken.
+	// Case-insensitive uniqueness is enforced at the SQL layer (the fake
+	// approximates it but the generated-column behavior is Postgres-specific).
+	//
+	// No cross-tenant scan, no process-global mutation.
+	t.Run("Add_DuplicateEmail_ReturnsErrEmailTaken", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+		ctx := t.Context()
+
+		first := newPerson(t, "dup@example.test")
+		if err := repo.Add(ctx, first); err != nil {
+			t.Fatalf("first Add: %v", err)
+		}
+
+		second := newPerson(t, "dup@example.test")
+		err := repo.Add(ctx, second)
+		if !errors.Is(err, person.ErrEmailTaken) {
+			t.Fatalf("expected ErrEmailTaken, got %v", err)
+		}
+	})
+	// SQL-contract: GetByEmail resolves through the email_lc GENERATED
+	// ALWAYS column index — the lookup path is SQL-specific (the fake
+	// approximates by normalising in-memory).
+	t.Run("GetByEmail_ResolvesViaGeneratedColumn", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+		ctx := t.Context()
+
+		p := newPerson(t, "router@example.test")
+		if err := repo.Add(ctx, p); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+
+		addr, _ := email.New("router@example.test")
+		got, err := repo.GetByEmail(ctx, addr)
 		if err != nil {
+			t.Fatalf("GetByEmail: %v", err)
+		}
+		if got.ID() != p.ID() {
+			t.Fatalf("id round-trip: got %q want %q", got.ID(), p.ID())
+		}
+	})
+	// SQL-contract (ADR 0078): an email change is written by UpdateByID and found by the
+	// new address only; a change to an address another person holds is the unique index's
+	// refusal, translated to person.ErrEmailTaken, and writes nothing.
+	t.Run("UpdateByID_EmailChangeRoundTripAndTakenAddress", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+		ctx := t.Context()
+
+		p := newPerson(t, "change-from@example.test")
+		other := newPerson(t, "change-held@example.test")
+		for _, x := range []*person.Person{p, other} {
+			if err := repo.Add(ctx, x); err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+		}
+		change := func(to string) error {
+			addr, err := email.New(to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+				return true, p2.ChangeEmail(addr, person.EmailChange{By: other.ID()}, testNow)
+			})
+		}
+		if err := change("change-to@example.test"); err != nil {
+			t.Fatalf("change: %v", err)
+		}
+		moved, _ := email.New("change-to@example.test")
+		if got, err := repo.GetByEmail(ctx, moved); err != nil || got.ID() != p.ID() {
+			t.Fatalf("by the new address: %v, %v", got, err)
+		}
+		if _, err := repo.GetByEmail(ctx, mustEmailAddr(t, "change-from@example.test")); !errors.Is(err, person.ErrNotFound) {
+			t.Fatalf("by the old address: %v, want ErrNotFound", err)
+		}
+		if err := change("change-held@example.test"); !errors.Is(err, person.ErrEmailTaken) {
+			t.Fatalf("an address another person holds: %v, want ErrEmailTaken", err)
+		}
+		if got, err := repo.GetByID(ctx, p.ID()); err != nil || got.Email() != moved {
+			t.Fatalf("a refused change wrote: %v, %v", got.Email(), err)
+		}
+	})
+	// SQL-contract: the person's current sessions (current_sessions, one per company: one device
+	// per login) are written by StartSession, read back by every load (the login's email lookup
+	// included); a start replaces only the same company's entry, and EndSession removes it; a new
+	// person has none ('{}').
+	t.Run("UpdateByID_CurrentSessionsRoundTrip", func(t *testing.T) { // arch-test:serial shares the parent's database
+		pool := repoFixture(t)
+		repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
+		ctx := t.Context()
+
+		p := newPerson(t, "one-device-"+ids.NewV7().String()[24:]+"@example.test")
+		if err := repo.Add(ctx, p); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		if got, err := repo.GetByID(ctx, p.ID()); err != nil || len(got.Sessions()) != 0 {
+			t.Fatalf("a new person: sessions %v (%v), want none", got.Sessions(), err)
+		}
+		const x, z = "0190a000-0000-7000-8000-00000000f0b1", "0190a000-0000-7000-8000-00000000f0c1"
+		steps := []struct {
+			session person.SessionID
+			in      string
+			want    map[string]person.SessionID
+		}{
+			{"0190a000-0000-7000-8000-00000000f0a1", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1"}},
+			{"0190a000-0000-7000-8000-00000000f0a2", z, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1", z: "0190a000-0000-7000-8000-00000000f0a2"}},
+			{"0190a000-0000-7000-8000-00000000f0a3", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3", z: "0190a000-0000-7000-8000-00000000f0a2"}},
+		}
+		readBack := func(want map[string]person.SessionID) {
+			t.Helper()
+			byID, err := repo.GetByID(ctx, p.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			byEmail, err := repo.GetByEmail(ctx, p.Email())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(byID.Sessions(), want) || !maps.Equal(byEmail.Sessions(), want) {
+				t.Fatalf("read back %v / %v, want %v", byID.Sessions(), byEmail.Sessions(), want)
+			}
+		}
+		for _, st := range steps {
+			if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+				return true, p2.StartSession(st.session, person.SessionCompany{TenantID: st.in, MembershipID: "0190a000-0000-7000-8000-00000000f0d1"}, testNow)
+			}); err != nil {
+				t.Fatalf("StartSession %s: %v", st.session, err)
+			}
+			readBack(st.want)
+		}
+		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+			return p2.EndSession("0190a000-0000-7000-8000-00000000f0a2", testNow), nil
+		}); err != nil {
 			t.Fatal(err)
 		}
-		return repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-			return true, p2.ChangeEmail(addr, person.EmailChange{By: other.ID()}, testNow)
-		})
-	}
-	if err := change("change-to@example.test"); err != nil {
-		t.Fatalf("change: %v", err)
-	}
-	moved, _ := email.New("change-to@example.test")
-	if got, err := repo.GetByEmail(ctx, moved); err != nil || got.ID() != p.ID() {
-		t.Fatalf("by the new address: %v, %v", got, err)
-	}
-	if _, err := repo.GetByEmail(ctx, mustEmailAddr(t, "change-from@example.test")); !errors.Is(err, person.ErrNotFound) {
-		t.Fatalf("by the old address: %v, want ErrNotFound", err)
-	}
-	if err := change("change-held@example.test"); !errors.Is(err, person.ErrEmailTaken) {
-		t.Fatalf("an address another person holds: %v, want ErrEmailTaken", err)
-	}
-	if got, err := repo.GetByID(ctx, p.ID()); err != nil || got.Email() != moved {
-		t.Fatalf("a refused change wrote: %v, %v", got.Email(), err)
-	}
+		readBack(map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3"})
+	})
 }
 
 func mustEmailAddr(t *testing.T, s string) email.Address {
@@ -192,61 +245,4 @@ func mustEmailAddr(t *testing.T, s string) email.Address {
 		t.Fatal(err)
 	}
 	return a
-}
-
-// SQL-contract: the person's current sessions (current_sessions, one per company: one device
-// per login) are written by StartSession, read back by every load (the login's email lookup
-// included); a start replaces only the same company's entry, and EndSession removes it; a new
-// person has none ('{}').
-func TestPersonRepository_UpdateByID_CurrentSessionsRoundTrip(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-
-	p := newPerson(t, "one-device-"+ids.NewV7().String()[24:]+"@example.test")
-	if err := repo.Add(ctx, p); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	if got, err := repo.GetByID(ctx, p.ID()); err != nil || len(got.Sessions()) != 0 {
-		t.Fatalf("a new person: sessions %v (%v), want none", got.Sessions(), err)
-	}
-	const x, z = "0190a000-0000-7000-8000-00000000f0b1", "0190a000-0000-7000-8000-00000000f0c1"
-	steps := []struct {
-		session person.SessionID
-		in      string
-		want    map[string]person.SessionID
-	}{
-		{"0190a000-0000-7000-8000-00000000f0a1", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1"}},
-		{"0190a000-0000-7000-8000-00000000f0a2", z, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1", z: "0190a000-0000-7000-8000-00000000f0a2"}},
-		{"0190a000-0000-7000-8000-00000000f0a3", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3", z: "0190a000-0000-7000-8000-00000000f0a2"}},
-	}
-	readBack := func(want map[string]person.SessionID) {
-		t.Helper()
-		byID, err := repo.GetByID(ctx, p.ID())
-		if err != nil {
-			t.Fatal(err)
-		}
-		byEmail, err := repo.GetByEmail(ctx, p.Email())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !maps.Equal(byID.Sessions(), want) || !maps.Equal(byEmail.Sessions(), want) {
-			t.Fatalf("read back %v / %v, want %v", byID.Sessions(), byEmail.Sessions(), want)
-		}
-	}
-	for _, st := range steps {
-		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-			return true, p2.StartSession(st.session, person.SessionCompany{TenantID: st.in, MembershipID: "0190a000-0000-7000-8000-00000000f0d1"}, testNow)
-		}); err != nil {
-			t.Fatalf("StartSession %s: %v", st.session, err)
-		}
-		readBack(st.want)
-	}
-	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-		return p2.EndSession("0190a000-0000-7000-8000-00000000f0a2", testNow), nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	readBack(map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3"})
 }
