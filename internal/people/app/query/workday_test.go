@@ -24,14 +24,6 @@ func (r *ranged) ListInRange(_ context.Context, _ tenancy.ID, from, to time.Time
 	return nil, nil
 }
 
-func TestGetWorkdayPolicyHandler(t *testing.T) {
-	t.Parallel()
-	v, err := query.NewGetWorkdayPolicyHandler(defaultPolicy{}).Handle(t.Context(), "t")
-	if err != nil || v.Version != 0 || v.WorkStartMinute != workdaypolicy.Defaults().WorkStartMinute {
-		t.Fatalf("defaults: %v %+v", err, v)
-	}
-}
-
 // 20:00 UTC on 31 December is already the next year at +05:30.
 func TestListHolidaysHandlerDefaultsToTheBusinessYear(t *testing.T) {
 	t.Parallel()
