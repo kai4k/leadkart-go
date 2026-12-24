@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
+
 package adapters_test
 
 import (
@@ -15,6 +17,7 @@ import (
 
 // The operator's companies list: status filter, name search, keyset page, status counts, and the
 // one-lookup naming of companies by id.
+// SQL-contract: the list query's filters and keyset, the status counts and the by-ids names.
 func TestTenantRepository_ListPageCountsAndNames(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)

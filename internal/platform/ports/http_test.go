@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
-	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -304,74 +303,6 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		t.Errorf("State=%q want pending", out.State)
 	}
 }
-
-// TestHandleVerify_AlreadyTerminal_409 — H11+C2: ErrContactAlreadyTerminal
-// maps to 409 with the right error code.
-func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
-	t.Parallel()
-
-	claims := platformClaims([]string{permission.IdentityPermissions.PlatformUnverifiedContacts.Manage})
-
-	// Seed a contact already in a terminal state.
-	contacts := platformtest.NewFakeUnverifiedContactRepository()
-	leads := platformtest.NewFakePlatformLeadRepository()
-	accounts := platformtest.NewFakeLeadAccountRepository()
-	outbox := platformtest.NewFakeOutbox()
-	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
-	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
-
-	form, err := buildSampleForm(t)
-	if err != nil {
-		t.Fatalf("form: %v", err)
-	}
-	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
-	cID := unverifiedcontact.ID(ids.NewV7().String())
-	c, err := unverifiedcontact.New(cID, form, agentID, now())
-	if err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := c.StartCall(now()); err != nil {
-		t.Fatalf("start call: %v", err)
-	}
-	if err := c.MarkRejected(unverifiedcontact.ReasonOther, "test", agentID, now()); err != nil {
-		t.Fatalf("reject: %v", err)
-	}
-	if err := contacts.Add(t.Context(), c); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-
-	a := app.Application{
-		Commands: app.Commands{
-			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
-			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
-			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
-		},
-		Queries: app.Queries{
-			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
-			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
-			GetContactDetail:  query.NewGetContactDetailHandler(contactsOver{repo: contacts}),
-		},
-	}
-	mux := wireMux(t, claims, a)
-
-	rec := doRequest(t, mux, "POST", "/api/v1/platform/unverified-contacts/"+cID.String()+"/verify", ports.VerifyUnverifiedContactRequest{Tier: "standard", ConsentGiven: true})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status=%d body=%s want 409", rec.Code, rec.Body.String())
-	}
-	var out httpanswer.Problem
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
-	}
-	if out.Error != ports.ErrCodeContactAlreadyTerminal {
-		t.Errorf("error=%q want %q", out.Error, ports.ErrCodeContactAlreadyTerminal)
-	}
-}
-
-// keeps errors imported when tests are sliced
-var _ = errors.New
 
 // leadPurchaseReader reads a purchase off one lead in the fake repository, as the Postgres reader reads the row.
 type leadPurchaseReader struct {

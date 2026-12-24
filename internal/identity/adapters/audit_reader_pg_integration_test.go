@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
+
 package adapters_test
 
 import (
@@ -17,6 +19,7 @@ import (
 )
 
 // The platform-access trail: only the two scope actions, newest first, each filter on its own.
+// SQL-contract: the trail query's action set, optional filters and newest-first order.
 func TestAuditReaderPG_ListPlatformAccessFilters(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
