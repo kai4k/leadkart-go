@@ -74,20 +74,10 @@ func ParseInvoiceListFilter(q url.Values) (query.InvoiceListFilter, error) {
 
 func handleListInvoices(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
+		p, ok := invoicesListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		p, ok := parseInvoiceListPage(w, r, log, tid)
-		if !ok {
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list invoices: resolve scope", err)
-			return
-		}
-		p.Scope = scope
 		page, err := a.Queries.ListInvoices.Handle(r.Context(), p)
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
@@ -103,6 +93,26 @@ func handleListInvoices(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// invoicesListRequest is the query the list runs for r, with the caller's scope; the export replays it.
+func invoicesListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListInvoicesPageQuery, bool) {
+	var none query.ListInvoicesPageQuery
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return none, false
+	}
+	p, ok := parseInvoiceListPage(w, r, log, tid)
+	if !ok {
+		return none, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list invoices: resolve scope", err)
+		return none, false
+	}
+	p.Scope = scope
+	return p, true
 }
 
 // parseInvoiceListPage is the filter plus the list's cursor and page size.

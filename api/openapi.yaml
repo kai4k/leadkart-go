@@ -9957,6 +9957,50 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/invoices/export:
+    post:
+      tags: [orders]
+      summary: Export the issued tax invoices
+      x-required-permissions: [orders.invoices.read, orders.invoices.export]
+      description: |
+        Asks for every row `GET /orders/invoices` would show for these filters and this caller's lead scope,
+        as a CSV or XLSX file built by a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then
+        `GET /api/v1/exports/{id}/file`. Columns: number, invoice date, customer, customer GSTIN, place of
+        supply, taxable value, CGST, SGST, IGST, round off, total, due on, outstanding, status. Takes the
+        list's own query parameters (not `cursor` or `page_size`) with the same errors. The caller's own
+        company only (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation
+        session (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
+        The same ask while it is pending answers the pending id.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: number, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 20 } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: issued_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: issued_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [open, overdue, paid, cancelled] } }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/invoices/{invoiceId}:
     get:
       tags: [orders]

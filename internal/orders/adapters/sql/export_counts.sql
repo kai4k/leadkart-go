@@ -88,3 +88,59 @@ SELECT count(*) FROM (
                          > COALESCE(a.limit_paise, sqlc.narg('default_limit_paise')::bigint)
                     ELSE false END)
     LIMIT  sqlc.arg('row_cap')) capped;
+
+-- The invoices list has three statement shapes (invoice_list.sql), and each is counted from the same start.
+
+-- name: CountInvoicesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.invoices i
+    LEFT   JOIN orders.receivables r ON r.tenant_id = i.tenant_id AND r.document_kind = 'invoice' AND r.document_id = i.id
+    WHERE  i.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+    AND    (sqlc.narg('issued_from')::timestamptz IS NULL OR i.issued_at >= sqlc.narg('issued_from')::timestamptz)
+    AND    (sqlc.narg('issued_to')::timestamptz   IS NULL OR i.issued_at < sqlc.narg('issued_to')::timestamptz)
+    AND    (sqlc.narg('number_seq')::bigint IS NULL OR i.number_seq = sqlc.narg('number_seq')::bigint)
+    AND    (sqlc.arg('number')::text = '' OR upper(i.number_display) = upper(sqlc.arg('number')::text))
+    AND    (sqlc.narg('due_from')::date IS NULL OR COALESCE(r.due_on, i.due_on) >= sqlc.narg('due_from')::date)
+    AND    (sqlc.narg('due_to')::date   IS NULL OR COALESCE(r.due_on, i.due_on) <= sqlc.narg('due_to')::date)
+    AND    (sqlc.narg('paid')::boolean IS NULL
+            OR ((r.document_id IS NOT NULL OR sqlc.narg('paid')::boolean)
+                AND (COALESCE(r.outstanding_paise, i.grand_total_paise) <= 0) = sqlc.narg('paid')::boolean))
+    AND    (sqlc.narg('cancelled')::boolean IS NULL
+            OR EXISTS (SELECT 1 FROM orders.credit_notes c
+                   WHERE c.tenant_id = i.tenant_id AND c.invoice_id = i.id AND c.number_kind = 'cancellation_note') = sqlc.narg('cancelled')::boolean)
+    LIMIT  sqlc.arg('row_cap')) capped;
+
+-- name: CountOpenInvoicesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.receivables r
+    WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    r.document_kind = 'invoice'
+    AND    r.outstanding_paise >= 1
+    AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; names the partial index idx_orders_receivables_tenant_issued
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+    AND    (sqlc.narg('issued_from')::timestamptz IS NULL OR r.issued_at >= sqlc.narg('issued_from')::timestamptz)
+    AND    (sqlc.narg('issued_to')::timestamptz   IS NULL OR r.issued_at < sqlc.narg('issued_to')::timestamptz)
+    AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)
+    AND    (sqlc.narg('due_to')::date   IS NULL OR r.due_on <= sqlc.narg('due_to')::date)
+    AND    NOT EXISTS (SELECT 1 FROM orders.credit_notes c
+                   WHERE c.tenant_id = r.tenant_id AND c.invoice_id = r.document_id AND c.number_kind = 'cancellation_note')
+    LIMIT  sqlc.arg('row_cap')) capped;
+
+-- name: CountCancelledInvoicesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.credit_notes c
+    JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+    WHERE  c.tenant_id = sqlc.arg('tenant_id')
+    AND    c.number_kind = 'cancellation_note'
+    AND    i.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+    AND    (sqlc.narg('issued_from')::timestamptz IS NULL OR i.issued_at >= sqlc.narg('issued_from')::timestamptz)
+    AND    (sqlc.narg('issued_to')::timestamptz   IS NULL OR i.issued_at < sqlc.narg('issued_to')::timestamptz)
+    LIMIT  sqlc.arg('row_cap')) capped;

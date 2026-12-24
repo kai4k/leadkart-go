@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +143,37 @@ func TestOrdersExports_FollowTheOrdersScope(t *testing.T) {
 		require.Len(t, file, c.want, c.who)
 		require.Equal(t, listedColumn(t, f, c.tok, list, "invoice_number"), file, c.who)
 	}
+}
+
+// Each invoice's parts add up to its total in the file, and the file holds the list's rows.
+func TestInvoicesExport_SameRowsAsTheListAndHeadsAddUp(t *testing.T) {
+	t.Parallel()
+	f, _ := hosttest.NewExportsFixture(t, nil)
+	owner := f.RegisterAndLogin(t, "invexport")
+	_, orderID := f.QuoteAndOrder(t, owner.AccessToken, f.SeedLeadAssignedTo(t, owner.TenantID, owner.MembershipID))
+	orderPath := "/api/v1/orders/orders/" + orderID
+	hosttest.PayToken(t, f, owner.AccessToken, orderID, 25000)
+	require.Equal(t, http.StatusOK, f.AuthedJSON(t, http.MethodPost, orderPath+"/confirm", owner.AccessToken, nil).Status)
+	hosttest.EnsureStockHeld(t, f, owner.AccessToken, orderPath)
+	require.Equal(t, http.StatusOK, f.AuthedJSON(t, http.MethodPost, orderPath+"/pack", owner.AccessToken,
+		ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}).Status)
+	require.Equal(t, http.StatusOK, f.AuthedJSON(t, http.MethodPost, orderPath+"/invoice", owner.AccessToken, nil).Status)
+
+	const list, export = "/api/v1/orders/invoices", "/api/v1/orders/invoices/export?format=csv"
+	file := exportedColumn(t, f, owner.AccessToken, export, "Number")
+
+	require.Len(t, file, 1)
+	require.Equal(t, listedColumn(t, f, owner.AccessToken, list, "number_display"), file)
+	require.Empty(t, exportedColumn(t, f, owner.AccessToken, export+"&status=cancelled", "Number"))
+	var sum float64
+	for _, column := range []string{"Taxable value", "CGST", "SGST", "IGST", "Round off"} {
+		v, err := strconv.ParseFloat(exportedColumn(t, f, owner.AccessToken, export, column)[0], 64)
+		require.NoError(t, err)
+		sum += v
+	}
+	total, err := strconv.ParseFloat(exportedColumn(t, f, owner.AccessToken, export, "Total")[0], 64)
+	require.NoError(t, err)
+	require.InDelta(t, total, sum, 0.001)
 }
 
 func TestOrdersExports_SameFiltersAsTheList(t *testing.T) {

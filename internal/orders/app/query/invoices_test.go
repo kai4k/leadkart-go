@@ -27,6 +27,10 @@ func (f *fakeInvoices) ListInvoices(_ context.Context, _ tenancy.ID, q query.Inv
 	return append([]query.InvoiceRowView(nil), f.rows...), nil
 }
 
+func (f *fakeInvoices) CountInvoices(context.Context, tenancy.ID, query.InvoiceReadQuery, int) (int, error) {
+	return len(f.rows), nil
+}
+
 // 00:10 IST on the 10th: the business date is the 10th although UTC is still the 9th.
 var invoiceNow = time.Date(2026, 12, 9, 18, 40, 0, 0, time.UTC)
 

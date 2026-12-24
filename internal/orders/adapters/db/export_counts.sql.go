@@ -11,6 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countCancelledInvoicesCapped = `-- name: CountCancelledInvoicesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.credit_notes c
+    JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+    WHERE  c.tenant_id = $1
+    AND    c.number_kind = 'cancellation_note'
+    AND    i.tenant_id = $1
+    AND    (NOT $2::boolean OR i.customer_lead_id = ANY($3::uuid[]))
+    AND    ($4::uuid IS NULL OR i.customer_lead_id = $4::uuid)
+    AND    ($5::timestamptz IS NULL OR i.issued_at >= $5::timestamptz)
+    AND    ($6::timestamptz   IS NULL OR i.issued_at < $6::timestamptz)
+    LIMIT  $7) capped
+`
+
+type CountCancelledInvoicesCappedParams struct {
+	TenantID       pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	IssuedFrom     pgtype.Timestamptz
+	IssuedTo       pgtype.Timestamptz
+	RowCap         int32
+}
+
+func (q *Queries) CountCancelledInvoicesCapped(ctx context.Context, arg CountCancelledInvoicesCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countCancelledInvoicesCapped,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countCustomerAccountsCapped = `-- name: CountCustomerAccountsCapped :one
 WITH open AS (
     SELECT r.customer_lead_id,
@@ -80,6 +120,116 @@ func (q *Queries) CountCustomerAccountsCapped(ctx context.Context, arg CountCust
 		arg.OverdueBefore,
 		arg.RestrictLeads,
 		arg.LeadIds,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countInvoicesCapped = `-- name: CountInvoicesCapped :one
+
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.invoices i
+    LEFT   JOIN orders.receivables r ON r.tenant_id = i.tenant_id AND r.document_kind = 'invoice' AND r.document_id = i.id
+    WHERE  i.tenant_id = $1
+    AND    (NOT $2::boolean OR i.customer_lead_id = ANY($3::uuid[]))
+    AND    ($4::uuid IS NULL OR i.customer_lead_id = $4::uuid)
+    AND    ($5::timestamptz IS NULL OR i.issued_at >= $5::timestamptz)
+    AND    ($6::timestamptz   IS NULL OR i.issued_at < $6::timestamptz)
+    AND    ($7::bigint IS NULL OR i.number_seq = $7::bigint)
+    AND    ($8::text = '' OR upper(i.number_display) = upper($8::text))
+    AND    ($9::date IS NULL OR COALESCE(r.due_on, i.due_on) >= $9::date)
+    AND    ($10::date   IS NULL OR COALESCE(r.due_on, i.due_on) <= $10::date)
+    AND    ($11::boolean IS NULL
+            OR ((r.document_id IS NOT NULL OR $11::boolean)
+                AND (COALESCE(r.outstanding_paise, i.grand_total_paise) <= 0) = $11::boolean))
+    AND    ($12::boolean IS NULL
+            OR EXISTS (SELECT 1 FROM orders.credit_notes c
+                   WHERE c.tenant_id = i.tenant_id AND c.invoice_id = i.id AND c.number_kind = 'cancellation_note') = $12::boolean)
+    LIMIT  $13) capped
+`
+
+type CountInvoicesCappedParams struct {
+	TenantID       pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	IssuedFrom     pgtype.Timestamptz
+	IssuedTo       pgtype.Timestamptz
+	NumberSeq      *int64
+	Number         string
+	DueFrom        pgtype.Date
+	DueTo          pgtype.Date
+	Paid           *bool
+	Cancelled      *bool
+	RowCap         int32
+}
+
+// The invoices list has three statement shapes (invoice_list.sql), and each is counted from the same start.
+func (q *Queries) CountInvoicesCapped(ctx context.Context, arg CountInvoicesCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countInvoicesCapped,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.NumberSeq,
+		arg.Number,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.Paid,
+		arg.Cancelled,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOpenInvoicesCapped = `-- name: CountOpenInvoicesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.receivables r
+    WHERE  r.tenant_id = $1
+    AND    r.document_kind = 'invoice'
+    AND    r.outstanding_paise >= 1
+    AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; names the partial index idx_orders_receivables_tenant_issued
+    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+    AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
+    AND    ($5::timestamptz IS NULL OR r.issued_at >= $5::timestamptz)
+    AND    ($6::timestamptz   IS NULL OR r.issued_at < $6::timestamptz)
+    AND    ($7::date IS NULL OR r.due_on >= $7::date)
+    AND    ($8::date   IS NULL OR r.due_on <= $8::date)
+    AND    NOT EXISTS (SELECT 1 FROM orders.credit_notes c
+                   WHERE c.tenant_id = r.tenant_id AND c.invoice_id = r.document_id AND c.number_kind = 'cancellation_note')
+    LIMIT  $9) capped
+`
+
+type CountOpenInvoicesCappedParams struct {
+	TenantID       pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	IssuedFrom     pgtype.Timestamptz
+	IssuedTo       pgtype.Timestamptz
+	DueFrom        pgtype.Date
+	DueTo          pgtype.Date
+	RowCap         int32
+}
+
+func (q *Queries) CountOpenInvoicesCapped(ctx context.Context, arg CountOpenInvoicesCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenInvoicesCapped,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.RowCap,
 	)
 	var count int64
 	err := row.Scan(&count)

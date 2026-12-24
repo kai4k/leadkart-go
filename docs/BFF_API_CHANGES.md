@@ -2499,3 +2499,13 @@ One new route, nothing else changes. It takes the list's own query (no `cursor` 
 | `POST /purchase/payables/export` | `purchase.payments.read` and `purchase.payments.export` | Offer Export on Payables to those who hold both; send the list's filters. |
 
 Refusals are those of 5hh. The file has no supplier GSTIN, paid amount or debited amount: the list does not carry them.
+
+## 5ll. Invoices export (branch `feat/gst-exports-wave-a`)
+
+One new route, nothing else changes. It takes the list's own query (no `cursor` or `page_size`) plus `format=csv|xlsx`, answers `202 {id}`, and is downloaded as in 5cb.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `POST /orders/invoices/export` | `orders.invoices.read` and `orders.invoices.export` | Offer Export on Invoices to those who hold both; send the list's filters. |
+
+Refusals are those of 5hh. The file has no seller GSTIN: the list does not carry it.

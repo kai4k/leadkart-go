@@ -65,6 +65,60 @@ func (s *InvoiceListReader) ListInvoices(ctx context.Context, tenantID tenancy.I
 	return out, nil
 }
 
+// CountInvoices counts the rows ListInvoices would page through, at most limit.
+func (s *InvoiceListReader) CountInvoices(ctx context.Context, tenantID tenancy.ID, q query.InvoiceReadQuery, limit int) (int, error) {
+	params, err := invoiceCountParams(tenantID, q, limit)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		switch p := params.(type) {
+		case db.CountInvoicesCappedParams:
+			n, qerr = s.q.WithTx(tx).CountInvoicesCapped(ctx, p)
+		case db.CountOpenInvoicesCappedParams:
+			n, qerr = s.q.WithTx(tx).CountOpenInvoicesCapped(ctx, p)
+		case db.CountCancelledInvoicesCappedParams:
+			n, qerr = s.q.WithTx(tx).CountCancelledInvoicesCapped(ctx, p)
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders invoices: count: %w", qerr)
+		}
+		return nil
+	})
+	return int(n), err
+}
+
+// invoiceCountParams binds the count of the statement the list would run for q.
+func invoiceCountParams(tenantID tenancy.ID, q query.InvoiceReadQuery, limit int) (any, error) {
+	q.Sort.Dir = listquery.Desc
+	params, err := invoicePageParams(tenantID, q, pagination.Cursor{}, limit)
+	if err != nil {
+		return nil, err
+	}
+	rowCap := int32(limit) //nolint:gosec // the export cap + 1
+	switch p := params.(type) {
+	case db.ListOpenInvoicesDescParams:
+		return db.CountOpenInvoicesCappedParams{
+			TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+			IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo, DueFrom: p.DueFrom, DueTo: p.DueTo, RowCap: rowCap,
+		}, nil
+	case db.ListCancelledInvoicesDescParams:
+		return db.CountCancelledInvoicesCappedParams{
+			TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+			IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo, RowCap: rowCap,
+		}, nil
+	case db.ListInvoicesDescParams:
+		return db.CountInvoicesCappedParams{
+			TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+			IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo, NumberSeq: p.NumberSeq, Number: p.Number,
+			DueFrom: p.DueFrom, DueTo: p.DueTo, Paid: p.Paid, Cancelled: p.Cancelled, RowCap: rowCap,
+		}, nil
+	}
+	return nil, fmt.Errorf("orders invoices: no count statement for %T", params)
+}
+
 // invoicePageParams picks the statement for q and binds it. An empty cursor binds the sentinel every row
 // follows in the sort's direction, so the keyset is a plain row comparison the walk starts from.
 //

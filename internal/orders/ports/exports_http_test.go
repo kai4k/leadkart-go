@@ -75,7 +75,7 @@ func TestOrdersListRequest_IsTheListsParser(t *testing.T) {
 		claimsVerifier{&jwt.Claims{
 			RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()}, SecurityStamp: "s", FamilyID: uuid.NewString(),
 			MembershipID: uuid.NewString(), TenantID: tid.String(), TenantSlug: "acme",
-			Permissions: []string{perms.Orders.Read, perms.Orders.ReadAll, perms.Orders.Export, perms.Payments.Read, perms.Payments.Export},
+			Permissions: []string{perms.Orders.Read, perms.Orders.ReadAll, perms.Orders.Export, perms.Payments.Read, perms.Payments.Export, perms.Invoices.Read, perms.Invoices.Export},
 		}}, freshStamps{}, tablehttp.NewExporter(log, time.Now), neverAsked{})
 
 	call := func(method, target string) (int, string) {
@@ -92,6 +92,7 @@ func TestOrdersListRequest_IsTheListsParser(t *testing.T) {
 		"/api/v1/orders/orders":            {"status=nope", "placed_from=2027-13-01", "sort=bogus", "customer=ab"},
 		"/api/v1/orders/receivables":       {"status=nope", "bucket=nope", "outstanding_min=-1", "cheque_in_hand=yes"},
 		"/api/v1/orders/customer-accounts": {"sort=bogus", "customer=ab"},
+		"/api/v1/orders/invoices":          {"status=nope", "issued_from=2027-13-01", "sort=bogus", "customer=ab"},
 	} {
 		for _, q := range bad {
 			listCode, listErr := call(http.MethodGet, list+"?"+q)

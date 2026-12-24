@@ -13,8 +13,8 @@ import (
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// NewOrdersLists builds the Orders, Due and Customers lists with their scope. The API serves them and
-// the worker writes their export files, so both take them from here; only those three queries are set.
+// NewOrdersLists builds the Orders, Due, Customers and Invoices lists with their scope. The API serves them and
+// the worker writes their export files, so both take them from here; only those four queries are set.
 func NewOrdersLists(tx *pg.Transactor, now func() time.Time, team ordersquery.TeamReader) ordersapp.Application {
 	pool := tx.Pool()
 	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
@@ -31,6 +31,8 @@ func NewOrdersLists(tx *pg.Transactor, now func() time.Time, team ordersquery.Te
 				ordersquery.WithTeam(team), measure),
 			ListCustomerAccounts: ordersquery.NewListCustomerAccountsHandler(ordersadapters.NewCustomerAccountRepository(pool, tx), leads, customers, businessDay,
 				ordersquery.WithTeam(team)),
+			ListInvoices: ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), leads, customers, businessDay,
+				ordersquery.WithClock(now), measure),
 		},
 	}
 }

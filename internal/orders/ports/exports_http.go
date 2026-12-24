@@ -18,6 +18,7 @@ const (
 	ordersExportRoute           = "POST /api/v1/orders/orders/export"
 	receivablesExportRoute      = "POST /api/v1/orders/receivables/export"
 	customerAccountsExportRoute = "POST /api/v1/orders/customer-accounts/export"
+	invoicesExportRoute         = "POST /api/v1/orders/invoices/export"
 )
 
 // listExport fills what every orders export shares: the caller's audit row and company clock.
@@ -93,7 +94,26 @@ func customerAccountsExport(log *slog.Logger, a app.Application) tablehttp.ListE
 	})
 }
 
-// addExportRoutes registers the three lists' export routes: the list's read permission and its export one.
+func invoicesExport(log *slog.Logger, a app.Application) tablehttp.ListExport[query.InvoiceRowView, query.ListInvoicesPageQuery] {
+	p := permission.IdentityPermissions.Orders.Invoices
+	return listExport(a, tablehttp.ListExport[query.InvoiceRowView, query.ListInvoicesPageQuery]{
+		Route: invoicesExportRoute, Name: "Invoices", Stem: "invoices", Permissions: []string{p.Export, p.Read},
+		Spec: invoicesSpec, TextParams: []string{"customer", "number"}, Columns: invoiceExportColumns,
+		Request: func(w http.ResponseWriter, r *http.Request) (query.ListInvoicesPageQuery, bool) {
+			return invoicesListRequest(w, r, log, a)
+		},
+		Count: a.Queries.ListInvoices.Count,
+		Page: func(ctx context.Context, q query.ListInvoicesPageQuery) ([]query.InvoiceRowView, string, error) {
+			page, err := a.Queries.ListInvoices.Handle(ctx, q)
+			if !page.HasMore {
+				page.NextCursor = ""
+			}
+			return page.Items, page.NextCursor, err
+		},
+	})
+}
+
+// addExportRoutes registers the four lists' export routes: the list's read permission and its export one.
 func addExportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	p := permission.IdentityPermissions.Orders
 	orderRead := authn.RequirePermission(verifier, stampValidator, p.Orders.Read)
@@ -101,6 +121,11 @@ func addExportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 	paymentRead := authn.RequirePermission(verifier, stampValidator, p.Payments.Read)
 	paymentExport := authn.RequirePermission(verifier, stampValidator, p.Payments.Export)
 
+	invoiceRead := authn.RequirePermission(verifier, stampValidator, p.Invoices.Read)
+	invoiceExport := authn.RequirePermission(verifier, stampValidator, p.Invoices.Export)
+
+	mux.Handle("POST /api/v1/orders/invoices/export",
+		authn.RejectTenantScope(invoiceRead(invoiceExport(invoicesExport(log, a).Handler(exporter, requests)))))
 	mux.Handle("POST /api/v1/orders/orders/export",
 		authn.RejectTenantScope(orderRead(orderExport(ordersExport(log, a).Handler(exporter, requests)))))
 	mux.Handle("POST /api/v1/orders/receivables/export",
@@ -109,12 +134,13 @@ func addExportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 		authn.RejectTenantScope(paymentRead(paymentExport(customerAccountsExport(log, a).Handler(exporter, requests)))))
 }
 
-// ExportBuilders are the builders of the three lists' files, for the export job and the download.
+// ExportBuilders are the builders of the four lists' files, for the export job and the download.
 func ExportBuilders(exporter *tablehttp.Exporter, a app.Application, log *slog.Logger) []tablehttp.Builder {
 	return []tablehttp.Builder{
 		ordersExport(log, a).Builder(exporter),
 		receivablesExport(log, a).Builder(exporter),
 		customerAccountsExport(log, a).Builder(exporter),
+		invoicesExport(log, a).Builder(exporter),
 	}
 }
 

@@ -84,3 +84,31 @@ func customerAccountExportColumns(int) []tablehttp.Column[query.CustomerAccountR
 		exportColumn("credit_to_apply", "Credit to apply", tablehttp.KindMoney, 3, func(v row) tablehttp.Cell { return tablehttp.Money(v.CreditToApplyPaise) }),
 	}
 }
+
+// invoiceStatusLabels are the words the web shows for where an invoice's money stands.
+var invoiceStatusLabels = map[query.InvoiceStatus]string{
+	query.InvoiceOpen: "Open", query.InvoiceOverdue: "Overdue", query.InvoicePaid: "Paid", query.InvoiceCancelled: "Cancelled",
+}
+
+func invoiceExportColumns(offsetMinutes int) []tablehttp.Column[query.InvoiceRowView] {
+	type row = query.InvoiceRowView
+	money := func(key, label string, priority int, paise func(row) int64) tablehttp.Column[row] {
+		return exportColumn(key, label, tablehttp.KindMoney, priority, func(v row) tablehttp.Cell { return tablehttp.Money(paise(v)) })
+	}
+	return []tablehttp.Column[row]{
+		exportColumn("number", "Number", tablehttp.KindText, 1, func(v row) tablehttp.Cell { return tablehttp.Text(v.Number) }),
+		exportColumn("invoice_date", "Invoice date", tablehttp.KindDate, 2, func(v row) tablehttp.Cell { return businessDate(v.IssuedAt, offsetMinutes) }),
+		exportColumn("customer", "Customer", tablehttp.KindText, 1, func(v row) tablehttp.Cell { return tablehttp.Text(v.CustomerName) }),
+		exportColumn("gstin", "Customer GSTIN", tablehttp.KindText, 2, func(v row) tablehttp.Cell { return tablehttp.Text(v.BuyerGSTIN) }),
+		exportColumn("place_of_supply", "Place of supply", tablehttp.KindText, 3, func(v row) tablehttp.Cell { return tablehttp.Text(v.PlaceOfSupply) }),
+		money("taxable", "Taxable value", 2, func(v row) int64 { return v.TaxablePaise }),
+		money("cgst", "CGST", 3, func(v row) int64 { return v.CGSTPaise }),
+		money("sgst", "SGST", 3, func(v row) int64 { return v.SGSTPaise }),
+		money("igst", "IGST", 3, func(v row) int64 { return v.IGSTPaise }),
+		money("round_off", "Round off", 3, func(v row) int64 { return v.RoundOffPaise }),
+		money("total", "Total", 1, func(v row) int64 { return v.GrandTotalPaise }),
+		exportColumn("due_on", "Due on", tablehttp.KindDate, 2, func(v row) tablehttp.Cell { return tablehttp.Date(v.DueOn) }),
+		money("outstanding", "Outstanding", 1, func(v row) int64 { return v.OutstandingPaise }),
+		exportColumn("status", "Status", tablehttp.KindText, 2, func(v row) tablehttp.Cell { return tablehttp.Text(invoiceStatusLabels[v.Status]) }),
+	}
+}

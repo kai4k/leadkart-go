@@ -118,6 +118,11 @@ func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
 					keyset = "ROW(issued_at, " + id + ") " + dir.cmp + " ROW("
 				}
 				requireInvoiceWalk(t, plan, c.index, keyset, c.sorts)
+				count, err := adapters.InvoicesCountParams(tenancy.ID(tid), q, 100_001)
+				require.NoError(t, err)
+				counted := listPlan(t, tenancy.ID(tid), "sql/export_counts.sql",
+					strings.Replace(strings.TrimSuffix(strings.TrimSuffix(statement, "Desc"), "Asc"), "List", "Count", 1)+"Capped", count)
+				require.NotContains(t, counted, `"Node Type": "Seq Scan"`, counted)
 				if c.index == cancelled {
 					require.NotContains(t, pgtest.IndexNames(plan), issued, plan)
 				}
