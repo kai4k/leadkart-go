@@ -57,6 +57,12 @@ func NewTxRigWith(t *testing.T, name string, opts FulfilmentOptions) TxRig {
 	return newTxRigOn(t, f, reg, f.Pool, opts)
 }
 
+// NewTxRigAt runs the same stack on a fixture the test composed (the documents tests add their module).
+func NewTxRigAt(t *testing.T, f HTTPFixture, name string) TxRig {
+	t.Helper()
+	return newTxRigOn(t, f, f.RegisterAndLogin(t, name), f.Pool, FulfilmentOptions{})
+}
+
 // newTxRigOn starts the stack on pool (a test may give it a pool of its own).
 func newTxRigOn(t *testing.T, f HTTPFixture, reg RegisteredTenant, pool *pgxpool.Pool, opts FulfilmentOptions) TxRig {
 	t.Helper()

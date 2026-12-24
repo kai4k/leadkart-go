@@ -60,6 +60,15 @@ func (l Letterheads) Letterhead(ctx context.Context, tenantID tenancy.ID, day ti
 	if err != nil {
 		return printdoc.Letterhead{}, fmt.Errorf("print settings: %w", err)
 	}
+	return l.build(ctx, tenantID, company, licences, settings)
+}
+
+// Snapshot is the letterhead of a seller as a document recorded it at issue.
+func (l Letterheads) Snapshot(ctx context.Context, tenantID tenancy.ID, s query.SellerFacts) (printdoc.Letterhead, error) {
+	return l.build(ctx, tenantID, s.Company, s.Licences, s.Print)
+}
+
+func (l Letterheads) build(ctx context.Context, tenantID tenancy.ID, company query.CompanyFacts, licences []query.LicenceFacts, settings query.PrintFacts) (_ printdoc.Letterhead, err error) {
 	head := printdoc.Letterhead{
 		LegalName: company.LegalName, DisplayName: company.DisplayName,
 		AddressLines: companyAddress(company),

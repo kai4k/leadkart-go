@@ -2309,7 +2309,19 @@ All additive: new optional parameters.
 | `date_from` / `date_to` on `GET /purchase/orders` (day raised) and `/purchase/goods-receipts` (day received); `bill_from` / `bill_to` on `/purchase/bills` | 400 `invalid_<date\|bill>_from` / `_to` / `_range` | Date-range filter; both ends inclusive, either may be left out. |
 | `q` on `/purchase/bills` and `/purchase/goods-receipts` also matches the start of the supplier's invoice or challan number | 400 `search_too_broad` over 200 documents | Say so in the search box's label. |
 
-## 5ee. Cancel a goods receipt (branch `feat/pbi-18-cancel-receipt`; PBI-18)
+## 5ee. Sales documents (PBI-11)
+
+The document routes (`GET /documents/{kindId}/{sourceId}/pdf` and the share links) take four more kinds. No new route.
+
+| `kindId` / `sourceId` | Permission | What the BFF must do |
+|---|---|---|
+| `invoice` / invoice id, `credit-note` / credit or cancellation note id | `orders.invoices.read` | Offer Print, Download and Share on the invoice and each note. |
+| `receipt` / receipt id | `orders.payments.read` | A cancelled receipt prints a "Cancelled" band. |
+| `packing-slip` / consignment note id | `dispatch.consignment_notes.read` | `409 document_not_ready` while the order has no invoice or the note is withdrawn. |
+
+All four follow the caller's lead scope (`404 document_not_found` outside it). Invoices, credit notes and receipts are archived by the worker at issue.
+
+## 5ff. Cancel a goods receipt (branch `feat/pbi-18-cancel-receipt`; PBI-18)
 
 All additive.
 

@@ -489,6 +489,30 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** none needed: the overdue scan raises it again while the task stays open.
 - **Tell:** nobody.
 
+### documents.subscribers.PrerenderInvoice
+
+- **Does:** on `orders.invoice_issued.v1`, renders the invoice to PDF and archives it.
+- **Missed:** nothing is lost: the first **Print**, **Download** or **Share** renders it then.
+- **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<invoice_id>';`
+- **Remedy:** none needed once the renderer (Gotenberg) and the object store answer again.
+- **Tell:** nobody.
+
+### documents.subscribers.PrerenderCreditNote
+
+- **Does:** on `orders.credit_note_issued.v1`, renders the credit note to PDF and archives it.
+- **Missed:** nothing is lost: the first **Print**, **Download** or **Share** renders it then.
+- **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<credit_note_id>';`
+- **Remedy:** none needed once the renderer (Gotenberg) and the object store answer again.
+- **Tell:** nobody.
+
+### documents.subscribers.PrerenderReceipt
+
+- **Does:** on `orders.receipt_recorded.v2`, renders the receipt to PDF and archives it.
+- **Missed:** nothing is lost: the first **Print**, **Download** or **Share** renders it then.
+- **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<receipt_id>';`
+- **Remedy:** none needed once the renderer (Gotenberg) and the object store answer again.
+- **Tell:** nobody.
+
 ### orders.subscribers.AutoInvoice
 
 - **Does:** on `orders.order_packed.v1`, invoices the order (packed → invoiced) with the next gapless number.
