@@ -74,11 +74,12 @@ func newWorkItemView(w *workitem.WorkItem) WorkItemView {
 
 // DashboardView is the read-side projection of the dashboard counts.
 type DashboardView struct {
-	Today          int
-	Upcoming       int
-	Overdue        int
-	CompletedToday int
-	TotalPending   int
+	Today           int
+	Upcoming        int
+	Overdue         int
+	CompletedToday  int
+	TotalPending    int
+	TotalInProgress int
 }
 
 // ----- GetWorkItem ---------------------------------------------------------
@@ -213,10 +214,11 @@ func (h DashboardHandler) Handle(ctx context.Context, q DashboardQuery) (Dashboa
 		return DashboardView{}, fmt.Errorf("tasks dashboard: counts: %w", err)
 	}
 	return DashboardView{
-		Today:          counts.Today,
-		Upcoming:       counts.Upcoming,
-		Overdue:        counts.Overdue,
-		CompletedToday: counts.CompletedToday,
-		TotalPending:   counts.TotalPending,
+		Today:           counts.Today,
+		Upcoming:        counts.Upcoming,
+		Overdue:         counts.Overdue,
+		CompletedToday:  counts.CompletedToday,
+		TotalPending:    counts.TotalPending,
+		TotalInProgress: counts.TotalInProgress,
 	}, nil
 }

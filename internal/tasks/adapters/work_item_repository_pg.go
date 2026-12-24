@@ -327,11 +327,12 @@ func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenanc
 			return fmt.Errorf("tasks repo: dashboard counts: %w", err)
 		}
 		out = workitem.DashboardCounts{
-			Today:          int(row.Today),
-			Upcoming:       int(row.Upcoming),
-			Overdue:        int(row.Overdue),
-			CompletedToday: int(row.CompletedToday),
-			TotalPending:   int(row.TotalPending),
+			Today:           int(row.Today),
+			Upcoming:        int(row.Upcoming),
+			Overdue:         int(row.Overdue),
+			CompletedToday:  int(row.CompletedToday),
+			TotalPending:    int(row.TotalPending),
+			TotalInProgress: int(row.TotalInProgress),
 		}
 		return nil
 	})

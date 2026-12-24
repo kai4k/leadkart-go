@@ -131,9 +131,10 @@ type ListWorkItemAssignmentsResponse struct {
 
 // DashboardResponse is the wire shape for GET /api/v1/tasks/work-items/dashboard.
 type DashboardResponse struct {
-	Today          int `json:"today"`
-	Upcoming       int `json:"upcoming"`
-	Overdue        int `json:"overdue"`
-	CompletedToday int `json:"completed_today"`
-	TotalPending   int `json:"total_pending"`
+	Today           int `json:"today"`
+	Upcoming        int `json:"upcoming"`
+	Overdue         int `json:"overdue"`
+	CompletedToday  int `json:"completed_today"`
+	TotalPending    int `json:"total_pending"`
+	TotalInProgress int `json:"total_in_progress"`
 }
