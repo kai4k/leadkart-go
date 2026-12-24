@@ -22,7 +22,7 @@ Paths are under `internal/documents/` unless they start with `host/`. One line p
 | adapters/file_repository_pg_integration_test.go | keep | our SQL: round trip, other tenant is not found |
 | adapters/rendition_repository_pg_integration_test.go | keep | our SQL and the two-racers-one-rendition race |
 | adapters/rendition_reads_explain_integration_test.go | keep | index use |
-| adapters/share_link_repository_pg_integration_test.go | keep | our SQL |
+| adapters/share_link_repository_pg_integration_test.go | keep | our SQL; added: another tenant lists nothing |
 | adapters/render_archive_integration_test.go | keep | real renderer and object lock (containers) |
 | adapters/gotenberg_integration_test.go | keep | real renderer (container) |
 | adapters/gotenberg_test.go | keep | our request and error handling |
@@ -42,5 +42,3 @@ Paths are under `internal/documents/` unless they start with `host/`. One line p
 | ports/documents_render_integration_test.go | delete | archive served with renderer down and 503 with Retry-After: app/command/render_document_test, ports/documents_http_test, component test |
 | ports/documents_purchase_integration_test.go | move | host/documents_wired_integration_test.go (real bridges across modules) |
 | ports/documents_sales_integration_test.go | move, merged | host/documents_wired_integration_test.go |
-
-Gap, unchanged from before: `ListBySource` tenant isolation is not asserted in the share link adapter test.
