@@ -49,6 +49,14 @@ func WithClaims(ctx context.Context, c *tokenclaims.Claims) context.Context {
 	return context.WithValue(ctx, ctxKey{}, c)
 }
 
+// ActingAs is [WithClaims] for work done later as a requester, from the claims stored with the request,
+// so its row scope is theirs.
+func ActingAs(ctx context.Context, c *tokenclaims.Claims) context.Context {
+	ctx = WithClaims(ctx, c)
+	noteActor(ctx)
+	return ctx
+}
+
 // ClaimsFromContext returns the verified claims attached to ctx by
 // [RequireAuth] or [RequirePermission], plus a presence flag. Returns
 // (nil, false) for unauthenticated paths — the middleware short-circuits

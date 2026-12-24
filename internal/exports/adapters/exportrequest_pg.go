@@ -1,10 +1,11 @@
-// Package adapters is the Postgres storage of export requests (migration 20261231600001).
+// Package adapters is the Postgres storage of export requests (migration 20261231700001).
 package adapters
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/exports/adapters/db"
+	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/exports/domain/exportrequest"
 	"github.com/leadkart/leadkart-go/internal/exports/integrationevents"
 )
@@ -32,7 +34,10 @@ func NewExportRequestRepository(tx *pg.Transactor) *ExportRequestRepository {
 	return &ExportRequestRepository{tx: tx}
 }
 
-var _ exportrequest.Repository = (*ExportRequestRepository)(nil)
+var (
+	_ exportrequest.Repository = (*ExportRequestRepository)(nil)
+	_ exportsjobs.OldRequests  = (*ExportRequestRepository)(nil)
+)
 
 // runInTx joins the ambient transaction, else runs fn in a fresh tenant-scoped one (TxScopeTenant).
 func (r *ExportRequestRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
@@ -141,6 +146,34 @@ func (r *ExportRequestRepository) UpdateByID(ctx context.Context, tenantID tenan
 			return fmt.Errorf("export repo: finish: %w", err)
 		}
 		return publish(ctx, tx, tid, e)
+	})
+}
+
+// ListTenantsBefore answers the companies with a request older than before, under platform scope.
+func (r *ExportRequestRepository) ListTenantsBefore(ctx context.Context, before time.Time) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		ids, err := db.New(tx).ListTenantsWithRequestsBefore(ctx, pgconv.PgRequiredTimestamp(before))
+		if err != nil {
+			return fmt.Errorf("export purge: list tenants: %w", err)
+		}
+		for _, id := range ids {
+			out = append(out, pgconv.UUIDFromPg(id))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// DeleteBefore removes one company's requests older than before.
+func (r *ExportRequestRepository) DeleteBefore(ctx context.Context, tenantID uuid.UUID, before time.Time) error {
+	return r.runInTx(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
+		if err := db.New(tx).DeleteRequestsBefore(ctx, db.DeleteRequestsBeforeParams{
+			TenantID: pgconv.PgUUID(tenantID), Before: pgconv.PgRequiredTimestamp(before),
+		}); err != nil {
+			return fmt.Errorf("export purge: delete: %w", err)
+		}
+		return nil
 	})
 }
 

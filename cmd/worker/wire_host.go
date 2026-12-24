@@ -12,8 +12,11 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
@@ -30,6 +33,8 @@ type hostDeps struct {
 	Tree  *identityadapters.ReportingTreePG
 	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
 	HeldRows bridges.HeldRows
+	// ExportFiles is the exports bucket; only the worker process sets a real one.
+	ExportFiles exportsjobs.FilePutter
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
@@ -39,7 +44,7 @@ func newHostDeps(pool *pg.Pool, hybridCache *cache.HybridCache, log *slog.Logger
 	return hostDeps{
 		Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache,
 		Tree:     identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
-		HeldRows: bridges.NewHeldRows(tx),
+		HeldRows: bridges.NewHeldRows(tx), ExportFiles: objectstore.Unconfigured{},
 	}
 }
 
@@ -51,6 +56,8 @@ type moduleWiring struct {
 	// stalls are the module's saga stall counters by saga name (leadkart.saga.stalled); the host merges
 	// every module's and registers the one gauge.
 	stalls map[string]messaging.StallCounter
+	// bind gives the module the river client, which exists only after the workers are registered.
+	bind func(*jobs.Client)
 }
 
 // wireModules wires every module's worker side in the order the router registers their handlers. The
@@ -88,8 +95,12 @@ func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]mo
 	if err != nil {
 		return nil, nil, err
 	}
+	exports, err := wireExports(deps, workers)
+	if err != nil {
+		return nil, nil, err
+	}
 	return []moduleWiring{
 		identity, crm, wirePlatform(deps), companySettings, tasks, wireDispatch(deps), orders, inventory, purchase,
-		wireImports(deps), wireNotifications(deps),
+		wireImports(deps), wireNotifications(deps), exports,
 	}, rescan, nil
 }
