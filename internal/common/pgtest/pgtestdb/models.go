@@ -1832,6 +1832,20 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
+// no-author: the member recording their own day is membership_id
+type PeopleAttendanceDay struct {
+	ID            pgtype.UUID
+	TenantID      pgtype.UUID
+	MembershipID  pgtype.UUID
+	BusinessDate  pgtype.Date
+	StartedAt     pgtype.Timestamptz
+	EndedAt       pgtype.Timestamptz
+	LateMinutes   int32
+	WorkedMinutes int32
+	StartNote     string
+	EndNote       string
+}
+
 // no-author: company calendar; the audit log carries who changed it
 type PeopleHoliday struct {
 	ID                 pgtype.UUID

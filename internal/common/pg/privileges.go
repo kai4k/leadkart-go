@@ -116,6 +116,7 @@ func TablePrivilegeExceptions() map[string][]string {
 		// Workday rules are changed and a holiday deactivated, never deleted (roadmap P-1).
 		"people.workday_policies": {"SELECT", "INSERT", "UPDATE"},
 		"people.holidays":         {"SELECT", "INSERT", "UPDATE"},
+		"people.attendance_days":  {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).

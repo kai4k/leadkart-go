@@ -76,4 +76,50 @@ const (
 	ErrCodeVersionConflict  = "version_conflict"
 	ErrCodeHolidayDateTaken = "holiday_date_taken"
 	ErrCodeHolidayNotFound  = "holiday_not_found"
+
+	ErrCodeMembershipRequired = "membership_required"
+	ErrCodeDayAlreadyStarted  = "day_already_started"
+	ErrCodeDayNotStarted      = "day_not_started"
+	ErrCodeDayAlreadyEnded    = "day_already_ended"
+	ErrCodeDayNotFound        = "attendance_day_not_found"
 )
+
+// DayNoteRequest starts or ends the caller's day.
+type DayNoteRequest struct {
+	Note string `json:"note,omitempty"`
+}
+
+// TodayDto is the caller's business day.
+type TodayDto struct {
+	BusinessDate    string     `json:"business_date"`
+	State           string     `json:"state"`
+	StartedAt       *time.Time `json:"started_at,omitempty"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	Late            bool       `json:"late"`
+	LateMinutes     int        `json:"late_minutes"`
+	WorkedMinutes   int        `json:"worked_minutes"`
+	WorkStartMinute int        `json:"work_start_minute"`
+	Holiday         string     `json:"holiday,omitempty"`
+	WeeklyOff       bool       `json:"weekly_off"`
+}
+
+// AttendanceDayDto is one stored day.
+type AttendanceDayDto struct {
+	ID            string     `json:"id"`
+	MembershipID  string     `json:"membership_id"`
+	BusinessDate  string     `json:"business_date"`
+	StartedAt     time.Time  `json:"started_at"`
+	EndedAt       *time.Time `json:"ended_at,omitempty"`
+	Late          bool       `json:"late"`
+	LateMinutes   int        `json:"late_minutes"`
+	WorkedMinutes int        `json:"worked_minutes"`
+	StartNote     string     `json:"start_note"`
+	EndNote       string     `json:"end_note"`
+}
+
+// ListAttendanceDaysResponse is one page of days.
+type ListAttendanceDaysResponse struct {
+	Items      []AttendanceDayDto `json:"items"`
+	HasMore    bool               `json:"has_more"`
+	NextCursor string             `json:"next_cursor,omitempty"`
+}

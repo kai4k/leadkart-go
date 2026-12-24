@@ -13311,6 +13311,115 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/people/attendance/today:
+    get:
+      tags: [people]
+      summary: The caller's business day
+      description: Any attendance permission or `people.configure`. `403 membership_required` for a session without a membership.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TodayDto' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/attendance/day-starts:
+    post:
+      tags: [people]
+      summary: Start my day
+      description: Requires `people.attendance.record`. Answers today. `409 day_already_started` on a second start.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DayNoteRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TodayDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/attendance/day-ends:
+    post:
+      tags: [people]
+      summary: End my day
+      description: Requires `people.attendance.record`. Answers today. Before 06:00 it closes yesterday's open day. `409 day_not_started` or `day_already_ended`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DayNoteRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TodayDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/attendance/days:
+    get:
+      tags: [people]
+      summary: One member's days (cursor-paginated)
+      x-list-key: people.attendance_days
+      description: |
+        `member` defaults to the caller. Another member needs `people.attendance.read_team` (the caller's
+        reporting subtree) or `read_all`; out of reach is `404 attendance_day_not_found`.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['date:desc', 'date:asc']
+            default: 'date:desc'
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListAttendanceDaysResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/attendance/days/{dayId}:
+    get:
+      tags: [people]
+      summary: One day
+      description: Own, or in the caller's team or company read scope; otherwise `404 attendance_day_not_found`.
+      parameters:
+        - { name: dayId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AttendanceDayDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/people/holidays:
     get:
       tags: [people]
@@ -16422,6 +16531,45 @@ components:
         kind: { type: string, enum: [public, optional] }
         active: { type: boolean }
         deactivation_reason: { type: string }
+    DayNoteRequest:
+      type: object
+      properties:
+        note: { type: string, maxLength: 500 }
+    TodayDto:
+      type: object
+      required: [business_date, state, late, late_minutes, worked_minutes, work_start_minute, weekly_off]
+      properties:
+        state: { type: string, enum: [not_started, working, ended] }
+        business_date: { type: string, format: date }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        late: { type: boolean }
+        late_minutes: { type: integer }
+        worked_minutes: { type: integer }
+        work_start_minute: { type: integer }
+        holiday: { type: string }
+        weekly_off: { type: boolean }
+    AttendanceDayDto:
+      type: object
+      required: [id, membership_id, business_date, started_at, late, late_minutes, worked_minutes, start_note, end_note]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: string, format: uuid }
+        business_date: { type: string, format: date }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        late: { type: boolean }
+        late_minutes: { type: integer }
+        worked_minutes: { type: integer }
+        start_note: { type: string }
+        end_note: { type: string }
+    ListAttendanceDaysResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AttendanceDayDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
     ListHolidaysResponse:
       type: object
       required: [items, has_more]

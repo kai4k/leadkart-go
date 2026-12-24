@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/app"
 	"github.com/leadkart/leadkart-go/internal/people/app/command"
 	"github.com/leadkart/leadkart-go/internal/people/app/query"
+	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
 	"github.com/leadkart/leadkart-go/internal/people/domain/workdaypolicy"
 )
@@ -32,6 +33,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	read := authn.RequireAnyPermission(verifier, stampValidator,
 		p.Attendance.Record, p.Attendance.ReadTeam, p.Attendance.ReadAll, p.Attendance.Manage, p.Configure)
 	configure := authn.RequirePermission(verifier, stampValidator, p.Configure)
+
+	record := authn.RequirePermission(verifier, stampValidator, p.Attendance.Record)
+	mux.Handle("GET /api/v1/people/attendance/today", read(handleToday(log, a)))
+	mux.Handle("POST /api/v1/people/attendance/day-starts", record(handleStartDay(log, a)))
+	mux.Handle("POST /api/v1/people/attendance/day-ends", record(handleEndDay(log, a)))
+	mux.Handle("GET /api/v1/people/attendance/days", read(handleListDays(log, a)))
+	mux.Handle("GET /api/v1/people/attendance/days/{dayId}", read(handleGetDay(log, a)))
 
 	mux.Handle("GET /api/v1/people/workday-rules", read(handleGetPolicy(log, a)))
 	mux.Handle("PATCH /api/v1/people/workday-rules", configure(handlePatchPolicy(log, a)))
@@ -230,6 +238,16 @@ func answerError(w http.ResponseWriter, r *http.Request, log *slog.Logger, what 
 		writeFieldError(w, outOfRange.Field, "out_of_range")
 	case errors.Is(err, workdaypolicy.ErrNoWorkingDay):
 		writeFieldError(w, "weekly_off_weekdays", "no_working_day")
+	case errors.Is(err, attendance.ErrAlreadyStarted):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDayAlreadyStarted, "today is already started")
+	case errors.Is(err, attendance.ErrNotStarted):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDayNotStarted, "there is no started day to end")
+	case errors.Is(err, attendance.ErrAlreadyEnded):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDayAlreadyEnded, "the day is already ended")
+	case errors.Is(err, attendance.ErrNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeDayNotFound, "day not found")
+	case errors.Is(err, attendance.ErrNote):
+		writeFieldError(w, "note", "too_long")
 	case errors.Is(err, holiday.ErrDateTaken):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeHolidayDateTaken, "this date already has a holiday")
 	case errors.Is(err, holiday.ErrNotFound):
