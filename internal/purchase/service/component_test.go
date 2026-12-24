@@ -98,7 +98,7 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 	s.answer(t, inventoryevents.PurchasedStockReceivedV1{ReceiptID: uuid.MustParse(grn), TenantIDClaim: s.tenant,
 		OccurredAtUTC: time.Now().UTC(), Lines: []inventoryevents.ReceivedLine{{LineNo: 1, BatchID: batch, Created: true}}})
 	s.waitStatus(t, "/goods-receipts/"+grn, "received")
-	if got := s.get(t, "/orders/" + po)["state"]; got != "part_received" {
+	if got := s.get(t, "/orders/"+po)["state"]; got != "part_received" {
 		t.Fatalf("order state %v, want part_received", got)
 	}
 
@@ -121,10 +121,10 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: s.product, BatchID: batch.String(), Qty: 10}}})
 	s.answer(t, inventoryevents.StockReturnedToMakerV1{NoteID: uuid.MustParse(note), TenantIDClaim: s.tenant, OccurredAtUTC: time.Now().UTC()})
 	s.waitStatus(t, "/debit-notes/"+note, "issued")
-	if got := s.get(t, "/bills/" + bill)["outstanding_paise"]; got != 57500.0 {
+	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 57500.0 {
 		t.Fatalf("outstanding after the note %v, want 57500", got)
 	}
-	if led, _ := s.get(t, "/suppliers/" + supplier + "/ledger-entries")["items"].([]any); len(led) != 3 {
+	if led, _ := s.get(t, "/suppliers/"+supplier+"/ledger-entries")["items"].([]any); len(led) != 3 {
 		t.Fatalf("statement rows %v, want the bill, the payment and the debit note", led)
 	}
 }
@@ -141,7 +141,7 @@ func TestComponent_PackingMaterialGoesToJobWorkAndIntoITC04(t *testing.T) {
 	s.call(t, http.MethodPost, "/job-work-challans/"+challan+"/receipts", purchaseports.ChallanReceiptRequest{ReceivedOn: today(), ChallanRef: "JWC-9",
 		FGDescription: "Tab X 10s", FGQty: 350, Lines: []purchaseports.ChallanReceiptLineDto{{LineNo: 1, QtyReturned: 30, QtyConsumed: 350}}}, http.StatusOK, nil)
 
-	if got := s.get(t, "/materials/" + mat)["quantity_on_hand"]; got != 630.0 {
+	if got := s.get(t, "/materials/"+mat)["quantity_on_hand"]; got != 630.0 {
 		t.Fatalf("material on hand %v, want 630 (only the returned part is stock again)", got)
 	}
 	if bal, _ := s.get(t, "/job-work-balances")["items"].([]any); len(bal) != 1 || bal[0].(map[string]any)["balance"] != 20.0 {
@@ -183,7 +183,7 @@ func TestComponent_ThePayablesFileHoldsWhatTheListShows(t *testing.T) {
 		t.Fatalf("build the payables file: %v", err)
 	}
 	var listed []string
-	items, _ := s.get(t, "/payables?supplier_id=" + supplier)["items"].([]any)
+	items, _ := s.get(t, "/payables?supplier_id="+supplier)["items"].([]any)
 	for _, item := range items {
 		listed = append(listed, item.(map[string]any)["invoice_no"].(string))
 	}
