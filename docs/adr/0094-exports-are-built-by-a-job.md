@@ -14,7 +14,7 @@ ADR 0092 builds a file inside the request and caps concurrent exports (1 per mem
 **1. One path for every file export.** CSV, XLSX and portal JSON all go through it. On-screen report JSON stays a direct `GET`.
 
 - `POST …/{resource}/export?<list filters>&format=` checks permission, parses with the list's own function, probes the row cap, stores a request row and publishes `export.requested`. It answers `202` with the export id. Refusals known now (permission, impersonation, operator scope, bad filter, `export_too_large`, `report_too_large`) are answered now.
-- A worker subscriber enqueues one River job per request on the `exports` queue. The job writes the whole file to `TMPDIR`, uploads it, then marks the request `ready` and publishes `export.ready` in one transaction. A file that is not complete is never offered.
+- A worker subscriber enqueues one River job per request on the `exports_build` queue. The job writes the whole file to `TMPDIR`, uploads it, then marks the request `ready` and publishes `export.ready` in one transaction. A file that is not complete is never offered.
 - When the job's last attempt fails, the request is marked `failed` and `export.failed` is published.
 - A notifications subscriber turns `export.ready` and `export.failed` into a notification to the requester; the ready one links to the download.
 - `GET /api/v1/exports/{id}` gives the status. `GET /api/v1/exports/{id}/file` sends the file. Both are for the requester only; anyone else gets `404`.
@@ -25,7 +25,7 @@ ADR 0092 builds a file inside the request and caps concurrent exports (1 per mem
 
 **4. Files last 24 hours.** They go to their own bucket, `LEADKART_OBJECT_STORE__EXPORTS_BUCKET`, **without** Object Lock (the documents bucket is locked in compliance mode, so nothing in it can be deleted), with a lifecycle rule that expires objects after one day. The api refuses a download 24 hours after `ready` whether or not the object is still there. A daily job deletes request rows older than 7 days.
 
-**5. Limits.** The `exports` queue runs 4 jobs per worker process; further requests wait. The row caps of ADR 0092 stay (CSV 100,000, XLSX 50,000, report 5,000). The same member asking for the same export while one is pending gets the pending id. A member may have 10 pending; the eleventh answers `429 export_pending_limit`.
+**5. Limits.** The `exports_build` queue runs 4 jobs per worker process; further requests wait. The row caps of ADR 0092 stay (CSV 100,000, XLSX 50,000, report 5,000). The same member asking for the same export while one is pending gets the pending id. A member may have 10 pending; the eleventh answers `429 export_pending_limit`.
 
 **Shape.** A new module `internal/exports` owns the request table, the status and download routes and the job. Each owning module offers a builder for its export kinds (row probe and writer, from the claims on the context and the query values); `internal/host` binds them, so no module imports another. The S3 client moves from `documents/adapters` to `internal/common/objectstore` so both modules use one. The download response is written by `tablehttp`, so the gate on `Content-Disposition` is unchanged.
 
