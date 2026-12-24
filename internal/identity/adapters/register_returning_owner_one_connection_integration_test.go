@@ -13,7 +13,7 @@
 // connection would wait for one that the requests queued on those locks hold: the API stalls for
 // every tenant. The re-check reads on the join's own transaction.
 
-package command_test
+package adapters_test
 
 import (
 	"context"
@@ -82,7 +82,7 @@ func TestRegisterTenant_ReturningOwnerIsReadAgainOnTheJoinsOwnConnection(t *test
 	defer cancel()
 	got, err := register.Handle(ctx, command.RegisterTenantCommand{
 		Slug: sl, LegalName: "One Connection Pharma Pvt Ltd", DisplayName: "One Connection",
-		AdminEmail: addr, AdminPassword: rigOldPassword, AdminFirstName: "Returning", AdminLastName: "Owner",
+		AdminEmail: addr, AdminPassword: importOwnerPassword, AdminFirstName: "Returning", AdminLastName: "Owner",
 	})
 	if err != nil {
 		t.Fatalf("register for a returning owner on a one-connection pool: %v (a read inside the join waited for a second connection)", err)

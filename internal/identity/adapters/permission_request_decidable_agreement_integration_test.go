@@ -11,7 +11,7 @@
 // mixed role set, a stray level-0 role, no role, only an inactive role, a requester who left, a
 // manager who left between a requester and the decider), the two agree request for request.
 
-package command_test
+package adapters_test
 
 import (
 	"fmt"
@@ -41,7 +41,7 @@ import (
 
 func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 	t.Parallel()
-	pool := startWiredPostgres(t)
+	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	tenants, persons := adapters.NewTenantRepository(pool, tx), adapters.NewPersonRepository(pool, tx)
 	roles, members := adapters.NewRoleRepository(pool, tx), adapters.NewMembershipRepository(pool, tx)

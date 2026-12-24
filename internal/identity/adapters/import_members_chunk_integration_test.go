@@ -16,7 +16,7 @@
 // Plan 2 fix round 1 (I1): a full chunk costs a fixed number of statements, however many of its
 // rows are already members and however many existing managers it names.
 
-package command_test
+package adapters_test
 
 import (
 	"context"
@@ -35,6 +35,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -107,7 +108,7 @@ func ownerOf(t *testing.T, company command.RegisterTenantResult) authority.Actor
 	t.Helper()
 	rank := authority.RankOwner.Int()
 	a, err := authority.NewActor(authority.ActorInput{MembershipID: company.MembershipID, TenantID: company.TenantID, Rank: &rank,
-		EffectivePermissions: tenantAdminEffective(), MayManageRoles: true})
+		EffectivePermissions: importAdminEffective(), MayManageRoles: true})
 	if err != nil {
 		t.Fatalf("actor: %v", err)
 	}
@@ -131,7 +132,7 @@ func (r *importIntegrationRig) register(t *testing.T, name string) command.Regis
 		func() memberid.ID { return memberid.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{}).Handle(t.Context(), command.RegisterTenantCommand{
 		Slug: sl, LegalName: "Import " + name + " Pharma Pvt Ltd", DisplayName: "Import " + name,
-		AdminEmail: admin, AdminPassword: rigOldPassword, AdminFirstName: "Owner", AdminLastName: name,
+		AdminEmail: admin, AdminPassword: importOwnerPassword, AdminFirstName: "Owner", AdminLastName: name,
 	})
 	if err != nil {
 		t.Fatalf("register %s: %v", name, err)
@@ -341,7 +342,7 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	locked, proceed := make(chan struct{}), make(chan struct{})
 	persons := pausingPersons{Repository: r.persons, once: &sync.Once{}, locked: locked, proceed: proceed}
 	activation := command.NewActivateUsersHandler(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, persons,
-		adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewTenantRepository(r.pool, r.tx), unlimitedAttempts{}, r.now)
+		adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewTenantRepository(r.pool, r.tx), noAttemptLimit{}, r.now)
 	type activationOutcome struct {
 		res command.ActivateUsersResult
 		err error
@@ -385,4 +386,20 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	if importErr != nil {
 		t.Errorf("import: %v", importErr)
 	}
+}
+
+const importOwnerPassword = "Correct-Horse-Battery-9!"
+
+type noAttemptLimit struct{}
+
+func (noAttemptLimit) Allow(string) (bool, time.Duration) { return true, 0 }
+
+func importAdminEffective() []string {
+	out := []string{permission.IdentityPermissions.Meta.TenantAdmin}
+	for _, p := range permission.All() {
+		if permission.ImpliedByTenantAdmin(p.Name()) {
+			out = append(out, p.Name())
+		}
+	}
+	return out
 }
