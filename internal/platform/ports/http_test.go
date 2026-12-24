@@ -5,6 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -23,20 +37,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 	"github.com/leadkart/leadkart-go/internal/platform/ports"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"gopkg.in/yaml.v3"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
-	"time"
 )
 
 // fakeVerifier returns its embedded claims (or err) for any token.
@@ -695,3 +696,51 @@ func TestCatalogueAndUploadRoutes_RefuseWhoMayNot(t *testing.T) {
 type unlimited struct{}
 
 func (unlimited) Allow(string) (bool, time.Duration) { return true, 0 }
+
+// Try again on a purchase the account already declined is a 409, not a server error.
+func TestHandleRetryPurchase_SettledPurchaseIsConflict(t *testing.T) {
+	t.Parallel()
+
+	claims := tenantClaims([]string{permission.IdentityPermissions.Marketplace.Leads.Purchase})
+	leads := platformtest.NewFakePlatformLeadRepository()
+	outbox := platformtest.NewFakeOutbox()
+	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
+
+	form, err := buildSampleForm(t)
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	leadID := platformlead.ID(ids.NewV7().String())
+	l, err := platformlead.NewFromUnverifiedContact(leadID, unverifiedcontact.ID(ids.NewV7().String()), form,
+		unverifiedcontact.MembershipID(ids.NewV7().String()), platformleadtest.Publish(), now())
+	if err != nil {
+		t.Fatalf("seed lead: %v", err)
+	}
+	if err := leads.Add(t.Context(), l); err != nil {
+		t.Fatalf("seed persist: %v", err)
+	}
+	bought, err := command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }).
+		Handle(t.Context(), command.RequestPurchaseCommand{
+			PlatformLeadID: leadID,
+			TenantID:       platformlead.TenantID(claims.TenantID),
+			MembershipID:   unverifiedcontact.MembershipID(claims.MembershipID),
+		})
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if err := command.NewFailPurchaseHandler(leads, now).Handle(t.Context(), command.FailPurchaseCommand{
+		PlatformLeadID: leadID, PurchaseID: bought.PurchaseID, Code: "allowance_exhausted",
+	}); err != nil {
+		t.Fatalf("decline: %v", err)
+	}
+
+	mux := wireMux(t, claims, app.Application{
+		Commands: app.Commands{RetryPurchase: command.NewRetryPurchaseHandler(platformtest.NewFakeUnitOfWork(leads, outbox), leads, outbox, now)},
+		Queries:  app.Queries{GetPurchase: query.NewGetPurchaseHandler(leadPurchaseReader{leads: leads, lead: leadID}, now)},
+	})
+	rec := doRequest(t, mux, "POST", "/api/v1/marketplace/purchases/"+string(bought.PurchaseID)+"/retry", nil)
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), ports.ErrCodeNotPending) {
+		t.Fatalf("want 409 %s, got %d body=%s", ports.ErrCodeNotPending, rec.Code, rec.Body.String())
+	}
+}

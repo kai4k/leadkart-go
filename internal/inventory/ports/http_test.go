@@ -3,6 +3,15 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -19,15 +28,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/stretchr/testify/require"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
 )
 
 func importRequest(t *testing.T, method, target, body, tid string, perms ...string) *http.Request {
@@ -325,6 +327,19 @@ func TestParsePathUUID_Canonical(t *testing.T) {
 
 // Reservation and release are the order saga's bookkeeping: the refusal comes before any command, so a zero
 // application is enough.
+// A write-off needs an approved request, so the direct route answers 409 before anything is read.
+func TestInventoryHTTP_AWriteOffNeedsApproval(t *testing.T) {
+	t.Parallel()
+	a := app.Application{Commands: app.Commands{LogStockMovement: command.NewLogStockMovementHandler(nil, nil, nil, nil, time.Now,
+		func() stockmovement.ID { return stockmovement.ID(uuid.NewString()) })}}
+	r := importRequest(t, http.MethodPost, "/", `{"type":"write_off","quantity":1}`, uuid.NewString())
+	r.SetPathValue("batchId", uuid.NewString())
+	rec := httptest.NewRecorder()
+	handleLogStockMovement(discardLog(), a).ServeHTTP(rec, r)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), ErrCodeApprovalRequired)
+}
+
 func TestInventoryHTTP_ThePublicMovementRouteRefusesTheSagasTypes(t *testing.T) {
 	t.Parallel()
 	for _, typ := range []string{"reservation", "release", "bogus", ""} {
