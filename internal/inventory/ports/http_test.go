@@ -322,3 +322,17 @@ func TestParsePathUUID_Canonical(t *testing.T) {
 		}
 	}
 }
+
+// Reservation and release are the order saga's bookkeeping: the refusal comes before any command, so a zero
+// application is enough.
+func TestInventoryHTTP_ThePublicMovementRouteRefusesTheSagasTypes(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"reservation", "release", "bogus", ""} {
+		r := importRequest(t, http.MethodPost, "/", `{"type":"`+typ+`","quantity":1}`, uuid.NewString())
+		r.SetPathValue("batchId", uuid.NewString())
+		rec := httptest.NewRecorder()
+		handleLogStockMovement(discardLog(), app.Application{}).ServeHTTP(rec, r)
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, typ)
+		require.Contains(t, rec.Body.String(), ErrCodeInvalidMovementType, typ)
+	}
+}

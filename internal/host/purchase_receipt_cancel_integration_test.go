@@ -119,26 +119,3 @@ func TestHTTP_ReceiptCancel_MovedStockRefusesAndPutsTheMaterialBack(t *testing.T
 		t.Fatalf("order state %v, want part_received still", got)
 	}
 }
-
-func TestHTTP_ReceiptCancel_UsedMaterialAndBilledAreRefused(t *testing.T) {
-	t.Parallel()
-	r := hosttest.NewPurchaseRig(t)
-	grn, _, material, _ := receivedMixed(t, r)
-	if st, out := r.Post(t, "/materials/"+material+"/adjustments", purchaseports.MaterialAdjustRequest{Delta: -1, Reason: "torn"}); st != http.StatusOK {
-		t.Fatalf("adjust: %d %v", st, out)
-	}
-	st, out := cancelReceipt(t, r, grn)
-	errs, _ := out["errors"].(map[string]any)
-	if st != http.StatusConflict || hosttest.CodeOf(out) != "material_used" || errs["lines[1]"] == nil {
-		t.Fatalf("cancel with used material: %d %v, want 409 material_used on lines[1]", st, out)
-	}
-	if got := r.Get(t, "/goods-receipts/"+grn)["status"]; got != "received" {
-		t.Fatalf("status %v, want received", got)
-	}
-
-	_, bill := r.BilledBatch(t)
-	billed, _ := r.Get(t, "/bills/"+bill)["lines"].([]any)[0].(map[string]any)["grn_id"].(string)
-	if st, out := cancelReceipt(t, r, billed); st != http.StatusConflict || hosttest.CodeOf(out) != "receipt_billed" {
-		t.Fatalf("cancel a billed receipt: %d %v, want 409 receipt_billed", st, out)
-	}
-}

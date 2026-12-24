@@ -642,6 +642,11 @@ func TestCatalogueAndUploadRoutes_RefuseWhoMayNot(t *testing.T) {
 		"PUT /api/v1/platform/catalogue/discount-rules", "POST /api/v1/platform/unverified-contacts/bulk",
 		"GET /api/v1/platform/contact-uploads", "GET /api/v1/platform/contact-uploads/{id}",
 		"POST /api/v1/platform/contact-uploads/{id}/approvals",
+		"GET /api/v1/platform/unverified-contacts", "POST /api/v1/platform/unverified-contacts",
+		"GET /api/v1/platform/unverified-contacts/{id}", "PATCH /api/v1/platform/unverified-contacts/{id}",
+		"GET /api/v1/platform/unverified-contacts/{id}/calls", "POST /api/v1/platform/unverified-contacts/{id}/calls",
+		"POST /api/v1/platform/unverified-contacts/{id}/verify", "POST /api/v1/platform/unverified-contacts/{id}/reject",
+		"POST /api/v1/platform/unverified-contacts/{id}/do-not-contact", "POST /api/v1/platform/unverified-contacts/{id}/do-not-contact/lift",
 	}
 	supply := permission.IdentityPermissions.PlatformUnverifiedContacts.Manage
 	catalogue := permission.IdentityPermissions.PlatformMarketplaceCatalogue.Manage
@@ -657,7 +662,7 @@ func TestCatalogueAndUploadRoutes_RefuseWhoMayNot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			mux := http.NewServeMux()
-			ports.AddCatalogueRoutes(mux, silentLog(), app.Application{}, tc.verifier, alwaysFresh{})
+			ports.AddRoutes(mux, silentLog(), app.Application{}, tc.verifier, alwaysFresh{}) // the catalogue routes included
 			ports.AddUploadRoutes(mux, silentLog(), app.Application{}, unlimited{}, tc.verifier, alwaysFresh{})
 			for _, route := range append([]string{tc.also}, routes...) {
 				method, path, _ := strings.Cut(route, " ")

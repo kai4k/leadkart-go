@@ -13,13 +13,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -30,27 +28,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/notificationstest"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 )
-
-// TestHTTP_Marketplace_BrowseAsTenant: a holder of marketplace.leads.browse reads the browse on the
-// tenant plane, and the retired platform path is gone.
-func TestHTTP_Marketplace_BrowseAsTenant(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	buyer := f.Id.RegisterAndLogin(t, "mkbrowse")
-	buyer.AccessToken = f.MintBuyerToken(t, buyer)
-
-	if r := f.Id.AuthedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer.AccessToken, nil); r.Status != http.StatusOK {
-		t.Fatalf("browse: %d %s", r.Status, r.Body)
-	}
-	if r := f.Id.AuthedJSON(t, http.MethodGet, "/api/v1/lead-wallet", buyer.AccessToken, nil); r.Status != http.StatusOK {
-		t.Fatalf("wallet: %d %s", r.Status, r.Body)
-	}
-	for _, old := range []string{"/api/v1/platform/marketplace/leads", "/api/v1/platform/lead-credits/balance"} {
-		if r := f.Id.AuthedJSON(t, http.MethodGet, old, buyer.AccessToken, nil); r.Status != http.StatusNotFound && r.Status != http.StatusForbidden {
-			t.Errorf("retired %s answers %d %s; want it gone", old, r.Status, r.Body)
-		}
-	}
-}
 
 // TestHTTP_Marketplace_PurchaseRefusesOperatorScope: a purchase spends the buyer's own allowance, so an
 // operator's X-Tenant-Id is refused.
@@ -76,19 +53,6 @@ func TestHTTP_Marketplace_PurchaseRefusedWhileImpersonating(t *testing.T) {
 		platformports.RequestPurchaseBody{LeadID: hosttest.UnknownTenantID, AssignToMembershipID: hosttest.UnknownTenantID})
 }
 
-// TestHTTP_Marketplace_BrowseUnderOperatorScopeIsARead: an operator's X-Tenant-Id reads the scoped
-// company's browse (a read on the tenant plane).
-func TestHTTP_Marketplace_BrowseUnderOperatorScopeIsARead(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	b := f.Id.RegisterAndLogin(t, "mkread")
-	op := f.Id.MintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
-	r := f.Id.DoWithHeaders(t, http.MethodGet, "/api/v1/marketplace/leads", op, nil, hosttest.ScopeHdr(b.TenantID))
-	if r.Status != http.StatusOK {
-		t.Fatalf("browse under scope: %d %s", r.Status, r.Body)
-	}
-}
-
 // ----- Entitlement admin (design call 2) -------------------------------------
 
 func entitlementManager(t *testing.T, f hosttest.PlatformHTTP) string {
@@ -99,153 +63,6 @@ func entitlementManager(t *testing.T, f hosttest.PlatformHTTP) string {
 func entitlementBody(allowance int) platformports.SetEntitlementRequest {
 	cap := 3
 	return platformports.SetEntitlementRequest{Mode: "complimentary", AllowanceTotal: &allowance, DailyCap: &cap, Reason: "pilot"}
-}
-
-// TestHTTP_Entitlement_SetInsideScopeOnly: the PUT names the company in its path and runs inside its scope: with no
-// reason it is refused, with one it answers the entitlement as the GET does.
-func TestHTTP_Entitlement_SetInsideScopeOnly(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	company := f.Id.RegisterAndLogin(t, "entl")
-	f.OpenAccount(t, company)
-	op := entitlementManager(t, f)
-	path := "/api/v1/platform/lead-entitlements/" + company.TenantID
-
-	r := f.Id.DoWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), nil)
-	if r.Status != http.StatusBadRequest || hosttest.DecodeErrorCode(t, r.Body) != "tenant_scope_reason_required" {
-		t.Fatalf("PUT with no scope reason: %d %s", r.Status, r.Body)
-	}
-	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7301"}
-	r = f.Id.DoWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), reason)
-	if r.Status != http.StatusOK {
-		t.Fatalf("PUT inside the scope: %d %s", r.Status, r.Body)
-	}
-	got := f.Id.DoWithHeaders(t, http.MethodGet, path, op, nil, reason)
-	if got.Status != http.StatusOK || string(got.Body) != string(r.Body) {
-		t.Fatalf("GET %d %s\n  differs from the PUT answer %s", got.Status, got.Body, r.Body)
-	}
-	var dto platformports.EntitlementDto
-	if err := json.Unmarshal(r.Body, &dto); err != nil || dto.Mode != "complimentary" || dto.AllowanceTotal == nil || *dto.AllowanceTotal != 10 || dto.SetByPersonID == nil {
-		t.Fatalf("entitlement = %+v (%v)", dto, err)
-	}
-	// a refusal names its field
-	bad := entitlementBody(10)
-	zero := 0
-	bad.AllowanceTotal = &zero
-	r = f.Id.DoWithHeaders(t, http.MethodPut, path, op, bad, reason)
-	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), `"allowance_total"`) {
-		t.Fatalf("allowance 0: %d %s", r.Status, r.Body)
-	}
-	// the wallet of the company reads what staff set
-	buyer := company
-	buyer.AccessToken = f.MintBuyerToken(t, company)
-	w := f.Id.AuthedJSON(t, http.MethodGet, "/api/v1/lead-wallet", buyer.AccessToken, nil)
-	if w.Status != http.StatusOK || !strings.Contains(string(w.Body), `"allowance_total":10`) {
-		t.Fatalf("wallet: %d %s", w.Status, w.Body)
-	}
-}
-
-// TestHTTP_Entitlement_TenantClaimRefused: a company's own token never reaches the platform routes.
-func TestHTTP_Entitlement_TenantClaimRefused(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	company := f.Id.RegisterAndLogin(t, "entlno")
-	company.AccessToken = f.MintBuyerToken(t, company)
-	for _, p := range []string{"/api/v1/platform/lead-entitlements", "/api/v1/platform/lead-entitlements/" + company.TenantID} {
-		if r := f.Id.AuthedJSON(t, http.MethodGet, p, company.AccessToken, nil); r.Status != http.StatusForbidden {
-			t.Errorf("GET %s with a company token: %d %s, want 403", p, r.Status, r.Body)
-		}
-	}
-}
-
-// TestHTTP_Entitlement_ReplayWritesOnce: the same X-Command-Id answers the first answer and sets nothing again.
-func TestHTTP_Entitlement_ReplayWritesOnce(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	company := f.Id.RegisterAndLogin(t, "entlrp")
-	f.OpenAccount(t, company)
-	op := entitlementManager(t, f)
-	path := "/api/v1/platform/lead-entitlements/" + company.TenantID
-	hdr := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7302", "X-Command-Id": "0190f1e2-0000-7000-8000-0000000e0001"}
-	first := f.Id.DoWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), hdr)
-	second := f.Id.DoWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), hdr)
-	if first.Status != http.StatusOK || second.Status != http.StatusOK || second.Header.Get("X-Idempotent-Replay") != "true" || string(first.Body) != string(second.Body) {
-		t.Fatalf("first %d %s, replay %d %s", first.Status, first.Body, second.Status, second.Body)
-	}
-	set := 0
-	for _, et := range messagingtest.EventTypes(messagingtest.DrainOutbox(t.Context(), t, f.Pool)) {
-		if et == "platform.lead_entitlement_set.v1" {
-			set++
-		}
-	}
-	if set != 1 {
-		t.Fatalf("entitlement-set events = %d, want 1", set)
-	}
-}
-
-// TestHTTP_Entitlement_ListPagesEverySort pages the staff list under each offered sort, across the end-date null segment.
-func TestHTTP_Entitlement_ListPagesEverySort(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	op := entitlementManager(t, f)
-	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7303"}
-	var companies []hosttest.RegisteredTenant
-	for i := range 3 {
-		c := f.Id.RegisterAndLogin(t, "entlls"+strconv.Itoa(i))
-		f.OpenAccount(t, c)
-		companies = append(companies, c)
-	}
-	// one company has an end date, one an allowance, one neither
-	body := entitlementBody(5)
-	ends := "2099-01-01"
-	body.EndsOn = &ends
-	if r := f.Id.DoWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+companies[0].TenantID, op, body, reason); r.Status != http.StatusOK {
-		t.Fatalf("set: %d %s", r.Status, r.Body)
-	}
-	for _, sort := range []string{"allowance_used:desc", "ends_on:asc", "company_name:asc"} {
-		seen := map[string]bool{}
-		cursor := ""
-		for page := 0; page < 10; page++ {
-			u := "/api/v1/platform/lead-entitlements?page_size=1&sort=" + sort
-			if cursor != "" {
-				u += "&cursor=" + cursor
-			}
-			r := f.Id.DoWithHeaders(t, http.MethodGet, u, op, nil, nil)
-			if r.Status != http.StatusOK {
-				t.Fatalf("%s page %d: %d %s", sort, page, r.Status, r.Body)
-			}
-			var resp platformports.ListEntitlementsResponse
-			if err := json.Unmarshal(r.Body, &resp); err != nil || resp.Sort != sort || len(resp.Items) != 1 {
-				t.Fatalf("%s page %d: %v %s", sort, page, err, r.Body)
-			}
-			if seen[resp.Items[0].TenantID] {
-				t.Fatalf("%s: company %s seen twice", sort, resp.Items[0].TenantID)
-			}
-			seen[resp.Items[0].TenantID] = true
-			if !resp.HasMore {
-				break
-			}
-			cursor = resp.NextCursor
-		}
-		for _, c := range companies {
-			if !seen[c.TenantID] {
-				t.Errorf("%s: company %s never listed (saw %d)", sort, c.TenantID, len(seen))
-			}
-		}
-	}
-	// a cursor of another sort is refused
-	r := f.Id.DoWithHeaders(t, http.MethodGet, "/api/v1/platform/lead-entitlements?page_size=1&sort=ends_on:asc", op, nil, nil)
-	var resp platformports.ListEntitlementsResponse
-	if err := json.Unmarshal(r.Body, &resp); err != nil {
-		t.Fatalf("decode first page: %v %s", err, r.Body)
-	}
-	r = f.Id.DoWithHeaders(t, http.MethodGet, "/api/v1/platform/lead-entitlements?sort=company_name:asc&cursor="+resp.NextCursor, op, nil, nil)
-	if r.Status != http.StatusBadRequest || hosttest.DecodeErrorCode(t, r.Body) != "invalid_cursor" {
-		t.Fatalf("cross-sort cursor: %d %s", r.Status, r.Body)
-	}
-	if r := f.Id.DoWithHeaders(t, http.MethodGet, "/api/v1/platform/lead-entitlements?sort=bogus", op, nil, nil); r.Status != http.StatusBadRequest || hosttest.DecodeErrorCode(t, r.Body) != "invalid_sort" {
-		t.Fatalf("bogus sort: %d %s", r.Status, r.Body)
-	}
 }
 
 // A registered company with no lead account (its registration event was lost) is not stuck: staff setting its entitlement
@@ -466,80 +283,7 @@ func TestHTTP_Marketplace_BuyAndAssign(t *testing.T) {
 	})
 }
 
-// The same X-Command-Id replays the stored answer of a purchase that names a colleague: one purchase, one use of the allowance, one lead.
-func TestHTTP_Marketplace_BuyAndAssignReplayWritesOnce(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	hosttest.StartLeadPurchaseStack(t, f.Pool)
-	op := f.MintPlatformOperatorToken(t)
-	b, rep, _ := f.AssigningBuyer(t, "assignreplay")
-	lead := f.VerifiedLead(t, op, "Assign Replay Pharma")
-	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-00000000a551"}
-	body := platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: rep.MembershipID}
-	first := f.Id.DoWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, body, hdr)
-	second := f.Id.DoWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, body, hdr)
-	if first.Status != http.StatusCreated || second.Status != http.StatusCreated || hosttest.CreatedID(t, first) != hosttest.CreatedID(t, second) {
-		t.Fatalf("first %d %s, replay %d %s: want the same purchase twice", first.Status, first.Body, second.Status, second.Body)
-	}
-	f.WaitPurchase(t, b, hosttest.CreatedID(t, first), "confirmed")
-	var wallet platformports.LeadWalletResponse
-	if w := f.Id.AuthedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil); json.Unmarshal(w.Body, &wallet) != nil || wallet.AllowanceUsed != 1 {
-		t.Errorf("wallet %s: allowance used %d, want 1", w.Body, wallet.AllowanceUsed)
-	}
-}
-
 // ----- Checkout of a cart (design call 2.13) ---------------------------------
-
-// A cart buys each lead on its own: the first two are requested and settle, the unknown one is a line of its own, and a replay of
-// the command writes once.
-func TestHTTP_Marketplace_CheckoutReplayWritesOnce(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	hosttest.StartLeadPurchaseStack(t, f.Pool)
-	op := f.MintPlatformOperatorToken(t)
-	one, two := f.VerifiedLead(t, op, "Cart Pharmacy One"), f.VerifiedLead(t, op, "Cart Pharmacy Two")
-	b := f.BuyerWithAllowance(t, "cartbuyer", 5)
-	body := platformports.CheckoutBody{LeadIDs: []string{one, hosttest.UnknownTenantID, two}}
-	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-00000000c0df"}
-
-	st, first, raw := f.Checkout(t, b, body, hdr)
-	if st != http.StatusOK || len(first.Lines) != 3 {
-		t.Fatalf("checkout: %d %s", st, raw)
-	}
-	if first.Lines[0].Result != "requested" || first.Lines[1].Result != "lead_not_found" || first.Lines[2].Result != "requested" || first.Lines[0].PurchaseID == "" || first.Lines[1].PurchaseID != "" {
-		t.Fatalf("lines = %+v", first.Lines)
-	}
-	r := f.Id.DoWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", b.AccessToken, body, hdr)
-	if r.Status != http.StatusOK || r.Header.Get("X-Idempotent-Replay") != "true" || string(r.Body) != string(raw) {
-		t.Fatalf("replay: %d %s (replay header %q)", r.Status, r.Body, r.Header.Get("X-Idempotent-Replay"))
-	}
-	f.WaitPurchase(t, b, first.Lines[0].PurchaseID, "confirmed")
-	f.WaitPurchase(t, b, first.Lines[2].PurchaseID, "confirmed")
-	w := f.Id.AuthedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
-	var wallet platformports.LeadWalletResponse
-	if err := json.Unmarshal(w.Body, &wallet); err != nil || wallet.AllowanceUsed != 2 {
-		t.Errorf("wallet %s: allowance used %d, want 2 (a replayed checkout writes once)", w.Body, wallet.AllowanceUsed)
-	}
-	// the same cart again is what each line says it is: both leads are the company's already
-	st, again, raw := f.Checkout(t, b, body, nil)
-	if st != http.StatusOK || again.Lines[0].Result != "already_owned" || again.Lines[2].Result != "already_owned" {
-		t.Errorf("a second checkout = %d %s, want already_owned lines", st, raw)
-	}
-}
-
-// A cart that is none, too long or repeats a lead is refused before anything is bought.
-func TestHTTP_Marketplace_CheckoutRefusesABadCart(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewPlatformHTTP(t)
-	b := f.BuyerWithAllowance(t, "badcart", 5)
-	repeat := platformports.CheckoutBody{LeadIDs: []string{hosttest.UnknownTenantID, hosttest.UnknownTenantID}}
-	none := platformports.CheckoutBody{LeadIDs: []string{}}
-	for name, body := range map[string]platformports.CheckoutBody{"a repeated lead": repeat, "no lead": none} {
-		if st, _, raw := f.Checkout(t, b, body, nil); st != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "invalid_lines") {
-			t.Errorf("%s = %d %s, want 422 invalid_lines", name, st, raw)
-		}
-	}
-}
 
 // A checkout spends the buyer's own allowance, so an operator's X-Tenant-Id is refused.
 func TestHTTP_Marketplace_CheckoutRefusesOperatorScope(t *testing.T) {

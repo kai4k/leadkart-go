@@ -61,20 +61,3 @@ func LeadReminderHistory(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 	})
 	return out
 }
-
-// LeadCallLogs lists a lead's call logs (one big page) through the shipped
-// ListCallLogsPageByLead.
-func LeadCallLogs(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) []db.CrmCallLog {
-	t.Helper()
-	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
-	require.NoError(t, err)
-	lid, err := pgconv.ParseUUID("lead id", leadID)
-	require.NoError(t, err)
-	var out []db.CrmCallLog
-	InTenant(ctx, t, pool, tenantID, func(ctx context.Context, q *db.Queries) error {
-		var err error
-		out, err = q.ListCallLogsPageByLead(ctx, db.ListCallLogsPageByLeadParams{TenantID: tid, LeadID: lid, PageSize: 1000})
-		return err
-	})
-	return out
-}

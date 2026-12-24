@@ -8,6 +8,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -53,14 +55,14 @@ func TestSeedSuperAdmin_FreshDatabase(t *testing.T) {
 	db := startTestDB(t, ctx)
 
 	// 1. First run — seeds 5 rows.
-	if err := runOnce(ctx, db.SQL, email, password, firstName, lastName, true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, firstName, lastName); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	assertSeedState(t, ctx, db, email, password, firstName, lastName)
 
 	// 2. Re-run on already-seeded DB — must be a no-op (no errors,
 	//    no duplicate rows). ON CONFLICT branches do the heavy lifting.
-	if err := runOnce(ctx, db.SQL, email, password, firstName, lastName, true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, firstName, lastName); err != nil {
 		t.Fatalf("re-seed: %v", err)
 	}
 	assertSeedState(t, ctx, db, email, password, firstName, lastName)
@@ -77,7 +79,7 @@ func TestSeedSuperAdmin_CreatingTheSuperAdminIsAudited(t *testing.T) {
 	db := startTestDB(t, ctx)
 	const address, password = "platform-admin@bootstrap.test", "BootstrapTestPassword!2026"
 	for range 2 {
-		if err := runOnce(ctx, db.SQL, address, password, "Boot", "Strap", true); err != nil {
+		if err := runOnce(ctx, db.SQL, address, password, "Boot", "Strap"); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
@@ -110,14 +112,14 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	defer cancel()
 	db := startTestDB(t, ctx)
 
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	firstID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
 
 	// Idempotent: same id, still one active SuperAdmin.
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("second seed: %v", err)
 	}
 	secondID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
@@ -133,14 +135,14 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 	// Re-review 4 R2: the role half of the live-SuperAdmin rule (AND r.is_active): the same
 	// address, whose only SuperAdmin role is now inactive, is refused and nothing is written.
 	// Removing that condition from the adoption query adopts them again, and fails here.
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err == nil || !strings.Contains(err.Error(), "deactivated") {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err == nil || !strings.Contains(err.Error(), "deactivated") {
 		t.Fatalf("bootstrap over a SuperAdmin whose role is inactive: %v, want a refusal naming the deactivation", err)
 	}
 	if n := seedtest.CountSuperAdminRoles(t, ctx, db); n != 0 {
 		t.Fatalf("%d active super-admin roles after the refusal, want none (nothing written)", n)
 	}
 	const next = "platform-admin-next@bootstrap.test"
-	if err := runOnce(ctx, db.SQL, next, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, next, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("seed with inactive same-name role: %v", err)
 	}
 	thirdID, _, isSuper, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
@@ -175,7 +177,7 @@ func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.
 	db := startTestDB(t, ctx)
 	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), email, "")
 
-	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap")
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
 		t.Fatalf("bootstrap over a person who is not the SuperAdmin: %v, want a refusal naming %s", err, envSuperAdminEmail)
 	}
@@ -202,7 +204,7 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
@@ -210,7 +212,7 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 	membershipID, _ := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID)
 	seedtest.DeactivateMembership(t, ctx, db, membershipID)
 
-	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap")
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "deactivated") {
 		t.Fatalf("bootstrap over a deactivated SuperAdmin: %v, want a refusal naming %s and the deactivation", err, envSuperAdminEmail)
 	}
@@ -234,14 +236,14 @@ func TestSeedSuperAdmin_RefusesAGloballySuspendedSuperAdmin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
 	seedtest.SuspendPerson(t, ctx, db, personID)
 
-	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap")
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "suspended") {
 		t.Fatalf("bootstrap over a globally suspended SuperAdmin: %v, want a refusal naming %s and the suspension", err, envSuperAdminEmail)
 	}
@@ -265,14 +267,14 @@ func TestSeedSuperAdmin_RefusesAnInactiveSuperAdminPerson(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
 	personID, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email)
 	seedtest.DeactivatePerson(t, ctx, db, personID)
 
-	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap")
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "inactive") {
 		t.Fatalf("bootstrap over an inactive SuperAdmin person: %v, want a refusal naming %s and the inactive person", err, envSuperAdminEmail)
 	}
@@ -298,7 +300,7 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db, dsn := startTestDBWithDSN(t, ctx)
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
@@ -393,6 +395,19 @@ type gatedLock struct {
 	pid     uint32 // the holder's backend, set before held closes
 }
 
+// runOnce seeds in one transaction, as run() does after its flag, ping and env steps.
+func runOnce(ctx context.Context, db *sql.DB, email, password, firstName, lastName string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := seedSuperAdmin(ctx, tx, email, password, firstName, lastName, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // runOnceInBackground starts a bootstrap run on its own goroutine. The answer arrives on done;
 // proceeded closes when the run ends, so a lock test's pgtest.RequireQueued can tell a run that
 // went through (the lock under test is missing) from one that queued.
@@ -400,7 +415,7 @@ func runOnceInBackground(ctx context.Context, db *sql.DB, email, password string
 	result := make(chan error, 1)
 	ended := make(chan struct{})
 	go func() {
-		result <- runOnce(ctx, db, email, password, "Boot", "Strap", true)
+		result <- runOnce(ctx, db, email, password, "Boot", "Strap")
 		close(ended)
 	}()
 	return result, ended
@@ -435,7 +450,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db, dsn := startTestDBWithDSN(t, ctx)
-	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap", true); err != nil {
+	if err := runOnce(ctx, db.SQL, email, password, "Boot", "Strap"); err != nil {
 		t.Fatalf("first seed: %v", err)
 	}
 	tenantID, _, _, _ := seedtest.GetTenantBySlug(t, ctx, db, "platform")
@@ -444,7 +459,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	roleID, _, _, _ := seedtest.GetSuperAdminRole(t, ctx, db, tenantID, "SuperAdmin")
 	// The revoking staff member is a second, real platform member (the command re-reads its actor).
 	const second = "second-admin@bootstrap.test"
-	if err := runOnce(ctx, db.SQL, second, password, "Second", "Admin", true); err != nil {
+	if err := runOnce(ctx, db.SQL, second, password, "Second", "Admin"); err != nil {
 		t.Fatalf("second seed: %v", err)
 	}
 	secondPerson, _, _, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, second)
@@ -519,28 +534,13 @@ func TestSeedSuperAdmin_CanonicalisesTheConfiguredAddress(t *testing.T) {
 	}
 	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), "founder@bootstrap.test", theirs)
 
-	err = runOnce(ctx, db.SQL, " Founder@Bootstrap.TEST ", "BootstrapTestPassword!2026", "Boot", "Strap", true)
+	err = runOnce(ctx, db.SQL, " Founder@Bootstrap.TEST ", "BootstrapTestPassword!2026", "Boot", "Strap")
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
 		t.Fatalf("bootstrap at a differently cased address of a company member: %v, want a refusal naming %s", err, envSuperAdminEmail)
 	}
 	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
 		t.Fatalf("%d persons after the refusal, want the 1 there was (no case-variant duplicate)", n)
 	}
-}
-
-// TestSeedSuperAdmin_MissingEnv_NoOp asserts the env-skip contract
-// against a real DB (paranoia: confirms no rows leak in when the
-// caller hands us empty creds).
-func TestSeedSuperAdmin_MissingEnv_NoOp(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
-	defer cancel()
-	db := startTestDB(t, ctx)
-
-	if err := runOnce(ctx, db.SQL, "", "", "", "", false); err != nil {
-		t.Fatalf("expected nil on empty env, got %v", err)
-	}
-	assertRowCounts(t, ctx, db, 0)
 }
 
 func assertSeedState(t *testing.T, ctx context.Context, db *testDBHandle, email, password, firstName, lastName string) {

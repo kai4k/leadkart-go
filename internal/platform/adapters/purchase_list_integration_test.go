@@ -7,6 +7,7 @@
 package adapters_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,9 @@ func TestListPurchasesReader_SortsAndShowsAFailedOneWithNoLead(t *testing.T) {
 	}
 	if ok := got[2]; ok.Lead == nil || ok.Lead.City != "Pune" || ok.Lead.Tier != "premium" || ok.PricingMode != "complimentary" || ok.AmountPaisa == nil || *ok.AmountPaisa != 0 {
 		t.Errorf("confirmed purchase = %+v", ok)
+	}
+	if _, err := w.purchases.GetPurchase(t.Context(), platformlead.TenantID(ids.NewV7().String()), platformlead.PurchaseID(w.pA)); !errors.Is(err, platformlead.ErrPurchaseNotFound) {
+		t.Errorf("another company's read of the purchase = %v, want ErrPurchaseNotFound", err)
 	}
 	if other := w.list(t, newTenant(), nil, newestPurchases, query.PurchaseFilter{}); len(other) != 0 {
 		t.Errorf("another company reads %d of this company's purchases", len(other))
