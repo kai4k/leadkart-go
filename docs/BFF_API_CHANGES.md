@@ -2432,6 +2432,6 @@ All new. Readers hold any `people.attendance.*` permission or `people.configure`
 | `POST .../{id}/submissions`, `/cancel` | 200 count | `inventory.stock.manage` |
 | `POST .../{id}/reject` `{reason}`, `/approve` | 200 count; 403 `own_request`; 409 `count_wrong_state`, `insufficient_stock` | `inventory.stock.approve`; hide when `submitted_by_me`; a refused post moves nothing |
 
-## 5mm. A lead's record history (branch `feat/pbi-26-history`; PBI-26)
+## 5nn. A lead's record history (branch `feat/pbi-26-history`; PBI-26)
 
 - `GET /v1/crm/leads/{leadId}/history` (`crm.leads.read`, lead scope): `{events, has_more, next_cursor}`, newest first. Rows are the audit feed's without a person id; `payload` keeps only `method`, `route`, `code`, `stage`, `suppressed`.
