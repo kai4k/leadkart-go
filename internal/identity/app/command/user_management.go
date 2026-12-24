@@ -103,6 +103,53 @@ func (h UpdateUserProfileHandler) Handle(ctx context.Context, cmd UpdateUserProf
 	return translateAuthorityWrite("update_user_profile", err)
 }
 
+// ----- SetEmployment -------------------------------------------------------
+
+// SetEmploymentCommand records a member's joining date (zero clears it) and employment type.
+type SetEmploymentCommand struct {
+	TenantID       tenancy.ID
+	MembershipID   memberid.ID
+	JoinedOn       time.Time
+	EmploymentType membership.EmploymentType
+	// Actor is built once by the port via query.AuthorityFrom; the zero value denies.
+	Actor authority.Actor
+}
+
+// SetEmploymentHandler writes the employment record.
+type SetEmploymentHandler struct{ w authorityWriter }
+
+// NewSetEmploymentHandler wires the handler.
+func NewSetEmploymentHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) SetEmploymentHandler {
+	return SetEmploymentHandler{w: newAuthorityWriter("NewSetEmploymentHandler", uow, lock, m, r, p, now)}
+}
+
+// Handle writes under the tenant lock. Another member's record needs rank over them, as their
+// profile does; the route's identity.users.employment.manage gates everyone.
+func (h SetEmploymentHandler) Handle(ctx context.Context, cmd SetEmploymentCommand) error {
+	if cmd.TenantID.IsZero() {
+		return errors.New("set_employment: tenant id required")
+	}
+	if cmd.MembershipID.IsZero() {
+		return errors.New("set_employment: membership id required")
+	}
+	if !cmd.Actor.Valid() {
+		return authority.ErrNoAuthority
+	}
+	now := h.w.now()
+	err := h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(_ context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
+		if target.ID() != actor.MembershipID() {
+			if err := actor.MayActOn(target); err != nil {
+				return err
+			}
+		}
+		return m.RecordEmployment(cmd.JoinedOn, cmd.EmploymentType, now)
+	})
+	if errors.Is(err, membership.ErrNotFound) {
+		return ErrUserNotFound
+	}
+	return translateAuthorityWrite("set_employment", err)
+}
+
 // ----- Departures: switch off and mark as left (ADR 0079) ------------------
 
 // departure is what the two ways out of a company share: the policy and the credential step.

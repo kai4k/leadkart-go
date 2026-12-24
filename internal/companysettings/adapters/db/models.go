@@ -896,6 +896,8 @@ type IdentityTenantMembership struct {
 	ImportID         pgtype.UUID
 	Mobile           *string
 	MobileSetByAdmin bool
+	JoinedOn         pgtype.Date
+	EmploymentType   string
 }
 
 // no-author: event-fed read model of source keys, written only by the chunk-event subscriber (ADR 0084)

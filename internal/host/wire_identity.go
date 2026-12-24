@@ -315,6 +315,7 @@ func WireIdentity(deps Deps, cfg config.AppConfig) (IdentityWiring, error) {
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
 				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
+				SetEmployment:     command.NewSetEmploymentHandler(tx, authorityLock, memberships, roles, persons, now),
 				SwitchOffUser:     command.NewSwitchOffUserHandler(tx, authorityLock, memberships, roles, persons, logins, newStamp, emailChanges.Leavers, now),
 				MarkMemberLeft:    markMemberLeft,
 				RetryHandover:     retryHandover,

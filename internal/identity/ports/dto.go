@@ -367,9 +367,12 @@ type UserDto struct {
 	Department    string    `json:"department,omitzero"`
 	StatusMessage string    `json:"status_message,omitzero"`
 	JoinedAt      time.Time `json:"joined_at,omitzero"`
-	LeftAt        time.Time `json:"left_at,omitzero"`
-	ReportsTo     string    `json:"reports_to,omitzero"`
-	RoleIDs       []string  `json:"role_ids"`
+	// JoinedOn (YYYY-MM-DD) and EmploymentType are the employment record; absent until recorded.
+	JoinedOn       string    `json:"joined_on,omitzero"`
+	EmploymentType string    `json:"employment_type,omitzero"`
+	LeftAt         time.Time `json:"left_at,omitzero"`
+	ReportsTo      string    `json:"reports_to,omitzero"`
+	RoleIDs        []string  `json:"role_ids"`
 	// Mobile is the member's mobile (E.164), present for the member themselves and for a caller who
 	// may manage the team (identity.users.update); absent for everyone else and when there is none.
 	Mobile string `json:"mobile,omitzero"`
@@ -411,6 +414,12 @@ type UpdateUserProfileRequest struct {
 	// customers); a member below the tier sets only their own, which names nothing until an admin
 	// re-saves it (lane OW round 1).
 	Mobile *string `json:"mobile" optional:"true"`
+}
+
+// SetEmploymentRequest — PUT /api/v1/users/{userId}/employment-details. Both are sent: "" clears.
+type SetEmploymentRequest struct {
+	JoinedOn       string `json:"joined_on"`
+	EmploymentType string `json:"employment_type"`
 }
 
 // SwitchOffUserRequest — POST /api/v1/users/{userId}/switch-offs (ADR 0079).

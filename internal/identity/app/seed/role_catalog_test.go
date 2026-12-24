@@ -202,8 +202,22 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		slices.Sort(out)
 		return slices.Compact(out)
 	}
+	// People (roadmap P-1): every role marks its own day; a task-team role also answers its team.
+	pp := p.People
+	peopleMember := []string{pp.Attendance.Record, pp.Leave.Apply, pp.Reports.Submit}
+	peopleTeam := []string{pp.Attendance.ReadTeam, pp.Attendance.Manage, pp.Leave.ReadTeam, pp.Leave.Approve,
+		pp.Reports.ReadTeam, pp.Reports.Review, pp.Reviews.ReadTeam, pp.Reviews.Write}
+	hr := role.SystemRoles.Tenant.HrManager
+	want[hr] = append(want[hr], pp.Attendance.ReadAll, pp.Attendance.ManageAll, pp.Leave.ReadAll, pp.Leave.ApproveAll,
+		pp.Reports.ReadAll, pp.Reviews.ReadAll, pp.Configure, pp.Attendance.Export, pp.Leave.Export, pp.Reports.Export,
+		p.Users.Employment.Manage)
+	hrExec := role.SystemRoles.Tenant.HrExecutive
+	want[hrExec] = append(want[hrExec], pp.Attendance.ReadAll, pp.Leave.ReadAll)
 	for name, perms := range want {
-		want[name] = asSet(slices.Concat(perms, notificationsInbox, elevation))
+		if slices.Contains(perms, p.Tasks.WorkItems.ReadTeam) {
+			perms = slices.Concat(perms, peopleTeam)
+		}
+		want[name] = asSet(slices.Concat(perms, peopleMember, notificationsInbox, elevation))
 	}
 	for _, s := range specs {
 		if s.Name == role.SystemRoles.Tenant.CompanyOwner {

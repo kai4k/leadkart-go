@@ -74,7 +74,7 @@ func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
 
 	list := func(f membership.ListFilter) []memberid.ID {
 		t.Helper()
-		rows, err := repo.ListForTenantPageFiltered(ctx, tn.ID(), f, pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
+		rows, err := repo.ListForTenantPageFiltered(ctx, tn.ID(), f, "", 50)
 		require.NoError(t, err)
 		out := make([]memberid.ID, 0, len(rows))
 		for _, m := range rows {
@@ -110,21 +110,21 @@ func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
 
 	// keyset: one row at a time walks the same set once
 	var walked []memberid.ID
-	at, id := pagination.FirstPageSortValue(), pagination.FirstPageID
+	id := ""
 	for range 5 {
-		rows, err := repo.ListForTenantPageFiltered(ctx, tn.ID(), membership.ListFilter{ReportsTo: owner, Status: membership.FilterAll}, at, id, 1)
+		rows, err := repo.ListForTenantPageFiltered(ctx, tn.ID(), membership.ListFilter{ReportsTo: owner, Status: membership.FilterAll}, id, 1)
 		require.NoError(t, err)
 		if len(rows) == 0 {
 			break
 		}
 		walked = append(walked, rows[0].ID())
-		at, id = rows[0].JoinedAt(), rows[0].ID().String()
+		id = rows[0].ID().String()
 	}
 	require.Equal(t, []memberid.ID{ex3, leaver}, walked)
 
 	// the other company's own rows never leak in, whatever the filter
 	otherCtx := tenancy.WithID(t.Context(), tenancy.ID(other.ID().String()))
-	rows, err := repo.ListForTenantPageFiltered(otherCtx, other.ID(), membership.ListFilter{ReportsTo: owner, Status: membership.FilterAll}, pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
+	rows, err := repo.ListForTenantPageFiltered(otherCtx, other.ID(), membership.ListFilter{ReportsTo: owner, Status: membership.FilterAll}, "", 50)
 	require.NoError(t, err)
 	require.Empty(t, rows)
 }
@@ -177,7 +177,7 @@ func seedStateWorld(t *testing.T) stateWorld {
 
 func (w stateWorld) ids(t *testing.T, f membership.ListFilter) []memberid.ID {
 	t.Helper()
-	rows, err := w.repo.ListForTenantPageFiltered(w.ctx, w.tn, f, pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
+	rows, err := w.repo.ListForTenantPageFiltered(w.ctx, w.tn, f, "", 50)
 	require.NoError(t, err)
 	out := make([]memberid.ID, 0, len(rows))
 	for _, m := range rows {

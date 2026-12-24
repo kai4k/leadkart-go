@@ -40,7 +40,7 @@ func TestListUsers_RefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	bindtest.ForTenant(t, pagination.ListIdentityUsers, claims.TenantID,
 		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
 		func(t *testing.T, b pagination.Binding) string {
-			token, err := pagination.Encode(pagination.Cursor{SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
+			token, err := pagination.Encode(pagination.Cursor{Key: "added:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)
 			return token
 		},

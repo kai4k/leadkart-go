@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -61,7 +60,7 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 	st := pgtest.ShippedStatement(t, "sql/memberships.sql", "ListMembershipsFilteredPage")
 	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tenantID, "status_filter": "active", "manager_filter": "", "search_pattern": "%last42%",
-		"before_joined_at": pagination.FirstPageSortValue(), "before_id": uuid.Max, "limit": 51,
+		"sort_field": "added", "descending": true, "department": "", "employment_type": "", "limit": 51,
 	})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },

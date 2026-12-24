@@ -21,6 +21,7 @@ func TestHTTP_Identity_ViewSorts(t *testing.T) {
 	f := hosttest.NewHTTPFixture(t)
 	owner := f.RegisterAndLogin(t, "identityviews")
 	views := map[string]map[string]string{ // route -> view -> the query that opens it
+		"GET /api/v1/users": {"": "/api/v1/users?"},
 		"GET /api/v1/permission-requests": {
 			"requester": "/api/v1/permission-requests?role=requester",
 			"approver":  "/api/v1/permission-requests?role=approver",

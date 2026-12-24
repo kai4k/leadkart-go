@@ -98,6 +98,22 @@ func DefaultRoleCatalog() []RoleSpec {
 		p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign,
 	}
 
+	// People (roadmap P-1): every member marks their own day, applies for leave and writes their
+	// report; whoever leads a task team also sees and answers that team; HR runs the company's.
+	// _all and manage/approve_all are HR Manager's (and tenant.admin's); no rank-and-file role
+	// holds an export.
+	peopleMember := []string{p.People.Attendance.Record, p.People.Leave.Apply, p.People.Reports.Submit}
+	peopleTeam := []string{
+		p.People.Attendance.ReadTeam, p.People.Attendance.Manage, p.People.Leave.ReadTeam, p.People.Leave.Approve,
+		p.People.Reports.ReadTeam, p.People.Reports.Review, p.People.Reviews.ReadTeam, p.People.Reviews.Write,
+	}
+	peopleHRManager := []string{
+		p.People.Attendance.ReadAll, p.People.Attendance.ManageAll, p.People.Leave.ReadAll, p.People.Leave.ApproveAll,
+		p.People.Reports.ReadAll, p.People.Reviews.ReadAll, p.People.Configure,
+		p.People.Attendance.Export, p.People.Leave.Export, p.People.Reports.Export, p.Users.Employment.Manage,
+	}
+	peopleHRExecutive := []string{p.People.Attendance.ReadAll, p.People.Leave.ReadAll}
+
 	// Dispatch permission policy per BRD §6.6: the Dispatch roles own the
 	// ConsignmentNote workflow (create slots + drive carrier status). Read
 	// + Manage both go to DispatchManager + DispatchExecutive; CompanyOwner
@@ -273,7 +289,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			// Those commands decide through the authority policy (ADR 0069): an HR
 			// Manager can link or unlink only members it outranks, and cannot appoint
 			// itself over a peer or senior or take a report from an equal-rank manager.
-			Permissions: slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
+			Permissions: slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}, peopleHRManager),
 		},
 		{
 			// a team lead also sells, and manages at least what its reports can (ADR 0076 section 3.2)
@@ -311,7 +327,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.HrExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, directory),
+			Permissions:    slices.Concat(tasksMember, directory, peopleHRExecutive),
 		},
 	}
 
@@ -320,7 +336,10 @@ func DefaultRoleCatalog() []RoleSpec {
 	// permission catalogue says every regular user holds it); the owner's
 	// tenant.admin already implies it.
 	for i := range specs {
-		specs[i].Permissions = slices.Concat(specs[i].Permissions, notificationsInbox)
+		specs[i].Permissions = slices.Concat(specs[i].Permissions, notificationsInbox, peopleMember)
+		if slices.Contains(specs[i].Permissions, p.Tasks.WorkItems.ReadTeam) {
+			specs[i].Permissions = slices.Concat(specs[i].Permissions, peopleTeam)
+		}
 		if specs[i].Name != role.SystemRoles.Tenant.CompanyOwner {
 			specs[i].Permissions = slices.Concat(specs[i].Permissions, elevation)
 		}

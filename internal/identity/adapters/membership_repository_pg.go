@@ -209,6 +209,7 @@ func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenanc
 				ID: f.ID, PersonID: f.PersonID, TenantID: f.TenantID, Status: f.Status, JoinedAt: f.JoinedAt, LeftAt: f.LeftAt,
 				Designation: f.Designation, Department: f.Department, StatusMessage: f.StatusMessage, ReportsTo: f.ReportsTo,
 				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID, Mobile: f.Mobile, MobileSetByAdmin: f.MobileSetByAdmin,
+				JoinedOn: f.JoinedOn, EmploymentType: f.EmploymentType,
 			})
 		}
 		hydrated, err := hydrateMemberships(ctx, q, rows)
@@ -1126,6 +1127,8 @@ func rowToMembership(
 		ImportID:           importID,
 		Mobile:             derefStr(row.Mobile),
 		MobileSetByAdmin:   row.MobileSetByAdmin,
+		JoinedOn:           pgconv.TimeFromPgDate(row.JoinedOn),
+		EmploymentType:     membership.EmploymentType(row.EmploymentType),
 	}), nil
 }
 
@@ -1152,6 +1155,8 @@ func persistMembershipProfile(ctx context.Context, q *db.Queries, m *membership.
 		ReportsTo:        pgconv.PgUUIDOrNull(reportsTo),
 		Mobile:           pgconv.ZeroToNil(m.Mobile()),
 		MobileSetByAdmin: m.MobileSetByAdmin(),
+		JoinedOn:         pgconv.PgDate(m.JoinedOn()),
+		EmploymentType:   string(m.EmploymentType()),
 	})
 	if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
 		return membership.ErrMobileTaken
@@ -1358,17 +1363,12 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 	ctx context.Context,
 	tenantID tenancy.ID,
 	f membership.ListFilter,
-	beforeJoinedAt time.Time,
-	beforeID string,
+	afterID string,
 	limit int,
 ) ([]*membership.Membership, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("membership repo: list-filtered: parse tenant id: %w", err)
-	}
-	beforeUUID, err := uuid.Parse(beforeID)
-	if err != nil {
-		return nil, fmt.Errorf("membership repo: list-filtered: parse before id: %w", err)
 	}
 	if limit <= 0 {
 		return nil, fmt.Errorf("membership repo: list-filtered: limit must be positive (got %d)", limit)
@@ -1379,8 +1379,10 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 		StatusFilter:   string(status),
 		ManagerFilter:  string(f.Manager),
 		SearchPattern:  containsPattern(f.Query),
-		BeforeJoinedAt: pgconv.PgRequiredTimestamp(beforeJoinedAt),
-		BeforeID:       pgconv.PgUUID(beforeUUID),
+		Department:     f.Department,
+		EmploymentType: string(f.EmploymentType),
+		SortField:      string(cmp.Or(f.Sort, membership.SortAdded)),
+		Descending:     !f.Ascending,
 		Limit:          int32(limit), //nolint:gosec // page_size capped at 200 well within int32
 	}
 	if !f.ReportsTo.IsZero() {
@@ -1396,6 +1398,9 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 			return nil, fmt.Errorf("membership repo: list-filtered: parse role id: %w", perr)
 		}
 		params.RoleID = pgconv.PgUUID(id)
+	}
+	if params.AfterID, err = optionalUUID("after id", afterID); err != nil {
+		return nil, fmt.Errorf("membership repo: list-filtered: %w", err)
 	}
 	if params.ImportID, err = optionalUUID("import id", f.ImportID); err != nil {
 		return nil, fmt.Errorf("membership repo: list-filtered: %w", err)

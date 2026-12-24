@@ -45,6 +45,8 @@ var scopeWritableRoutes = []string{
 	"POST /api/v1/users/{userId}/roles",
 	"POST /api/v1/users/{userId}/switch-offs",
 	"PUT /api/v1/roles/{roleId}/permissions",
+	// the employment record is member administration like the manager line above it
+	"PUT /api/v1/users/{userId}/employment-details",
 	"PUT /api/v1/users/{userId}/manager",
 }
 

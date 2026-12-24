@@ -56,7 +56,7 @@ type MemberListReader interface {
 // MemberPageReadModel is the keyset pages of a company's members, by status or by a filter.
 type MemberPageReadModel interface {
 	ListForTenantPageByStatus(ctx context.Context, tenantID tenancy.ID, filter membership.StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error)
-	ListForTenantPageFiltered(ctx context.Context, tenantID tenancy.ID, f membership.ListFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error)
+	ListForTenantPageFiltered(ctx context.Context, tenantID tenancy.ID, f membership.ListFilter, afterID string, limit int) ([]*membership.Membership, error)
 }
 
 // MemberCountReader counts a company's members by status.

@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -147,7 +149,16 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityUsers, tid))
+		opt, err := usersSpec.ParseSortQuery(r.URL.Query())
+		if httpanswer.ListQueryProblem(w, err) {
+			return
+		}
+		cursor, err := pagination.DecodeFor(r.URL.Query().Get("cursor"), pagination.BindTenant(pagination.ListIdentityUsers, tid), opt.Sort.String(), opt.Kind)
+		if httpanswer.ListQueryProblem(w, err) {
+			return
+		}
+		cursor.Key = opt.Sort.String()
+		pageSize, ok := httpanswer.PageSize(w, r.URL.Query().Get("page_size"))
 		if !ok {
 			return
 		}
@@ -178,6 +189,11 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			RoleID:    filters.RoleID,
 			Query:     filters.Query,
 			ImportID:  filters.ImportID,
+
+			Department:     filters.Department,
+			EmploymentType: filters.EmploymentType,
+			Sort:           membership.SortField(opt.Sort.Key),
+			Ascending:      opt.Sort.Dir == listquery.Asc,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list users failed", "err", err)
@@ -222,7 +238,9 @@ type userListFilters struct {
 	RoleID    role.ID
 	Query     string
 	// ImportID keeps the members one bulk import created (canonical UUID), "" for no filter.
-	ImportID string
+	ImportID       string
+	Department     string
+	EmploymentType membership.EmploymentType
 }
 
 // parseUserListFilters reads ?reports_to= (a member id), ?manager=none|left and ?role= (a role
@@ -261,6 +279,16 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 		return f, false
 	}
 	f.Manager = m
+	f.Department = strings.TrimSpace(q.Get("department"))
+	if v := q.Get("employment_type"); v != "" {
+		t, err := membership.ParseEmploymentType(v)
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter,
+				"employment_type must be one of full_time, part_time, contract, intern")
+			return f, false
+		}
+		f.EmploymentType = t
+	}
 	if raw := strings.TrimSpace(q.Get("q")); raw != "" {
 		switch n := utf8.RuneCountInString(raw); {
 		case n < 2:
@@ -300,6 +328,44 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 			StatusMessage: req.StatusMessage,
 			Mobile:        req.Mobile,
 			Actor:         query.AuthorityFrom(r.Context()),
+		})
+		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
+	})
+}
+
+// ----- SetEmployment --------------------------------------------------------
+
+// handleSetEmployment serves PUT /api/v1/users/{userId}/employment-details: 200 with the member.
+func handleSetEmployment(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		id, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		var req SetEmploymentRequest
+		if !decodeFullBody(w, r, &req) {
+			return
+		}
+		var joinedOn time.Time
+		if req.JoinedOn != "" {
+			d, err := time.Parse(time.DateOnly, req.JoinedOn)
+			if err != nil {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "joined_on must be a date (YYYY-MM-DD)")
+				return
+			}
+			joinedOn = d
+		}
+		err := a.Commands.SetEmployment.Handle(r.Context(), command.SetEmploymentCommand{
+			TenantID:       tenancy.ID(tid),
+			MembershipID:   id,
+			JoinedOn:       joinedOn,
+			EmploymentType: membership.EmploymentType(req.EmploymentType),
+			Actor:          query.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenancy.ID(tid), id, err)
 	})
@@ -856,9 +922,19 @@ func projectUserViewToDto(v query.UserView) UserDto {
 		ReportsTo:     v.ReportsTo,
 		RoleIDs:       v.RoleIDs,
 
+		JoinedOn:       dateOnlyOrEmpty(v.JoinedOn),
+		EmploymentType: v.EmploymentType,
+
 		TenantDisplayName: v.TenantDisplayName,
 		TenantSlug:        v.TenantSlug,
 	}
+}
+
+func dateOnlyOrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.DateOnly)
 }
 
 func projectOverridesToDto(v query.UserOverridesView) *UserPermissionOverridesDto {

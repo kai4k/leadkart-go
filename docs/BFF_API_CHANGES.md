@@ -2095,6 +2095,7 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `GET /api/v1/users/{userId}` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/{userId}/reporting-history` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `PATCH /api/v1/users/{userId}/profile` | `identity.users.update`, or the member's own record (`{userId}`) | honoured; writes allowed |
+| `PUT /api/v1/users/{userId}/employment-details` | `identity.users.employment.manage` | honoured; writes allowed |
 | `GET /api/v1/users/{userId}/handover-previews` | `identity.users.deactivate` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `POST /api/v1/users/{userId}/switch-offs` | `identity.users.deactivate` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/departures` | `identity.users.deactivate` | honoured; writes allowed |
@@ -2340,4 +2341,12 @@ All additive.
 |---|---|---|
 | `GET /orders/customers/{customerLeadId}/statements?from=&to=` (`orders.payments.read`) | 200 `CustomerStatementDto`; 422 `validation_failed` (`errors.from` / `errors.to`), 422 `statement_too_long`; 404 `lead_not_found` | Show opening balance, lines with running balance, closing balance and open bills. Leave both dates out for the current financial year. |
 | Document kind `customer-statement` / customer lead id, with `from` and `to` | `404 document_not_found` outside the lead scope; `409 document_not_ready` for a bad or too long range | Offer Print, Download and Share with the range on screen. |
+
+## Employment record and directory (PBI-28)
+
+| Endpoint | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `PUT /users/{userId}/employment-details` | New. `{joined_on, employment_type}`, both sent, `""` clears. Needs `identity.users.employment.manage` and, for another member, a higher rank. | 200; 403; 422 | Offer the edit only with the permission. |
+| `GET /users` | New `sort` (`added:desc` default, `name`, `joined_on`), `department`, `employment_type`. A cursor belongs to its sort. `UserDto` gained `joined_on`, `employment_type`. | 400 `invalid_sort`, `invalid_filter`, `invalid_cursor` | Drop the cursor when the sort changes. |
+| permissions | New `people.*` names and `identity.users.employment.manage` in the catalogue and role bundles. | none | Label them in the permissions UI. |
 
