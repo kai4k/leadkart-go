@@ -606,6 +606,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// What a company prints on its documents is replaced, never deleted.
 		"companysettings.document_settings": {"SELECT", "INSERT", "UPDATE"},
 		"people.workday_policies":           {"SELECT", "INSERT", "UPDATE"},
+		"people.attendance_days":            {"SELECT", "INSERT", "UPDATE"},
 		"people.holidays":                   {"SELECT", "INSERT", "UPDATE"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)
