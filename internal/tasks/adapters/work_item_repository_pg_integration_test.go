@@ -3,6 +3,9 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 
+// SQL-CONTRACT COVERAGE: the one-open-task-per-source constraint, rollback and missing row, tenant
+// isolation, the overdue scan and the assignment history order.
+
 package adapters_test
 
 import (
