@@ -206,3 +206,23 @@ ENV TZ="UTC"
 COPY --from=build /out/bootstrap /bootstrap
 USER nonroot:nonroot
 ENTRYPOINT ["/bootstrap"]
+
+# ===========================================================================
+# Stage 6 — The edge: Caddy with the rate limit module (docker/caddy/Caddyfile)
+# ===========================================================================
+# Cross-compiled on the build platform. The --replace and apk upgrade lines clear fixable CVEs the
+# pinned images still carry (the release's Trivy gate); drop them when a newer Caddy release has them.
+FROM --platform=$BUILDPLATFORM caddy:2.11.9-builder-alpine@sha256:9b3b78b3c3217d80a9c3b1ed0bef225f88a08b13b6ab49d2acb9c25236ce2d8b AS caddy-build
+ARG TARGETOS TARGETARCH
+RUN apk add --no-cache libcap \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build v2.11.9 \
+      --with github.com/mholt/caddy-ratelimit@5625512f24f6f59d6f64fb3aafe5eecff0b286db \
+      --replace golang.org/x/net=golang.org/x/net@v0.64.0 \
+      --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 \
+      --output /out/caddy \
+ && setcap cap_net_bind_service=+ep /out/caddy
+
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS caddy
+RUN apk upgrade --no-cache
+COPY --from=caddy-build /out/caddy /usr/bin/caddy
+USER 1000:1000

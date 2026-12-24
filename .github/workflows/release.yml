@@ -16,8 +16,8 @@ name: Release
 #   Syft       = SPDX SBOM attested via cosign attest
 #   Trivy      = CRITICAL/HIGH gating + SARIF upload to Security tab
 #
-# Three images per release: api + worker + migrate. docker/compose.prod.yml
-# requires all three (API_IMAGE, WORKER_IMAGE, MIGRATE_IMAGE); the test
+# Four images per release: api + worker + migrate + caddy. docker/compose.prod.yml
+# pulls all four by LEADKART_RELEASE; the test
 # TestArch_ProdComposeImagesAreReleased fails when a service image the compose
 # file pulls is not built by the matrix below.
 # ============================================================================
@@ -90,6 +90,7 @@ jobs:
           - api
           - worker
           - migrate
+          - caddy
 
     steps:
       - uses: actions/checkout@v7
