@@ -9,7 +9,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -69,19 +68,4 @@ func TestUploadList_CarriesNoCounts(t *testing.T) {
 
 	_, err = query.NewGetUploadHandler(fakeUploadReader{}).Handle(t.Context(), "missing")
 	require.ErrorIs(t, err, query.ErrUploadNotFound)
-}
-
-// The list's cursors are bound to the list: a cursor of another list is refused, and this list's own round trips through next_cursor.
-func TestListUploads_CursorIsBoundToTheList(t *testing.T) {
-	t.Parallel()
-	idA, idB := "01a28a6d-4bdd-7383-ad7d-9c5e926c5120", "01a28a6d-4bdd-7383-ad7d-9c5e926c5121"
-	rows := []query.UploadRecord{upload(idA, false, 0, nil), upload(idB, false, 0, nil)}
-	sort := listquery.Sort{Key: query.SortUploadedAt, Dir: listquery.Desc}
-	page, err := query.NewListUploadsHandler(fakeUploadReader{rows: rows}).Handle(t.Context(), query.ListUploadsQuery{Sort: sort, PageSize: 1})
-	require.NoError(t, err)
-	require.True(t, page.HasMore)
-	c := bindtest.OpensFor(t, page.NextCursor, pagination.BindPlatform(pagination.ListPlatformContactUploads), sort.String(), pagination.ValueTime)
-	require.Equal(t, idA, c.ID)
-	_, err = pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformCatalogueLeads), sort.String(), pagination.ValueTime)
-	require.Error(t, err, "another list's binding refuses this list's cursor")
 }

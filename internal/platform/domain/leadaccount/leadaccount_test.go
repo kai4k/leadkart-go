@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 )
 
@@ -70,7 +71,8 @@ func TestSetEntitlement_RecordsWhoAndWhy(t *testing.T) {
 	if a.EntitlementSetBy() != staffID || a.EntitlementSetAt() == nil {
 		t.Fatal("who and when must be kept on the account")
 	}
-	if err := a.ChangeEntitlement(leadaccount.Entitlement{Mode: leadaccount.ModePaid}, staffID, " ", noon); !errors.Is(err, leadaccount.ErrInvalid) {
+	err := a.ChangeEntitlement(leadaccount.Entitlement{Mode: leadaccount.ModePaid}, staffID, " ", noon)
+	if fe, ok := fieldcheck.Of(err); !errors.Is(err, leadaccount.ErrInvalid) || !ok || fe.Field != "reason" {
 		t.Errorf("blank reason = %v, want ErrInvalid", err)
 	}
 	if err := a.ChangeEntitlement(leadaccount.Entitlement{Mode: leadaccount.ModePaid}, "", "r", noon); !errors.Is(err, leadaccount.ErrInvalid) {

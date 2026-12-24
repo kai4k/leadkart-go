@@ -144,6 +144,7 @@ func TestHTTP_WriteAudit_AForeignScopeWriteLeavesOneRowInTheTrail(t *testing.T) 
 		t.Errorf("foreign-scope row = %+v, want one platform.scope.write into the company with the reason", row)
 	}
 
+	f.WantStatus(t, "the trail without platform.audit.view", f.AuthedJSON(t, http.MethodGet, "/api/v1/platform/audit/access", operator, nil), http.StatusForbidden)
 	trail := f.AuthedJSON(t, http.MethodGet, "/api/v1/platform/audit/access?operator="+operatorID, auditor, nil)
 	f.WantStatus(t, "read the trail", trail, http.StatusOK)
 	got := hosttest.DecodeInto[ports.ListPlatformAccessResponse](t, trail.Body)
