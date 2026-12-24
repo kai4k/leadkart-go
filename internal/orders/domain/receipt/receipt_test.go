@@ -710,3 +710,34 @@ func TestReceipt_ResendCancel(t *testing.T) {
 	require.NoError(t, plain.Cancel("entered twice", person, session, receipt.ForOrder{}, now))
 	require.ErrorIs(t, plain.ResendCancel(later), receipt.ErrNotPending, "a receipt of no order has no step")
 }
+
+// F10: what the person may choose for a cancelled token receipt's order.
+func TestOrderChoicesFor(t *testing.T) {
+	t.Parallel()
+	ref := order.TokenRef{Kind: order.TokenReceipt, ID: "r-1"}
+	with := func(state order.State, ref order.TokenRef) *order.Order {
+		return order.UnmarshalFromDB(order.Snapshot{State: state, TokenRef: ref})
+	}
+	both := []receipt.OrderChoice{receipt.OrderBackToQuotation, receipt.OrderCancel}
+	all := []receipt.OrderChoice{receipt.OrderKeep, receipt.OrderBackToQuotation, receipt.OrderCancel}
+	for name, c := range map[string]struct {
+		earmark   receipt.Earmark
+		order     *order.Order
+		want      []receipt.OrderChoice
+		earmarked bool
+	}{
+		"held, token_paid":          {receipt.EarmarkHeld, with(order.StateTokenPaid, ref), both, true},
+		"held, confirmed":           {receipt.EarmarkHeld, with(order.StateConfirmed, ref), all, true},
+		"held, packed":              {receipt.EarmarkHeld, with(order.StatePacked, ref), all, true},
+		"held, past packed":         {receipt.EarmarkHeld, with(order.StateInvoiced, ref), nil, true},
+		"held, other money's token": {receipt.EarmarkHeld, with(order.StateTokenPaid, order.TokenRef{Kind: order.TokenReceipt, ID: "r-2"}), nil, true},
+		"held, order not found":     {receipt.EarmarkHeld, nil, nil, true},
+		"applied":                   {receipt.EarmarkApplied, with(order.StateConfirmed, ref), nil, true},
+		"pending":                   {receipt.EarmarkPending, with(order.StateTokenPaid, ref), nil, false},
+		"released":                  {receipt.EarmarkReleased, with(order.StateTokenPaid, ref), nil, false},
+	} {
+		choices, earmarked := receipt.OrderChoicesFor(receipt.UnmarshalFromDB(receipt.Snapshot{ID: "r-1", Earmark: c.earmark}), c.order)
+		require.Equal(t, c.want, choices, name)
+		require.Equal(t, c.earmarked, earmarked, name)
+	}
+}

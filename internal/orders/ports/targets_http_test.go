@@ -12,6 +12,14 @@ import (
 	"testing"
 	"time"
 
+	jwtv5 "github.com/golang-jwt/jwt/v5"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
+
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -161,4 +169,80 @@ func TestOrdersHTTP_ReceiptsListRefusesACursorOfAnotherTenantOrList(t *testing.T
 			return token
 		},
 		get)
+}
+
+func TestWriteTargetsError_Problems(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		err    error
+		status int
+		want   map[string]any
+	}{
+		{&command.VersionConflictError{MembershipID: "m", Period: "2026-11", CurrentVersion: 2}, 409, map[string]any{"error": "target_version_conflict", "membership_id": "m", "period": "2026-11", "current_version": 2.0}},
+		{&command.MemberNotFoundError{MembershipID: "m"}, 404, map[string]any{"error": "member_not_found", "membership_id": "m"}},
+		{&command.NotEligibleError{MembershipID: "m"}, 422, map[string]any{"error": "member_not_eligible", "membership_id": "m"}},
+		{&command.ProductInactiveError{ProductID: "p"}, 422, map[string]any{"error": "product_inactive", "product_id": "p"}},
+		{command.ErrSelfTarget, 403, map[string]any{"error": "self_modification_forbidden"}},
+		{command.ErrPeriodLocked, 422, map[string]any{"error": "period_locked"}},
+		{command.ErrReasonNeeded, 422, map[string]any{"error": "reason_required"}},
+		{command.ErrTooManyPlans, 422, map[string]any{"error": "too_many_plans"}},
+		{command.ErrTooManyPeriods, 422, map[string]any{"error": "too_many_periods"}},
+		{targetplan.ErrInvalidPeriod, 400, map[string]any{"error": "invalid_period"}},
+		{targetplan.ErrInvalidPlan, 422, map[string]any{"error": "invalid_target_plan"}},
+	} {
+		rec := httptest.NewRecorder()
+		writeTargetsError(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/", nil), c.err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		require.Equal(t, c.status, rec.Code, c.err)
+		for k, v := range c.want {
+			require.Equal(t, v, body[k], "%v: %s", c.err, k)
+		}
+	}
+}
+
+func TestOrdersHTTP_TargetRoutesAndBadRequests(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Orders
+	tid := uuid.NewString()
+	call := func(perms []string, method, path string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		AddTargetRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), app.Application{}, claimsVerifier{&jwt.Claims{
+			RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()}, SecurityStamp: "s", FamilyID: uuid.NewString(),
+			MembershipID: uuid.NewString(), TenantID: tid, TenantSlug: "acme", Permissions: perms,
+		}}, freshStamps{})
+		r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		r.Header.Set("Authorization", "Bearer x")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec
+	}
+	rep := []string{p.Orders.Read}
+	require.Equal(t, http.StatusForbidden, call(rep, http.MethodPut, "/api/v1/sales-targets").Code)
+	require.Equal(t, http.StatusForbidden, call(rep, http.MethodPut, "/api/v1/sales-targets/2026-11").Code)
+	require.Equal(t, http.StatusForbidden, call([]string{p.Targets.Manage}, http.MethodGet, "/api/v1/sales-targets").Code)
+	require.Contains(t, call(rep, http.MethodGet, "/api/v1/sales-targets?from=2026-11").Body.String(), "invalid_period")
+	require.Contains(t, call(rep, http.MethodGet, "/api/v1/sales-targets/nope/2026-11/history").Body.String(), "invalid_membership_id")
+}
+
+type oneReport struct{ child string }
+
+func (o oneReport) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
+	return []hierarchy.Node{{ID: m}, {ID: o.child, Depth: 1}}, nil
+}
+
+func TestTargetReach_ReadAllWidensNothingAndAdminReachesTheCompany(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	child := uuid.NewString()
+	reach := func(perms ...string) leadscope.Reach {
+		ctx := authn.WithClaims(t.Context(), &jwt.Claims{MembershipID: uuid.NewString(), TenantID: uuid.NewString(), Permissions: perms})
+		r, err := TargetReach(ctx, oneReport{child: child})
+		require.NoError(t, err)
+		return r
+	}
+	team := reach(p.Orders.Orders.ReadAll, p.Orders.Targets.Manage)
+	require.False(t, team.Company())
+	require.Equal(t, []string{child}, team.Team())
+	require.True(t, reach(p.Meta.TenantAdmin).Company())
 }

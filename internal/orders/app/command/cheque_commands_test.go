@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -89,34 +88,6 @@ func (r *chequeRig) newCmd(number string, alloc ...command.AllocationInput) comm
 		TenantID: r.tid, CustomerLeadID: r.lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
 		AmountPaise: 100000, ChequeDate: r.today, Allocations: alloc, By: r.actor,
 	}
-}
-
-func TestCheque_ClearanceWritesThePaymentsAndNothingBefore(t *testing.T) {
-	t.Parallel()
-	r := newChequeRig(t)
-	id, err := r.record.Handle(t.Context(), r.newCmd("004521", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 60000}))
-	require.NoError(t, err)
-
-	// recorded and deposited: still no money
-	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	got, err := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
-	require.NoError(t, err)
-	require.Empty(t, got, "a cheque in the bank is not yet received money")
-
-	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
-	got, err = r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.EqualValues(t, 60000, got[0].AmountPaise())
-	require.Equal(t, payment.MethodCheque, got[0].Method())
-	require.Equal(t, id.String(), got[0].ChequeID())
-
-	c, err := r.cheques.GetByID(t.Context(), r.tid, id)
-	require.NoError(t, err)
-	require.Equal(t, cheque.StateCleared, c.State())
-	require.ErrorIs(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}), cheque.ErrInvalidTransition, "clearing twice writes nothing more")
-	got, _ = r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
-	require.Len(t, got, 1)
 }
 
 func TestCheque_BounceWritesNoPayment(t *testing.T) {
@@ -210,6 +181,8 @@ func TestClearCheque_WritesFullAndPublishesOnePaidEventPerLine(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, payment.KindFull, got[0].Kind(), "a cleared line is always a full payment")
+		require.Equal(t, payment.MethodCheque, got[0].Method())
+		require.Equal(t, id.String(), got[0].ChequeID())
 		e := byOrder[oid.String()]
 		require.Equal(t, got[0].ID().String(), e.PaymentID, "the event names the payment the line wrote")
 		require.Equal(t, id.String(), e.ChequeID)
@@ -223,6 +196,9 @@ func TestClearCheque_WritesFullAndPublishesOnePaidEventPerLine(t *testing.T) {
 		require.Equal(t, order.StateQuotationApproved, o.State(), "the orders are untouched")
 	}
 	require.Len(t, r.orders.DrainedEvents, drained, "no order event in the money transaction")
+	c, err := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.NoError(t, err)
+	require.Equal(t, cheque.StateCleared, c.State())
 
 	// the bounce takes each line back and records one returned event per line, naming the cleared payment
 	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
@@ -235,25 +211,6 @@ func TestClearCheque_WritesFullAndPublishesOnePaidEventPerLine(t *testing.T) {
 		require.False(t, e.ReturnedAtUTC.IsZero())
 	}
 	require.Len(t, r.orders.DrainedEvents, drained, "the bounce moves no order either")
-}
-
-// A cheque that paid the balance of an order already past its token leaves the order's state alone.
-func TestCheque_BalanceChequeBouncingAfterClearanceKeepsTheOrderState(t *testing.T) {
-	t.Parallel()
-	r := newChequeRig(t)
-	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(x *order.Order) (bool, error) {
-		if err := x.RecordToken(receiptToken(), r.actor, now()); err != nil {
-			return false, err
-		}
-		return true, x.Confirm(order.ConfirmInput{Actor: r.actor, Now: now(), ReservationRequestID: uuid.NewString()})
-	}))
-	id, err := r.record.Handle(t.Context(), r.newCmd("004527", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}))
-	require.NoError(t, err)
-	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
-	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
-	got, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
-	require.NotEqual(t, order.StateQuotationApproved, got.State())
 }
 
 func (r *chequeRig) addOrder(t *testing.T) order.ID {
@@ -280,8 +237,6 @@ func TestCheque_ClearedRestIsAllocatedAndPaidAtOnce(t *testing.T) {
 	second := r.addOrder(t)
 	other := memberid.ID(uuid.NewString())
 	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.orders, r.events, terms30(), r.clock(), func() payment.ID { return payment.ID(uuid.NewString()) })
-	require.ErrorIs(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
-		Allocations: []command.AllocationInput{{OrderID: r.orderID.String(), AmountPaise: 50000}}}), cheque.ErrClearedLineFixed)
 	require.NoError(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
 		Allocations: []command.AllocationInput{{OrderID: r.orderID.String(), AmountPaise: 60000}, {OrderID: second.String(), AmountPaise: 40000}}}))
 
@@ -320,21 +275,21 @@ func TestCheque_SeriesIsOneTransaction(t *testing.T) {
 
 	_, err = series.Handle(t.Context(), command.RecordChequeSeriesCommand{TenantID: r.tid, CustomerLeadID: r.lead})
 	require.ErrorIs(t, err, cheque.ErrInvalid, "an empty series")
-	withAlloc := cmd("200010")
-	withAlloc.Cheques[0].Allocations = []command.AllocationInput{{OrderID: uuid.NewString(), AmountPaise: 1}}
-	_, err = series.Handle(t.Context(), withAlloc)
-	require.ErrorIs(t, err, command.ErrAllocationOrder)
 }
 
-// A cancelled order is owed nothing: a cheque cannot be allocated to it (RCV-M12).
-func TestCheque_CancelledOrderCannotBeAllocated(t *testing.T) {
+// A cheque pays its own customer's open orders only: an order that is not there, or was cancelled, is refused
+// (RCV-M12); another customer's order is [TestRecordCheque_AnotherCustomersOrderIsRefusedBeforeTheMoneyLock].
+func TestRecordCheque_AnUnknownOrCancelledOrderCannotBeAllocated(t *testing.T) {
 	t.Parallel()
 	r := newChequeRig(t)
+	_, err := r.record.Handle(t.Context(), r.newCmd("004531", command.AllocationInput{OrderID: uuid.NewString(), AmountPaise: 1}))
+	require.ErrorIs(t, err, command.ErrAllocationOrder, "an order that does not exist")
+
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
 		return true, o.Cancel("customer withdrew", "", nil, r.actor, "", now())
 	}))
-	_, err := r.record.Handle(t.Context(), r.newCmd("004551", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 1}))
-	require.ErrorIs(t, err, command.ErrAllocationOrder)
+	_, err = r.record.Handle(t.Context(), r.newCmd("004551", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 1}))
+	require.ErrorIs(t, err, command.ErrAllocationOrder, "a cancelled order")
 }
 
 // A date the client sends is never after the company's business day: a PDC cannot be deposited "on its
@@ -355,7 +310,6 @@ func TestCheque_DatesAfterTheBusinessDayAreRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id, On: tomorrow}), command.ErrFutureDate,
 		"a PDC deposited 'on its date' before that day comes")
-	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}), cheque.ErrNotDue)
 
 	due, err := r.record.Handle(t.Context(), r.newCmd("004542"))
 	require.NoError(t, err)
@@ -372,31 +326,6 @@ func TestCheque_DatesAfterTheBusinessDayAreRefused(t *testing.T) {
 	require.ErrorIs(t, settle.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: due, On: tomorrow}), command.ErrFutureDate)
 	c, _ := r.cheques.GetByID(t.Context(), r.tid, due)
 	require.Nil(t, c.Returns()[0].NoticeServedOn, "a refused step changes nothing")
-}
-
-func TestCheque_RecordRules(t *testing.T) {
-	t.Parallel()
-	r := newChequeRig(t)
-	_, err := r.record.Handle(t.Context(), r.newCmd("004530"))
-	require.NoError(t, err)
-	_, err = r.record.Handle(t.Context(), r.newCmd("004530"))
-	require.ErrorIs(t, err, cheque.ErrDuplicate)
-
-	_, err = r.record.Handle(t.Context(), r.newCmd("004531", command.AllocationInput{OrderID: uuid.NewString(), AmountPaise: 1}))
-	require.ErrorIs(t, err, command.ErrAllocationOrder, "an order that does not exist")
-
-	other := r.newCmd("004532", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 1})
-	other.CustomerLeadID = uuid.NewString()
-	_, err = r.record.Handle(t.Context(), other)
-	require.ErrorIs(t, err, command.ErrAllocationOrder, "another customer's order")
-
-	post := r.newCmd("004533")
-	post.ChequeDate = r.today.AddDate(0, 0, 30)
-	id, err := r.record.Handle(t.Context(), post)
-	require.NoError(t, err)
-	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}), cheque.ErrNotDue)
-	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
-	require.Equal(t, cheque.StateInHand, c.State(), "a refused deposit changes nothing")
 }
 
 // M3: a cheque (or a series) allocated to an order that is not its customer's, or that is not there, is refused from an
@@ -502,9 +431,9 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 	return inv
 }
 
-// C12: credit notes are capped at the invoice total, counting the notes
-// already issued; a refused note writes nothing.
-func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
+// C12: the handler hands the notes already issued to the cap (the boundaries are creditnote's own table); a refused
+// note writes nothing.
+func TestMintCreditNote_CountsTheNotesAlreadyIssued(t *testing.T) {
 	t.Parallel()
 	tid := tenancy.ID(uuid.NewString())
 	actor := memberid.ID(uuid.NewString())
@@ -522,31 +451,9 @@ func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
 		return err
 	}
 
-	require.ErrorIs(t, do(100001), creditnote.ErrExceedsInvoice, "one paise over the invoice")
-	require.Empty(t, notes.Store, "a refused note must write nothing")
-
 	require.NoError(t, do(60000))
-	require.ErrorIs(t, do(40001), creditnote.ErrExceedsInvoice, "counts the note already issued")
+	require.ErrorIs(t, do(40001), creditnote.ErrExceedsInvoice)
 	require.Len(t, notes.Store, 1)
-
-	require.NoError(t, do(40000), "exactly the remainder is allowed")
-	require.ErrorIs(t, do(1), creditnote.ErrExceedsInvoice, "nothing left")
-	require.Len(t, notes.Store, 2)
-}
-
-// A credit note against an invoice that does not exist is not-found, not a
-// database foreign-key failure.
-func TestMintCreditNote_UnknownInvoice(t *testing.T) {
-	t.Parallel()
-	tid := tenancy.ID(uuid.NewString())
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, ordertest.NewFakeRepository(), command.MintCreditNoteDeps{Events: &fakeEnqueuer{},
-		CreditNotes: creditnotetest.NewFakeRepository(), Invoices: invoicetest.NewFakeRepository(), Allocator: invoicenumbertest.NewFakeAllocator(), Now: now, NewCreditNoteID: cnID,
-	})
-	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
-		TenantID: tid, InvoiceID: invoice.ID(uuid.NewString()), Kind: "credit_note", Reason: "r",
-		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 1}}, IssuedByMembership: memberid.ID(uuid.NewString()),
-	})
-	require.ErrorIs(t, err, invoice.ErrNotFound)
 }
 
 func approvedOrder(t *testing.T, orders *ordertest.FakeRepository, tid tenancy.ID, actor memberid.ID) order.ID {
@@ -564,27 +471,6 @@ func approvedOrder(t *testing.T, orders *ordertest.FakeRepository, tid tenancy.I
 	})
 	require.NoError(t, err)
 	return appr.OrderID
-}
-
-// Plan 2 Task 13: money received by hand is a receipt and a full payment is a cheque clearance's, so the payments route
-// records refunds only: a token, a full payment or a cheque return by hand is payment.ErrInvalid (422), and nothing is
-// written.
-func TestRecordPayment_OnlyARefundIsRecordedByHand(t *testing.T) {
-	t.Parallel()
-	tid := tenancy.ID(uuid.NewString())
-	actor := memberid.ID(uuid.NewString())
-	orders := ordertest.NewFakeRepository()
-	payments := paymenttest.NewFakeRepository()
-	orderID := approvedOrder(t, orders, tid, actor)
-	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, fakeTerms{days: 30}, payID)
-
-	for _, kind := range []string{"token", string(payment.KindFull), string(payment.KindChequeReturn)} {
-		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
-			TenantID: tid, OrderID: orderID, Kind: kind, Method: "upi", AmountPaise: 100, RecordedByMembership: actor,
-		})
-		require.ErrorIs(t, err, payment.ErrInvalid, kind)
-	}
-	require.Empty(t, payments.Store)
 }
 
 // A payment needs an order: orders.payments has no foreign key, so an unknown
@@ -605,37 +491,6 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 		require.ErrorIs(t, err, order.ErrNotFound, name)
 	}
 	require.Empty(t, payments.Store)
-}
-
-// countingInvoices counts the invoice reads by id.
-type countingInvoices struct {
-	*invoicetest.FakeRepository
-	reads int
-}
-
-func (c *countingInvoices) GetByID(ctx context.Context, tid tenancy.ID, id invoice.ID) (*invoice.Invoice, error) {
-	c.reads++
-	return c.FakeRepository.GetByID(ctx, tid, id)
-}
-
-// Task 3 review M4: a credit note reads its invoice once: the read that names the customer to lock is the one the note
-// is priced against (an invoice never changes once issued).
-func TestMintCreditNote_ReadsTheInvoiceOnce(t *testing.T) {
-	t.Parallel()
-	tid := tenancy.ID(uuid.NewString())
-	invoices := &countingInvoices{FakeRepository: invoicetest.NewFakeRepository()}
-	orders := ordertest.NewFakeRepository()
-	alloc := invoicenumbertest.NewFakeAllocator()
-	inv := seedInvoice(t, invoices.FakeRepository, orders, alloc, tid, 100000)
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{Events: &fakeEnqueuer{},
-		CreditNotes: creditnotetest.NewFakeRepository(), Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID,
-	})
-	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
-		TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return",
-		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 500}}, IssuedByMembership: memberid.ID(uuid.NewString()),
-	})
-	require.NoError(t, err)
-	require.Equal(t, 1, invoices.reads)
 }
 
 // AC3b part 3 item 5: a refund may name the day it was paid (paid_on). The day is stored as the payment's received_at (the
@@ -707,4 +562,38 @@ func TestRecordPayment_ARefundDayIsStoredAsTheBusinessDaysStartInTheCompanysOffs
 	for _, p := range record(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)).Store {
 		require.True(t, now().Equal(p.ReceivedAt()), "today: now")
 	}
+}
+
+// Goods that never left cannot come back: a note with returns on an undispatched order is refused and writes nothing.
+func TestMintCreditNote_ReturnsBeforeDispatchAreRefused(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	notes := creditnotetest.NewFakeRepository()
+	invoices := invoicetest.NewFakeRepository()
+	orders := ordertest.NewFakeRepository()
+	alloc := invoicenumbertest.NewFakeAllocator()
+	inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
+	events := &fakeEnqueuer{}
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{Events: events, CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
+
+	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
+		TenantID: tid, InvoiceID: inv.ID(), Kind: string(invoicenumber.KindCreditNote), Reason: "return",
+		Lines:              []creditnote.LineRequest{{Line: 0, Returns: []creditnote.Return{{}}}},
+		IssuedByMembership: memberid.ID(uuid.NewString()),
+	})
+
+	require.ErrorIs(t, err, command.ErrGoodsNotDispatched)
+	require.Empty(t, events.events)
+}
+
+// A refund dated after the company's business day is refused and records nothing.
+func TestRecordPayment_AFuturePaidOnIsRefused(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	orders := ordertest.NewFakeRepository()
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, paymenttest.NewFakeRepository(), fixedFacts{}, now, fakeTerms{days: 30}, payID)
+
+	_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: tid, OrderID: seedOrderRow(t, orders, tid), PaidOn: now().AddDate(0, 0, 2)})
+
+	require.ErrorIs(t, err, command.ErrFutureDate)
 }

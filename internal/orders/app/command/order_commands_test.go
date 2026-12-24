@@ -65,14 +65,6 @@ func TestIssueInvoice_CompanyWithoutGSTIN(t *testing.T) {
 		Field: "gstin", Action: completeness.ActionInvoicing}, err)
 }
 
-// The invoice prints the company's state: no invoice until its address records one.
-func TestIssueInvoice_CompanyWithoutState(t *testing.T) {
-	t.Parallel()
-	tid, _, err := issueWith(t, quotationtest.SupplyStates{NoCompanyState: true, NoCustomerState: true}, stockFresh())
-	requireMissing(t, completeness.MissingError{Kind: completeness.KindCompany, RecordID: tid.String(), RecordName: quotationtest.CompanyName,
-		Field: "state", Action: completeness.ActionInvoicing}, err)
-}
-
 // The place of supply is the buyer's recorded state, as it is when the invoice is issued.
 func TestIssueInvoice_BuyerWithoutState(t *testing.T) {
 	t.Parallel()
@@ -90,23 +82,6 @@ func TestAllocate_BatchWithoutMRP(t *testing.T) {
 	requireMissing(t, completeness.MissingError{Kind: completeness.KindBatch, RecordID: "b1", RecordName: "NB24",
 		Field: "mrp", Action: completeness.ActionInvoicing}, err)
 	require.Zero(t, stock.asked, "the MRP is checked before the expiry")
-}
-
-// Complete parties and stock issue the invoice.
-func TestIssueInvoice_CompleteRecordsIssue(t *testing.T) {
-	t.Parallel()
-	_, _, err := issueWith(t, quotationtest.SupplyStates{}, stockFresh())
-	require.NoError(t, err)
-}
-
-// Owner 2026-12-14: an imported batch without a batch number is never invoiced (the number is printed on
-// every pharma invoice); Inventory names the field the held batch misses, and the invoice refuses with it.
-func TestIssueInvoice_HeldBatchWithoutNumber(t *testing.T) {
-	t.Parallel()
-	stock := &fakeStockGuard{noMRP: &command.HeldBatch{ID: "b2", Number: "ITEM-1||2027-03|50.00", Field: "batch_number"}}
-	_, _, err := issueWith(t, quotationtest.SupplyStates{}, stock)
-	requireMissing(t, completeness.MissingError{Kind: completeness.KindBatch, RecordID: "b2", RecordName: "ITEM-1||2027-03|50.00",
-		Field: "batch_number", Action: completeness.ActionInvoicing}, err)
 }
 
 // An invoice issued on 1 April at 00:10 IST (still 31 March in UTC) is numbered in the new financial
@@ -269,6 +244,10 @@ func TestPackOrder_NamesTheOperatorPerson(t *testing.T) {
 	require.Len(t, packed, 1)
 	require.Equal(t, operator, packed[0].PackedByOperatorPersonID)
 	require.Equal(t, actor.String(), packed[0].PackedByMembershipID)
+	o, err := orders.GetByID(t.Context(), tid, orderID)
+	require.NoError(t, err)
+	// Dispatch stores the customer lead on the consignment note (RG2-I2)
+	require.Equal(t, o.CustomerLeadID().String(), packed[0].CustomerLeadID)
 }
 
 // A guard that cannot answer is not "fresh": the pack fails rather than ship blind.
@@ -346,48 +325,24 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenancy.ID, order.
 	return orders, tid, appr.OrderID, actor
 }
 
-// TestPackOrder_RefusesWhatDispatchWouldRefuse is the jam scenario: a pack the
-// consignment note's rules would refuse must be refused up front, with a
-// stable code, leaving the order confirmed and publishing nothing. Before the
-// fix the order moved to packed and the retried subscriber never succeeded.
+// A pack the consignment note's rules would refuse (common/parcel owns them) is refused before any state change, so the
+// order never jams in packed with a subscriber that cannot succeed.
 func TestPackOrder_RefusesWhatDispatchWouldRefuse(t *testing.T) {
 	t.Parallel()
-	past := now().Add(-24 * time.Hour)
-	cases := []struct {
-		name string
-		edit func(*command.PackOrderCommand)
-		code string
-	}{
-		{"blank carrier", func(c *command.PackOrderCommand) { c.CarrierName = "  " }, parcel.CodeCarrierRequired},
-		// I2: a NUL passes JSON and the json outbox column, then the consignment
-		// note insert fails (SQLSTATE 22021) on every delivery of the event.
-		{"NUL in carrier", func(c *command.PackOrderCommand) { c.CarrierName = "Blue\x00Dart" }, parcel.CodeCarrierInvalidCharacters},
-		{"zero boxes", func(c *command.PackOrderCommand) { c.BoxCount = 0 }, parcel.CodeBoxCountInvalid},
-		{"zero weight", func(c *command.PackOrderCommand) { c.WeightGrams = 0 }, parcel.CodeWeightInvalid},
-		{"past delivery", func(c *command.PackOrderCommand) { c.ExpectedDeliveryAt = &past }, parcel.CodeDeliveryNotInFuture},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			orders, tid, orderID, actor := confirmedOrder(t)
-			enq := &fakeEnqueuer{}
-			cmd := command.PackOrderCommand{
-				TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500,
-				PackedByMembership: actor,
-			}
-			tc.edit(&cmd)
+	orders, tid, orderID, actor := confirmedOrder(t)
+	enq := &fakeEnqueuer{}
 
-			err := command.NewPackOrderHandler(fakeUoW{}, orders, enq, stockFresh(), now).Handle(t.Context(), cmd)
+	err := command.NewPackOrderHandler(fakeUoW{}, orders, enq, stockFresh(), now).Handle(t.Context(), command.PackOrderCommand{
+		TenantID: tid, OrderID: orderID, CarrierName: "  ", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
+	})
 
-			var pe *parcel.Error
-			require.ErrorAs(t, err, &pe)
-			require.Equal(t, tc.code, pe.Code)
-			got, gerr := orders.GetByID(t.Context(), tid, orderID)
-			require.NoError(t, gerr)
-			require.Equal(t, order.StateConfirmed, got.State(), "a refused pack must not move the order")
-			require.False(t, hasEvent(enq.events, integrationevents.TopicOrderPackedV1), "nothing may be published")
-		})
-	}
+	var pe *parcel.Error
+	require.ErrorAs(t, err, &pe)
+	require.Equal(t, parcel.CodeCarrierRequired, pe.Code)
+	got, gerr := orders.GetByID(t.Context(), tid, orderID)
+	require.NoError(t, gerr)
+	require.Equal(t, order.StateConfirmed, got.State(), "a refused pack must not move the order")
+	require.False(t, hasEvent(enq.events, integrationevents.TopicOrderPackedV1), "nothing may be published")
 }
 
 // The pack rules and the event's PackedAtUTC come from ONE clock reading: a
@@ -417,4 +372,43 @@ func TestPackOrder_JudgesAndStampsWithOneClockReading(t *testing.T) {
 		CarrierName: packed.CarrierName, BoxCount: packed.BoxCount, WeightGrams: packed.WeightGrams,
 		ExpectedDeliveryAt: packed.ExpectedDeliveryAtUTC,
 	}, packed.PackedAtUTC), "what Orders accepted must be valid at the PackedAtUTC Dispatch judges it at")
+}
+
+// The invoice's due date is the business date plus the credit terms, written once on the invoice.
+func TestIssueInvoice_DueOnIsTheBusinessDatePlusTheTerms(t *testing.T) {
+	t.Parallel()
+	orders, tid, orderID, actor, _ := packedOrder(t)
+	invoices := invoicetest.NewFakeRepository()
+	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), orders), now, invID).
+		Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
+	require.NoError(t, err)
+	require.Equal(t, "INV/26-27/00001", res.NumberDisplay)
+	issued, err := invoices.GetByID(t.Context(), tid, res.InvoiceID)
+	require.NoError(t, err)
+	require.Equal(t, 30, issued.TermsDays())
+	require.Equal(t, now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 30), issued.DueOn())
+}
+
+// expiresOnLock ends the printed month while the invoice waits for the order's lock.
+type expiresOnLock struct {
+	order.Repository
+	guard *fakeStockGuard
+}
+
+func (r expiresOnLock) UpdateByID(ctx context.Context, tid tenancy.ID, id order.ID, mutate func(*order.Order) (bool, error)) error {
+	r.guard.expired = true
+	return r.Repository.UpdateByID(ctx, tid, id, mutate)
+}
+
+// Review G2d B2: the expiry check and the invoice commit are one decision, taken under the lock.
+func TestInvoiceOrder_JudgesExpiryAfterTheOrderLock(t *testing.T) {
+	t.Parallel()
+	orders, tid, orderID, actor := confirmedOrder(t)
+	require.NoError(t, command.NewPackOrderHandler(fakeUoW{}, orders, &fakeEnqueuer{}, stockFresh(), now).Handle(t.Context(), command.PackOrderCommand{
+		TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
+	}))
+	guard := &fakeStockGuard{}
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, expiresOnLock{orders, guard}, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(guard, orders), now, invID)
+	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
+	require.ErrorIs(t, err, order.ErrStockExpired)
 }

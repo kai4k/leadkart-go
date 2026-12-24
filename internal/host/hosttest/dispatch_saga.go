@@ -265,14 +265,6 @@ func (r TxRig) WaitNote(t *testing.T, noteID, status string) dispatchports.Consi
 	return n
 }
 
-// scalar reads one value of the company's rows; the caller supplies the statement.
-func (r TxRig) scalar(t *testing.T, query string, args ...any) string {
-	t.Helper()
-	var out string
-	r.InCompany(t, func(tx pgx.Tx) error { return tx.QueryRow(t.Context(), query, args...).Scan(&out) })
-	return out
-}
-
 func (r TxRig) OrderState(t *testing.T, orderID string) string {
 	t.Helper()
 	var state string

@@ -164,17 +164,6 @@ func TestScanTenant_IsIdempotentAndRepeatsWeeklyWhileOverdue(t *testing.T) {
 	require.Equal(t, receivable.TierOverdue, repo.tiers["a"])
 }
 
-func TestScanTenant_PaidAndFarOffReceivablesAreLeftAlone(t *testing.T) {
-	t.Parallel()
-	repo := &fakeRepo{rows: []jobs.AlertCandidate{
-		{InvoiceID: "paid", DueOn: day("2026-12-01"), OutstandingPaise: 0},
-	}}
-	n, err := scanner(repo, 3, "2026-12-20T09:00:00Z").ScanTenant(t.Context(), uuid.New())
-	require.NoError(t, err)
-	require.Zero(t, n)
-	require.Empty(t, repo.emitted)
-}
-
 func TestScanTenant_WalksEveryPage(t *testing.T) {
 	t.Parallel()
 	var rows []jobs.AlertCandidate

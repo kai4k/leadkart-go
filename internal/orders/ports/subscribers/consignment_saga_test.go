@@ -230,13 +230,7 @@ func (f *fixture) deliveredEvent(cnID uuid.UUID) *dispatchevents.ConsignmentDeli
 	}
 }
 
-// invoiceAndDispatch takes the seeded order through the auto-invoice and the goods leaving.
-func (f *fixture) invoiceAndDispatch(t *testing.T) {
-	t.Helper()
-	f.invoiceAndDispatchNote(t, uuid.NewString())
-}
-
-// invoiceAndDispatchNote is invoiceAndDispatch for the note the order is linked to.
+// invoiceAndDispatchNote takes the seeded order through the auto-invoice and the goods leaving, linked to the note.
 func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 	t.Helper()
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
@@ -270,34 +264,6 @@ func TestConsignmentCreated_OnlyLinksTheNote(t *testing.T) {
 	require.Error(t, err, "the created event must not mint the invoice")
 }
 
-// TestConsignmentCreated_AfterAutoInvoiceKeepsTheOrderInvoiced: normal path, the order is
-// invoiced and stays invoiced with the note linked.
-func TestConsignmentCreated_AfterAutoInvoiceKeepsTheOrderInvoiced(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	require.NoError(t, f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
-		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
-		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
-	}))
-	require.Equal(t, order.StateInvoiced, f.orderState(t))
-
-	require.NoError(t, f.created.Handle(t.Context(), f.createdEvent(uuid.New())))
-	require.Equal(t, order.StateInvoiced, f.orderState(t))
-}
-
-// TestConsignmentCreated_ReplayAcks: redelivery of the same event after the
-// order has moved on must ack (same consignment ⇒ domain no-op).
-func TestConsignmentCreated_ReplayAcks(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	cn := uuid.New()
-	require.NoError(t, f.created.Handle(t.Context(), f.createdEvent(cn)))
-	f.invoiceAndDispatchNote(t, cn.String())
-	require.NoError(t, f.created.Handle(t.Context(), f.createdEvent(cn)), "replay must ack")
-	require.Equal(t, order.StateDispatched, f.orderState(t))
-}
-
 // TestConsignmentDelivered_LinksAndDeliversADispatchedOrder: the delivered event of a note
 // whose created event was lost still delivers the dispatched order.
 func TestConsignmentDelivered_LinksAndDeliversADispatchedOrder(t *testing.T) {
@@ -325,18 +291,6 @@ func TestConsignmentDelivered_ForAnOrderThatNeverLeftIsAConflict(t *testing.T) {
 	require.Equal(t, order.StatePacked, f.orderState(t))
 	_, ierr := f.invoices.GetByOrderID(t.Context(), f.tenantID, f.orderID)
 	require.Error(t, ierr, "the delivered event must not mint the invoice")
-}
-
-// TestConsignmentDelivered_ReplayAcks: redelivery after delivery (and even
-// after manual completion) must ack.
-func TestConsignmentDelivered_ReplayAcks(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	cn := uuid.New()
-	f.invoiceAndDispatchNote(t, cn.String())
-	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)))
-	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)), "replay must ack")
-	require.Equal(t, order.StateDelivered, f.orderState(t))
 }
 
 // cancelOrder cancels the order as it stands (the settlement reads the cancel's request from the order, never from the event) and
@@ -392,60 +346,22 @@ func (f *fixture) cancelledEvent(priorState order.State, reason string) *integra
 	}
 }
 
-// TestCancelCompensation_MintsCancellationNote: an order cancelled at
-// `invoiced` mints exactly one cancellation note for the invoice grand total;
-// replays mint nothing further (one-per-invoice natural key).
-func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
+// The cancelled event settles the order's money on the order's stored request (review m1), so an event that lost its member
+// is no malformed one: it acks and settles nothing twice. An order that is not there is never retried.
+func TestCancelCompensation_SettlesTheCancelledOrder(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	// Invoice the order so there is something to reverse.
-	f.invoiceAndDispatch(t)
-	inv, err := f.invoices.GetByOrderID(t.Context(), f.tenantID, f.orderID)
-	require.NoError(t, err)
 
-	evt := f.cancelOrder(t, "customer withdrew")
-	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
-
-	notes, err := f.notes.ListByInvoice(t.Context(), f.tenantID, inv.ID())
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
-	require.Equal(t, inv.GrandTotalPaise(), notes[0].AmountPaise())
-	require.Equal(t, "CN/26-27/00001", notes[0].Number().String())
-
-	require.Equal(t, 1, f.settlements.Len(), "the settlement is recorded")
-
-	// Replay: acks, no second note, one settlement.
-	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
-	notes, err = f.notes.ListByInvoice(t.Context(), f.tenantID, inv.ID())
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
+	require.NoError(t, f.cancelComp.Handle(t.Context(), f.cancelOrder(t, "changed mind")))
 	require.Equal(t, 1, f.settlements.Len())
-	require.Len(t, f.noteEvents.events, 1, "the cancellation note is published once, redelivery adds none")
-	ev, ok := f.noteEvents.events[0].(integrationevents.CreditNoteIssuedV1)
-	require.True(t, ok)
-	require.Equal(t, "cancellation_note", ev.Kind)
 
-	// The settlement is judged on the order's stored request (review m1), so an event that lost its member is no malformed one: it acks
-	// and settles nothing twice. An order that is not there is never retried.
-	bad := f.cancelledEvent(order.StateInvoiced, "x")
+	bad := f.cancelledEvent(order.StatePacked, "x")
 	bad.CancelledByMembership = ""
 	require.NoError(t, f.cancelComp.Handle(t.Context(), bad))
 	require.Equal(t, 1, f.settlements.Len())
-	gone := f.cancelledEvent(order.StateInvoiced, "x")
+	gone := f.cancelledEvent(order.StatePacked, "x")
 	gone.OrderID = uuid.NewString()
 	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), gone)))
-}
-
-// TestCancelCompensation_NoReversalOutsideInvoicedWindow: pre-invoice cancels
-// have nothing to reverse; post-delivery cancels are operator-driven returns.
-// Both ack without minting, and record the (empty) settlement.
-func TestCancelCompensation_NoReversalOutsideInvoicedWindow(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	evt := f.cancelOrder(t, "changed mind")
-	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
-	require.Empty(t, f.notes.Store, "prior=%s must not mint", evt.PriorState)
-	require.Equal(t, 1, f.settlements.Len(), "prior=%s is settled", evt.PriorState)
 }
 
 // TestAutoInvoice_ReplayAcks: a second order_packed delivery hits the

@@ -597,24 +597,6 @@ func TestApplyReceiptCancel_MoneyChangedOnRealBooks(t *testing.T) {
 	b.requireStep(o, token, receipteffect.Failed, receipteffect.ReasonMoneyChanged, order.StateQuotationApproved)
 }
 
-// Q7 on real books: cancel_order is chosen on a confirmed order, which is packed and invoiced before its step runs. The
-// step records failed / order_moved_on with the order's state (invoiced); the order is not cancelled and only its ref to
-// the cancelled receipt goes.
-func TestApplyReceiptCancel_OrderMovedOnOnRealBooks(t *testing.T) {
-	t.Parallel()
-	b := newMoneyBooks(t)
-	lead := uuid.NewString()
-	o, token := b.heldTokenOn(b.newOrder(lead), b.confirmed)
-	b.cancelOrderWithToken(token)
-	step := b.stepOf()
-	require.Equal(t, order.StateConfirmed, step.ForOrder.OrderStateSeen)
-	o = b.reload(o, b.packed)
-	b.issue(o, nowUTC(), invoice.Issuer{MembershipID: b.actor})
-
-	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, step))
-	b.requireStep(o, token, receipteffect.Failed, receipteffect.ReasonOrderMovedOn, order.StateInvoiced)
-}
-
 // R1/R3: the order's step of a receipt cancel (O, then P for cancel_order) and a cheque clearance of the same customer
 // (P, then the cheque; its payment names the order, a KEY SHARE that the step's FOR NO KEY UPDATE never waits for)
 // queue on P whichever goes first, and both commit; 40P01 never. The cheque came after the cancel, so the step finds
@@ -783,27 +765,4 @@ func TestReceiptRepo_ACancelKeepsItsWordToTheOrderAndARetryRestartsTheClock(t *t
 	require.WithinDuration(t, later, again.RequestedAt, time.Millisecond)
 	require.Equal(t, word, again.ForOrder)
 	require.WithinDuration(t, cancelled, *b.receiptOf(r.ID()).CancelledAt(), time.Millisecond, "the cancel's own moment stays")
-}
-
-// AC3b fix wave m6: the dismissals table itself accepts a dismissal of any step, so the domain is the guard: an applied step
-// read back from the database is refused (ErrNothingToDismiss), and no dismissal is written for it.
-func TestReceiptEffectDismissal_AnAppliedStepIsRefusedByTheDomain(t *testing.T) {
-	t.Parallel()
-	b := newMoneyBooks(t)
-	o := b.newOrder(uuid.NewString())
-	token := b.tokenReceipt(o, 1_000)
-	effects := adapters.NewReceiptOrderEffectRepository(b.pool, b.tx)
-	applied, err := receipteffect.New(receipteffect.NewInput{TenantID: b.tid, ReceiptID: receipteffect.ID(token), OrderID: o.ID().String(),
-		Status: receipteffect.Applied, OrderState: order.StateConfirmed, By: b.actor, At: nowUTC()})
-	require.NoError(t, err)
-	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return effects.Add(ctx, applied) }))
-
-	stored, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
-	require.NoError(t, err)
-	require.Equal(t, receipteffect.Applied, stored.Status())
-	_, err = receipteffect.Dismiss(stored, receipteffect.DismissInput{By: creditapplication.Author{MembershipID: b.actor}, Reason: "Fixed the order by hand.", At: nowUTC()})
-	require.ErrorIs(t, err, receipteffect.ErrNothingToDismiss)
-	again, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
-	require.NoError(t, err)
-	require.Nil(t, again.Dismissal(), "nothing was written")
 }

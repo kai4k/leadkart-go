@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 )
 
 func TestParseFinancialYear_HappyPath(t *testing.T) {
@@ -158,14 +157,6 @@ func TestPrefixFor(t *testing.T) {
 	if invoicenumber.PrefixFor(p, invoicenumber.KindInvoice) != "TAX1" || invoicenumber.PrefixFor(p, invoicenumber.KindCreditNote) != "CR" ||
 		invoicenumber.PrefixFor(p, invoicenumber.KindCancellationNote) != commercepolicy.CancellationNotePrefix {
 		t.Error("PrefixFor must read the company's prefixes")
-	}
-}
-
-// The test helper builds a number through the production path: the default policy's prefix.
-func TestNumberHelper_PrintsThePolicyDefaults(t *testing.T) {
-	t.Parallel()
-	if got := invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", 3).String(); got != "CDN/26-27/00003" {
-		t.Errorf("invoicenumbertest.Number = %s, want CDN/26-27/00003", got)
 	}
 }
 

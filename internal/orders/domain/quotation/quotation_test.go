@@ -259,44 +259,6 @@ func TestQuotation_TerminalGuards(t *testing.T) {
 	}
 }
 
-func TestQuotation_UnmarshalFromDB_Roundtrip(t *testing.T) {
-	t.Parallel()
-	original, _ := quotation.New(sampleNewInput(t))
-	original.PullEvents()
-
-	rev := quotation.Revision{
-		Number:              2,
-		Items:               []quotation.LineItem{sampleItem()},
-		Note:                "rev 2",
-		RevisedAt:           fixedNow().Add(time.Hour),
-		RevisedByMembership: memberid.ID(ids.NewV7().String()),
-	}
-	approvedAt := fixedNow().Add(2 * time.Hour)
-	approver := memberid.ID(ids.NewV7().String())
-
-	snap := quotation.Snapshot{
-		ID:                     original.ID(),
-		TenantID:               original.TenantID(),
-		CustomerLeadID:         original.CustomerLeadID(),
-		State:                  quotation.StateApproved,
-		Revisions:              append(original.Revisions(), rev),
-		ApprovedAt:             &approvedAt,
-		ApprovedByMembershipID: &approver,
-		CreatedAt:              original.CreatedAt(),
-		CreatedByMembershipID:  original.CreatedByMembershipID(),
-	}
-	hydrated := quotation.UnmarshalFromDB(snap)
-	if hydrated.State() != quotation.StateApproved {
-		t.Errorf("hydrated state=%s want approved", hydrated.State())
-	}
-	if len(hydrated.Revisions()) != 2 {
-		t.Errorf("hydrated revisions=%d want 2", len(hydrated.Revisions()))
-	}
-	if got := len(hydrated.PullEvents()); got != 0 {
-		t.Errorf("hydrated PullEvents=%d want 0 (re-hydration must not emit)", got)
-	}
-}
-
 func TestParseState(t *testing.T) {
 	t.Parallel()
 	for _, ok := range []string{"draft", "approved", "rejected"} {

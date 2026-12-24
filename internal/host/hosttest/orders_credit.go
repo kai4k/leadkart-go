@@ -3,7 +3,6 @@
 package hosttest
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,12 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	stddb "github.com/leadkart/leadkart-go/internal/common/testsupport/stddb"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -62,48 +56,6 @@ func PayToken(t *testing.T, f HTTPFixture, tok, orderID string, amount int64) st
 	return created.ID
 }
 
-// recordReceipt records a receipt and answers its id, requiring 201.
-func RecordReceipt(t *testing.T, f HTTPFixture, tok string, req ordersports.RecordReceiptRequest) string {
-	t.Helper()
-	if req.ReceivedOn == "" {
-		req.ReceivedOn = BusinessToday()
-	}
-	r := f.AuthedJSON(t, http.MethodPost, ReceiptsPath, tok, req)
-	var created ordersports.CreatedNumberResponse
-	if r.Status != http.StatusCreated || json.Unmarshal(r.Body, &created) != nil || created.ID == "" || created.Number == "" {
-		t.Fatalf("record the receipt: %d %s", r.Status, r.Body)
-	}
-	return created.ID
-}
-
-// receivableOf is GET /orders/receivables/{invoiceId}.
-func ReceivableOf(t *testing.T, f HTTPFixture, tok, invoiceID string) ordersports.ReceivableDto {
-	t.Helper()
-	r := f.AuthedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+invoiceID, tok, nil)
-	var dto ordersports.ReceivableDto
-	if r.Status != http.StatusOK || json.Unmarshal(r.Body, &dto) != nil {
-		t.Fatalf("read the receivable: %d %s", r.Status, r.Body)
-	}
-	return dto
-}
-
-// openingIDs are the customer's opening receivables by bill number ("" for the difference), in the company's own
-// transaction.
-func OpeningIDs(t *testing.T, f HTTPFixture, tenantID string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := stddb.New(tx).ListOpeningReceivableNumbers(ctx, tenantID)
-		for _, r := range rows {
-			out[r.Number] = r.ID
-		}
-		return err
-	}); err != nil {
-		t.Fatalf("read the openings: %v", err)
-	}
-	return out
-}
-
 // clearedChequeOn records a cheque of the customer lead for paise allocated to the order (dated yesterday), deposits and
 // clears it on its routes: its clearance writes the order's full payment, the only money received a payment is since the
 // hand full payment retired (plan 2 Task 13).
@@ -125,7 +77,3 @@ func ClearedChequeOn(t *testing.T, f HTTPFixture, tok, lead, orderID string, pai
 		}
 	}
 }
-
-// businessToday is the company's business day now (the default policy's UTC+05:30), YYYY-MM-DD: a receipt, an
-// application or a refund is never dated after it, and a bill issued now is dated it.
-func BusinessToday() string { return expiry.BusinessDay(time.Now(), 330).Format(time.DateOnly) }

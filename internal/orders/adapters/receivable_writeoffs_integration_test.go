@@ -15,6 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -99,4 +100,55 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 
 	_, err = balances.ReceivableOf(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, invID.String())
 	require.ErrorIs(t, err, query.ErrOrderReceivableNotFound, "another company reads nothing")
+}
+
+// TestWriteOffRepository_ListAndCountByOrder: an order's write-offs page oldest first by keyset, and another company
+// reads none.
+func TestWriteOffRepository_ListAndCountByOrder(t *testing.T) {
+	t.Parallel()
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewWriteOffRepository(pool, tx)
+	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+	actor := memberid.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(t.Context(), tid, invID)
+	require.NoError(t, err)
+	orderID := inv.OrderID().String()
+
+	var want []writeoff.ID
+	for n := range 3 {
+		w, err := writeoff.New(writeoff.NewInput{
+			ID: writeoff.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, InvoiceID: invID.String(), NumberSeq: int64(n + 1),
+			AmountPaise: 100, Reason: "short payment on delivery", IssuedBy: actor, IssuedAt: nowUTC().Add(time.Duration(n) * time.Minute),
+		})
+		require.NoError(t, err)
+		require.NoError(t, underOrderMoneyLock(t, tx, tid, orderID, func(ctx context.Context) error { return repo.Add(ctx, w) }))
+		want = append(want, w.ID())
+	}
+
+	var got []writeoff.ID
+	var after pagination.Cursor
+	for range len(want) + 1 {
+		page, err := repo.ListByOrder(t.Context(), tid, orderID, after, 2)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		for _, w := range page {
+			got = append(got, w.ID())
+			after = pagination.Cursor{ID: w.ID().String(), SortValue: w.IssuedAt()}
+		}
+	}
+	require.Equal(t, want, got)
+
+	n, err := repo.CountByOrder(t.Context(), tid, orderID)
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+	foreign, err := repo.ListByOrder(t.Context(), other, orderID, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, foreign)
+	n, err = repo.CountByOrder(t.Context(), other, orderID)
+	require.NoError(t, err)
+	require.Zero(t, n)
 }

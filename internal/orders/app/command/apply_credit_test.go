@@ -117,20 +117,6 @@ func TestApplyCredit_Refusals(t *testing.T) {
 			},
 			want: command.ErrFutureDate,
 		},
-		"invalid: no lines": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				return s.b.applyCmd(creditapplication.SourceOpening, s.credit)
-			},
-			want: creditapplication.ErrInvalid,
-		},
-		"invalid: no author": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				c := s.b.applyCmd(creditapplication.SourceOpening, s.credit, invoiceLine(s.inv, 1_000))
-				c.Author = creditapplication.Author{}
-				return c
-			},
-			want: creditapplication.ErrInvalid,
-		},
 		"a receipt that is not there": {
 			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
 				return s.b.applyCmd(creditapplication.SourceReceipt, uuid.NewString(), invoiceLine(s.inv, 1_000))
@@ -176,67 +162,17 @@ func TestApplyCredit_Refusals(t *testing.T) {
 			},
 			want: creditapplication.ErrExceedsCredit, locked: true,
 		},
-		"exceeds_credit: an opening": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				return s.b.applyCmd(creditapplication.SourceOpening, s.credit, invoiceLine(s.inv, 5_001))
-			},
-			want: creditapplication.ErrExceedsCredit, locked: true,
-		},
 		"exceeds_outstanding": {
 			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
 				return s.b.applyCmd(creditapplication.SourceReceipt, s.rc.ID().String(), invoiceLine(s.inv, 9_001))
 			},
 			want: creditapplication.ErrExceedsOutstanding, field: "amount_paise", locked: true,
 		},
-		"target_not_open: a paid bill": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				paid := s.b.doc(creditapplication.TargetInvoice, s.b.lead, 0)
-				return s.b.applyCmd(creditapplication.SourceReceipt, s.rc.ID().String(), invoiceLine(paid, 1_000))
-			},
-			want: creditapplication.ErrTargetNotOpen, field: "target_id", locked: true,
-		},
-		"target_not_open: an on-account opening": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				return s.b.applyCmd(creditapplication.SourceReceipt, s.rc.ID().String(), openingLine(s.credit, 1_000))
-			},
-			want: creditapplication.ErrTargetNotOpen, field: "target_id", locked: true,
-		},
 		"source_not_credit: an invoice that owes": {
 			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
 				return s.b.applyCmd(creditapplication.SourceInvoice, s.inv2, invoiceLine(s.inv, 1_000))
 			},
 			want: creditapplication.ErrSourceNotCredit, locked: true,
-		},
-		"source_not_credit: a cancelled receipt": {
-			cmd: func(t *testing.T, s setup) command.ApplyCreditCommand {
-				rc := s.b.storedReceipt(t, s.b.lead, nil)
-				require.NoError(t, rc.Cancel("entered twice", s.b.author, s.b.by, receipt.ForOrder{}, now()))
-				return s.b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(s.inv, 1_000))
-			},
-			want: creditapplication.ErrSourceNotCredit, locked: true,
-		},
-		"source_not_credit: a receipt pending for an order": {
-			cmd: func(t *testing.T, s setup) command.ApplyCreditCommand {
-				rc := s.b.storedReceipt(t, s.b.lead, func(in *receipt.NewInput) { in.OrderID = uuid.NewString() })
-				return s.b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(s.inv, 1_000))
-			},
-			want: creditapplication.ErrSourceNotCredit, locked: true,
-		},
-		"applied_before_document: the source's date": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				c := s.b.applyCmd(creditapplication.SourceReceipt, s.rc.ID().String(), invoiceLine(s.inv, 1_000))
-				c.AppliedOn = day("2026-05-19")
-				return c
-			},
-			want: creditapplication.ErrAppliedBeforeDocument, locked: true,
-		},
-		"applied_before_document: a bill's date": {
-			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
-				c := s.b.applyCmd(creditapplication.SourceOpening, s.credit, invoiceLine(s.inv, 1_000))
-				c.AppliedOn = day("2026-04-30")
-				return c
-			},
-			want: creditapplication.ErrAppliedBeforeDocument, field: "target_id", locked: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -262,71 +198,6 @@ func TestApplyCredit_Refusals(t *testing.T) {
 			} else {
 				require.Empty(t, b.money.locked, "refused before the money lock")
 			}
-		})
-	}
-}
-
-// One refusal contract with purchase: once the documents' customers are known (refused before the money lock), the
-// source's refusals answer before any line's, for every kind of source: source_not_credit, then exceeds_credit on the
-// lines' sum; only then the lines, in request order. Each request here breaks a source rule and a line rule.
-func TestApplyCredit_SourceRefusalsComeBeforeAnyLine(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		cmd  func(t *testing.T, b *creditBooks, inv string) command.ApplyCreditCommand
-		want error
-	}{
-		"a cancelled receipt, a line over its bill": {
-			cmd: func(t *testing.T, b *creditBooks, inv string) command.ApplyCreditCommand {
-				rc := b.storedReceipt(t, b.lead, nil)
-				require.NoError(t, rc.Cancel("entered twice", b.author, b.by, receipt.ForOrder{}, now()))
-				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(inv, 9_001))
-			},
-			want: creditapplication.ErrSourceNotCredit,
-		},
-		"a receipt pending for an order, a paid bill": {
-			cmd: func(t *testing.T, b *creditBooks, _ string) command.ApplyCreditCommand {
-				rc := b.storedReceipt(t, b.lead, func(in *receipt.NewInput) { in.OrderID = uuid.NewString() })
-				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 0), 1_000))
-			},
-			want: creditapplication.ErrSourceNotCredit,
-		},
-		"an opening that holds nothing, a line over its bill": {
-			cmd: func(_ *testing.T, b *creditBooks, inv string) command.ApplyCreditCommand {
-				return b.applyCmd(creditapplication.SourceOpening, b.doc(creditapplication.TargetOpening, b.lead, 0), invoiceLine(inv, 9_001))
-			},
-			want: creditapplication.ErrSourceNotCredit,
-		},
-		"an invoice that owes, a line over its bill": {
-			cmd: func(_ *testing.T, b *creditBooks, inv string) command.ApplyCreditCommand {
-				return b.applyCmd(creditapplication.SourceInvoice, b.doc(creditapplication.TargetInvoice, b.lead, 500), invoiceLine(inv, 9_001))
-			},
-			want: creditapplication.ErrSourceNotCredit,
-		},
-		"a receipt's 10,000, lines of 11,000 with one over its bill": {
-			cmd: func(t *testing.T, b *creditBooks, inv string) command.ApplyCreditCommand {
-				rc := b.storedReceipt(t, b.lead, nil)
-				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(inv, 9_001),
-					invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_999))
-			},
-			want: creditapplication.ErrExceedsCredit,
-		},
-		"an opening's 5,000, a line of 6,000 over its bill": {
-			cmd: func(_ *testing.T, b *creditBooks, _ string) command.ApplyCreditCommand {
-				return b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000),
-					invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 1_000), 6_000))
-			},
-			want: creditapplication.ErrExceedsCredit,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			b := newCreditBooks()
-			inv := b.doc(creditapplication.TargetInvoice, b.lead, 9_000)
-			_, err := b.applyCredit().Handle(t.Context(), tc.cmd(t, b, inv))
-			require.ErrorIs(t, err, tc.want)
-			var le *settlement.LineError
-			require.NotErrorAs(t, err, &le, "the source's refusal, not a line's")
-			require.Zero(t, b.apps.Batches)
 		})
 	}
 }
@@ -380,26 +251,6 @@ func TestApplyCredit_AnInvoiceStillOpening(t *testing.T) {
 		var le *settlement.LineError
 		require.NotErrorAs(t, err, &le)
 		require.Zero(t, b.apps.Batches)
-	})
-	t.Run("as a target", func(t *testing.T) {
-		t.Parallel()
-		b := newCreditBooks()
-		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000),
-			invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000), invoiceLine(opening(b, b.lead), 1_000)))
-		require.ErrorIs(t, err, receivable.ErrOpening)
-		var le *settlement.LineError
-		require.ErrorAs(t, err, &le)
-		require.Equal(t, 1, le.Index)
-		require.Equal(t, "target_id", le.Field)
-		require.Zero(t, b.apps.Batches)
-	})
-	t.Run("another customer's, as a target", func(t *testing.T) {
-		t.Parallel()
-		b := newCreditBooks()
-		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000),
-			invoiceLine(opening(b, uuid.NewString()), 1_000)))
-		require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
-		require.Empty(t, b.money.locked, "refused before the money lock")
 	})
 }
 

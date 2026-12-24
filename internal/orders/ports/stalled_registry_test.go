@@ -148,8 +148,8 @@ func stallProblems(states []ports.StalledState, causes []string, src string, isR
 		if s.Retry == "" || !isRoute(s.Retry) {
 			out = append(out, c+": no registered Try again route")
 		}
-		if !strings.Contains(src, "\""+c+"\": {") {
-			out = append(out, c+": no end-to-end scenario keyed by the cause")
+		if !strings.Contains(src, "// try-again: "+c+"\n") {
+			out = append(out, c+": no test of its way out keyed by the cause")
 		}
 	}
 	for _, c := range causes {
@@ -160,13 +160,31 @@ func stallProblems(states []ports.StalledState, causes []string, src string, isR
 	return out
 }
 
+// testFiles is the test files of the directories.
+func testFiles(t *testing.T, dirs ...string) []string {
+	t.Helper()
+	var out []string
+	for _, d := range dirs {
+		m, err := filepath.Glob(filepath.Join(d, "*_test.go"))
+		if err != nil || len(m) == 0 {
+			t.Fatalf("no tests in %s: %v", d, err)
+		}
+		out = append(out, m...)
+	}
+	return out
+}
+
 // AC3b fix wave 3 (N6): the registry is keyed by the cause of a stall (query.StallCause), not by the DTO field that shows it, so a new
 // cause under a field that already reads stalled still needs its Try again route and its end-to-end scenario.
-func TestStalledStates_EveryCauseHasARouteAndAScenario(t *testing.T) {
+func TestStalledStates_EveryCauseHasARouteAndATest(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("orders_credit_integration_test.go")
-	if err != nil {
-		t.Fatal(err)
+	var src []byte
+	for _, f := range testFiles(t, "../app/command", "../domain/order") {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = append(src, b...)
 	}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(discardWriter{}, nil)), app.Application{}, stubVerifier{}, stubStampValidator{}, nil, nil)
@@ -177,7 +195,7 @@ func TestStalledStates_EveryCauseHasARouteAndAScenario(t *testing.T) {
 		_, pattern := mux.Handler(req)
 		return pattern == retry
 	}
-	if p := stallProblems(ports.StalledStates, declaredStallCauses(t), string(src), isRoute); len(p) > 0 {
+	if p := stallProblems(ports.StalledStates, declaredStallCauses(t), strings.ReplaceAll(string(src), "\r", ""), isRoute); len(p) > 0 {
 		t.Errorf("the stalled states and the causes disagree:\n  %s", strings.Join(p, "\n  "))
 	}
 }
@@ -193,12 +211,12 @@ func TestStalledStates_TheCheckNamesWhatIsMissing(t *testing.T) {
 		route  func(string) bool
 		want   string
 	}{
-		"a new cause under an existing field": {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a", "b"}, `"a": {`, ok, "b: a StallCause with no state"},
-		"a state of no cause":                 {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}, {Cause: "z", Retry: "POST /z"}}, []string{"a"}, `"a": { "z": {`, ok, "z: a state of no StallCause"},
-		"a state without its route":           {[]ports.StalledState{{Cause: "a"}}, []string{"a"}, `"a": {`, ok, "a: no registered Try again route"},
-		"a route nobody serves":               {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a"}, `"a": {`, func(string) bool { return false }, "a: no registered Try again route"},
-		"a state without its scenario":        {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a"}, `"b": {`, ok, "a: no end-to-end scenario"},
-		"a cause twice":                       {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}, {Cause: "a", Retry: "POST /a"}}, []string{"a"}, `"a": {`, ok, "a: registered twice"},
+		"a new cause under an existing field": {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a", "b"}, "// try-again: a\n", ok, "b: a StallCause with no state"},
+		"a state of no cause":                 {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}, {Cause: "z", Retry: "POST /z"}}, []string{"a"}, "// try-again: a\n// try-again: z\n", ok, "z: a state of no StallCause"},
+		"a state without its route":           {[]ports.StalledState{{Cause: "a"}}, []string{"a"}, "// try-again: a\n", ok, "a: no registered Try again route"},
+		"a route nobody serves":               {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a"}, "// try-again: a\n", func(string) bool { return false }, "a: no registered Try again route"},
+		"a state without its scenario":        {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}}, []string{"a"}, "// try-again: b\n", ok, "a: no test of its way out"},
+		"a cause twice":                       {[]ports.StalledState{{Cause: "a", Retry: "POST /a"}, {Cause: "a", Retry: "POST /a"}}, []string{"a"}, "// try-again: a\n", ok, "a: registered twice"},
 	} {
 		found := stallProblems(tc.states, tc.causes, tc.src, tc.route)
 		if !slices.ContainsFunc(found, func(p string) bool { return strings.Contains(p, tc.want) }) {

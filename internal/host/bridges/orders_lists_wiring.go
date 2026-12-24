@@ -4,35 +4,44 @@ import (
 	"log/slog"
 	"time"
 
-	"go.opentelemetry.io/otel"
-
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
+	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
-	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
+	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
-	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	ordersservice "github.com/leadkart/leadkart-go/internal/orders/service"
 )
 
-// NewOrdersLists builds the Orders, Due, Customers and Invoices lists with their scope. The API serves them and
-// the worker writes their export files, so both take them from here; only those four queries are set.
-func NewOrdersLists(tx *pg.Transactor, now func() time.Time, team ordersquery.TeamReader) ordersapp.Application {
+// NewOrdersNeighbours binds what Orders asks of other modules to their queries. The API and the worker both
+// build Orders over it.
+func NewOrdersNeighbours(tx *pg.Transactor, now func() time.Time, team ordersservice.Team, heldRows HeldRows) ordersservice.Neighbours {
 	pool := tx.Pool()
-	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
-	businessDay := ordersquery.WithPolicy(ordersadapters.NewPolicyReplicaRepository(pool, tx)) // placed_from / placed_to in the company's day
-	leads := NewLeadAssignments(tx)
-	measure := ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())
-	return ordersapp.Application{
-		LeadTeam: team,
-		Leads:    leads,
-		Queries: ordersapp.Queries{
-			ListOrdersPage: ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leads, customers, businessDay,
-				ordersquery.WithMemberNames(NewMemberNames(tx)), ordersquery.WithClock(now), ordersquery.WithTeam(team), measure),
-			ListReceivables: ordersquery.NewListReceivablesPageHandler(ordersadapters.NewReceivableStore(pool, tx), leads, customers, businessDay,
-				ordersquery.WithTeam(team), measure),
-			ListCustomerAccounts: ordersquery.NewListCustomerAccountsHandler(ordersadapters.NewCustomerAccountRepository(pool, tx), leads, customers, businessDay,
-				ordersquery.WithTeam(team)),
-			ListInvoices: ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), leads, customers, businessDay,
-				ordersquery.WithClock(now), measure),
-		},
+	// Inventory knows which batches an order holds and when they expire; Orders cannot read its schema.
+	heldStock := inventoryadapters.NewStockMovementRepository(pool, tx)
+	inventoryPolicy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
+	return ordersservice.Neighbours{
+		Team:           team,
+		MemberNames:    NewMemberNames(tx),
+		TargetPeople:   NewTargetPeople(tx),
+		Leads:          NewLeadAssignments(tx),
+		Customers:      crmadapters.NewLeadDirectory(pool, tx),
+		CustomerKeys:   NewCustomerKeys(tx),
+		Stock:          HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(heldStock, inventoryPolicy, now)},
+		HeldGaps:       HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(heldStock)},
+		Prices:         CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx), inventoryPolicy, now)},
+		BatchProducts:  BatchProducts{Batch: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryPolicy, now)},
+		TargetProducts: NewTargetProducts(tx),
+		SupplyStates:   NewSupplyStates(tx),
+		InvoiceParties: NewInvoiceParties(tx),
+		BankAccounts:   BankAccount{Get: companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))},
+		HeldRows:       heldRows,
 	}
+}
+
+// NewOrdersLists is the Orders, Due, Customers and Invoices lists, served by the API and exported by the worker.
+func NewOrdersLists(tx *pg.Transactor, now func() time.Time, team ordersservice.Team) ordersapp.Application {
+	return ordersservice.NewLists(ordersservice.Platform{Pool: tx.Pool(), Tx: tx, Now: now, Log: slog.Default()},
+		NewOrdersNeighbours(tx, now, team, HeldRows{}))
 }
