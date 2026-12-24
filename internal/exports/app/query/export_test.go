@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -28,10 +29,10 @@ func (o object) Get(context.Context, string) (io.ReadCloser, int64, error) {
 }
 
 // ready is a repository holding member's finished export "id".
-func ready(t *testing.T) *exportrequesttest.FakeRepository {
+func ready(t *testing.T, claims string) *exportrequesttest.FakeRepository {
 	t.Helper()
 	spec := exportrequest.Spec{Route: route, Name: "things", Format: "csv"}
-	r, err := exportrequest.New("id", "company", "member", spec, []byte(`{}`), clock())
+	r, err := exportrequest.New("id", "company", "member", spec, []byte(claims), clock())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -49,7 +50,7 @@ func ready(t *testing.T) *exportrequesttest.FakeRepository {
 
 func TestGetExportHandler_ShowsOnlyTheRequester(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetExportHandler(ready(t))
+	h := query.NewGetExportHandler(ready(t, `{}`))
 	v, err := h.Handle(t.Context(), query.GetExportQuery{TenantID: "company", ID: "id", MembershipID: "member"})
 	if err != nil || v.Status != "ready" || v.FileName != "things.csv" || v.ExpiresAt.IsZero() {
 		t.Fatalf("view = %+v, %v", v, err)
@@ -66,15 +67,20 @@ func TestOpenExportFileHandler_RefusesWhatItCannotVouchFor(t *testing.T) {
 		can         bool
 		store       object
 		want        error
+		ifHeld      map[string][]string
+		claims      string
 	}{
-		"held":           {map[string][]string{route: {"p"}}, true, object{}, nil},
-		"revoked":        {map[string][]string{route: {"p"}}, false, object{}, query.ErrForbidden},
-		"unknown export": {nil, true, object{}, exportrequest.ErrNotFound},
-		"object is gone": {map[string][]string{route: {"p"}}, true, object{objectstore.ErrObjectNotFound}, exportrequest.ErrExpired},
+		"held":           {permissions: map[string][]string{route: {"p"}}, can: true},
+		"revoked":        {permissions: map[string][]string{route: {"p"}}, want: query.ErrForbidden},
+		"unknown export": {can: true, want: exportrequest.ErrNotFound},
+		"object is gone": {permissions: map[string][]string{route: {"p"}}, can: true, store: object{objectstore.ErrObjectNotFound}, want: exportrequest.ErrExpired},
+		"built wider than now held": {permissions: map[string][]string{route: nil}, ifHeld: map[string][]string{route: {"purchase.bills.read"}},
+			claims: `{"tenant_id":"0198c000-0000-7000-8000-000000000001","permission":["purchase.bills.read"]}`, want: query.ErrForbidden},
+		"never held the wider": {permissions: map[string][]string{route: nil}, ifHeld: map[string][]string{route: {"purchase.bills.read"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h := query.NewOpenExportFileHandler(ready(t), c.store, c.permissions, clock)
+			h := query.NewOpenExportFileHandler(ready(t, cmp.Or(c.claims, `{}`)), c.store, c.permissions, c.ifHeld, clock)
 			file, err := h.Handle(t.Context(), query.OpenExportFileQuery{
 				GetExportQuery: query.GetExportQuery{TenantID: "company", ID: "id", MembershipID: "member"},
 				Can:            func(string) bool { return c.can },

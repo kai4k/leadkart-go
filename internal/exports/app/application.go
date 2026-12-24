@@ -30,15 +30,16 @@ type Queries struct {
 // New composes the module.
 func New(requests exportrequest.Repository, store query.ObjectReader, builders []Builder, now func() time.Time) Application {
 	permissions := make(map[string][]string, len(builders))
+	ifHeld := make(map[string][]string, len(builders))
 	for _, b := range builders {
-		permissions[b.Route] = b.Permissions
+		permissions[b.Route], ifHeld[b.Route] = b.Permissions, b.IfHeld
 	}
 	newID := func() exportrequest.ID { return exportrequest.ID(ids.NewV7().String()) }
 	return Application{
 		Commands: Commands{RequestExport: command.NewRequestExportHandler(requests, newID, now)},
 		Queries: Queries{
 			GetExport:      query.NewGetExportHandler(requests),
-			OpenExportFile: query.NewOpenExportFileHandler(requests, store, permissions, now),
+			OpenExportFile: query.NewOpenExportFileHandler(requests, store, permissions, ifHeld, now),
 		},
 	}
 }

@@ -78,7 +78,8 @@ func batchesExport(log *slog.Logger, a app.Application) tablehttp.ListExport[que
 	p := permission.IdentityPermissions.Inventory.Stock
 	return tablehttp.ListExport[query.RegisterBatchView, query.ListBatchRegisterQuery]{
 		Route: batchesExportRoute, Name: "Batches", Stem: "batches", Permissions: []string{p.Export, p.Read},
-		Spec: batchRegisterSpec, TextParams: []string{"q", "maker"}, Totals: true,
+		IfHeld: []string{permission.IdentityPermissions.Purchase.Bills.Read},
+		Spec:   batchRegisterSpec, TextParams: []string{"q", "maker"}, Totals: true,
 		Columns: batchExportColumns, Note: noteExport,
 		Request: func(w http.ResponseWriter, r *http.Request) (query.ListBatchRegisterQuery, bool) {
 			tid, ok := callerCompany(w, r)

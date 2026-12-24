@@ -21,6 +21,8 @@ type ListExport[T, Q any] struct { // arch-test:bare-any-generic — T is a list
 	// Route, Name and Permissions are the [Builder]'s; Stem starts the file name.
 	Route, Name, Stem string
 	Permissions       []string
+	// IfHeld is [Builder.IfHeld].
+	IfHeld []string
 	// Spec and TextParams say what the audit keeps of the query.
 	Spec       *listquery.ListSpec
 	TextParams []string
@@ -66,7 +68,7 @@ func (x ListExport[T, Q]) Handler(ex *Exporter, requests Requester) http.Handler
 // Builder writes the file of a stored ask, for the export job and the download.
 func (x ListExport[T, Q]) Builder(ex *Exporter) Builder {
 	return Builder{
-		Name: x.Name, Route: x.Route, Permissions: x.Permissions,
+		Name: x.Name, Route: x.Route, Permissions: x.Permissions, IfHeld: x.IfHeld,
 		Build: func(ctx context.Context, format Format, q url.Values, w io.Writer) (Built, error) {
 			offset, err := x.Offset(ctx)
 			if err != nil {
