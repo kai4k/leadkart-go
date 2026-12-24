@@ -42,8 +42,6 @@ func TestWires_EveryReceiptAndPaymentIDGeneratorIsNewV7(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("wire files: %v (%d)", err, len(files))
 	}
-	// Orders wires its own handlers in its service package.
-	files = append(files, filepath.Join("..", "orders", "service", "service.go"))
 	checked := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

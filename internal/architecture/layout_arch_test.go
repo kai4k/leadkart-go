@@ -187,7 +187,7 @@ func checkDatabaseTestsLiveInAdaptersOrService(t *testing.T, root, ext string) [
 	modules := fxaModules(root)
 	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
 		mod, rest, ok := internalModuleOf(goModule + rel)
-		if !ok || mod == "platform" || !slices.Contains(modules, mod) || !strings.Contains(rel, "_test.go") {
+		if !ok || !slices.Contains(modules, mod) || !strings.Contains(rel, "_test.go") {
 			return
 		}
 		if under(rest, "adapters") || under(rest, "service") || !strings.Contains(string(src), "//go:build integration") {
