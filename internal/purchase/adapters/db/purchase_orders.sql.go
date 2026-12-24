@@ -123,14 +123,18 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    o.state IN ('placed', 'part_received')
 AND    ($2::bigint IS NULL OR o.number_seq = $2::bigint)
-AND    (o.created_at, o.id) < ($3::timestamptz, $4::uuid)
+AND    ($3::timestamptz IS NULL OR o.created_at >= $3::timestamptz)
+AND    ($4::timestamptz IS NULL OR o.created_at < $4::timestamptz)
+AND    (o.created_at, o.id) < ($5::timestamptz, $6::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $5
+LIMIT  $7
 `
 
 type ListAwaitingOrdersPageParams struct {
 	TenantID        pgtype.UUID
 	NumberSeq       *int64
+	CreatedFrom     pgtype.Timestamptz
+	CreatedBefore   pgtype.Timestamptz
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -156,6 +160,8 @@ func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOr
 	rows, err := q.db.Query(ctx, listAwaitingOrdersPage,
 		arg.TenantID,
 		arg.NumberSeq,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -198,6 +204,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = f.supplier_id
              AND    y.state IN ('placed', 'part_received')
+             AND    ($6::timestamptz IS NULL OR y.created_at >= $6::timestamptz)
+             AND    ($7::timestamptz IS NULL OR y.created_at < $7::timestamptz)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -210,6 +218,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = w.supplier_id
              AND    y.state IN ('placed', 'part_received')
+             AND    ($6::timestamptz IS NULL OR y.created_at >= $6::timestamptz)
+             AND    ($7::timestamptz IS NULL OR y.created_at < $7::timestamptz)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -228,6 +238,8 @@ type ListAwaitingOrdersPageOfSuppliersParams struct {
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
+	CreatedFrom     pgtype.Timestamptz
+	CreatedBefore   pgtype.Timestamptz
 }
 
 type ListAwaitingOrdersPageOfSuppliersRow struct {
@@ -260,6 +272,8 @@ func (q *Queries) ListAwaitingOrdersPageOfSuppliers(ctx context.Context, arg Lis
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.TenantID,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
 	)
 	if err != nil {
 		return nil, err
@@ -295,15 +309,19 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    ($2::text IS NULL OR o.state = $2::text)
 AND    ($3::bigint IS NULL OR o.number_seq = $3::bigint)
-AND    (o.created_at, o.id) < ($4::timestamptz, $5::uuid)
+AND    ($4::timestamptz IS NULL OR o.created_at >= $4::timestamptz)
+AND    ($5::timestamptz IS NULL OR o.created_at < $5::timestamptz)
+AND    (o.created_at, o.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $6
+LIMIT  $8
 `
 
 type ListPurchaseOrdersPageParams struct {
 	TenantID        pgtype.UUID
 	State           *string
 	NumberSeq       *int64
+	CreatedFrom     pgtype.Timestamptz
+	CreatedBefore   pgtype.Timestamptz
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -331,6 +349,8 @@ func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOr
 		arg.TenantID,
 		arg.State,
 		arg.NumberSeq,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -373,6 +393,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = f.supplier_id
              AND    ($6::text IS NULL OR y.state = $6::text)
+             AND    ($7::timestamptz IS NULL OR y.created_at >= $7::timestamptz)
+             AND    ($8::timestamptz IS NULL OR y.created_at < $8::timestamptz)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -385,6 +407,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = w.supplier_id
              AND    ($6::text IS NULL OR y.state = $6::text)
+             AND    ($7::timestamptz IS NULL OR y.created_at >= $7::timestamptz)
+             AND    ($8::timestamptz IS NULL OR y.created_at < $8::timestamptz)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -404,6 +428,8 @@ type ListPurchaseOrdersPageOfSuppliersParams struct {
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
 	State           *string
+	CreatedFrom     pgtype.Timestamptz
+	CreatedBefore   pgtype.Timestamptz
 }
 
 type ListPurchaseOrdersPageOfSuppliersRow struct {
@@ -417,6 +443,8 @@ type ListPurchaseOrdersPageOfSuppliersRow struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// shortcut: here the date range is a Filter on the supplier walk, bounded by those suppliers' history; index
+// (supplier_id, date) if one supplier's history makes it slow.
 // ListPurchaseOrdersPage of one supplier (the supplier filter) or of the suppliers a search named (at most
 // query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_po_tenant_supplier_created (in a state:
 // idx_purchase_po_tenant_supplier_state_created),
@@ -438,6 +466,8 @@ func (q *Queries) ListPurchaseOrdersPageOfSuppliers(ctx context.Context, arg Lis
 		arg.CursorID,
 		arg.TenantID,
 		arg.State,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
 	)
 	if err != nil {
 		return nil, err

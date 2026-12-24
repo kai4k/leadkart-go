@@ -2188,6 +2188,7 @@ type PurchaseGoodsReceipt struct {
 	CancelFailureShortQty         int64
 	CancelledAt                   pgtype.Timestamptz
 	ReleasedBillIds               []pgtype.UUID
+	SupplierRefKey                string
 }
 
 type PurchaseGoodsReceiptKey struct {

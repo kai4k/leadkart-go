@@ -350,15 +350,19 @@ JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = $1
 AND    ($2::text IS NULL OR b.status = $2::text)
 AND    ($3::bigint IS NULL OR b.number_seq = $3::bigint)
-AND    (b.created_at, b.id) < ($4::timestamptz, $5::uuid)
+AND    ($4::date IS NULL OR b.bill_date >= $4::date)
+AND    ($5::date IS NULL OR b.bill_date <= $5::date)
+AND    (b.created_at, b.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
-LIMIT  $6
+LIMIT  $8
 `
 
 type ListBillsPageParams struct {
 	TenantID        pgtype.UUID
 	Status          *string
 	NumberSeq       *int64
+	BillFrom        pgtype.Date
+	BillTo          pgtype.Date
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -387,6 +391,8 @@ func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([
 		arg.TenantID,
 		arg.Status,
 		arg.NumberSeq,
+		arg.BillFrom,
+		arg.BillTo,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -422,6 +428,93 @@ func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([
 	return items, nil
 }
 
+const listBillsPageByIDs = `-- name: ListBillsPageByIDs :many
+SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
+       b.total_paise, b.outstanding_paise, b.created_at, b.status
+FROM   purchase.bills b
+JOIN   purchase.suppliers s ON s.id = b.supplier_id
+WHERE  b.tenant_id = $1
+AND    b.id = ANY($2::uuid[])
+AND    ($3::uuid IS NULL OR b.supplier_id = $3::uuid)
+AND    ($4::text IS NULL OR b.status = $4::text)
+AND    ($5::date IS NULL OR b.bill_date >= $5::date)
+AND    ($6::date IS NULL OR b.bill_date <= $6::date)
+AND    (b.created_at, b.id) < ($7::timestamptz, $8::uuid)
+ORDER  BY b.created_at DESC, b.id DESC
+LIMIT  $9
+`
+
+type ListBillsPageByIDsParams struct {
+	TenantID        pgtype.UUID
+	Ids             []pgtype.UUID
+	SupplierID      pgtype.UUID
+	Status          *string
+	BillFrom        pgtype.Date
+	BillTo          pgtype.Date
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListBillsPageByIDsRow struct {
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	InvoiceNo        string
+	BillDate         pgtype.Date
+	DueOn            pgtype.Date
+	Review           string
+	TotalPaise       int64
+	OutstandingPaise int64
+	CreatedAt        pgtype.Timestamptz
+	Status           string
+}
+
+// ListBillsPage of the bills a search by invoice number named (at most query.MaxSearchDocuments).
+func (q *Queries) ListBillsPageByIDs(ctx context.Context, arg ListBillsPageByIDsParams) ([]ListBillsPageByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listBillsPageByIDs,
+		arg.TenantID,
+		arg.Ids,
+		arg.SupplierID,
+		arg.Status,
+		arg.BillFrom,
+		arg.BillTo,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBillsPageByIDsRow
+	for rows.Next() {
+		var i ListBillsPageByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.InvoiceNo,
+			&i.BillDate,
+			&i.DueOn,
+			&i.Review,
+			&i.TotalPaise,
+			&i.OutstandingPaise,
+			&i.CreatedAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBillsPageOfSuppliers = `-- name: ListBillsPageOfSuppliers :many
 WITH RECURSIVE walk AS (
     SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
@@ -433,6 +526,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = f.supplier_id
              AND    ($6::text IS NULL OR y.status = $6::text)
+             AND    ($7::date IS NULL OR y.bill_date >= $7::date)
+             AND    ($8::date IS NULL OR y.bill_date <= $8::date)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -445,6 +540,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = w.supplier_id
              AND    ($6::text IS NULL OR y.status = $6::text)
+             AND    ($7::date IS NULL OR y.bill_date >= $7::date)
+             AND    ($8::date IS NULL OR y.bill_date <= $8::date)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -465,6 +562,8 @@ type ListBillsPageOfSuppliersParams struct {
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
 	Status          *string
+	BillFrom        pgtype.Date
+	BillTo          pgtype.Date
 }
 
 type ListBillsPageOfSuppliersRow struct {
@@ -482,6 +581,8 @@ type ListBillsPageOfSuppliersRow struct {
 	Status           string
 }
 
+// shortcut: here the date range is a Filter on the supplier walk, bounded by those suppliers' history; index
+// (supplier_id, date) if one supplier's history makes it slow.
 // ListBillsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
 // query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_bills_tenant_supplier_created,
 // every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
@@ -502,6 +603,8 @@ func (q *Queries) ListBillsPageOfSuppliers(ctx context.Context, arg ListBillsPag
 		arg.CursorID,
 		arg.TenantID,
 		arg.Status,
+		arg.BillFrom,
+		arg.BillTo,
 	)
 	if err != nil {
 		return nil, err
@@ -877,6 +980,55 @@ func (q *Queries) PayablesAgeing(ctx context.Context, arg PayablesAgeingParams) 
 		&i.DueSoonCount,
 	)
 	return i, err
+}
+
+const searchBillIDsByInvoice = `-- name: SearchBillIDsByInvoice :many
+SELECT b.id
+FROM   purchase.bills b
+WHERE  b.tenant_id = $2
+AND    b.invoice_key COLLATE "C" >= $3::text
+AND    b.invoice_key COLLATE "C" < $3::text || chr(1114111)
+UNION
+SELECT b.id
+FROM   purchase.bills b
+WHERE  b.tenant_id = $2
+AND    b.number_seq = $4::bigint
+LIMIT  $1
+`
+
+type SearchBillIDsByInvoiceParams struct {
+	RowLimit  int32
+	TenantID  pgtype.UUID
+	RefKey    string
+	NumberSeq *int64
+}
+
+// The bills the list's search names: the supplier's invoice number starts with ref_key (validate.DocKey's
+// form, a range of idx_purchase_bills_tenant_invoice_key in byte order, which row-level security lets an
+// index serve, unlike LIKE), or number_seq is the bill's own.
+func (q *Queries) SearchBillIDsByInvoice(ctx context.Context, arg SearchBillIDsByInvoiceParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchBillIDsByInvoice,
+		arg.RowLimit,
+		arg.TenantID,
+		arg.RefKey,
+		arg.NumberSeq,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const supplierBalance = `-- name: SupplierBalance :one

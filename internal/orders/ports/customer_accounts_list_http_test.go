@@ -97,6 +97,12 @@ func TestParseCustomerAccountList_W3(t *testing.T) {
 	require.Equal(t, "on", got.Hold)
 	require.True(t, got.OverLimit)
 	require.True(t, got.HasOverdue)
+	require.False(t, got.ByOutstanding)
+
+	code, body = call(base + "?sort=outstanding:desc")
+	require.Equal(t, http.StatusOK, code, body.Error)
+	require.Equal(t, "outstanding:desc", body.Sort)
+	require.True(t, got.ByOutstanding)
 
 	for q, want := range map[string]string{
 		"customer=%20gupta%20":  "name:gupta",

@@ -13,7 +13,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  id = $1;
 
@@ -23,7 +23,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  id = ANY(@ids::uuid[]);
 
@@ -33,7 +33,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE;
@@ -61,11 +61,15 @@ JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('status')::text IS NULL OR g.status = sqlc.narg('status')::text)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
+AND    (sqlc.narg('date_from')::date IS NULL OR g.received_on >= sqlc.narg('date_from')::date)
+AND    (sqlc.narg('date_to')::date IS NULL OR g.received_on <= sqlc.narg('date_to')::date)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListGoodsReceiptsPageOfSuppliers :many
+-- shortcut: here the date range is a Filter on the supplier walk, bounded by those suppliers' history; index
+-- (supplier_id, date) if one supplier's history makes it slow.
 -- ListGoodsReceiptsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
 -- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_grn_tenant_supplier_created,
 -- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
@@ -88,6 +92,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
              AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
+             AND    (sqlc.narg('date_from')::date IS NULL OR y.received_on >= sqlc.narg('date_from')::date)
+             AND    (sqlc.narg('date_to')::date IS NULL OR y.received_on <= sqlc.narg('date_to')::date)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -100,6 +106,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
              AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
+             AND    (sqlc.narg('date_from')::date IS NULL OR y.received_on >= sqlc.narg('date_from')::date)
+             AND    (sqlc.narg('date_to')::date IS NULL OR y.received_on <= sqlc.narg('date_to')::date)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -129,6 +137,8 @@ WHERE  g.tenant_id = sqlc.arg('tenant_id')
 AND    g.status = 'received'
 AND    g.billing IN ('unbilled', 'part_billed')
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
+AND    (sqlc.narg('date_from')::date IS NULL OR g.received_on >= sqlc.narg('date_from')::date)
+AND    (sqlc.narg('date_to')::date IS NULL OR g.received_on <= sqlc.narg('date_to')::date)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');
@@ -158,6 +168,8 @@ WITH RECURSIVE walk AS (
              AND    y.supplier_id = f.supplier_id
              AND    y.status = 'received'
              AND    y.billing IN ('unbilled', 'part_billed')
+             AND    (sqlc.narg('date_from')::date IS NULL OR y.received_on >= sqlc.narg('date_from')::date)
+             AND    (sqlc.narg('date_to')::date IS NULL OR y.received_on <= sqlc.narg('date_to')::date)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -171,6 +183,8 @@ WITH RECURSIVE walk AS (
              AND    y.supplier_id = w.supplier_id
              AND    y.status = 'received'
              AND    y.billing IN ('unbilled', 'part_billed')
+             AND    (sqlc.narg('date_from')::date IS NULL OR y.received_on >= sqlc.narg('date_from')::date)
+             AND    (sqlc.narg('date_to')::date IS NULL OR y.received_on <= sqlc.narg('date_to')::date)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -213,7 +227,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
 FROM   purchase.goods_receipts
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status = 'received'
@@ -238,3 +252,37 @@ FROM   purchase.goods_receipts
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY (sqlc.arg('receipt_ids')::uuid[])
 AND    sqlc.arg('bill_id')::uuid = ANY (released_bill_ids);
+
+-- name: SearchGoodsReceiptIDsByRef :many
+-- The receipts the list's search names: the supplier's challan or invoice number (supplier_ref_key, its
+-- validate.DocKey form) starts with ref_key, or number_seq is the receipt's own.
+SELECT g.id
+FROM   purchase.goods_receipts g
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    g.supplier_ref_key >= sqlc.arg('ref_key')::text
+AND    g.supplier_ref_key < sqlc.arg('ref_key')::text || chr(1114111)
+UNION
+SELECT g.id
+FROM   purchase.goods_receipts g
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    g.number_seq = sqlc.narg('number_seq')::bigint
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListGoodsReceiptsPageByIDs :many
+-- ListGoodsReceiptsPage (to_bill: ListGoodsReceiptsToBillPage) of the receipts a search by the supplier's
+-- number named (at most query.MaxSearchDocuments).
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
+       g.failed_at, g.requested_at
+FROM   purchase.goods_receipts g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    g.id = ANY(sqlc.arg('ids')::uuid[])
+AND    (NOT sqlc.arg('to_bill')::boolean OR (g.status = 'received' AND g.billing IN ('unbilled', 'part_billed')))
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (sqlc.narg('status')::text IS NULL OR g.status = sqlc.narg('status')::text)
+AND    (sqlc.narg('date_from')::date IS NULL OR g.received_on >= sqlc.narg('date_from')::date)
+AND    (sqlc.narg('date_to')::date IS NULL OR g.received_on <= sqlc.narg('date_to')::date)
+AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  sqlc.arg('row_limit');

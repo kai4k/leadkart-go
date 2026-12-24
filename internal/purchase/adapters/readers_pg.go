@@ -171,6 +171,31 @@ func (r *Reader) SupplierIDsByName(ctx context.Context, tenantID tenancy.ID, pre
 	return out, nil
 }
 
+// idsByRef reads the ids of a search by the supplier's number; number 0 names no document of its own.
+func (r *Reader) idsByRef(ctx context.Context, tenantID tenancy.ID, number int64,
+	find func(q *db.Queries, tid pgtype.UUID, own *int64) ([]pgtype.UUID, error)) ([]string, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var own *int64
+	if number > 0 {
+		own = &number
+	}
+	var out []string
+	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
+		ids, qerr := find(q, tid, own)
+		for _, id := range ids {
+			out = append(out, idStr(id))
+		}
+		return qerr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: number search: %w", err)
+	}
+	return out, nil
+}
+
 // searchParams maps a resolved search to the list statements' three search parameters.
 func searchParams(s query.Search) (restrict bool, ids []pgtype.UUID, number *int64, err error) {
 	if s.Number > 0 {
@@ -180,15 +205,21 @@ func searchParams(s query.Search) (restrict bool, ids []pgtype.UUID, number *int
 	if !s.Restricted {
 		return false, []pgtype.UUID{}, number, nil
 	}
-	ids = make([]pgtype.UUID, 0, len(s.SupplierIDs))
-	for _, id := range s.SupplierIDs {
-		u, perr := uuid.Parse(id)
-		if perr != nil {
-			return false, nil, nil, fmt.Errorf("purchase reader: search supplier id: %w", perr)
+	ids, err = parseUUIDs(s.SupplierIDs)
+	return true, ids, number, err
+}
+
+// parseUUIDs reads the ids a search named.
+func parseUUIDs(in []string) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, 0, len(in))
+	for _, id := range in {
+		u, err := uuid.Parse(id)
+		if err != nil {
+			return nil, fmt.Errorf("purchase reader: search id: %w", err)
 		}
-		ids = append(ids, pgconv.PgUUID(u))
+		out = append(out, pgconv.PgUUID(u))
 	}
-	return true, ids, number, nil
+	return out, nil
 }
 
 // listScope is what one document list read binds for its supplier filter and its search (lane PL):
@@ -197,13 +228,16 @@ func searchParams(s query.Search) (restrict bool, ids []pgtype.UUID, number *int
 //   - number: the search by number, a key probe of the list's own statement; numberOf keeps its document
 //     only when it is that supplier's (a number searched inside one supplier's list);
 //   - neither: the company's page, the list's own statement;
-//   - empty: no document can match (a search that named no supplier, or none that the filter keeps).
+//   - empty: no document can match (a search that named no supplier, or none that the filter keeps);
+//   - documents: the documents a search by the supplier's number named; supplier then narrows them.
 //
-// A search is a number or suppliers, never both ([query.Search]).
+// A search is a number, documents or suppliers, never two of them ([query.Search]).
 type listScope struct {
 	suppliers []pgtype.UUID
 	number    *int64
 	numberOf  pgtype.UUID
+	documents []pgtype.UUID
+	supplier  pgtype.UUID
 	empty     bool
 }
 
@@ -212,6 +246,10 @@ func scopeOf(supplierFilter string, s query.Search) (listScope, error) {
 	sid, err := optUUID(supplierFilter)
 	if err != nil {
 		return listScope{}, err
+	}
+	if len(s.DocumentIDs) > 0 {
+		docs, err := parseUUIDs(s.DocumentIDs)
+		return listScope{documents: docs, supplier: sid}, err
 	}
 	restrict, ids, number, err := searchParams(s)
 	if err != nil {

@@ -200,14 +200,18 @@ func (s server) listBills(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := query.BillFilter{Supplier: supplierID, Status: r.URL.Query().Get("status")}
+	dates, ok := dateRange(w, r, "bill")
+	if !ok {
+		return
+	}
+	filter := query.BillFilter{Supplier: supplierID, Status: r.URL.Query().Get("status"), Dates: dates}
 	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
 		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tid), q)
 	})
 	if !ok {
 		return
 	}
-	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: filter.Supplier, Status: filter.Status, Page: p})
+	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: filter.Supplier, Status: filter.Status, Dates: filter.Dates, Page: p})
 	if err != nil {
 		s.fail(w, r, err, "list bills")
 		return
