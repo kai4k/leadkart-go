@@ -101,26 +101,28 @@ func TestWiring_TheMakerRelinkIsRegistered(t *testing.T) {
 // import waits unowned for ever.
 func TestWiring_TheOwnerRelinkIsRegistered(t *testing.T) {
 	t.Parallel()
-	f, err := parser.ParseFile(token.NewFileSet(), "wire_crm.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	calls := map[string]int{}
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+	for _, path := range []string{"wire_crm.go", "../../internal/crm/service/events.go"} {
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-			if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "crmsubscribers" || pkg.Name == "crmcommand") {
-				calls[sel.Sel.Name]++
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
 			}
-		}
-		return true
-	})
-	for _, want := range []string{"NewOwnerRelinkSubscriber", "OwnerRelinkHandlers", "NewClaimOwnersHandler"} {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "crmservice" || pkg.Name == "subscribers" || pkg.Name == "command") {
+					calls[sel.Sel.Name]++
+				}
+			}
+			return true
+		})
+	}
+	for _, want := range []string{"NewEventHandlers", "NewOwnerRelinkSubscriber", "OwnerRelinkHandlers", "NewClaimOwnersHandler"} {
 		if calls[want] != 1 {
-			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+			t.Errorf("the worker's CRM wiring calls %s %d times, want once", want, calls[want])
 		}
 	}
 }

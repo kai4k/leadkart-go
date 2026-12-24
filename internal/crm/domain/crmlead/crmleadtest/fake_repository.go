@@ -38,9 +38,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"slices"
 	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 
 	"github.com/google/uuid"
 

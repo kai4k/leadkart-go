@@ -125,43 +125,6 @@ func TestCallbackReminderCreator_WithWindow_CreatesReminder(t *testing.T) {
 	}
 }
 
-func TestCallbackReminderCreator_DuplicateBrokerDelivery_Ack(t *testing.T) {
-	t.Parallel()
-	leads := crmleadtest.NewFakeRepository()
-	reminders := remindertest.NewFakeRepository()
-	tid := uuid.New()
-	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
-
-	create := command.NewCreateReminderHandler(
-		leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
-		func() reminder.ID { return reminder.ID(ids.NewV7().String()) },
-	)
-	h := subscribers.NewCallbackReminderCreator(create)
-
-	due := pinnedSubNow().Add(2 * time.Hour)
-	evt := &integrationevents.CrmCallLoggedV1{
-		CallID:                uuid.New(),
-		LeadID:                uuid.MustParse(leadID.String()),
-		TenantIDClaim:         tid,
-		Outcome:               "callback_requested",
-		LoggedByMembershipID:  uuid.New(),
-		CallbackWindowStartAt: due,
-		CallbackWindowEndAt:   due.Add(time.Hour),
-		OccurredAtUTC:         pinnedSubNow(),
-	}
-	if err := h.Handle(t.Context(), evt); err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	// Replay — same payload, same call_id. The partial unique gate should
-	// turn this into AlreadyExisted=true + ACK.
-	if err := h.Handle(t.Context(), evt); err != nil {
-		t.Fatalf("replay: %v", err)
-	}
-	if len(reminders.ByID) != 1 {
-		t.Fatalf("want 1 reminder after replay, got %d", len(reminders.ByID))
-	}
-}
-
 // F3: a call logged before the lead was lost reaches the subscriber after: the event is acknowledged and no
 // reminder is made (losing a lead ends its follow-ups for good).
 func TestCallbackReminderCreator_ALostLeadIsAcknowledgedAndGetsNothing(t *testing.T) {

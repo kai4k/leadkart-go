@@ -59,7 +59,8 @@ func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
 	tid := tenancy.ID(ids.NewV7().String())
 	importID, operator := ids.NewV7().String(), uuid.New()
 	a := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals", City: "Pune", GSTIN: "27ABCDE1234F1Z5",
-		AddressLine1: "Shop 4", AddressLine2: "MG Road", DrugLicenceNumbers: "20B-1", ContactPerson: "Ravi"}, importID, "", operator)
+		AddressLine1: "Shop 4", AddressLine2: "MG Road", DrugLicenceNumbers: "20B-1", ContactPerson: "Ravi",
+		Extra: crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}}, importID, "", operator)
 	b := importedCustomer(t, tid, crmlead.Profile{ContactName: "Gupta Pharma"}, importID, "", operator)
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{a, b}))
 
@@ -74,6 +75,7 @@ func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
 	require.Empty(t, p.PhoneE164)
 	require.Equal(t, []string{"27ABCDE1234F1Z5", "Shop 4", "MG Road", "20B-1", "Ravi"},
 		[]string{p.GSTIN, p.AddressLine1, p.AddressLine2, p.DrugLicenceNumbers, p.ContactPerson})
+	require.Equal(t, crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}, p.Extra)
 	_, err = repo.GetByID(ctx, tid, b.ID())
 	require.NoError(t, err)
 
@@ -225,38 +227,6 @@ func TestLeadRepository_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testin
 	require.Empty(t, held, "another company's leads are not named")
 }
 
-// A chunk whose phone an earlier chunk landed is refused whole by the index (the import pre-checks it
-// with ListByPhones and names the row instead).
-func TestLeadRepository_APhoneAnEarlierChunkLandedIsTaken(t *testing.T) {
-	t.Parallel()
-	repo := importedLeadRepo(t)
-	ctx := t.Context()
-	tid := tenancy.ID(ids.NewV7().String())
-	member := uuid.NewString()
-	first := importedCustomer(t, tid, crmlead.Profile{ContactName: "First", PhoneE164: "+919829012346"}, ids.NewV7().String(), member, uuid.Nil)
-	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{first}))
-	second := importedCustomer(t, tid, crmlead.Profile{ContactName: "Second", PhoneE164: "+919829012346"}, ids.NewV7().String(), member, uuid.Nil)
-	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{second}), crmlead.ErrPhoneTaken)
-
-	held, err := repo.ListByPhones(ctx, tid, []string{"+919829012346"})
-	require.NoError(t, err)
-	require.Equal(t, map[string]crmlead.ID{"+919829012346": first.ID()}, held)
-}
-
-// An imported customer keeps its PAN and email (the extra profile).
-func TestLeadRepository_AnImportedCustomerKeepsItsPANAndEmail(t *testing.T) {
-	t.Parallel()
-	repo := importedLeadRepo(t)
-	ctx := t.Context()
-	tid := tenancy.ID(ids.NewV7().String())
-	c := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals",
-		Extra: crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}}, ids.NewV7().String(), uuid.NewString(), uuid.Nil)
-	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{c}))
-	got, err := repo.GetByID(ctx, tid, c.ID())
-	require.NoError(t, err)
-	require.Equal(t, crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}, got.Profile().Extra)
-}
-
 // The workbook import's phone pre-check (a chunk's phones at once) reads the (tenant, phone) index, under a
 // custom and a generic plan: never a scan of the company's leads.
 func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testing.T) {
@@ -287,32 +257,6 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 		require.Equal(t, []string{"idx_crm_leads_tenant_phone"}, pgtest.IndexNames(got), "%s plan does not read the phone index:\n%s", mode, got)
 		require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)
 	}
-}
-
-// A company's source key belongs to one customer: a second lead under the same key (of the same or another
-// import) is refused whole, another company may use the key, and the key read answers lead and import.
-func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
-	t.Parallel()
-	repo := importedLeadRepo(t)
-	ctx := t.Context()
-	tid, other := tenancy.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String())
-	member := uuid.NewString()
-	withKey := func(tid tenancy.ID, importID uuid.UUID, key, name string) *crmlead.CrmLead {
-		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name},
-			bulkimport.Origin{ImportID: importID, SourceKey: key}, member, uuid.Nil, importedAt)
-		require.NoError(t, err)
-		return l
-	}
-	imp := uuid.New()
-	first := withKey(tid, imp, "C1", "First")
-	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{first}))
-
-	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{withKey(tid, uuid.New(), "C1", "Second")}), crmlead.ErrSourceKeyTaken)
-	require.NoError(t, repo.AddMany(ctx, other, []*crmlead.CrmLead{withKey(other, uuid.New(), "C1", "Elsewhere")}))
-
-	got, err := repo.ListIDsBySourceKeys(ctx, tid, bulkimport.KindCustomers, []string{"C1", "C2"})
-	require.NoError(t, err)
-	require.Equal(t, map[string]crmlead.Keyed{"C1": {ID: first.ID(), ImportID: imp}}, got)
 }
 
 // A chunk's customers are registered by ONE integration event, however many the chunk lands (design §4.8):

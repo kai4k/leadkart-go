@@ -2,6 +2,11 @@ package crmlead_test
 
 import (
 	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -9,10 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/stretchr/testify/require"
-	"slices"
-	"strings"
-	"testing"
-	"time"
 )
 
 // fixedNow is the deterministic clock used across the table tests so
@@ -230,6 +231,31 @@ func TestNewFromPurchaseSnapshot_RejectsMissingPurchaseID(t *testing.T) {
 	_, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(tidLeadX), tenantID1, snap, fixedNow)
 	if !errors.Is(err, crmlead.ErrInvalid) {
 		t.Fatalf("want ErrInvalid, got %v", err)
+	}
+}
+
+// The registration names the receiver, then the assignment follows: a consumer of crm.leads_registered.v1 sees the owner
+// without waiting for crm.lead_assigned.v1.
+func TestNewFromPurchaseSnapshot_AssignedRegistrationCarriesAssignee(t *testing.T) {
+	t.Parallel()
+	snap := crmlead.PurchaseSnapshot{
+		PurchaseID: "01923400-0000-7000-8000-dddddddd0a02", ContactName: "X", MobileE164: "+919812345678",
+		PurchasedByMembershipID: tidMemManager, AssignTo: tidMemSales,
+	}
+	l, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(tidLeadX), tenantID1, snap, fixedNow)
+	if err != nil {
+		t.Fatalf("NewFromPurchaseSnapshot: %v", err)
+	}
+	evs := l.PullEvents()
+	if len(evs) != 2 {
+		t.Fatalf("events: %d", len(evs))
+	}
+	if reg, ok := evs[0].(crmlead.Registered); !ok || reg.Assignee != tidMemSales {
+		t.Fatalf("registration: %#v", evs[0])
+	}
+	asg, ok := evs[1].(crmlead.AssignedEvent)
+	if !ok || asg.AssigneeMembershipID != tidMemSales || asg.AssignedByMembershipID != tidMemManager {
+		t.Fatalf("assignment: %#v", evs[1])
 	}
 }
 

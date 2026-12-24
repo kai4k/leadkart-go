@@ -1,9 +1,6 @@
 -- Test-support probes for the wired (host) http tests: counts and reads of other modules' tables, taken as the schema owner
 -- or in the company's transaction. ADR 0004: tests go through sqlc too. Test support only; never used by production code.
 
--- name: CountDistributionPicks :one
-SELECT count(*) FROM crm.distribution_picks;
-
 -- name: CountOpeningReceivablesOfTenant :one
 SELECT count(*) FROM orders.opening_receivables WHERE tenant_id = sqlc.arg(tenant_id)::uuid;
 

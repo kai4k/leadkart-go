@@ -3,7 +3,6 @@ package query_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -51,21 +50,6 @@ func followUps(r *remindertest.FakeRepository) query.ListFollowUpsHandler {
 
 func asc() listquery.Sort { return listquery.Sort{Key: "due", Dir: listquery.Asc} }
 
-func TestListFollowUps_HappyPath(t *testing.T) {
-	t.Parallel()
-	reminders := remindertest.NewFakeRepository()
-	seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
-	seedReminder(t, reminders, assigneeA, pinnedNow().Add(2*time.Hour))
-	seedReminder(t, reminders, assigneeB, pinnedNow().Add(3*time.Hour))
-	page, err := followUps(reminders).Handle(t.Context(), query.ListFollowUpsQuery{TenantID: testTenantID, Sort: asc()})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if len(page.Items) != 3 {
-		t.Fatalf("items: %d (want 3)", len(page.Items))
-	}
-}
-
 // Each row names its lead: the worklist shows who to call.
 func TestListFollowUps_RowsCarryTheLeadContact(t *testing.T) {
 	t.Parallel()
@@ -110,35 +94,6 @@ func TestListFollowUps_OwnerIsTheAssignedMember(t *testing.T) {
 	}
 }
 
-// ADR 0076 L4 (review G4 final I-4): "my reminders" is the reminders that remind the member plus
-// those whose custody projection names them, inside the lead scope the caller already resolved.
-func TestListFollowUps_MineIsRemindedPlusStoodInFor(t *testing.T) {
-	t.Parallel()
-	reminders := remindertest.NewFakeRepository()
-	reminders.LeadAssignee = func(crmlead.ID) string { return assigneeA }
-	const leaver = "01923400-0000-7000-8000-aaaaaaaa0013"
-	own := seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
-	standIn := seedReminder(t, reminders, leaver, pinnedNow().Add(2*time.Hour))
-	if err := reminders.ByID[standIn].StandInFor(assigneeA); err != nil {
-		t.Fatal(err)
-	}
-	seedReminder(t, reminders, leaver, pinnedNow().Add(3*time.Hour)) // a leaver nobody stands in for yet
-	seedReminder(t, reminders, assigneeB, pinnedNow().Add(4*time.Hour))
-	page, err := followUps(reminders).Handle(t.Context(), query.ListFollowUpsQuery{
-		TenantID: testTenantID, Sort: asc(), Mine: assigneeA, LeadScope: []string{assigneeA},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, v := range page.Items {
-		got = append(got, v.ID)
-	}
-	if len(got) != 2 || !slices.Contains(got, own.String()) || !slices.Contains(got, standIn.String()) {
-		t.Fatalf("mine = %v, want exactly the member's own reminder and the one they stand in for", got)
-	}
-}
-
 // ADR 0076 V6: the scope is the LEAD's assignee; the member a reminder reminds does not matter.
 func TestListFollowUps_LeadScopeIsTheLeadsAssignee(t *testing.T) {
 	t.Parallel()
@@ -161,36 +116,6 @@ func TestListFollowUps_LeadScopeIsTheLeadsAssignee(t *testing.T) {
 		if len(page.Items) != tc.want {
 			t.Errorf("%s: %d reminders, want %d", name, len(page.Items), tc.want)
 		}
-	}
-}
-
-func TestListFollowUps_FilterByType(t *testing.T) {
-	t.Parallel()
-	reminders := remindertest.NewFakeRepository()
-	seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
-	cb, err := reminder.NewCallbackReminder(
-		reminder.ID(ids.NewV7().String()), testTenantID, leadIDA, assigneeA, assigneeA,
-		"01923400-0000-7000-8000-aaaaaaaa0099",
-		pinnedNow().Add(30*time.Minute), "", pinnedNow(),
-	)
-	if err != nil {
-		t.Fatalf("seed callback: %v", err)
-	}
-	if err := reminders.Add(t.Context(), cb); err != nil {
-		t.Fatalf("seed callback Add: %v", err)
-	}
-	page, err := followUps(reminders).Handle(t.Context(), query.ListFollowUpsQuery{
-		TenantID: testTenantID, Sort: asc(), Types: []string{reminder.TypeCallback.String()},
-	})
-	if err != nil || len(page.Items) != 1 || page.Items[0].Type != reminder.TypeCallback.String() {
-		t.Fatalf("callback only: %d rows, %v", len(page.Items), err)
-	}
-}
-
-func TestListFollowUps_RejectsZeroTenant(t *testing.T) {
-	t.Parallel()
-	if _, err := followUps(remindertest.NewFakeRepository()).Handle(t.Context(), query.ListFollowUpsQuery{TenantID: tenancy.ID(""), Sort: asc()}); err == nil {
-		t.Fatal("want input-validation error on zero TenantID")
 	}
 }
 

@@ -3,6 +3,9 @@ package command_test
 import (
 	"context"
 	"errors"
+	"testing"
+	"time"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -12,8 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 // tenantUoW runs the closure inline, as a tenant transaction would.

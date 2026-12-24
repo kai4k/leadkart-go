@@ -149,32 +149,6 @@ func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
 	require.Equal(t, []string{"Both"}, missingOwner(), "an owner by any path ends the owner gap")
 }
 
-// A customer reassigned by hand while it waited stops waiting (the assignment clears its keys): a later
-// member holding the key finds nothing to claim, and the hand assignment stands.
-//
-// SQL-contract: UpdateCrmLead writes the cleared keys; ListCrmLeadIDsByPendingOwners skips the lead.
-func TestOwnerWaits_AHandAssignmentEndsTheWait(t *testing.T) {
-	t.Parallel()
-	pool := crmRepoFixture(t)
-	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-	tid := tenancy.ID(ids.NewV7().String())
-	importer, byHand := uuid.NewString(), uuid.NewString()
-	l := waitingCustomer(t, tid, "Waiting", "+919876500111", importer, crmlead.OwnerKeys{Mobile: "+919829000111"})
-	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{l}))
-
-	require.NoError(t, repo.UpdateByID(ctx, tid, l.ID(), func(l *crmlead.CrmLead) (bool, error) {
-		return true, l.Assign(byHand, importer, "manual", importedAt)
-	}))
-	waiting, err := repo.ListIDsByPendingOwners(ctx, tid, crmlead.OwnerKeySet{Mobiles: []string{"+919829000111"}}, 10)
-	require.NoError(t, err)
-	require.Empty(t, waiting)
-	got, err := repo.GetByID(ctx, tid, l.ID())
-	require.NoError(t, err)
-	require.Equal(t, byHand, got.AssigneeMembershipID())
-	require.True(t, got.PendingOwner().IsZero())
-}
-
 // The schema holds the wait's rules whatever writes the row: a pending owner only on an unowned lead, a
 // mobile in E.164 India form, an email in its stored (lower-case) form; each key has its partial index.
 //

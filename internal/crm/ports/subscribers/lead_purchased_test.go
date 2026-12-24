@@ -3,6 +3,10 @@ package subscribers_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -14,9 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 	"github.com/stretchr/testify/require"
-	"slices"
-	"testing"
-	"time"
 )
 
 // Subscriber tests use the canonical co-located crmleadtest.FakeRepository

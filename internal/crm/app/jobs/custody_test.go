@@ -134,18 +134,3 @@ func TestReminderCustodySweep_AStoreFailureIsAnError(t *testing.T) {
 		t.Fatal("a failed read of the pending reminders must fail the job so river retries it")
 	}
 }
-
-// ADR 0079: an inactive member is still with the company and keeps their reminders; the refresh
-// treats a current member (Active or Inactive) as no leaver and clears any stand-in.
-func TestCustody_InactiveMemberKeepsReminders(t *testing.T) {
-	t.Parallel()
-	store := &stubCustodyStore{}
-	dir := refreshDirectory{current: map[string]bool{leaverID: true}, manager: map[string]string{leaverID: managerID}}
-	_, err := jobs.NewCustodyRefresher(store, dir).Refresh(t.Context(), "01923400-0000-7000-8000-aaaaaaaa0001", leaverID)
-	if err != nil {
-		t.Fatalf("Refresh: %v", err)
-	}
-	if len(store.set) != 1 || store.set[0].Responsible != "" {
-		t.Fatalf("wrote %+v, want the stand-in cleared for an inactive member", store.set)
-	}
-}

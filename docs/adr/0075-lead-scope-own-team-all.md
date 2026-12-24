@@ -33,7 +33,7 @@ The owner's ruling, verbatim: *"Own lead, team lead can see his team's orders, d
 
 ## Fitness function
 
-`TestArch_NoCrossModuleImports` keeps the data on the other side of the two interfaces (a module reaches CRM's assignments and Identity's hierarchy only through `common/leadscope`, bound in `cmd/api`). The rule itself is held by `internal/common/leadscope` (unit), `authn.ResolveLeadScope` (unit), the Orders list and detail handlers (unit), the adapter filter (integration) and `cmd/api/orders_scope_integration_test.go` (own, team, all; 404 out of scope; permission-driven, not role-name-driven; the sub-resources and their 204 answers) and `cmd/api/crm_team_scope_integration_test.go` (the CRM tiers).
+`TestArch_NoCrossModuleImports` keeps the data on the other side of the two interfaces (a module reaches CRM's assignments and Identity's hierarchy only through `common/leadscope`, bound in `cmd/api`). The rule itself is held by `internal/common/leadscope` (unit), `authn.ResolveLeadScope` (unit), the Orders list and detail handlers (unit), the adapter filter (integration) and `cmd/api/orders_scope_integration_test.go` (own, team, all; 404 out of scope; permission-driven, not role-name-driven; the sub-resources and their 204 answers) and `crm/app/query/leads_test.go` with `crm/ports/http_listleads_test.go` (the CRM tiers).
 
 ## Consequences
 

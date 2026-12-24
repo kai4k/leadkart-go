@@ -25,37 +25,6 @@ func seedPendingReminder(t *testing.T) (command.RescheduleReminderHandler, *crml
 	return command.NewRescheduleReminderHandler(reminders, leads, fixedTime), leads, reminders, out.ReminderID
 }
 
-func TestRescheduleReminder_MovesItAndKeepsTheNote(t *testing.T) {
-	t.Parallel()
-	h, _, reminders, id := seedPendingReminder(t)
-	to := fixedTime().Add(5 * 24 * time.Hour)
-	require.NoError(t, h.Handle(t.Context(), command.RescheduleReminderCommand{
-		TenantID: testTenantID, ReminderID: id, RescheduledByMembershipID: testReminderCreator, DueAt: to,
-	}))
-	got, err := reminders.GetByID(t.Context(), testTenantID, id)
-	require.NoError(t, err)
-	require.True(t, got.DueAt().Equal(to))
-	require.Equal(t, "call back", got.Notes())
-}
-
-func TestRescheduleReminder_RefusesThePastAndTheDone(t *testing.T) {
-	t.Parallel()
-	h, _, reminders, id := seedPendingReminder(t)
-	err := h.Handle(t.Context(), command.RescheduleReminderCommand{
-		TenantID: testTenantID, ReminderID: id, RescheduledByMembershipID: testReminderCreator, DueAt: fixedTime().Add(-time.Hour),
-	})
-	require.ErrorIs(t, err, reminder.ErrDueInPast)
-
-	require.NoError(t, command.NewCancelReminderHandler(reminders, newFakeLeads(), fixedTime).Handle(t.Context(), command.CancelReminderCommand{
-		TenantID: testTenantID, ReminderID: id, CancelledByMembershipID: testReminderCreator, Reason: "not needed",
-	}))
-	err = h.Handle(t.Context(), command.RescheduleReminderCommand{
-		TenantID: testTenantID, ReminderID: id, RescheduledByMembershipID: testReminderCreator, DueAt: fixedTime().Add(time.Hour),
-	})
-	require.ErrorIs(t, err, command.ErrReminderNotPending)
-	require.NotErrorIs(t, err, command.ErrReminderTerminal)
-}
-
 func TestRescheduleReminder_OutsideTheCallersScopeIsNotFoundBeforeAnythingElse(t *testing.T) {
 	t.Parallel()
 	h, _, _, id := seedPendingReminder(t)

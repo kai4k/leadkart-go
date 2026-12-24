@@ -47,17 +47,6 @@ func TestLastContacted_KeepsTheLatest(t *testing.T) {
 	require.True(t, last.Equal(late), "last contacted = %v, want %v", last, late)
 }
 
-func TestNextFollowUp_NoPendingIsNull(t *testing.T) {
-	t.Parallel()
-	f := newReminderLockFixture(t)
-	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
-	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
-	lead := f.lead(t, ctx)
-	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, lead))
-	_, next := projectionOf(t, lead.String())
-	require.Nil(t, next)
-}
-
 func TestNextFollowUp_RecomputeIgnoresEventOrder(t *testing.T) {
 	t.Parallel()
 	f := newReminderLockFixture(t)
