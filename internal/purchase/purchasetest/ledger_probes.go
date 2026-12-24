@@ -73,10 +73,3 @@ func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, 
 
 // NewOpeningID is a fresh opening payable id.
 func NewOpeningID() string { return uuid.NewString() }
-
-// The newest-first keyset starts past every row: a cursor in the far future.
-func farFuture() pgtype.Timestamptz { return pgconv.PgRequiredTimestamp(time.Now().AddDate(100, 0, 0)) }
-
-func maxUUID() pgtype.UUID {
-	return pgtype.UUID{Bytes: [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, Valid: true}
-}
