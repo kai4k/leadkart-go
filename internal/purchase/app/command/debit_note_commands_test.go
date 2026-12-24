@@ -594,3 +594,24 @@ func TestSendJobWorkHandler_AJobWorkerWithoutItsStateIsTheGap(t *testing.T) {
 	require.EqualValues(t, 100, w.materials.Materials[carton].OnHand())
 	require.Empty(t, w.challans.Challans)
 }
+
+// PBI-23: units re-batched into another batch go back against the receipt line they came in on.
+func TestIssueDebitNoteHandler_RebatchedUnitsUseTheSourceReceipt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	wrong, right := w.batchOf(b), newID()
+	w.quarantine.held[right] = 5
+	cmd := command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
+		Reason: debitnote.ReasonExpired, Lines: []command.DebitNoteLine{{BatchID: right, Qty: 5}}}
+
+	_, err := w.noteHandler().Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, command.ErrBatchNotOfSupplier)
+
+	w.quarantine.from = map[string][]string{right: {wrong}}
+	out, err := w.noteHandler().Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	l := w.notes.Notes[out.NoteID].Lines()[0]
+	require.Equal(t, right, l.BatchID)
+	require.EqualValues(t, 5000, l.RatePaise)
+}

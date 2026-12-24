@@ -89,7 +89,15 @@ func (f *fakeJudge) JudgeReceipt(_ context.Context, _ tenancy.ID, lines []comman
 }
 
 // fakeQuarantine stands in for Inventory's batch read: the units each known batch holds in quarantine.
-type fakeQuarantine struct{ held map[string]int64 }
+type fakeQuarantine struct {
+	held map[string]int64
+	// from maps a batch to the batches re-batched into it.
+	from map[string][]string
+}
+
+func (f *fakeQuarantine) RebatchedFrom(_ context.Context, _ tenancy.ID, batchID string) ([]string, error) {
+	return f.from[batchID], nil
+}
 
 func (f *fakeQuarantine) Quarantined(_ context.Context, _ tenancy.ID, batchID string) (int64, error) {
 	n, ok := f.held[batchID]

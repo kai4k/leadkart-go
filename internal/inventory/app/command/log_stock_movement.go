@@ -100,7 +100,8 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 	if magnitude < 0 {
 		return LogStockMovementResult{}, fmt.Errorf("%w: quantity must be a positive magnitude (got %d)", batch.ErrInvalid, magnitude)
 	}
-	if cmd.Type == batch.MovementWriteOff || cmd.Type == batch.MovementAdjustment {
+	switch cmd.Type {
+	case batch.MovementWriteOff, batch.MovementAdjustment, batch.MovementRebatchOut, batch.MovementRebatchIn:
 		return LogStockMovementResult{}, stockchange.ErrApprovalRequired
 	}
 	if err := cmd.Direction.CheckFor(cmd.Type); err != nil {
@@ -190,10 +191,11 @@ func appliedQuantity(cmd LogStockMovementCommand, magnitude int64) int64 {
 	return magnitude
 }
 
-// signedQuantityForType applies the ledger sign convention: Outbound, WriteOff, ReturnToMaker and PurchaseReversal negate,
+// signedQuantityForType applies the ledger sign convention: Outbound, WriteOff, ReturnToMaker, PurchaseReversal and
+// RebatchOut negate,
 // everything else keeps the quantity it is given (an adjustment arrives already signed by its direction).
 func signedQuantityForType(mt batch.MovementType, magnitude int64) int64 {
-	if mt == batch.MovementOutbound || mt == batch.MovementWriteOff || mt == batch.MovementReturnToMaker || mt == batch.MovementPurchaseReversal {
+	if mt == batch.MovementOutbound || mt == batch.MovementWriteOff || mt == batch.MovementReturnToMaker || mt == batch.MovementPurchaseReversal || mt == batch.MovementRebatchOut {
 		return -magnitude
 	}
 	return magnitude

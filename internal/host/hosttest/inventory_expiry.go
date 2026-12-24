@@ -26,7 +26,7 @@ func InvMove(t *testing.T, f HTTPFixture, tok, batchID, kind string, qty int) Ht
 // Accounts Manager approves; success answers 201 like a direct movement, else the refusing response.
 func InvMoveBody(t *testing.T, f HTTPFixture, tok, batchID string, body map[string]any) HttpResp {
 	t.Helper()
-	if body["type"] != "write_off" && body["type"] != "adjustment" {
+	if body["type"] != "write_off" && body["type"] != "adjustment" && body["type"] != "rebatch" {
 		return f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok, body)
 	}
 	body = maps.Clone(body)

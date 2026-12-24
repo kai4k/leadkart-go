@@ -1,14 +1,14 @@
--- Write-off and adjustment requests. Every statement names the tenant on top of RLS.
+-- Write-off, adjustment and re-batch requests. Every statement names the tenant on top of RLS.
 
 -- name: InsertStockChange :exec
 INSERT INTO inventory.stock_change_requests (
     id, tenant_id, batch_id, type, direction, quantity, reason, state,
-    requested_by_membership_id, requested_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+    requested_by_membership_id, requested_at, target_batch_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: GetStockChangeForUpdate :one
 SELECT batch_id, type, direction, quantity, reason, state, requested_by_membership_id,
-       requested_at, decision_reason
+       requested_at, decision_reason, target_batch_id
 FROM   inventory.stock_change_requests
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 FOR    NO KEY UPDATE;
@@ -24,10 +24,12 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
        r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
-       p.id AS product_id, p.name AS product_name, p.sku
+       p.id AS product_id, p.name AS product_name, p.sku,
+       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
 FROM   inventory.stock_change_requests r
 JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
+LEFT   JOIN inventory.batches t ON t.id = r.target_batch_id AND t.tenant_id = r.tenant_id
 WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('id');
 
 -- name: ListStockChangeQueue :many
@@ -35,10 +37,12 @@ WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('id');
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
        r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
-       p.id AS product_id, p.name AS product_name, p.sku
+       p.id AS product_id, p.name AS product_name, p.sku,
+       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
 FROM   inventory.stock_change_requests r
 JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
+LEFT   JOIN inventory.batches t ON t.id = r.target_batch_id AND t.tenant_id = r.tenant_id
 WHERE  r.tenant_id = sqlc.arg('tenant_id')
 AND    r.state = 'pending'
 AND    r.requested_by_membership_id <> sqlc.arg('caller')
@@ -51,13 +55,30 @@ LIMIT  sqlc.arg('limit');
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
        r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
-       p.id AS product_id, p.name AS product_name, p.sku
+       p.id AS product_id, p.name AS product_name, p.sku,
+       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
 FROM   inventory.stock_change_requests r
 JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
+LEFT   JOIN inventory.batches t ON t.id = r.target_batch_id AND t.tenant_id = r.tenant_id
 WHERE  r.tenant_id = sqlc.arg('tenant_id')
 AND    r.requested_by_membership_id = sqlc.arg('caller')
 AND    (sqlc.arg('state')::text = '' OR r.state = sqlc.arg('state')::text)
 AND    (r.requested_at, r.id) < (sqlc.arg('cursor_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY r.requested_at DESC, r.id DESC
 LIMIT  sqlc.arg('limit');
+
+-- name: ListRebatchSources :many
+-- Every batch whose units were re-batched into the batch, directly or through another, latest first.
+-- UNION drops repeats, so a move and its move back terminate.
+WITH RECURSIVE sources(id, decided_at) AS (
+    SELECT r.batch_id, r.decided_at
+    FROM   inventory.stock_change_requests r
+    WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.state = 'approved' AND r.target_batch_id = sqlc.arg('batch_id')::uuid
+    UNION
+    SELECT r.batch_id, r.decided_at
+    FROM   inventory.stock_change_requests r
+    JOIN   sources s ON r.target_batch_id = s.id
+    WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.state = 'approved'
+)
+SELECT id FROM sources GROUP BY id ORDER BY max(decided_at) DESC, id;

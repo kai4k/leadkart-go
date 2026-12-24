@@ -178,8 +178,8 @@ func (r *GoodsReceiptRepository) GetBooking(ctx context.Context, tenantID tenanc
 	return seq, seq > 0, nil
 }
 
-// GetLatestWithBatch returns the supplier's latest receipt that took stock into the batch.
-func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantID tenancy.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+// GetLatestWithBatch returns the supplier's latest receipt that took stock into the batch, else into one of sources.
+func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantID tenancy.ID, supplierID, batchID string, sources ...string) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -194,7 +194,8 @@ func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantI
 			return goodsreceipt.ErrNotFound
 		}
 		row, err := r.q.WithTx(tx).LatestGoodsReceiptWithBatch(ctx, db.LatestGoodsReceiptWithBatchParams{
-			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), BatchID: batchID})
+			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), BatchID: batchID,
+			BatchIds: append([]string{batchID}, sources...)})
 		if err != nil {
 			return goodsReceiptLookupErr(err)
 		}

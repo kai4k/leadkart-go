@@ -87,6 +87,7 @@ func WireInventory(deps Deps) inventoryapp.Application {
 			ListProductCategories:    inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(pool)),
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
 			GetStockChange:           inventoryquery.NewGetStockChangeHandler(inventoryadapters.NewStockChangeReader(pool, tx), bridges.NewMemberNames(tx)),
+			RebatchSources:           inventoryquery.NewRebatchSourcesHandler(inventoryadapters.NewStockChangeReader(pool, tx)),
 			ListStockChanges:         inventoryquery.NewListStockChangesHandler(inventoryadapters.NewStockChangeReader(pool, tx), bridges.NewMemberNames(tx)),
 			GetStockCount:            inventoryquery.NewGetStockCountHandler(inventoryadapters.NewStockCountReader(pool, tx), bridges.NewMemberNames(tx)),
 			ListStockCounts:          inventoryquery.NewListStockCountsHandler(inventoryadapters.NewStockCountReader(pool, tx), bridges.NewMemberNames(tx)),

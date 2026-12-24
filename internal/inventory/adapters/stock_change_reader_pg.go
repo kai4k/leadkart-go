@@ -54,6 +54,30 @@ func (r *StockChangeReader) Get(ctx context.Context, tenantID tenancy.ID, id sto
 	return out, err
 }
 
+// RebatchSources returns the batches whose units were re-batched into batchID, latest first.
+func (r *StockChangeReader) RebatchSources(ctx context.Context, tenantID tenancy.ID, batchID string) ([]string, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("stock change reader: %w", err)
+	}
+	bid, err := pgconv.ParseUUID("batch id", batchID)
+	if err != nil {
+		return nil, fmt.Errorf("stock change reader: %w", err)
+	}
+	var out []string
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListRebatchSources(ctx, db.ListRebatchSourcesParams{TenantID: tid, BatchID: bid})
+		if qerr != nil {
+			return fmt.Errorf("stock change reader: rebatch sources: %w", qerr)
+		}
+		for _, id := range rows {
+			out = append(out, pgconv.UUIDFromPg(id).String())
+		}
+		return nil
+	})
+	return out, err
+}
+
 // Queue returns pending requests caller did not make, oldest first.
 func (r *StockChangeReader) Queue(ctx context.Context, tenantID tenancy.ID, caller string, cursor pagination.Cursor, limit int) ([]query.StockChangeView, error) {
 	return r.page(ctx, tenantID, caller, cursor, time.Unix(0, 0), uuid.Nil, func(ctx context.Context, q *db.Queries, k stockChangeKeyset) ([]query.StockChangeView, error) {
@@ -135,6 +159,12 @@ func stockChangeView(row db.GetStockChangeViewRow) query.StockChangeView {
 	}
 	if row.BatchNumber != nil {
 		v.BatchNumber = *row.BatchNumber
+	}
+	if row.TargetBatchID.Valid {
+		v.TargetBatchID, v.TargetExpiryDate = pgconv.UUIDFromPg(row.TargetBatchID).String(), pgconv.TimeFromPgDate(row.TargetExpiryDate)
+		if row.TargetBatchNumber != nil {
+			v.TargetBatchNumber = *row.TargetBatchNumber
+		}
 	}
 	if row.PurchasePricePaise != nil {
 		value := *row.PurchasePricePaise * row.Quantity

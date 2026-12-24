@@ -105,7 +105,8 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	if err != nil {
 		return IssueDebitNoteResult{}, err
 	}
-	if err := h.precheckReturn(ctx, cmd); err != nil {
+	sources, err := h.checkReturn(ctx, cmd)
+	if err != nil {
 		return IssueDebitNoteResult{}, err
 	}
 	var out IssueDebitNoteResult
@@ -132,7 +133,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 				return bill.ErrCancelled
 			}
 		}
-		lines, err := h.stampLines(ctx, cmd, b)
+		lines, err := h.stampLines(ctx, cmd, b, sources)
 		if err != nil {
 			return err
 		}
@@ -172,7 +173,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 
 // stampLines builds each line from the document it debits: the receipt line of a returned batch, or the
 // bill line of a short or rate-difference line.
-func (h IssueDebitNoteHandler) stampLines(ctx context.Context, cmd IssueDebitNoteCommand, b *bill.Bill) ([]debitnote.LineInput, error) {
+func (h IssueDebitNoteHandler) stampLines(ctx context.Context, cmd IssueDebitNoteCommand, b *bill.Bill, sources map[string][]string) ([]debitnote.LineInput, error) {
 	out := make([]debitnote.LineInput, 0, len(cmd.Lines))
 	for i, l := range cmd.Lines {
 		var (
@@ -180,7 +181,7 @@ func (h IssueDebitNoteHandler) stampLines(ctx context.Context, cmd IssueDebitNot
 			err  error
 		)
 		if cmd.Reason.ReturnsGoods() {
-			line, err = h.goodsLine(ctx, cmd, l, b)
+			line, err = h.goodsLine(ctx, cmd, l, b, sources[l.BatchID])
 		} else {
 			line, err = billLine(cmd.Reason, l, b)
 		}
@@ -193,20 +194,13 @@ func (h IssueDebitNoteHandler) stampLines(ctx context.Context, cmd IssueDebitNot
 }
 
 // goodsLine stamps a returned batch from the supplier's receipt line it came in on.
-func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNoteCommand, l DebitNoteLine, b *bill.Bill) (debitnote.LineInput, error) {
+func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNoteCommand, l DebitNoteLine, b *bill.Bill, sources []string) (debitnote.LineInput, error) {
 	if l.BatchID == "" {
 		return debitnote.LineInput{}, fmt.Errorf("%w: a goods return names its batch", debitnote.ErrInvalid)
 	}
-	g, err := h.receipts.GetLatestWithBatch(ctx, cmd.TenantID, cmd.SupplierID, l.BatchID)
-	if errors.Is(err, goodsreceipt.ErrNotFound) {
-		return debitnote.LineInput{}, ErrBatchNotOfSupplier
-	}
+	g, idx, err := h.receiptLine(ctx, cmd, l.BatchID, sources)
 	if err != nil {
-		return debitnote.LineInput{}, fmt.Errorf("issue debit note: %w", err)
-	}
-	idx := slices.IndexFunc(g.Lines(), func(x goodsreceipt.Line) bool { return x.BatchID == l.BatchID })
-	if idx < 0 {
-		return debitnote.LineInput{}, ErrBatchNotOfSupplier
+		return debitnote.LineInput{}, err
 	}
 	gl := g.Lines()[idx]
 	if l.ProductID != "" && l.ProductID != gl.ItemID {
@@ -220,6 +214,43 @@ func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNote
 	}
 	return debitnote.LineInput{ProductID: gl.ItemID, BatchID: l.BatchID, GRNID: g.ID().String(), GRNLineNo: gl.LineNo,
 		Description: gl.Description, HSN: gl.HSN, GSTRateBps: gl.GSTRateBps, Qty: l.Qty, RatePaise: rate}, nil
+}
+
+// receiptLine finds the supplier's receipt line that brought the units in: the named batch's own, else
+// that of a batch re-batched into it (sources, latest first).
+func (h IssueDebitNoteHandler) receiptLine(ctx context.Context, cmd IssueDebitNoteCommand, batchID string, sources []string) (*goodsreceipt.GoodsReceipt, int, error) {
+	g, err := h.receipts.GetLatestWithBatch(ctx, cmd.TenantID, cmd.SupplierID, batchID, sources...)
+	if errors.Is(err, goodsreceipt.ErrNotFound) {
+		return nil, 0, ErrBatchNotOfSupplier
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("issue debit note: %w", err)
+	}
+	for _, id := range append([]string{batchID}, sources...) {
+		if idx := slices.IndexFunc(g.Lines(), func(x goodsreceipt.Line) bool { return x.BatchID == id }); idx >= 0 {
+			return g, idx, nil
+		}
+	}
+	return nil, 0, ErrBatchNotOfSupplier
+}
+
+// checkReturn reads where each returned batch's re-batched units came from, then prechecks the return.
+func (h IssueDebitNoteHandler) checkReturn(ctx context.Context, cmd IssueDebitNoteCommand) (map[string][]string, error) {
+	out := map[string][]string{}
+	if !cmd.Reason.ReturnsGoods() {
+		return out, nil
+	}
+	for _, l := range cmd.Lines {
+		if _, done := out[l.BatchID]; done || l.BatchID == "" {
+			continue
+		}
+		ids, err := h.quarantine.RebatchedFrom(ctx, cmd.TenantID, l.BatchID)
+		if err != nil {
+			return nil, fmt.Errorf("issue debit note: %w", err)
+		}
+		out[l.BatchID] = ids
+	}
+	return out, h.precheckReturn(ctx, cmd, out)
 }
 
 // billLine stamps a short or rate-difference line from the bill line it names, at its rate after discounts.
@@ -266,7 +297,7 @@ func (h IssueDebitNoteHandler) lowerBill(ctx context.Context, cmd IssueDebitNote
 // the note sends back in quarantine ([ErrBatchNotFound], [ErrNotQuarantined]), batches in id order (a batch on two lines
 // is asked once, for its sum). Inventory decides again when it sends the units back, and a note that changed in between
 // fails Pending to Failed with the reason.
-func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebitNoteCommand) error {
+func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebitNoteCommand, sources map[string][]string) error {
 	if !cmd.Reason.ReturnsGoods() {
 		return nil
 	}
@@ -277,7 +308,7 @@ func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebi
 	if err := sup.RequireStateToPurchase(); err != nil {
 		return err // before Inventory is asked: the note cannot be issued anyway
 	}
-	lines, err := h.stampLines(ctx, cmd, nil)
+	lines, err := h.stampLines(ctx, cmd, nil, sources)
 	if err != nil {
 		return err
 	}

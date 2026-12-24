@@ -418,3 +418,40 @@ func TestHTTP_GoodsReceiptSaga_AFailedReceiptReleasesItsDelivery(t *testing.T) {
 		t.Fatalf("the failed receipt changed to %v", got)
 	}
 }
+
+// PBI-23: after stock was moved off a wrong batch, a debit note names the new batch and is stamped from the
+// receipt line the units came in on.
+func TestHTTP_DebitNoteSaga_ReturnsRebatchedStock(t *testing.T) {
+	t.Parallel()
+	r := hosttest.NewPurchaseRig(t)
+	wrong, billID := r.BilledBatch(t)
+	move := func(batchID string, body map[string]any) {
+		t.Helper()
+		if x := hosttest.InvMoveBody(t, r.F, r.Tok, batchID, body); x.Status != http.StatusCreated && x.Status != http.StatusOK {
+			t.Fatalf("%v: %d %s", body["type"], x.Status, x.Body)
+		}
+	}
+	added := hosttest.InvAddBatch(t, r.F, r.Tok, r.ProductID, "LOT-RIGHT", hosttest.PurchaseDay().AddDate(1, 0, 0), nil)
+	if added.Status != http.StatusCreated {
+		t.Fatalf("add batch: %d %s", added.Status, added.Body)
+	}
+	right, _ := hosttest.InvObj(t, added.Body)["batch_id"].(string)
+	move(wrong, hosttest.InvMovementBody("release_quarantine", 10, "moving batch"))
+	rebatch := hosttest.InvMovementBody("rebatch", 66, "wrong batch number at receipt")
+	rebatch["target_batch_id"] = right
+	move(wrong, rebatch)
+	if onHand, _ := r.BatchStock(t, wrong); onHand != 0 {
+		t.Fatalf("wrong batch still holds %d", onHand)
+	}
+	move(right, hosttest.InvMovementBody("quarantine", 10, "expired"))
+
+	st, out := r.Post(t, "/debit-notes", r.ExpiredNote(right, billID))
+	if st != http.StatusCreated {
+		t.Fatalf("debit note on the new batch: %d %v", st, out)
+	}
+	note, _ := out["id"].(string)
+	r.WaitStatus(t, "/debit-notes/"+note, "issued")
+	if onHand, q := r.BatchStock(t, right); onHand != 56 || q != 0 {
+		t.Fatalf("after the return: on hand %d quarantined %d, want 56 and 0", onHand, q)
+	}
+}

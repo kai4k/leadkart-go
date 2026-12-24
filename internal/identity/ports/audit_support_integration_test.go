@@ -41,7 +41,7 @@ func TestHTTP_Audit_TheTenantFeedNeverShowsAnOperatorPersonId(t *testing.T) {
 		t.Fatalf("deactivate under the session: %d %s", r.Status, r.Body)
 	}
 
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second) // as hosttest.WaitFor: seeding leaves a long outbox backlog
 	var last []byte
 	// arch-test:wait-justified — bounded poll for the async forwarder -> router -> audit write
 	for time.Now().Before(deadline) {

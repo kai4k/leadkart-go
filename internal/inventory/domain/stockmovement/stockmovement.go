@@ -215,11 +215,11 @@ func build(id ID, spec Spec, now time.Time) (*Movement, error) {
 func validateQuantityForType(mt batch.MovementType, q int64) error {
 	switch mt {
 	case batch.MovementInbound, batch.MovementReservation, batch.MovementRelease,
-		batch.MovementQuarantine, batch.MovementReleaseQuarantine:
+		batch.MovementQuarantine, batch.MovementReleaseQuarantine, batch.MovementRebatchIn:
 		if q <= 0 {
 			return fmt.Errorf("%w: %s quantity must be > 0 (got %d)", ErrInvalid, mt, q)
 		}
-	case batch.MovementOutbound, batch.MovementWriteOff, batch.MovementReturnToMaker, batch.MovementPurchaseReversal:
+	case batch.MovementOutbound, batch.MovementWriteOff, batch.MovementReturnToMaker, batch.MovementPurchaseReversal, batch.MovementRebatchOut:
 		if q >= 0 {
 			return fmt.Errorf("%w: %s quantity must be < 0 (got %d)", ErrInvalid, mt, q)
 		}

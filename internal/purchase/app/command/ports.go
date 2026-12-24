@@ -103,10 +103,11 @@ type ReceiptAssessor interface {
 	JudgeReceipt(ctx context.Context, tenantID tenancy.ID, lines []JudgedLine) ([]LineVerdict, error)
 }
 
-// QuarantineReader answers how many units of a batch are in quarantine: [ErrBatchNotFound] when the batch is not
-// the company's. A read, before the debit note's transaction; Inventory decides again when it sends the units back.
+// QuarantineReader answers how many units of a batch are in quarantine ([ErrBatchNotFound] when the batch is not
+// the company's) and which batches were re-batched into it (their receipts brought its units in). Reads, before the debit note's transaction; Inventory decides again when it sends the units back.
 type QuarantineReader interface {
 	Quarantined(ctx context.Context, tenantID tenancy.ID, batchID string) (int64, error)
+	RebatchedFrom(ctx context.Context, tenantID tenancy.ID, batchID string) ([]string, error)
 }
 
 // CompanyStateResolver answers the company's own GST facts (Identity's record).
