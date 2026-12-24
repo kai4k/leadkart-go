@@ -82,6 +82,8 @@ const (
 	ListPurchaseMaterialMoves = "purchase.material_movements"
 	ListPurchaseCreditApps    = "purchase.credit_applications"
 	ListPurchasePayments      = "purchase.supplier_payments"
+	// people
+	ListPeopleAttendanceDays = "people.attendance_days"
 	// platform
 	ListPlatformUnverifiedContacts = "platform.unverified_contacts"
 )

@@ -10,6 +10,7 @@ import (
 	peopleapp "github.com/leadkart/leadkart-go/internal/people/app"
 	peoplecommand "github.com/leadkart/leadkart-go/internal/people/app/command"
 	peoplequery "github.com/leadkart/leadkart-go/internal/people/app/query"
+	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
 )
 
@@ -22,6 +23,9 @@ func WirePeople(deps Deps) peopleapp.Application {
 	// the market's civil time, until a company clock exists
 	offset := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
 
+	days := peopleadapters.NewAttendanceRepository(pool, tx)
+	newDayID := func() attendance.ID { return attendance.ID(ids.NewV7().String()) }
+
 	return peopleapp.Application{
 		Commands: peopleapp.Commands{
 			ChangeWorkdayPolicy: peoplecommand.NewChangeWorkdayPolicyHandler(policies, now),
@@ -29,10 +33,16 @@ func WirePeople(deps Deps) peopleapp.Application {
 			RenameHoliday:       peoplecommand.NewRenameHolidayHandler(holidays, now),
 			DeactivateHoliday:   peoplecommand.NewDeactivateHolidayHandler(holidays, now),
 			ReactivateHoliday:   peoplecommand.NewReactivateHolidayHandler(holidays, now),
+			StartDay:            peoplecommand.NewStartDayHandler(days, policies, now, newDayID, offset),
+			EndDay:              peoplecommand.NewEndDayHandler(days, now, offset),
 		},
 		Queries: peopleapp.Queries{
 			GetWorkdayPolicy: peoplequery.NewGetWorkdayPolicyHandler(policies),
 			ListHolidays:     peoplequery.NewListHolidaysHandler(holidays, now, offset),
+			Team:             NewProductionHierarchyReader(tx),
+			Today:            peoplequery.NewTodayHandler(days, policies, holidays, now, offset),
+			ListDays:         peoplequery.NewListDaysHandler(days),
+			GetDay:           peoplequery.NewGetDayHandler(days),
 		},
 	}
 }

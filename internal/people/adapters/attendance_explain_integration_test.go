@@ -1,0 +1,73 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+
+package adapters_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+)
+
+//nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
+var sharedPG *pgtest.Container
+
+func TestMain(m *testing.M) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) { sharedPG = c })
+	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil && code == 0 {
+		fmt.Fprintf(os.Stderr, "goleak: %v\n", err)
+		code = 1
+	}
+	os.Exit(code)
+}
+
+// Both directions of the day list read one member's range from the one-day-per-date index.
+func TestAttendanceDayList_UsesTheMemberDateIndex(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+
+	// 100 members with 200 days each
+	tid, member := uuid.NewString(), uuid.NewString()
+	_, err = owner.Exec(ctx, `INSERT INTO people.attendance_days
+		(id, tenant_id, membership_id, business_date, started_at, late_minutes, worked_minutes, start_note, end_note)
+		SELECT gen_random_uuid(), $1::uuid, CASE WHEN m = 0 THEN $2::uuid ELSE md5(m::text)::uuid END,
+		       DATE '2026-01-01' + d, now(), 0, 0, '', ''
+		FROM generate_series(0, 99) m, generate_series(0, 199) d`, tid, member)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE people.attendance_days`)
+	require.NoError(t, err)
+
+	var id pgtype.UUID
+	require.NoError(t, id.Scan(member))
+	date := func(y int) pgtype.Date {
+		return pgtype.Date{Time: time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true}
+	}
+	for _, name := range []string{"ListAttendanceDaysNewestFirst", "ListAttendanceDaysOldestFirst"} {
+		st := pgtest.ShippedStatement(t, "sql/attendance.sql", name)
+		args := st.Args(t, nil, map[string]any{"tenant_id": tid, "membership_id": id, "from_date": date(2000), "to_date": date(9999), "page_size": 51})
+		tx, err := sharedPG.Pool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid))
+		plan, err := st.Plan(ctx, tx, args...)
+		require.NoError(t, tx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Contains(t, plan, "uq_attendance_days_member_date", "%s:\n%s", name, plan)
+	}
+}

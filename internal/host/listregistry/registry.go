@@ -27,6 +27,7 @@ import (
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	peopleports "github.com/leadkart/leadkart-go/internal/people/ports"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
@@ -46,6 +47,7 @@ var modules = []module{
 	{"dispatch", dispatchports.ListSpecs},
 	{"purchase", purchaseports.ListSpecs},
 	{"identity", identityports.ListSpecs},
+	{"people", peopleports.ListSpecs},
 	{"tasks", tasksports.ListSpecs},
 	{"notifications", notificationsports.ListSpecs},
 	{"imports", importsports.ListSpecs},

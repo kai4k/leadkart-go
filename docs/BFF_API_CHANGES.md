@@ -2,6 +2,11 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## People attendance (PBI-29)
+
+- New: `GET /api/v1/people/attendance-days/me`, `POST /api/v1/people/attendance-day-starts` and `.../attendance-day-ends` (`{note?}`, both answer the today read, not 201/204), `GET .../attendance-days` (cursor list, `date:desc` default) and `GET .../attendance-days/{dayId}`.
+- Codes: `day_already_started`, `day_not_started`, `day_already_ended` (409), `attendance_day_not_found` (404), `membership_required` (403).
+
 ## 1. Contract-wide rules
 
 | Topic | Change | Status / code | What the BFF must do |
