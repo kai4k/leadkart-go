@@ -7,7 +7,7 @@
 #
 # First-time setup on VPS:
 #   1. Create /etc/leadkart/.env (the keys below; docker/.env.example explains the Go settings)
-#   2. Copy this file, caddy/ and postgres/ to /opt/leadkart/
+#   2. Copy this file, caddy/, otel/ and postgres/ to /opt/leadkart/
 #   2b. Point PUBLIC_HOST's DNS A record at the host; ports 80 and 443 open (Caddy gets the certificate).
 #   3. docker compose -f compose.prod.yml --env-file /etc/leadkart/.env up -d
 #
@@ -43,6 +43,10 @@
 #   PUBLIC_SUPPORT_WHATSAPP                   — 10-15 digits, no +
 #   PUBLIC_SUPPORT_PHONE                      — + and 10-15 digits
 #   PUBLIC_SUPPORT_HOURS                      — up to 80 characters
+#   POSTGRES_MONITOR_PASSWORD                 — leadkart_monitor, the collector's read-only role
+#   GRAFANA_OTLP_ENDPOINT                     — the India stack's OTLP gateway,
+#                                               https://otlp-gateway-prod-ap-south-1.grafana.net/otlp
+#   GRAFANA_OTLP_AUTH                         — base64 of <instance id>:<access token>
 #
 # The api, worker, migrate and caddy images are built, signed and published by
 # .github/workflows/release.yml (TestArch_ProdComposeImagesAreReleased fails when this file
@@ -59,17 +63,20 @@ networks:
         - subnet: 10.77.0.0/24
           ip_range: 10.77.0.128/25
 
-# The edge and the web app log every request: cap what the host keeps.
+# Cap what the host keeps. `labels` writes the service name into each line: the collector ships
+# only the web and caddy lines, the api and worker send theirs over OTLP.
 x-logging: &logging
   driver: json-file
   options:
     max-size: "50m"
     max-file: "5"
+    labels: "com.docker.compose.service"
 
 services:
 
   # ---- PostgreSQL 17 --------------------------------------------------------
   postgres:
+    logging: *logging
     image: postgres:17-alpine
     container_name: leadkart-postgres
     restart: unless-stopped
@@ -118,6 +125,7 @@ services:
   # session/blacklist store (Microsoft Learn HybridCache + StackExchange.Redis
   # docs converge on this).
   redis:
+    logging: *logging
     image: redis:7-alpine
     container_name: leadkart-redis
     restart: unless-stopped
@@ -148,6 +156,7 @@ services:
   # api uses leadkart_app (non-owner, FORCE RLS active). One-shot per
   # database.md "Single schema writer" doctrine.
   migrate:
+    logging: *logging
     image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-migrate:${LEADKART_RELEASE:?set to the release tag}
     container_name: leadkart-migrate
     restart: "no"
@@ -168,6 +177,7 @@ services:
   # Internal network only: no published port. JavaScript off and only the request's own files
   # readable.
   gotenberg:
+    logging: *logging
     image: gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
     container_name: leadkart-gotenberg
     command:
@@ -184,6 +194,7 @@ services:
 
   # ---- API (HTTP only: the outbox forwarder, subscribers and jobs run in the worker below) ----
   api:
+    logging: *logging
     image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-api:${LEADKART_RELEASE:?set to the release tag}
     container_name: leadkart-api
     restart: unless-stopped
@@ -199,6 +210,10 @@ services:
       LEADKART_REDIS__PASSWORD: "${REDIS_PASSWORD}"
       LEADKART_LISTEN__API: ":8080"
       LEADKART_LISTEN__ADMIN: ":9090"
+      LEADKART_OTEL__OTLP_ENDPOINT: "otel-collector:4317"
+      LEADKART_OTEL__SERVICE_NAME: "leadkart-api"
+      LEADKART_OTEL__SERVICE_VERSION: "${LEADKART_RELEASE}"
+      LEADKART_OTEL__SAMPLE_RATIO: "0.2"
       LEADKART_JWT__KEY_ID: "${JWT_KEY_ID}"
       LEADKART_JWT__SIGNING_KEY: "${JWT_SIGNING_KEY}"
       LEADKART_REFRESH__ABSOLUTE_TTL: "336h"
@@ -325,6 +340,7 @@ services:
   # The worker validates only what it uses (config.ValidateWorker): it needs no
   # trusted-proxy list, no lockout key and no Argon2 settings.
   worker:
+    logging: *logging
     image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-worker:${LEADKART_RELEASE:?set to the release tag}
     container_name: leadkart-worker
     restart: unless-stopped
@@ -333,6 +349,10 @@ services:
       LEADKART_REDIS__ADDR: "redis:6379"
       LEADKART_REDIS__PASSWORD: "${REDIS_PASSWORD}"
       LEADKART_LISTEN__WORKER_ADMIN: ":9091"
+      LEADKART_OTEL__OTLP_ENDPOINT: "otel-collector:4317"
+      LEADKART_OTEL__SERVICE_NAME: "leadkart-worker"
+      LEADKART_OTEL__SERVICE_VERSION: "${LEADKART_RELEASE}"
+      LEADKART_OTEL__SAMPLE_RATIO: "0.2"
       LEADKART_JWT__KEY_ID: "${JWT_KEY_ID}"
       LEADKART_JWT__SIGNING_KEY: "${JWT_SIGNING_KEY}"
       LEADKART_REFRESH__ABSOLUTE_TTL: "336h"
@@ -430,6 +450,30 @@ services:
     depends_on:
       web:
         condition: service_healthy
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+
+  # ---- OpenTelemetry Collector (otel/collector.yaml) -------------------------
+  # No published port. Nothing depends on it: the app serves whether or not telemetry leaves.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    container_name: leadkart-otel-collector
+    restart: unless-stopped
+    # Docker's log files are root's. Both mounts are read-only.
+    user: "0:0"
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    environment:
+      POSTGRES_MONITOR_PASSWORD: "${POSTGRES_MONITOR_PASSWORD:?set to the password of leadkart_monitor}"
+      GRAFANA_OTLP_ENDPOINT: "${GRAFANA_OTLP_ENDPOINT:?set to the OTLP gateway of the India (prod-ap-south-1) stack}"
+      GRAFANA_OTLP_AUTH: "${GRAFANA_OTLP_AUTH:?set to base64 of <instance id>:<access token>}"
+    volumes:
+      - ./otel/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /:/hostfs:ro
     logging: *logging
     deploy:
       resources:

@@ -1,0 +1,105 @@
+# OpenTelemetry Collector (compose.prod.yml service otel-collector): the one way telemetry leaves the
+# host. Everything goes to the Grafana Cloud stack in India (prod-ap-south-1), where logs are kept 180
+# days (CERT-In; a stack setting, docs/runbooks/host.md). Rules: docker/observability/.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  host_metrics:
+    collection_interval: 30s
+    root_path: /hostfs
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization: { enabled: true }
+      memory:
+        metrics:
+          system.memory.utilization: { enabled: true }
+      filesystem:
+        exclude_fs_types:
+          match_type: strict
+          fs_types: [autofs, cgroup, cgroup2, devpts, devtmpfs, nsfs, overlay, proc, iso9660, squashfs, sysfs, tmpfs]
+        metrics:
+          system.filesystem.utilization: { enabled: true }
+      load:
+      network:
+
+  postgresql:
+    endpoint: postgres:5432
+    transport: tcp
+    username: leadkart_monitor
+    password: ${env:POSTGRES_MONITOR_PASSWORD}
+    databases: [leadkart]
+    collection_interval: 30s
+    tls:
+      insecure: true
+    metrics:
+      postgresql.deadlocks: { enabled: true }
+
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: caddy
+          scrape_interval: 30s
+          static_configs:
+            - targets: [caddy:2020]
+
+  # The request logs of the web app and the edge. The api and worker send their own over OTLP.
+  file_log:
+    include: [/var/lib/docker/containers/*/*-json.log]
+    operators:
+      - type: json_parser
+      # Keeps only the containers that label their lines (compose logging option `labels`).
+      - type: filter
+        expr: 'attributes.attrs == nil or not (attributes.attrs["com.docker.compose.service"] in ["web", "caddy"])'
+      - type: time_parser
+        parse_from: attributes.time
+        layout_type: gotime
+        layout: "2006-01-02T15:04:05.999999999Z07:00"
+      - type: move
+        from: attributes.attrs["com.docker.compose.service"]
+        to: resource["service.name"]
+      - type: move
+        from: attributes.log
+        to: body
+      - type: remove
+        field: attributes.attrs
+      - type: remove
+        field: attributes.time
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: production
+        action: upsert
+
+exporters:
+  otlp_http:
+    endpoint: ${env:GRAFANA_OTLP_ENDPOINT}
+    headers:
+      Authorization: Basic ${env:GRAFANA_OTLP_AUTH}
+    sending_queue:
+      batch: {}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource]
+      exporters: [otlp_http]
+    metrics:
+      receivers: [otlp, host_metrics, postgresql, prometheus]
+      processors: [memory_limiter, resource]
+      exporters: [otlp_http]
+    logs:
+      receivers: [otlp, file_log]
+      processors: [memory_limiter, resource]
+      exporters: [otlp_http]

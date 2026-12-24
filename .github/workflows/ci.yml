@@ -258,6 +258,15 @@ jobs:
     uses: ./.github/workflows/_migrations.yml
 
   # ---------------------------------------------------------------------------
+  # ops — alert rule unit tests and the collector config (`task ci:ops`).
+  # ---------------------------------------------------------------------------
+  ops:
+    name: Ops
+    needs: changes
+    if: needs.changes.outputs.docker == 'true' || github.event_name == 'push'
+    uses: ./.github/workflows/_ops.yml
+
+  # ---------------------------------------------------------------------------
   # docker — build api + worker + migrate images, then boot full compose + smoke.
   # Two-job chain inside the reusable workflow (build → smoke).
   # ---------------------------------------------------------------------------

@@ -1,0 +1,10 @@
+# Loki rules over the edge's access logs (collector file_log). promtool cannot test LogQL.
+groups:
+  - name: edge
+    rules:
+      - alert: EdgeSigninBlocked
+        expr: sum(count_over_time({service_name="caddy"} | json | status="429" | request_method="POST" | request_uri=~"/signin(/verify|/setup)?(\\?.*)?" [5m])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "The edge is rate-limiting sign-ins"
+          runbook_url: https://github.com/kai4k/leadkart-go/blob/main/docs/runbooks/sign-in-flood.md
