@@ -21,7 +21,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -177,6 +179,30 @@ func TestHTTP_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	}
 	if cn.CreditNoteID == "" || cn.NumberDisplay == "" {
 		t.Fatalf("credit note response = %+v want id + number", cn)
+	}
+
+	// The note reads back by id with the invoice it is against; outside the lead scope it is the 404 of an unknown one.
+	const notesPath = "/api/v1/orders/credit-notes/"
+	resp = f.AuthedJSON(t, http.MethodGet, notesPath+cn.CreditNoteID, tok, nil)
+	var note ordersports.CreditNoteDetailDto
+	if resp.Status != http.StatusOK || json.Unmarshal(resp.Body, &note) != nil || note.Against.Kind != "invoice" ||
+		note.Against.ID != ord.InvoiceID || note.Against.Number != invDto.NumberDisplay || note.Against.Date.IsZero() {
+		t.Fatalf("credit note by id: %d %s, want 200 against invoice %s", resp.Status, resp.Body, ord.InvoiceID)
+	}
+	rep := f.CreateMember(t, owner, "rep")
+	f.AssignRole(t, tok, rep.MembershipID, f.RoleIDByName(t, tok, role.SystemRoles.Tenant.SalesExecutive))
+	f.GrantOverrides(t, tok, rep.MembershipID, []string{permission.IdentityPermissions.Orders.Invoices.Read}, nil)
+	repTok := f.LoginToken(t, rep.Email, rep.Password)
+	for name, r := range map[string]hosttest.HttpResp{
+		"outside the scope": f.AuthedJSON(t, http.MethodGet, notesPath+cn.CreditNoteID, repTok, nil),
+		"unknown":           f.AuthedJSON(t, http.MethodGet, notesPath+uuid.NewString(), tok, nil),
+	} {
+		if r.Status != http.StatusNotFound || hosttest.ErrorCode(t, r.Body) != "credit_note_not_found" {
+			t.Errorf("credit note %s: %d %s, want 404 credit_note_not_found", name, r.Status, r.Body)
+		}
+	}
+	if r := f.AuthedJSON(t, http.MethodGet, notesPath+"nope", tok, nil); r.Status != http.StatusBadRequest {
+		t.Errorf("malformed credit note id: %d %s, want 400", r.Status, r.Body)
 	}
 }
 

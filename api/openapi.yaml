@@ -8918,6 +8918,31 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/credit-notes/{creditNoteId}:
+    get:
+      tags: [orders]
+      summary: One credit note
+      description: |
+        A credit or cancellation note with the invoice it is against. The scope is that of the invoice's order: a
+        note outside the caller's lead scope, or that does not exist, is 404 `credit_note_not_found`. A malformed
+        id is 400 `invalid_credit_note_id`. Gate `orders.invoices.read`.
+      x-required-permissions: [orders.invoices.read]
+      parameters:
+        - { name: creditNoteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The credit note
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/invoices/{invoiceId}/due-date-changes:
     post:
       tags: [orders]
@@ -21943,6 +21968,22 @@ components:
         amount_paise:        { type: integer, format: int64 }
         lines:               { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreditNoteLineDto' } }
         issued_at:           { type: string, format: date-time }
+
+    CreditNoteDetailDto:
+      allOf:
+        - { $ref: '#/components/schemas/CreditNoteDto' }
+        - type: object
+          required: [against]
+          properties:
+            against:
+              type: object
+              description: The document the note credits.
+              required: [kind, id, number, date]
+              properties:
+                kind:   { type: string, enum: [invoice] }
+                id:     { type: string, format: uuid }
+                number: { type: string }
+                date:   { type: string, format: date-time }
 
     CreditNoteLineDto:
       type: object

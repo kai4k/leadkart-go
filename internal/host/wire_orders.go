@@ -202,6 +202,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 			FillOpeningReceivableNumber: orderscommand.NewFillOpeningReceivableNumberHandler(openingReceivables),
 			MintCreditNote: orderscommand.NewMintCreditNoteHandler(tx, customerAccounts, orders, orderscommand.MintCreditNoteDeps{
 				CreditNotes: creditNotes, Invoices: invoices, Allocator: allocator, Now: now, NewCreditNoteID: newCreditNoteID,
+				Events: enqueuer,
 			}),
 			SetTargets:         orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
 			ChangeDueDate:      orderscommand.NewChangeDueDateHandler(tx, receivables, policyReplica, now, newRowID),
@@ -236,6 +237,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 			ListInvoices:             ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
 			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),
+			GetCreditNote:            ordersquery.NewGetCreditNoteHandler(orders, invoices, creditNotes, leadAssignments),
 			GetPolicy:                ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 			ListApprovals:            ordersquery.NewListApprovalsHandler(approvalReads),
 			GetApproval:              ordersquery.NewGetApprovalHandler(approvalReads),

@@ -112,7 +112,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 			Payments: ordersadapters.NewPaymentRepository(pool, tx), Refunds: ordersadapters.NewAdvanceRefundRepository(pool, tx),
 			Numbers: ordersadapters.NewDocumentNumberAllocator(pool), OnOrder: ordersadapters.NewOrderMoney(pool, tx),
 			Receivables: ordersadapters.NewReceivableStore(pool, tx), Terms: ordersPolicyReplica,
-			Notes: orderscommand.MintCreditNoteDeps{CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo, Allocator: ordersAllocator,
+			Notes: orderscommand.MintCreditNoteDeps{Events: ordersadapters.NewOutboxEnqueuer(), CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo, Allocator: ordersAllocator,
 				Now: time.Now, NewCreditNoteID: newOrdersCreditNoteID},
 			NewPaymentID: func() payment.ID { return payment.ID(ids.NewV7().String()) },
 			NewReceiptID: func() receipt.ID { return receipt.ID(ids.NewV7().String()) },

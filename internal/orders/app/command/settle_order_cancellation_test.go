@@ -34,6 +34,7 @@ type settleRig struct {
 	settlements *cancelsettlementtest.FakeRepository
 	payments    *paymenttest.FakeRepository
 	refunds     *advancerefundtest.FakeRepository
+	noteEvents  fakeEnqueuer
 }
 
 func newSettleRig(t *testing.T) *settleRig {
@@ -46,7 +47,7 @@ func (r *settleRig) settler() command.SettleOrderCancellationHandler {
 	return command.NewSettleOrderCancellationHandler(fakeUoW{}, r.tokenRig.money, command.SettleOrderCancellationDeps{
 		Orders: r.orders, Settlements: r.settlements, Receipts: r.receipts, Payments: r.payments, Refunds: r.refunds, Numbers: r.numbers,
 		OnOrder: r.money, Receivables: r.ledger, Terms: fakeTerms{days: 30, offset: 330},
-		Notes: command.MintCreditNoteDeps{CreditNotes: creditnotetest.NewFakeRepository(), Invoices: r.invoices,
+		Notes: command.MintCreditNoteDeps{Events: &r.noteEvents, CreditNotes: creditnotetest.NewFakeRepository(), Invoices: r.invoices,
 			Allocator: invoicenumbertest.NewFakeAllocator(), Now: now, NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) }},
 		NewPaymentID: func() payment.ID { return payment.ID(uuid.NewString()) }, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },
 		NewRefundID: func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) },
@@ -112,6 +113,7 @@ func TestSettleOrderCancellation_OperatorsCancelIsAuthoredByTheOperator(t *testi
 
 	require.NoError(t, r.settler().Handle(t.Context(), step), "redelivered")
 	require.Equal(t, 1, r.settlements.Len())
+	require.Empty(t, r.noteEvents.events, "no invoice, no note")
 }
 
 // AC3b B: "Try again" of a stalled cancellation sends the settlement's request again from the order: the same request, the

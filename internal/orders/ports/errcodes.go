@@ -39,9 +39,11 @@ const (
 	errCodePaymentConflict = settlement.CodePaymentDuplicateReference
 	errCodeReasonRequired  = "reason_required"
 	// errCodeNotPending: the step asked to try again, or the notice asked to dismiss, is not waiting (409).
-	errCodeNotPending        = "not_pending"
-	errCodeValidation        = "validation_failed"
-	errCodeCreditNoteInvalid = "credit_note_invalid"
+	errCodeNotPending          = "not_pending"
+	errCodeValidation          = "validation_failed"
+	errCodeCreditNoteInvalid   = "credit_note_invalid"
+	errCodeCreditNoteNotFound  = "credit_note_not_found"
+	errCodeInvalidCreditNoteID = "invalid_credit_note_id"
 	// errCodeStockExpired: the order holds stock past its printed expiry, so it cannot be packed (409).
 	errCodeStockExpired = "order_stock_expired"
 	// errCodeNumberSeriesFull: the invoice or credit-note series has no number left this financial year

@@ -350,12 +350,60 @@ func TestMintCreditNote(t *testing.T) {
 	uow := fakeUoW{}
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100800)
 
-	res, err := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: creditNotes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID}).Handle(ctx, command.MintCreditNoteCommand{
+	res, err := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{Events: &fakeEnqueuer{}, CreditNotes: creditNotes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID}).Handle(ctx, command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: inv.ID(), Kind: "cancellation_note",
 		Reason: "order cancelled post-invoice", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 100800}}, IssuedByMembership: memberid.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
 	require.Equal(t, "CN/26-27/00001", res.NumberDisplay)
+}
+
+func TestMintCreditNote_PublishesCreditNoteIssued(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	notes := creditnotetest.NewFakeRepository()
+	invoices := invoicetest.NewFakeRepository()
+	orders := ordertest.NewFakeRepository()
+	alloc := invoicenumbertest.NewFakeAllocator()
+	inv := seedInvoice(t, invoices, orders, alloc, tid, 100800)
+	events := &fakeEnqueuer{}
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{
+		Events: events, CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID,
+	})
+	actor := memberid.ID(uuid.NewString())
+	cmd := command.MintCreditNoteCommand{
+		TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return",
+		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 500}}, IssuedByMembership: actor,
+	}
+	res, err := mint.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+
+	require.Len(t, events.events, 1)
+	ev, ok := events.events[0].(integrationevents.CreditNoteIssuedV1)
+	require.True(t, ok)
+	require.Equal(t, tid.String(), ev.TenantIDClaim.String())
+	require.Equal(t, res.CreditNoteID.String(), ev.CreditNoteID)
+	require.Equal(t, inv.ID().String(), ev.InvoiceID)
+	require.Equal(t, inv.OrderID().String(), ev.OrderID)
+	require.Equal(t, inv.Buyer().LeadID, ev.CustomerLeadID)
+	require.Equal(t, res.NumberDisplay, ev.Number)
+	require.Equal(t, "credit_note", ev.Kind)
+	note := notes.Store[res.CreditNoteID]
+	require.Equal(t, note.AmountPaise(), ev.AmountPaise)
+	require.Equal(t, quotation.Tax{CGST: ev.CGSTPaise, SGST: ev.SGSTPaise, IGST: ev.IGSTPaise}, note.Tax())
+	require.Len(t, ev.Lines, 1)
+	require.EqualValues(t, 500, ev.Lines[0].TaxableValuePaise)
+	require.Equal(t, actor.String(), ev.IssuedByMembershipID)
+	require.Empty(t, ev.IssuedByOperatorPersonID)
+
+	// LeadKart staff: the event names the operator's person and no membership
+	cmd.IssuedByOperatorPersonID = uuid.NewString()
+	_, err = mint.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	ev, ok = events.events[1].(integrationevents.CreditNoteIssuedV1)
+	require.True(t, ok)
+	require.Equal(t, cmd.IssuedByOperatorPersonID, ev.IssuedByOperatorPersonID)
+	require.Empty(t, ev.IssuedByMembershipID)
 }
 
 // TestRecordPayment records a refund on an order (within what it may pay back) + rejects a duplicate external
