@@ -48,8 +48,8 @@ func TestLimit(t *testing.T) {
 func TestPick_NamedIDsAreDeduplicatedAndBounded(t *testing.T) {
 	t.Parallel()
 	ids, remaining, err := bulktransfer.Pick[string, int](
-		[]string{"a", "a", "b"}, 5, pagination.BindTenant("bulktransfer.test", "t-1"), nil, nil)
-	if err != nil || remaining != 0 || len(ids) != 2 {
+		[]string{"a", "b", "a", "c", "b"}, 5, pagination.BindTenant("bulktransfer.test", "t-1"), nil, nil)
+	if err != nil || remaining != 0 || strings.Join(ids, "") != "abc" {
 		t.Fatalf("Pick = %v, %d, %v", ids, remaining, err)
 	}
 	_, _, err = bulktransfer.Pick[string, int]([]string{"a", "b", "c"}, 2, pagination.BindTenant("bulktransfer.test", "t-1"), nil, nil)

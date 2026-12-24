@@ -13,11 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 )
 
-func TestMaxAssumeTaken_IsOnePerRowOfAFullChunk(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, bulkimport.MaxRows, bulkimport.MaxAssumeTaken)
-}
-
 // A taken value names its field and its parts so that no other field or split of the parts gives the
 // same string: a bill's party "A|B" with number "C" is not party "A" with number "B|C".
 func TestTakenValue_IsOneStringPerFieldAndParts(t *testing.T) {

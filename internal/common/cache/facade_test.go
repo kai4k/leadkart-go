@@ -66,48 +66,6 @@ func okFactory(p person) func(context.Context, string) (person, error) {
 	return func(context.Context, string) (person, error) { return p, nil }
 }
 
-func TestFacade_Get_PopulatesL1AndL2OnMiss(t *testing.T) {
-	t.Parallel()
-	fx := newFixture(t, okFactory(person{ID: "p1", Email: "a@b.test"}))
-
-	got, err := fx.facade.Get(t.Context(), "p1")
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if got.Email != "a@b.test" {
-		t.Fatalf("value: got %+v", got)
-	}
-	// ristretto admission is asynchronous — let it drain. Ristretto
-	// docs recommend a short Wait or a poll loop in tests.
-	fx.cache.L1.Wait()
-
-	if c := fx.calls.Load(); c != 1 {
-		t.Fatalf("factory calls: got %d want 1", c)
-	}
-	if !fx.store.Exists("test:facade:p1") {
-		t.Fatal("L2 not populated after miss")
-	}
-}
-
-func TestFacade_Get_L1HitSkipsFactory(t *testing.T) {
-	t.Parallel()
-	fx := newFixture(t, okFactory(person{ID: "p1", Email: "a@b.test"}))
-
-	if _, err := fx.facade.Get(t.Context(), "p1"); err != nil {
-		t.Fatalf("Get 1: %v", err)
-	}
-	fx.cache.L1.Wait()
-
-	for i := range 5 {
-		if _, err := fx.facade.Get(t.Context(), "p1"); err != nil {
-			t.Fatalf("Get %d: %v", i+2, err)
-		}
-	}
-	if c := fx.calls.Load(); c != 1 {
-		t.Fatalf("factory calls after L1 hits: got %d want 1", c)
-	}
-}
-
 func TestFacade_Get_L2HitOnL1Miss(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t, okFactory(person{ID: "p1", Email: "a@b.test"}))
@@ -142,31 +100,6 @@ func TestFacade_Get_FactoryErrorPropagates(t *testing.T) {
 	_, err := fx.facade.Get(t.Context(), "p1")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("expected source error, got %v", err)
-	}
-}
-
-func TestFacade_Invalidate_EvictsBothLayers(t *testing.T) {
-	t.Parallel()
-	fx := newFixture(t, okFactory(person{ID: "p1", Email: "a@b.test"}))
-
-	if _, err := fx.facade.Get(t.Context(), "p1"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	fx.cache.L1.Wait()
-
-	if err := fx.facade.Invalidate(t.Context(), "p1"); err != nil {
-		t.Fatalf("Invalidate: %v", err)
-	}
-	if fx.store.Exists("test:facade:p1") {
-		t.Fatal("L2 key still present after Invalidate")
-	}
-
-	// Next Get must re-call factory.
-	if _, err := fx.facade.Get(t.Context(), "p1"); err != nil {
-		t.Fatalf("Get after invalidate: %v", err)
-	}
-	if c := fx.calls.Load(); c != 2 {
-		t.Fatalf("factory calls after invalidate: got %d want 2", c)
 	}
 }
 

@@ -110,13 +110,6 @@ func TestFormat_UnknownCurrencyFallback(t *testing.T) {
 	}
 }
 
-func TestFormatPaiseINR_Shorthand(t *testing.T) {
-	t.Parallel()
-	if money.FormatPaiseINR(12345678) != money.Format(12345678, money.INR) {
-		t.Error("FormatPaiseINR shorthand mismatch")
-	}
-}
-
 func TestParsePaise_HappyPath(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -11,13 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 )
 
-func TestGapOf_TheGapTable(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, []completeness.Action{"quoting", "invoicing"}, completeness.GapOf("product", "hsn_code").Blocks)
-	require.Empty(t, completeness.GapOf("product", "dosage_form").Blocks)
-	require.Equal(t, []completeness.Action{"calling"}, completeness.GapOf("customer", "phone").Blocks)
-}
-
 func TestGapOf_EveryRowOfTheTable(t *testing.T) {
 	t.Parallel()
 	quoteInvoice := []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}
@@ -103,17 +96,6 @@ func TestGapsOf_NamesWhatEachFieldBlocksAndNeverNil(t *testing.T) {
 		{Field: "gst_rate", Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
 	}, gaps)
 	require.Equal(t, []completeness.Gap{}, completeness.GapsOf(completeness.KindBatch, nil))
-}
-
-// The import landing answers (crm, identity, inventory, purchase) build their gaps with GapOf one by one:
-// a field that blocks nothing must still answer "blocks": [] (the contract's required array), never null.
-func TestGapOf_AFieldThatBlocksNothingAnswersAnEmptyListNeverNull(t *testing.T) {
-	t.Parallel()
-	g := completeness.GapOf(completeness.KindProduct, "dosage_form")
-	require.NotNil(t, g.Blocks)
-	b, err := json.Marshal(g)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"field":"dosage_form","blocks":[]}`, string(b))
 }
 
 func TestGap_WireShape(t *testing.T) {

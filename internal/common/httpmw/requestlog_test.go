@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -11,60 +12,23 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-func TestRequestLog_2xxLogsInfo(t *testing.T) {
+func TestRequestLog_LevelFollowsTheStatus(t *testing.T) {
 	t.Parallel()
-	buf := &safeBuffer{}
-	log := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	mw := httpmw.RequestLog(log, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/health", nil))
-
-	logs := buf.String()
-	if !strings.Contains(logs, `"level":"INFO"`) {
-		t.Fatalf("2xx not logged at INFO: %s", logs)
-	}
-	if !strings.Contains(logs, `"status":200`) {
-		t.Fatalf("status field missing: %s", logs)
-	}
-	if !strings.Contains(logs, `"path":"/api/v1/health"`) {
-		t.Fatalf("path field missing: %s", logs)
-	}
-}
-
-func TestRequestLog_4xxLogsWarn(t *testing.T) {
-	t.Parallel()
-	buf := &safeBuffer{}
-	log := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	mw := httpmw.RequestLog(log, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-	}))
-
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
-
-	logs := buf.String()
-	if !strings.Contains(logs, `"level":"WARN"`) {
-		t.Fatalf("4xx not logged at WARN: %s", logs)
-	}
-}
-
-func TestRequestLog_5xxLogsError(t *testing.T) {
-	t.Parallel()
-	buf := &safeBuffer{}
-	log := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	mw := httpmw.RequestLog(log, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
-
-	logs := buf.String()
-	if !strings.Contains(logs, `"level":"ERROR"`) {
-		t.Fatalf("5xx not logged at ERROR: %s", logs)
+	for status, level := range map[int]string{
+		http.StatusOK: "INFO", http.StatusBadRequest: "WARN", http.StatusInternalServerError: "ERROR",
+	} {
+		buf := &safeBuffer{}
+		log := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		mw := httpmw.RequestLog(log, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		mw.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/health", nil))
+		logs := buf.String()
+		for _, want := range []string{`"level":"` + level + `"`, `"status":` + strconv.Itoa(status), `"path":"/api/v1/health"`} {
+			if !strings.Contains(logs, want) {
+				t.Errorf("status %d: %s missing from %s", status, want, logs)
+			}
+		}
 	}
 }
 

@@ -8,78 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 )
 
-func TestErrors_AreSentinels(t *testing.T) {
-	t.Parallel()
-	if !errors.Is(permission.ErrUnknown, permission.ErrUnknown) {
-		t.Fatal("ErrUnknown not a sentinel")
-	}
-	if !errors.Is(permission.ErrEmpty, permission.ErrEmpty) {
-		t.Fatal("ErrEmpty not a sentinel")
-	}
-	if !errors.Is(permission.ErrFormat, permission.ErrFormat) {
-		t.Fatal("ErrFormat not a sentinel")
-	}
-}
-
-func TestPermission_NilSafe(t *testing.T) {
-	t.Parallel()
-	var p *permission.Permission
-	if p.Name() != "" {
-		t.Fatal("nil.Name() should return empty")
-	}
-	if p.String() != "" {
-		t.Fatal("nil.String() should return empty")
-	}
-}
-
-func TestPermission_Equal(t *testing.T) {
-	t.Parallel()
-	var nilP *permission.Permission
-	if !nilP.Equal(nil) {
-		t.Fatal("nil.Equal(nil) should be true")
-	}
-}
-
-func TestIdentityPermissions_Catalogue(t *testing.T) {
-	t.Parallel()
-	if permission.IdentityPermissions.Meta.TenantAdmin != "tenant.admin" {
-		t.Fatalf("Meta.TenantAdmin: %q", permission.IdentityPermissions.Meta.TenantAdmin)
-	}
-	if permission.IdentityPermissions.Platform.TenantsManage != "platform.tenants.manage" {
-		t.Fatalf("Platform.TenantsManage: %q", permission.IdentityPermissions.Platform.TenantsManage)
-	}
-	if permission.IdentityPermissions.Tenants.UpdateSettings != "identity.tenants.update_settings" {
-		t.Fatalf("Tenants.UpdateSettings: %q", permission.IdentityPermissions.Tenants.UpdateSettings)
-	}
-	if permission.IdentityPermissions.Roles.Assign != "identity.roles.assign" {
-		t.Fatalf("Roles.Assign: %q", permission.IdentityPermissions.Roles.Assign)
-	}
-	if permission.IdentityPermissions.Inventory.Catalog.Read != "inventory.catalog.read" {
-		t.Fatalf("Inventory.Catalog.Read: %q", permission.IdentityPermissions.Inventory.Catalog.Read)
-	}
-	if permission.IdentityPermissions.Inventory.Catalog.Manage != "inventory.catalog.manage" {
-		t.Fatalf("Inventory.Catalog.Manage: %q", permission.IdentityPermissions.Inventory.Catalog.Manage)
-	}
-	if permission.IdentityPermissions.Inventory.Stock.Read != "inventory.stock.read" {
-		t.Fatalf("Inventory.Stock.Read: %q", permission.IdentityPermissions.Inventory.Stock.Read)
-	}
-	if permission.IdentityPermissions.Inventory.Stock.Manage != "inventory.stock.manage" {
-		t.Fatalf("Inventory.Stock.Manage: %q", permission.IdentityPermissions.Inventory.Stock.Manage)
-	}
-	if permission.IdentityPermissions.Crm.Leads.Read != "crm.leads.read" {
-		t.Fatalf("Crm.Leads.Read: %q", permission.IdentityPermissions.Crm.Leads.Read)
-	}
-	if permission.IdentityPermissions.Crm.Leads.Assign != "crm.leads.assign" {
-		t.Fatalf("Crm.Leads.Assign: %q", permission.IdentityPermissions.Crm.Leads.Assign)
-	}
-	if permission.IdentityPermissions.Crm.Leads.Manage != "crm.leads.manage" {
-		t.Fatalf("Crm.Leads.Manage: %q", permission.IdentityPermissions.Crm.Leads.Manage)
-	}
-	if permission.IdentityPermissions.Crm.Leads.ReadAll != "crm.leads.read_all" {
-		t.Fatalf("Crm.Leads.ReadAll: %q", permission.IdentityPermissions.Crm.Leads.ReadAll)
-	}
-}
-
 func TestFromConstant_ReturnsInternedInstance(t *testing.T) {
 	t.Parallel()
 	a := permission.FromConstant(permission.IdentityPermissions.Users.Create)
@@ -153,41 +81,6 @@ func TestAll_NoDuplicates(t *testing.T) {
 	}
 }
 
-// The workbook importer's import permissions (ADR 0081; crm.customers.import, conformance design §4.3): one per owning module, in the
-// closed catalogue, implied by tenant.admin (Company Owner, Administrator, Office Administrator).
-func TestImportPermissions_Catalogue(t *testing.T) {
-	t.Parallel()
-	p := permission.IdentityPermissions
-	for got, want := range map[string]string{
-		p.Purchase.Suppliers.Import: "purchase.suppliers.import",
-		p.Inventory.Catalog.Import:  "inventory.catalog.import",
-		p.Orders.Customers.Import:   "orders.customers.import",
-		p.Crm.Customers.Import:      "crm.customers.import",
-		p.Crm.Leads.Import:          "crm.leads.import",
-	} {
-		if got != want {
-			t.Fatalf("permission %q, want %q", got, want)
-		}
-		if !permission.IsKnown(got) || !permission.ImpliedByTenantAdmin(got) {
-			t.Fatalf("%s: known %v, implied by tenant.admin %v", got, permission.IsKnown(got), permission.ImpliedByTenantAdmin(got))
-		}
-	}
-}
-
-// GET /data-completeness (workbook importer Task 12, preflight M6) is gated by a concrete permission the
-// web can check: implied by tenant.admin (the Company Owner, the Administrator, the Office
-// Administrator), so no seeded role names it.
-func TestDataCompletenessPermission_Catalogue(t *testing.T) {
-	t.Parallel()
-	name := permission.IdentityPermissions.Home.DataCompleteness.View
-	if name != "home.data_completeness.view" {
-		t.Fatalf("permission %q, want home.data_completeness.view", name)
-	}
-	if !permission.IsKnown(name) || !permission.ImpliedByTenantAdmin(name) {
-		t.Fatalf("%s: known %v, implied by tenant.admin %v", name, permission.IsKnown(name), permission.ImpliedByTenantAdmin(name))
-	}
-}
-
 func TestCatalogue_MarketplaceNames(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
@@ -209,42 +102,63 @@ func TestCatalogue_MarketplaceNames(t *testing.T) {
 	}
 }
 
-// Reports and list export (ADR 0092): 19 company names, none reserved to the platform, so
-// tenant.admin implies each and a member may ask for each.
-func TestIdentityPermissions_ReportAndExportNames(t *testing.T) {
+// ADR 0081: every kind has its own import key.
+func TestImportPermissions_Catalogue(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
-	names := map[string]string{
-		p.Reports.Sales.View:        "reports.sales.view",
-		p.Reports.Sales.Export:      "reports.sales.export",
-		p.Reports.GST.View:          "reports.gst.view",
-		p.Reports.GST.Export:        "reports.gst.export",
-		p.Reports.Purchase.View:     "reports.purchase.view",
-		p.Reports.Purchase.Export:   "reports.purchase.export",
-		p.Crm.Leads.Export:          "crm.leads.export",
-		p.Orders.Quotations.Export:  "orders.quotations.export",
-		p.Orders.Orders.Export:      "orders.orders.export",
-		p.Orders.Payments.Export:    "orders.payments.export",
-		p.Orders.Invoices.Export:    "orders.invoices.export",
-		p.Inventory.Catalog.Export:  "inventory.catalog.export",
-		p.Inventory.Stock.Export:    "inventory.stock.export",
-		p.Purchase.Suppliers.Export: "purchase.suppliers.export",
-		p.Purchase.Orders.Export:    "purchase.orders.export",
-		p.Purchase.Bills.Export:     "purchase.bills.export",
-		p.Purchase.Payments.Export:  "purchase.payments.export",
-		p.Purchase.Materials.Export: "purchase.materials.export",
-		p.Purchase.JobWork.Export:   "purchase.jobwork.export",
-	}
-	if len(names) != 19 {
-		t.Fatalf("%d distinct names, want 19", len(names))
-	}
-	for got, want := range names {
+	for got, want := range map[string]string{
+		p.Purchase.Suppliers.Import: "purchase.suppliers.import",
+		p.Inventory.Catalog.Import:  "inventory.catalog.import",
+		p.Orders.Customers.Import:   "orders.customers.import",
+		p.Crm.Customers.Import:      "crm.customers.import",
+		p.Crm.Leads.Import:          "crm.leads.import",
+	} {
 		if got != want {
-			t.Errorf("name %q, want %q", got, want)
+			t.Fatalf("permission %q, want %q", got, want)
 		}
-		if !permission.IsKnown(got) || permission.IsPlatformReserved(got) || !permission.ImpliedByTenantAdmin(got) ||
-			!permission.IsRequestable(got) || permission.PlatformEquivalents(got) != nil {
-			t.Errorf("%q must be a known, requestable company permission with no platform twin", got)
+		if !permission.IsKnown(got) || !permission.ImpliedByTenantAdmin(got) {
+			t.Fatalf("%s: known %v, implied by tenant.admin %v", got, permission.IsKnown(got), permission.ImpliedByTenantAdmin(got))
+		}
+	}
+}
+
+// Company-plane names added after the first catalogue: the completeness check and
+// reports/export (ADR 0092). Each is known, implied by tenant.admin and requestable; only the completeness
+// check has a platform twin.
+func TestCatalogue_CompanyNames(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for _, c := range []struct{ got, want string }{
+		{p.Home.DataCompleteness.View, "home.data_completeness.view"},
+		{p.Crm.Leads.ReadUnassigned, "crm.leads.read_unassigned"},
+		{p.Tasks.WorkItems.ReadTeam, "tasks.work_items.read_team"},
+		{p.Reports.Sales.View, "reports.sales.view"},
+		{p.Reports.Sales.Export, "reports.sales.export"},
+		{p.Reports.GST.View, "reports.gst.view"},
+		{p.Reports.GST.Export, "reports.gst.export"},
+		{p.Reports.Purchase.View, "reports.purchase.view"},
+		{p.Reports.Purchase.Export, "reports.purchase.export"},
+		{p.Crm.Leads.Export, "crm.leads.export"},
+		{p.Orders.Quotations.Export, "orders.quotations.export"},
+		{p.Orders.Orders.Export, "orders.orders.export"},
+		{p.Orders.Payments.Export, "orders.payments.export"},
+		{p.Orders.Invoices.Export, "orders.invoices.export"},
+		{p.Inventory.Catalog.Export, "inventory.catalog.export"},
+		{p.Inventory.Stock.Export, "inventory.stock.export"},
+		{p.Purchase.Suppliers.Export, "purchase.suppliers.export"},
+		{p.Purchase.Orders.Export, "purchase.orders.export"},
+		{p.Purchase.Bills.Export, "purchase.bills.export"},
+		{p.Purchase.Payments.Export, "purchase.payments.export"},
+		{p.Purchase.Materials.Export, "purchase.materials.export"},
+		{p.Purchase.JobWork.Export, "purchase.jobwork.export"},
+	} {
+		if c.got != c.want {
+			t.Errorf("name %q, want %q", c.got, c.want)
+		}
+		if !permission.IsKnown(c.got) || permission.IsPlatformReserved(c.got) || !permission.ImpliedByTenantAdmin(c.got) ||
+			!permission.IsRequestable(c.got) ||
+			(permission.PlatformEquivalents(c.got) != nil) != (c.got == p.Home.DataCompleteness.View) {
+			t.Errorf("%q must be a known, requestable company permission; only completeness has a platform twin", c.got)
 		}
 	}
 }

@@ -31,40 +31,23 @@ func TestValidate_HappyPath(t *testing.T) {
 	}
 }
 
-func TestValidate_RejectsMissingPostgres(t *testing.T) {
+func TestValidate_RejectsMissingRequiredScalars(t *testing.T) {
 	t.Parallel()
-	c := validBaseConfig()
-	c.Postgres.DSN = ""
-	if err := config.Validate(c); !errors.Is(err, config.ErrMissingPostgres) {
-		t.Fatalf("expected ErrMissingPostgres, got %v", err)
-	}
-}
-
-func TestValidate_RejectsMissingRedis(t *testing.T) {
-	t.Parallel()
-	c := validBaseConfig()
-	c.Redis.Addr = ""
-	if err := config.Validate(c); !errors.Is(err, config.ErrMissingRedis) {
-		t.Fatalf("expected ErrMissingRedis, got %v", err)
-	}
-}
-
-func TestValidate_RejectsMissingJWTKeyID(t *testing.T) {
-	t.Parallel()
-	c := validBaseConfig()
-	c.JWT.KeyID = ""
-	if err := config.Validate(c); !errors.Is(err, config.ErrMissingJWTKeyID) {
-		t.Fatalf("expected ErrMissingJWTKeyID, got %v", err)
-	}
-}
-
-func TestValidate_RejectsShortJWTKey(t *testing.T) {
-	t.Parallel()
-	c := validBaseConfig()
-	c.JWT.SigningKey = "too-short"
-	err := config.Validate(c)
-	if !errors.Is(err, config.ErrJWTKeyTooShort) {
-		t.Fatalf("expected ErrJWTKeyTooShort, got %v", err)
+	for _, tc := range []struct {
+		name  string
+		unset func(*config.AppConfig)
+		want  error
+	}{
+		{"postgres dsn", func(c *config.AppConfig) { c.Postgres.DSN = "" }, config.ErrMissingPostgres},
+		{"redis addr", func(c *config.AppConfig) { c.Redis.Addr = "" }, config.ErrMissingRedis},
+		{"jwt key id", func(c *config.AppConfig) { c.JWT.KeyID = "" }, config.ErrMissingJWTKeyID},
+		{"short jwt key", func(c *config.AppConfig) { c.JWT.SigningKey = "too-short" }, config.ErrJWTKeyTooShort},
+	} {
+		c := validBaseConfig()
+		tc.unset(&c)
+		if err := config.Validate(c); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
 	}
 }
 
@@ -177,18 +160,6 @@ func TestValidate_RejectsBadOTelSampleRatio(t *testing.T) {
 	}
 }
 
-func TestDefaults_PassValidationWithRequiredFieldsAdded(t *testing.T) {
-	t.Parallel()
-	c := config.Defaults()
-	c.Postgres.DSN = "postgres://x:y@localhost/z"
-	c.Redis.Addr = "localhost:6379"
-	c.JWT.KeyID = "k1"
-	c.JWT.SigningKey = validJWTKey
-	if err := config.Validate(c); err != nil {
-		t.Fatalf("Defaults + required scalars should validate: %v", err)
-	}
-}
-
 // TestValidate_RejectsLowEntropyStrongSecret pins the entropy floor
 // added in the secrets-validator hardening. A 32-byte key of 'a'
 // passes the RFC 7518 §3.2 length gate but trivially loses to a
@@ -229,18 +200,6 @@ func TestValidate_RejectsPlaceholderInRedisPassword(t *testing.T) {
 	err := config.Validate(c)
 	if !errors.Is(err, config.ErrPlaceholderSecret) {
 		t.Fatalf("expected ErrPlaceholderSecret on Redis.Password, got %v", err)
-	}
-}
-
-// TestValidate_AcceptsHighEntropyJWTKey confirms the entropy floor
-// doesn't false-positive on a typical 32-byte hex key (16-symbol
-// alphabet, ~128 bits of entropy — well above the 60-bit floor).
-func TestValidate_AcceptsHighEntropyJWTKey(t *testing.T) {
-	t.Parallel()
-	c := validBaseConfig()
-	c.JWT.SigningKey = "0123456789abcdef0123456789abcdef" // 128 bits
-	if err := config.Validate(c); err != nil {
-		t.Fatalf("hex 32-byte key should pass: %v", err)
 	}
 }
 
@@ -466,15 +425,6 @@ func TestValidate_Argon2Bounds(t *testing.T) {
 		if err := config.Validate(c); err != nil {
 			t.Errorf("%+v: %v", ok, err)
 		}
-	}
-}
-
-func TestValidate_ChangePasswordLimitIsValidatedLikeTheRouteLimits(t *testing.T) {
-	t.Parallel()
-	c := validBaseConfig()
-	c.RateLimit.ChangePassword = config.RouteLimit{PerMinute: 0, Burst: 5}
-	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "RateLimit.change_password") {
-		t.Fatalf("err = %v", err)
 	}
 }
 

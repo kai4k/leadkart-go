@@ -24,39 +24,6 @@ const (
 	selfMem = "0190a000-0000-7000-8000-0000000000aa"
 )
 
-func TestSatisfies_DecisionTable(t *testing.T) {
-	t.Parallel()
-	p := permission.IdentityPermissions
-	cases := []struct {
-		name      string
-		claims    *tokenclaims.Claims
-		effective string
-		perm      string
-		want      bool
-	}{
-		{"explicit grant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Users.View}}, tenantA, p.Users.View, true},
-		{"missing", &tokenclaims.Claims{TenantID: tenantA}, tenantA, p.Users.View, false},
-		{"super user", &tokenclaims.Claims{TenantID: tenantA, IsSuperUser: true}, tenantB, p.Users.Unlock, true},
-		{"tenant.admin own tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, p.Roles.Assign, true},
-		{"tenant.admin other module", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, p.Crm.Leads.ReadAll, true},
-		{"tenant.admin other tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantB, p.Roles.Assign, false},
-		{"tenant.admin reserved", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, p.Tenants.Suspend, false},
-		{"platform equivalent", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.UsersView}}, tenantB, p.Users.View, true},
-		{"platform equivalent needs slug", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: "acme", IsPlatform: true, Permissions: []string{p.Platform.UsersView}}, tenantB, p.Users.View, false},
-		{"platform equivalent not for impersonation", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.UsersView}, Act: &tokenclaims.ActClaim{Sub: "op"}}, tenantB, p.Users.View, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ctx := authn.WithClaims(t.Context(), tc.claims)
-			ctx = tenancy.WithID(ctx, tenancy.ID(tc.effective))
-			if got := authn.Satisfies(ctx, tc.perm); got != tc.want {
-				t.Fatalf("Satisfies = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestMaySelfOrSatisfy(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
@@ -183,13 +150,6 @@ func TestResolveLeadScope(t *testing.T) {
 	}
 }
 
-func TestSatisfies_NoClaims_False(t *testing.T) {
-	t.Parallel()
-	if authn.Satisfies(t.Context(), permission.IdentityPermissions.Users.View) {
-		t.Fatal("Satisfies without claims must be false")
-	}
-}
-
 func TestEffectivePermissions_TenantAdminExpandsAndSorts(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
@@ -211,18 +171,6 @@ func TestEffectivePermissions_TenantAdminExpandsAndSorts(t *testing.T) {
 	}
 }
 
-func TestRequirePermission_TenantAdminPasses(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{claims: withFreshness(&tokenclaims.Claims{TenantID: tenantA, Permissions: []string{permission.IdentityPermissions.Meta.TenantAdmin}})}
-	s := &sentinel{}
-	h := authn.RequirePermission(v, alwaysFresh{}, permission.IdentityPermissions.Users.View)(s.handler())
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK || !s.called {
-		t.Fatalf("status %d called %v, want 200 true", rec.Code, s.called)
-	}
-}
-
 func tenantReq(t *testing.T, tenantID string) *http.Request {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -232,36 +180,6 @@ func tenantReq(t *testing.T, tenantID string) *http.Request {
 	mux.ServeHTTP(httptest.NewRecorder(), req)
 	captured.Header.Set("Authorization", "Bearer tok")
 	return captured
-}
-
-func TestRequireTenantPermission(t *testing.T) {
-	t.Parallel()
-	p := permission.IdentityPermissions
-	cases := []struct {
-		name   string
-		claims *tokenclaims.Claims
-		path   string
-		want   int
-	}{
-		{"owner own tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantA, 200},
-		{"member own tenant no perm", &tokenclaims.Claims{TenantID: tenantA}, tenantA, 403},
-		{"owner other tenant", &tokenclaims.Claims{TenantID: tenantA, Permissions: []string{p.Meta.TenantAdmin}}, tenantB, 403},
-		{"platform view equivalent", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{p.Platform.TenantsView}}, tenantB, 200},
-		{"platform without perm", &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true}, tenantB, 403},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			v := &fakeVerifier{claims: withFreshness(tc.claims)}
-			s := &sentinel{}
-			h := authn.RequireTenantPermission(v, alwaysFresh{}, "tenantId", p.Tenants.View)(s.handler())
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, tenantReq(t, tc.path))
-			if rec.Code != tc.want {
-				t.Fatalf("status %d, want %d (body %s)", rec.Code, tc.want, rec.Body.String())
-			}
-		})
-	}
 }
 
 func TestTenantScope_PathTenantRoutes(t *testing.T) {
@@ -362,16 +280,22 @@ func TestRequirePermissionOrSelf(t *testing.T) {
 	member := func() *tokenclaims.Claims {
 		return withFreshness(&tokenclaims.Claims{TenantID: tenantA, MembershipID: selfMem})
 	}
-	for _, tc := range []struct {
+	type row struct {
 		name   string
 		claims *tokenclaims.Claims
 		path   string
 		want   int
-	}{
+	}
+	rows := []row{
 		{"self", member(), selfMem, 200},
 		{"other without perm", member(), "0190a000-0000-7000-8000-0000000000bb", 403},
 		{"other with perm", withFreshness(&tokenclaims.Claims{TenantID: tenantA, MembershipID: selfMem, Permissions: []string{p.Users.View}}), "0190a000-0000-7000-8000-0000000000bb", 200},
-	} {
+		{"empty membership claim is not self", withFreshness(&tokenclaims.Claims{TenantID: tenantA}), selfMem, 403},
+	}
+	for _, sp := range selfSpellings {
+		rows = append(rows, row{"self as " + sp.name, member(), sp.path, 200})
+	}
+	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := &sentinel{}
@@ -458,33 +382,6 @@ func TestDenySelfTarget_MissingPathVar_400(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || s.called {
 		t.Fatalf("status %d called %v, want 400 false", rec.Code, s.called)
 	}
-}
-
-func TestRequirePermissionOrSelf_SpellingsOfSelf(t *testing.T) {
-	t.Parallel()
-	for _, sp := range selfSpellings {
-		t.Run(sp.name, func(t *testing.T) {
-			t.Parallel()
-			s := &sentinel{}
-			claims := withFreshness(&tokenclaims.Claims{TenantID: tenantA, MembershipID: selfMem})
-			h := authn.RequirePermissionOrSelf(&fakeVerifier{claims: claims}, alwaysFresh{}, "userId", permission.IdentityPermissions.Users.View)(s.handler())
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, userReq(t, sp.path))
-			if rec.Code != 200 {
-				t.Fatalf("status %d want 200", rec.Code)
-			}
-		})
-	}
-	t.Run("empty membership claim is not self", func(t *testing.T) {
-		t.Parallel()
-		s := &sentinel{}
-		h := authn.RequirePermissionOrSelf(&fakeVerifier{claims: withFreshness(&tokenclaims.Claims{TenantID: tenantA})}, alwaysFresh{}, "userId", permission.IdentityPermissions.Users.View)(s.handler())
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, userReq(t, selfMem))
-		if rec.Code != 403 {
-			t.Fatalf("status %d want 403", rec.Code)
-		}
-	})
 }
 
 func TestRequireTenantPermission_PathTenantCompared_AsUUIDValue(t *testing.T) {

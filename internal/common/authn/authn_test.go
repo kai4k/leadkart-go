@@ -3,7 +3,6 @@ package authn_test
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,416 +95,134 @@ func newRequest(t *testing.T, authHeader string) *http.Request {
 	return req
 }
 
-func TestRequireAuth_MissingHeader_Returns401(t *testing.T) {
+func TestRequireAuth_Refuses401(t *testing.T) {
 	t.Parallel()
-	v := &fakeVerifier{claims: &tokenclaims.Claims{TenantID: tenantA}}
-	s := &sentinel{}
-	mw := authn.RequireAuth(v)(s.handler())
-
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, ""))
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d want 401", rec.Code)
-	}
-	if s.called {
-		t.Fatal("next handler ran despite missing bearer")
-	}
-	if got := rec.Header().Get("WWW-Authenticate"); !strings.Contains(got, "Bearer") {
-		t.Fatalf("WWW-Authenticate: got %q want Bearer challenge", got)
-	}
-}
-
-func TestRequireAuth_MalformedBearer_Returns401(t *testing.T) {
-	t.Parallel()
+	ok := &fakeVerifier{claims: &tokenclaims.Claims{TenantID: tenantA}}
 	cases := []struct {
 		name, header string
+		verifier     *fakeVerifier
 	}{
-		{"raw token (no scheme)", "abcdef"},
-		{"wrong scheme", "Basic dXNlcjpwYXNz"},
-		{"empty token after scheme", "Bearer "},
-		{"Bearer-only", "Bearer"},
+		{"missing header", "", ok},
+		{"raw token (no scheme)", "abcdef", ok},
+		{"wrong scheme", "Basic dXNlcjpwYXNz", ok},
+		{"empty token after scheme", "Bearer ", ok},
+		{"Bearer-only", "Bearer", ok},
+		{"verify fails", "Bearer fake.token.here", &fakeVerifier{err: errBadToken}},
+		// an empty tenant_id is an issuance bug: fail closed, not at the repository GUC
+		{"empty tenant_id", "Bearer tok", &fakeVerifier{claims: &tokenclaims.Claims{}}},
+		{"whitespace tenant_id", "Bearer tok", &fakeVerifier{claims: &tokenclaims.Claims{TenantID: "   "}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := &fakeVerifier{}
 			s := &sentinel{}
-			mw := authn.RequireAuth(v)(s.handler())
 			rec := httptest.NewRecorder()
-			mw.ServeHTTP(rec, newRequest(t, tc.header))
-			if rec.Code != http.StatusUnauthorized {
-				t.Fatalf("%s: got %d want 401", tc.name, rec.Code)
+			authn.RequireAuth(tc.verifier)(s.handler()).ServeHTTP(rec, newRequest(t, tc.header))
+			if rec.Code != http.StatusUnauthorized || s.called {
+				t.Fatalf("status = %d, next ran = %v, want 401 and not run", rec.Code, s.called)
 			}
-			if s.called {
-				t.Fatalf("%s: next ran", tc.name)
+			if got := rec.Header().Get("WWW-Authenticate"); !strings.Contains(got, "Bearer") {
+				t.Fatalf("WWW-Authenticate: got %q want Bearer challenge", got)
 			}
 		})
 	}
 }
 
-func TestRequireAuth_VerifierFails_Returns401(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{err: errBadToken}
-	s := &sentinel{}
-	mw := authn.RequireAuth(v)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer fake.token.here"))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d want 401", rec.Code)
-	}
-	if s.called {
-		t.Fatal("next ran despite verify failure")
-	}
-}
-
-func TestRequireAuth_ValidToken_PopulatesClaimsAndCallsNext(t *testing.T) {
-	t.Parallel()
-	want := &tokenclaims.Claims{
-		TenantID:    "tenant-1",
-		IsSuperUser: false,
-		Permissions: []string{permission.IdentityPermissions.Roles.View},
-	}
-	v := &fakeVerifier{wantToken: "good.token", claims: want}
-	s := &sentinel{}
-	mw := authn.RequireAuth(v)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer good.token"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d want 200", rec.Code)
-	}
-	if !s.called {
-		t.Fatal("next did not run")
-	}
-	if s.claims != want {
-		t.Fatalf("claims on ctx: got %+v want %+v", s.claims, want)
-	}
-}
-
-func TestRequireAuth_BindsTenantContextFromClaim(t *testing.T) {
-	// multi-tenancy.md: RequireAuth bridges the tenant_id claim into ctx so
-	// downstream repos under TxScopeTenant can resolve the app.tenant_id GUC.
+// RequireAuth bridges the tenant_id claim into ctx so downstream repos under TxScopeTenant can
+// resolve the app.tenant_id GUC.
+func TestRequireAuth_ValidToken_BindsClaimsAndTenant(t *testing.T) {
 	t.Parallel()
 	const wantTenant = "019dfe62-d263-7a20-b7de-08df2621c8eb"
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims:    &tokenclaims.Claims{TenantID: wantTenant},
-	}
-	s := &sentinel{}
-	mw := authn.RequireAuth(v)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d want 200", rec.Code)
-	}
-	if !s.called {
-		t.Fatal("next did not run")
-	}
-	if string(s.tenantID) != wantTenant {
-		t.Fatalf("tenant ctx: got %q want %q", s.tenantID, wantTenant)
+	want := &tokenclaims.Claims{TenantID: wantTenant, Permissions: []string{permission.IdentityPermissions.Roles.View}}
+	for _, header := range []string{"Bearer good.token", "bearer good.token"} {
+		s := &sentinel{}
+		rec := httptest.NewRecorder()
+		authn.RequireAuth(&fakeVerifier{wantToken: "good.token", claims: want})(s.handler()).ServeHTTP(rec, newRequest(t, header))
+		if rec.Code != http.StatusOK || !s.called {
+			t.Fatalf("%s: status = %d, next ran = %v", header, rec.Code, s.called)
+		}
+		if s.claims != want || string(s.tenantID) != wantTenant {
+			t.Fatalf("%s: claims on ctx = %+v, tenant = %q", header, s.claims, s.tenantID)
+		}
 	}
 }
 
-func TestRequireAuth_EmptyTenantIDClaim_Returns401(t *testing.T) {
-	// Empty tenant_id is an issuance bug; fail closed rather than let it fail
-	// opaquely at the repo layer when TxScopeTenant sets the GUC.
+func TestPermissionGates(t *testing.T) {
 	t.Parallel()
+	p := permission.IdentityPermissions
+	gate := func(v authn.Verifier) func(http.Handler) http.Handler {
+		return authn.RequirePermission(v, alwaysFresh{}, p.Roles.View)
+	}
+	anyOf := func(v authn.Verifier) func(http.Handler) http.Handler {
+		return authn.RequireAnyPermission(v, alwaysFresh{}, p.Roles.View, p.Roles.Update)
+	}
+	platform := func(v authn.Verifier) func(http.Handler) http.Handler {
+		return authn.RequirePlatform(v, alwaysFresh{})
+	}
+	holding := func(perms ...string) *tokenclaims.Claims {
+		return &tokenclaims.Claims{TenantID: tenantA, Permissions: perms}
+	}
+	super := &tokenclaims.Claims{TenantID: tenantA, IsSuperUser: true}
 	cases := []struct {
-		name     string
-		tenantID string
+		name   string
+		gate   func(authn.Verifier) func(http.Handler) http.Handler
+		claims *tokenclaims.Claims // nil: no bearer
+		want   int
 	}{
-		{"empty", ""},
-		{"whitespace only", "   "},
+		{"permission: no bearer", gate, nil, http.StatusUnauthorized},
+		{"permission: lacked", gate, holding(p.Users.View), http.StatusForbidden},
+		{"permission: held", gate, holding(p.Roles.View, p.Users.View), http.StatusOK},
+		{"permission: super user", gate, super, http.StatusOK},
+		{"any: one of many", anyOf, holding(p.Roles.View), http.StatusOK},
+		{"any: none", anyOf, holding(p.Users.View), http.StatusForbidden},
+		{"any: super user", anyOf, super, http.StatusOK},
+		{"platform: no bearer", platform, nil, http.StatusUnauthorized},
+		{"platform: platform token", platform, &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true}, http.StatusOK},
+		// the slug anchor rejects is_platform on any other tenant (migration 20260507000008)
+		{"platform: flag without slug", platform, &tokenclaims.Claims{TenantID: tenantA, TenantSlug: "some-other-slug", IsPlatform: true}, http.StatusForbidden},
+		{"platform: tenant token", platform, holding(), http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := &fakeVerifier{
-				wantToken: "tok",
-				claims:    &tokenclaims.Claims{TenantID: tc.tenantID},
+			v, header := &fakeVerifier{}, ""
+			if tc.claims != nil {
+				c := *tc.claims // super is shared between cases
+				v.claims, header = withFreshness(&c), "Bearer tok"
 			}
 			s := &sentinel{}
-			mw := authn.RequireAuth(v)(s.handler())
 			rec := httptest.NewRecorder()
-			mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-			if rec.Code != http.StatusUnauthorized {
-				t.Fatalf("status: got %d want 401", rec.Code)
+			tc.gate(v)(s.handler()).ServeHTTP(rec, newRequest(t, header))
+			if rec.Code != tc.want || s.called != (tc.want == http.StatusOK) {
+				t.Fatalf("status = %d, next ran = %v, want %d", rec.Code, s.called, tc.want)
 			}
-			if s.called {
-				t.Fatal("next ran despite missing tenant_id claim")
+			// The BFF reads 401 + WWW-Authenticate as "refresh silently": a 403 must not carry it.
+			if tc.want == http.StatusForbidden {
+				if got := rec.Header().Get("WWW-Authenticate"); got != "" || !strings.Contains(rec.Body.String(), "forbidden") {
+					t.Fatalf("403 challenge = %q, body = %s", got, rec.Body.String())
+				}
 			}
 		})
 	}
 }
 
-func TestRequireAuth_AcceptsCaseInsensitiveScheme(t *testing.T) {
+// Wiring bugs stop the boot.
+func TestGates_PanicOnBadWiring(t *testing.T) {
 	t.Parallel()
-	v := &fakeVerifier{wantToken: "tok", claims: &tokenclaims.Claims{TenantID: tenantA}}
-	s := &sentinel{}
-	mw := authn.RequireAuth(v)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("lowercase bearer: got %d want 200", rec.Code)
-	}
-	if !s.called {
-		t.Fatal("next did not run on lowercase bearer scheme")
-	}
-}
-
-// ----- RequirePermission ---------------------------------------------------
-
-func TestRequirePermission_NoBearer_Returns401(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{}
-	s := &sentinel{}
-	mw := authn.RequirePermission(v, alwaysFresh{}, permission.IdentityPermissions.Roles.View)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, ""))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d want 401", rec.Code)
-	}
-}
-
-func TestRequirePermission_ClaimsLackPermission_Returns403(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID:    tenantA,
-			Permissions: []string{permission.IdentityPermissions.Users.View}, // not Roles.View
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequirePermission(v, alwaysFresh{}, permission.IdentityPermissions.Roles.View)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status: got %d want 403", rec.Code)
-	}
-	if s.called {
-		t.Fatal("next ran despite missing permission")
-	}
-	// The BFF reads 401 + WWW-Authenticate as "refresh silently": a 403 must not carry it.
-	if got := rec.Header().Get("WWW-Authenticate"); got != "" {
-		t.Fatalf("WWW-Authenticate on a 403 = %q, want none", got)
-	}
-	body, _ := io.ReadAll(rec.Body)
-	if !strings.Contains(string(body), "forbidden") {
-		t.Fatalf("body: got %q want forbidden code", string(body))
-	}
-}
-
-func TestRequirePermission_PermissionPresent_Returns200(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID: tenantA,
-			Permissions: []string{
-				permission.IdentityPermissions.Roles.View,
-				permission.IdentityPermissions.Users.View,
-			},
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequirePermission(v, alwaysFresh{}, permission.IdentityPermissions.Roles.View)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d want 200", rec.Code)
-	}
-	if !s.called {
-		t.Fatal("next did not run")
-	}
-}
-
-func TestRequirePermission_SuperUser_BypassesCheck(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID:    tenantA,
-			IsSuperUser: true,
-			// nil perms: SuperUser short-circuits the check.
-			Permissions: nil,
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequirePermission(v, alwaysFresh{},
-		permission.IdentityPermissions.Tenants.Suspend)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("SuperUser bypass: got %d want 200", rec.Code)
-	}
-	if !s.called {
-		t.Fatal("SuperUser bypass: next did not run")
-	}
-}
-
-func TestRequirePermission_PanicsOnUnknownPermissionName(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{}
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic on unknown permission name (wiring bug)")
-		}
-	}()
-	_ = authn.RequirePermission(v, alwaysFresh{}, "made.up.permission.x") // arch-test:ignore-err - test fixture setup
-}
-
-func TestRequireAuth_PanicsOnNilVerifier(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic on nil verifier")
-		}
-	}()
-	_ = authn.RequireAuth(nil) // arch-test:ignore-err - test fixture setup
-}
-
-// ----- RequireAnyPermission ------------------------------------------------
-
-func TestRequireAnyPermission_OneOfManyPresent_Returns200(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID:    tenantA,
-			Permissions: []string{permission.IdentityPermissions.Roles.View},
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequireAnyPermission(v, alwaysFresh{},
-		permission.IdentityPermissions.Roles.View,
-		permission.IdentityPermissions.Roles.Update,
-	)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d want 200", rec.Code)
-	}
-}
-
-func TestRequireAnyPermission_NonePresent_Returns403(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID:    tenantA,
-			Permissions: []string{permission.IdentityPermissions.Users.View},
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequireAnyPermission(v, alwaysFresh{},
-		permission.IdentityPermissions.Roles.View,
-		permission.IdentityPermissions.Roles.Update,
-	)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status: got %d want 403", rec.Code)
-	}
-}
-
-func TestRequireAnyPermission_SuperUser_Bypass(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims:    withFreshness(&tokenclaims.Claims{TenantID: tenantA, IsSuperUser: true}),
-	}
-	s := &sentinel{}
-	mw := authn.RequireAnyPermission(v, alwaysFresh{},
-		permission.IdentityPermissions.Roles.Assign,
-	)(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("super-user bypass: got %d want 200", rec.Code)
-	}
-}
-
-func TestRequireAnyPermission_PanicsOnEmptyList(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{}
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic on empty permission list")
-		}
-	}()
-	_ = authn.RequireAnyPermission(v, alwaysFresh{}) // arch-test:ignore-err - test fixture setup
-}
-
-// ----- RequirePlatform -----------------------------------------------------
-
-func TestRequirePlatform_TokenIsPlatform_Returns200(t *testing.T) {
-	t.Parallel()
-	// Slug anchor + IsPlatform flag together (migration 20260507000008).
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID:   tenantA,
-			TenantSlug: authn.PlatformTenantSlug,
-			IsPlatform: true,
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequirePlatform(v, alwaysFresh{})(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d want 200", rec.Code)
-	}
-}
-
-func TestRequirePlatform_IsPlatformWithoutSlug_Returns403(t *testing.T) {
-	// is_platform=true but tenant_slug != platform: the slug anchor rejects it.
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims: withFreshness(&tokenclaims.Claims{
-			TenantID:   tenantA,
-			TenantSlug: "some-other-slug",
-			IsPlatform: true,
-		}),
-	}
-	s := &sentinel{}
-	mw := authn.RequirePlatform(v, alwaysFresh{})(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status: got %d want 403 (slug anchor must reject IsPlatform without matching slug)", rec.Code)
-	}
-}
-
-func TestRequirePlatform_TenantToken_Returns403(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{
-		wantToken: "tok",
-		claims:    withFreshness(&tokenclaims.Claims{TenantID: tenantA, IsPlatform: false}),
-	}
-	s := &sentinel{}
-	mw := authn.RequirePlatform(v, alwaysFresh{})(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, "Bearer tok"))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status: got %d want 403", rec.Code)
-	}
-	if s.called {
-		t.Fatal("next ran for non-platform token")
-	}
-}
-
-func TestRequirePlatform_NoBearer_Returns401(t *testing.T) {
-	t.Parallel()
-	v := &fakeVerifier{}
-	s := &sentinel{}
-	mw := authn.RequirePlatform(v, alwaysFresh{})(s.handler())
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newRequest(t, ""))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d want 401", rec.Code)
+	for name, wire := range map[string]func(){
+		"nil verifier":            func() { authn.RequireAuth(nil) },
+		"unknown permission name": func() { authn.RequirePermission(&fakeVerifier{}, alwaysFresh{}, "made.up.permission.x") },
+		"empty permission list":   func() { authn.RequireAnyPermission(&fakeVerifier{}, alwaysFresh{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if r := recover(); r == nil {
+					t.Fatal("expected panic")
+				}
+			}()
+			wire()
+		})
 	}
 }
 
