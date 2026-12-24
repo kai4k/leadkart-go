@@ -138,6 +138,9 @@ func TestSeedSettingsHandler_SeedsOnceAndReplayIsHarmless(t *testing.T) {
 	if len(repo.DrainedEvents) != 1 || repo.Store[tenantID].Version != 1 {
 		t.Fatalf("replay must change nothing: events=%d version=%d", len(repo.DrainedEvents), repo.Store[tenantID].Version)
 	}
+	if _, err := h.Handle(t.Context(), command.SeedSettingsCommand{}); err == nil {
+		t.Fatal("a tenant is required")
+	}
 }
 
 // The seeded GST rates' ids derive from the company and the slab (owner, 2026-12-11): the same company

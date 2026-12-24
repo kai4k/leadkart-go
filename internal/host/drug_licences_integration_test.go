@@ -4,7 +4,7 @@
 //
 // arch-test:no-synctest — HTTP round trips and Postgres on the real clock.
 
-package ports_test
+package host_test
 
 import (
 	"encoding/json"

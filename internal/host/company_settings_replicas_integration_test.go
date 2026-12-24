@@ -13,7 +13,7 @@
 // is harmless; a replica that missed events converges on the next announcement;
 // a tenant gets its first policy through the normal path.
 
-package ports_test
+package host_test
 
 import (
 	"context"
