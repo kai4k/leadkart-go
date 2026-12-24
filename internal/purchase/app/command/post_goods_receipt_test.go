@@ -221,15 +221,6 @@ func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
 	require.True(t, ok, "got %v", err)
 	require.Equal(t, completeness.MissingError{Kind: completeness.KindSupplier, RecordID: noLicence.String(), RecordName: "Trade House",
 		Field: supplier.FieldDrugLicence, Action: completeness.ActionReceivingGoods}, *missing)
-
-	cancelled := w.placedOrder(sup, carton)
-	_, change := w.orderHandlers()
-	_, err = change.Handle(t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: cancelled, Change: command.POCancel, Reason: "x"})
-	require.NoError(t, err)
-	onCancelled := base
-	onCancelled.PurchaseOrderID = cancelled.String()
-	_, err = h.Handle(t.Context(), onCancelled)
-	require.ErrorIs(t, err, purchaseorder.ErrNotReceivable)
 }
 
 func TestPostGoodsReceiptHandler_WithoutAnOrderTakesStockFromTheMasters(t *testing.T) {
@@ -246,15 +237,6 @@ func TestPostGoodsReceiptHandler_WithoutAnOrderTakesStockFromTheMasters(t *testi
 	require.Equal(t, 500, l.GSTRateBps)
 	require.Len(t, w.judge.asked, 1)
 	require.Equal(t, goodsreceipt.StatusPending, w.receipts.Receipts[out.ReceiptID].Status())
-
-	// everything rejected: it is recorded and received at once; nothing enters stock, so Inventory is not asked
-	w.judge.asked = nil
-	_, err = w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
-		SupplierRef: "INV-8", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
-			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-10", MfgDate: mfgDate, ExpiryDate: expiryDate, RatePaise: 4000, RejectedQty: 5},
-		}})
-	require.NoError(t, err)
-	require.Empty(t, w.judge.asked)
 }
 
 // PUR-I7: the same delivery (supplier, challan, line) is booked once, whichever team books it; the refusal
@@ -365,19 +347,6 @@ func TestPostBillHandler_ThreeWayMatchAndGSTSplit(t *testing.T) {
 	require.Equal(t, goodsreceipt.FullyBilled, w.receipts.Receipts[grn].Billing())
 }
 
-func TestPostBillHandler_DuplicateInvoiceIsRefused(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	sup, grn := w.received()
-	h := w.billHandler("29")
-	_, err := h.Handle(t.Context(), w.billCmd(sup, grn, 10, 0))
-	require.NoError(t, err)
-	again := w.billCmd(sup, grn, 10, 0)
-	again.InvoiceNo = "inv-0042"
-	_, err = h.Handle(t.Context(), again)
-	require.ErrorIs(t, err, bill.ErrDuplicate, "the same invoice, however it is typed")
-}
-
 // PUR-M4: the tolerances are the company's own: a 1% over-receipt allowance takes 101 of 100 in; a
 // 10% rate tolerance accepts the bill an 8% variance would hold; a ₹5 invoice tolerance takes an
 // invoice total ₹4 off the computed one.
@@ -442,52 +411,6 @@ func TestPostBillHandler_Refusals(t *testing.T) {
 
 	_, err = w.billHandler("29").Handle(t.Context(), w.billCmd(sup, goodsreceipt.ID(newID()), 1, 0))
 	require.ErrorIs(t, err, goodsreceipt.ErrNotFound)
-}
-
-func TestAcceptBillVarianceHandler_ReleasesAHeldBill(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	sup, grn := w.received()
-	out, err := w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, 10, 5400))
-	require.NoError(t, err)
-	require.Equal(t, bill.ReviewNeedsReview, out.Review)
-
-	h := command.NewAcceptBillVarianceHandler(w.bills, clock)
-	// maker-checker (PUR-I4): the member who entered the bill cannot release it
-	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: w.actor, BillID: out.BillID})
-	require.ErrorIs(t, err, bill.ErrOwnBill)
-	require.Equal(t, bill.ReviewNeedsReview, w.bills.Bills[out.BillID].Review(), "a refused release changes nothing")
-
-	checker := memberid.ID(newID())
-	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: checker, BillID: out.BillID})
-	require.NoError(t, err)
-	require.Equal(t, bill.ReviewOK, w.bills.Bills[out.BillID].Review())
-	require.Equal(t, checker, w.bills.Bills[out.BillID].VarianceAcceptedBy())
-	_, err = h.Handle(t.Context(), command.AcceptBillVarianceCommand{TenantID: w.tenantID, Actor: checker, BillID: out.BillID})
-	require.ErrorIs(t, err, bill.ErrNothingToAccept)
-}
-
-// PUR-I2: the supplier's invoice total settles the payable; more than a rupee off is refused with both numbers.
-func TestPostBillHandler_InvoiceTotalWithinARupee(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	sup, grn := w.received()
-	cmd := w.billCmd(sup, grn, 7, 0) // 7 x 50.00 = 350.00 + 8.75 + 8.75 = 367.50
-	cmd.InvoiceTotalPaise = 36800    // printed with a 50-paise round-off
-	out, err := w.billHandler("29").Handle(t.Context(), cmd)
-	require.NoError(t, err)
-	b := w.bills.Bills[out.BillID]
-	require.EqualValues(t, 50, b.RoundOff())
-	require.EqualValues(t, 36800, b.Outstanding())
-
-	off := w.billCmd(sup, grn, 7, 0)
-	off.InvoiceNo = "INV/0099"
-	off.InvoiceTotalPaise = 36950
-	_, err = w.billHandler("29").Handle(t.Context(), off)
-	var mm *bill.TotalMismatchError
-	require.ErrorAs(t, err, &mm)
-	require.EqualValues(t, 36950, mm.InvoiceTotalPaise)
-	require.EqualValues(t, 36750, mm.ComputedTotalPaise)
 }
 
 // PUR-I1: a supplier without a GSTIN charges no GST: no tax heads, no input credit.

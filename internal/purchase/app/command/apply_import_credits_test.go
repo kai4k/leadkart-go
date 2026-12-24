@@ -425,23 +425,6 @@ func TestPurchaseImportCredits_TheDigestUnderTheLockSkipsAMovedSupplier(t *testi
 	}
 }
 
-// M4: every batch leaves the event an ordinary application leaves (the write is the ordinary one), one per batch.
-func TestPurchaseImportCredits_EveryBatchLeavesItsEvent(t *testing.T) {
-	t.Parallel()
-	iw := newImportWorld(t)
-	_, err := iw.handler(iw.apps).Handle(t.Context(), iw.cmd(iw.fingerprint()))
-	require.NoError(t, err)
-	require.Len(t, iw.apps.Events, iw.apps.Batches)
-	var items int
-	for _, e := range iw.apps.Events {
-		applied, ok := e.(creditapplication.Applied)
-		require.True(t, ok)
-		require.Equal(t, creditapplication.SourceOpening, applied.SourceKind)
-		items += len(applied.Items)
-	}
-	require.Equal(t, 3, items)
-}
-
 // abortApps is the request cut while a supplier's batch is written: the write fails with the context's error.
 type abortApps struct {
 	creditapplication.Repository

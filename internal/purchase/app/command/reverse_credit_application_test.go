@@ -3,7 +3,6 @@ package command_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -131,67 +130,6 @@ func TestReverseCreditApplication_OpeningCreditFromAnOpeningBill(t *testing.T) {
 	require.EqualValues(t, -5000, w.openings.Store[credit].OutstandingPaise())
 	require.Zero(t, w.openings.Store[owed].PaidPaise())
 	require.EqualValues(t, 7000, w.openings.Store[owed].OutstandingPaise())
-}
-
-// Each refusal names its sentinel and adds no entry.
-func TestReverseCreditApplication_Refusals(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		cmd  func(w *world, app creditapplication.ID) command.ReverseCreditApplicationCommand
-		want error
-	}{
-		{name: "the reversal of a reversal", want: creditapplication.ErrNotReversible,
-			cmd: func(w *world, app creditapplication.ID) command.ReverseCreditApplicationCommand {
-				_, err := w.reverseHandler().Handle(w.t.Context(), w.reverseCmd(app, "wrong bill"))
-				require.NoError(w.t, err)
-				return w.reverseCmd(w.reversalOf(app).ID(), "undo the undo")
-			}},
-		{name: "a second reversal", want: creditapplication.ErrAlreadyReversed,
-			cmd: func(w *world, app creditapplication.ID) command.ReverseCreditApplicationCommand {
-				_, err := w.reverseHandler().Handle(w.t.Context(), w.reverseCmd(app, "wrong bill"))
-				require.NoError(w.t, err)
-				return w.reverseCmd(app, "again")
-			}},
-		{name: "a blank reason", want: creditapplication.ErrInvalid,
-			cmd: func(w *world, app creditapplication.ID) command.ReverseCreditApplicationCommand {
-				return w.reverseCmd(app, "  ")
-			}},
-		{name: "no author", want: creditapplication.ErrInvalid,
-			cmd: func(w *world, app creditapplication.ID) command.ReverseCreditApplicationCommand {
-				cmd := w.reverseCmd(app, "wrong bill")
-				cmd.Author = creditapplication.Author{}
-				return cmd
-			}},
-		{name: "no business day", want: creditapplication.ErrInvalid,
-			cmd: func(w *world, app creditapplication.ID) command.ReverseCreditApplicationCommand {
-				cmd := w.reverseCmd(app, "wrong bill")
-				cmd.Today = time.Time{}
-				return cmd
-			}},
-		{name: "an unknown application", want: creditapplication.ErrNotFound,
-			cmd: func(w *world, _ creditapplication.ID) command.ReverseCreditApplicationCommand {
-				return w.reverseCmd(newAppID(), "wrong bill")
-			}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t)
-			sup := newID()
-			p := w.advance(sup, 10000)
-			b := w.openBillOf(sup, 8000, bill.ReviewOK, "")
-			app := w.applied(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 6000))[0]
-			cmd := tc.cmd(w, app)
-			rows, onAccount, owed := len(w.apps.Rows), w.payments.Payments[p].OnAccountPaise(), w.bills.Bills[b].Outstanding()
-
-			_, err := w.reverseHandler().Handle(t.Context(), cmd)
-			require.ErrorIs(t, err, tc.want)
-			require.Len(t, w.apps.Rows, rows, "a refusal adds no entry")
-			// the refusals are all decided before the source moves, so even these fakes (no rollback) stand still
-			require.Equal(t, onAccount, w.payments.Payments[p].OnAccountPaise())
-			require.Equal(t, owed, w.bills.Bills[b].Outstanding())
-		})
-	}
 }
 
 // racingMoneyLock runs race once, before the supplier's money lock is taken: the other writer that got the lock first

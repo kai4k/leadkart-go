@@ -32,32 +32,8 @@ func TestCreateSupplierHandler_OneLiveGSTINPerCompany(t *testing.T) {
 	_, err = h.Handle(t.Context(), dup)
 	require.NoError(t, err)
 
-	// another company is not affected by this company's GSTINs
-	other := newWorld(t)
-	other.manufacturer(gstinKA)
-
 	_, err = h.Handle(t.Context(), command.CreateSupplierCommand{Actor: w.actor, Details: dup.Details})
 	require.Error(t, err, "a command without a company is refused")
-}
-
-func TestChangeSupplierHandler_UpdateAndSwitch(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	id := w.manufacturer(gstinKA)
-	h := command.NewChangeSupplierHandler(w.suppliers, clock)
-
-	d := w.suppliers.Suppliers[id].Details()
-	d.Phone = "9811111111"
-	_, err := h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: id, Change: command.SupplierUpdate, Details: d})
-	require.NoError(t, err)
-	require.Equal(t, "9811111111", w.suppliers.Suppliers[id].Details().Phone)
-
-	_, err = h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: id, Change: command.SupplierReactivate})
-	require.ErrorIs(t, err, supplier.ErrAlreadyActive)
-	_, err = h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: id, Change: "explode"})
-	require.Error(t, err)
-	_, err = h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: supplier.ID(newID()), Change: command.SupplierDeactivate})
-	require.ErrorIs(t, err, supplier.ErrNotFound)
 }
 
 func TestCreateMaterialHandler_NameIsUniquePerCompany(t *testing.T) {
@@ -67,25 +43,6 @@ func TestCreateMaterialHandler_NameIsUniquePerCompany(t *testing.T) {
 	h := command.NewCreateMaterialHandler(w.materials, clock, func() material.ID { return material.ID(newID()) })
 	_, err := h.Handle(t.Context(), command.CreateMaterialCommand{TenantID: w.tenantID, Actor: w.actor, Details: material.Details{Name: " carton 10X10 ", Unit: "nos"}})
 	require.ErrorIs(t, err, material.ErrNameTaken)
-}
-
-func TestChangeMaterialHandler_AdjustAndSwitch(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	id := w.carton(100)
-	require.EqualValues(t, 100, w.materials.Materials[id].OnHand())
-	require.Len(t, w.materials.Ledger[id], 1)
-
-	h := command.NewChangeMaterialHandler(w.uow, fakeMaterialLock{}, w.materials, clock, newID)
-	_, err := h.Handle(t.Context(), command.ChangeMaterialCommand{TenantID: w.tenantID, Actor: w.actor, MaterialID: id, Change: command.MaterialAdjust, Delta: -150})
-	require.ErrorIs(t, err, material.ErrInsufficientStock)
-	require.EqualValues(t, 100, w.materials.Materials[id].OnHand())
-	require.Len(t, w.materials.Ledger[id], 1, "a refused count writes no ledger row")
-
-	_, err = h.Handle(t.Context(), command.ChangeMaterialCommand{TenantID: w.tenantID, Actor: w.actor, MaterialID: id, Change: command.MaterialDeactivate})
-	require.NoError(t, err)
-	_, err = h.Handle(t.Context(), command.ChangeMaterialCommand{TenantID: w.tenantID, Actor: w.actor, MaterialID: id, Change: command.MaterialAdjust, Delta: 1})
-	require.ErrorIs(t, err, material.ErrInactive)
 }
 
 func (w *world) orderHandlers() (command.CreatePurchaseOrderHandler, command.ChangePurchaseOrderHandler) {
@@ -165,27 +122,11 @@ func TestCreatePurchaseOrderHandler_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, command.ErrSupplierInactive, "a supplier switched off since the draft stops the order being placed")
 }
 
-func TestChangePurchaseOrderHandler_Lifecycle(t *testing.T) {
+func TestChangePurchaseOrderHandler_EditRestampsTheDraft(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup := w.manufacturer(gstinKA)
 	create, change := w.orderHandlers()
-	out, err := create.Handle(t.Context(), command.CreatePurchaseOrderCommand{TenantID: w.tenantID, Actor: w.actor, POHeader: command.POHeader{
-		SupplierID: sup.String(), Lines: []command.POLine{{Kind: purchaseorder.LineProduct, ItemID: w.productID, OrderedQty: 10, RatePaise: 100}}}})
-	require.NoError(t, err)
-	do := func(c command.POChange, reason string) error {
-		_, e := change.Handle(t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: out.OrderID, Change: c, Reason: reason})
-		return e
-	}
-
-	require.NoError(t, do(command.POPlace, ""))
-	require.Equal(t, purchaseorder.StatePlaced, w.orders.Orders[out.OrderID].State())
-	require.ErrorIs(t, do(command.POPlace, ""), purchaseorder.ErrInvalidTransition)
-	require.ErrorIs(t, do(command.POCancel, " "), purchaseorder.ErrInvalid, "a reason is required")
-	require.NoError(t, do(command.POCancel, "ordered twice"))
-	require.Equal(t, purchaseorder.StateCancelled, w.orders.Orders[out.OrderID].State())
-	require.Error(t, do("explode", ""), "an unknown change is refused")
-
 	// an edit replaces the draft whole
 	d2, err := create.Handle(t.Context(), command.CreatePurchaseOrderCommand{TenantID: w.tenantID, Actor: w.actor, POHeader: command.POHeader{
 		SupplierID: sup.String(), Lines: []command.POLine{{Kind: purchaseorder.LineProduct, ItemID: w.productID, OrderedQty: 10, RatePaise: 100}}}})

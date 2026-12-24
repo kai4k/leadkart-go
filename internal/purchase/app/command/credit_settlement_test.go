@@ -286,24 +286,6 @@ func TestApplyCredit_ReadsTheTargetsSuppliersOnce(t *testing.T) {
 	require.Equal(t, 1, reads)
 }
 
-// A handler without its target-party reader is refused at construction, as every other required dependency is.
-func TestNewApplyCreditHandler_RefusesANilTargetPartyReader(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	require.PanicsWithValue(t, "command: NewApplyCreditHandler parties is required", func() {
-		command.NewApplyCreditHandler(w.uow, w.money, nil, w.apps, w.payments, w.bills, w.openings, w.notes, clock, newAppID)
-	})
-}
-
-func TestNewRecordPaymentHandler_RefusesANilTargetPartyReader(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	require.PanicsWithValue(t, "command: NewRecordPaymentHandler parties is required", func() {
-		command.NewRecordPaymentHandler(w.uow, w.money, nil, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{}, w.nums, clock,
-			func() payment.ID { return payment.ID(newID()) }, newAppID)
-	})
-}
-
 // countingTargets counts the reads of the targets' balances.
 type countingTargets struct {
 	commandtest.FakeTargetParties

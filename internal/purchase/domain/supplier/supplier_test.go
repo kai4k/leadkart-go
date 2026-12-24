@@ -65,6 +65,12 @@ func TestNew_ManufacturerNeedsBothLicences(t *testing.T) {
 	_, err := supplier.New(input(d))
 	require.ErrorIs(t, err, supplier.ErrLicenceRequired)
 
+	d.DrugLicence = ""
+	_, err = supplier.New(input(d))
+	var refused *supplier.LicenceRequiredError
+	require.ErrorAs(t, err, &refused)
+	require.Equal(t, []string{"drug_licence", "mfg_licence"}, refused.Fields, "every missing licence is named")
+
 	d = manufacturer()
 	d.Kind, d.DrugLicence, d.MfgLicence = supplier.KindPacking, "", ""
 	_, err = supplier.New(input(d))

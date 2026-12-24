@@ -64,8 +64,10 @@ func TestLifecycle(t *testing.T) {
 	require.NoError(t, po.Place(now))
 	require.ErrorIs(t, po.Place(now), purchaseorder.ErrInvalidTransition)
 	require.ErrorIs(t, po.Edit(purchaseorder.Details{SupplierID: po.SupplierID(), Lines: lines()}, now), purchaseorder.ErrInvalidTransition, "a placed order is not edited")
+	require.ErrorIs(t, po.Cancel(" ", now), purchaseorder.ErrInvalid, "a reason is required")
 	require.NoError(t, po.Cancel("ordered twice", now))
 	require.Equal(t, purchaseorder.StateCancelled, po.State())
+	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 1}}, 0, now), purchaseorder.ErrNotReceivable, "a cancelled order takes no goods")
 	require.ErrorIs(t, po.Place(now), purchaseorder.ErrInvalidTransition)
 }
 
