@@ -1,7 +1,11 @@
 package command_test
 
 import (
+	"testing"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -12,8 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestPackOrder_RefusesUntilHeld(t *testing.T) {
@@ -76,7 +78,7 @@ func TestInvoiceOrder_StockNotHeldTakesNoNumber(t *testing.T) {
 	invoices := invoicetest.NewFakeRepository()
 	numbers := invoicenumbertest.NewFakeAllocator()
 
-	_, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, numbers, invoiceDeps(stockFresh()), now, invID).
+	_, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, numbers, invoiceDeps(stockFresh(), orders), now, invID).
 		Handle(t.Context(), command.InvoiceOrderCommand{
 			TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor},
 		})
@@ -89,11 +91,64 @@ func TestAutoInvoice_AcksStockNotHeld(t *testing.T) {
 	t.Parallel()
 	orders, tid, orderID, actor := packedUnheld(t)
 	sub := subscribers.NewAutoInvoiceSubscriber(command.NewInvoiceOrderHandler(fakeUoW{}, orders,
-		invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now, invID))
+		invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), orders), now, invID))
 
 	err := sub.Handle(t.Context(), &integrationevents.OrderPackedV1{
 		TenantIDClaim: uuid.MustParse(string(tid)), OrderID: string(orderID), PackedByMembershipID: string(actor),
 	})
 
 	require.NoError(t, err, "no retry can change what is held")
+}
+
+// packedHeld is a packed order whose stock is held, ready to invoice.
+func packedHeld(t *testing.T) (*reopenRig, command.InvoiceOrderCommand) {
+	t.Helper()
+	r, requestID := askedOrder(t)
+	require.True(t, stored(t, r).StockReserved(requestID, now()))
+	require.NoError(t, stored(t, r).MarkPacked(r.by, now()))
+	return r, command.InvoiceOrderCommand{TenantID: r.tid, OrderID: r.orderID, IssuedByMembership: r.by, Author: invoice.Issuer{MembershipID: r.by}}
+}
+
+func TestInvoiceOrder_LinesCarryTheirBatches(t *testing.T) {
+	t.Parallel()
+	r, cmd := packedHeld(t)
+	invoices := invoicetest.NewFakeRepository()
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, r.orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), r.orders), now, invID)
+
+	_, err := h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+
+	inv, err := invoices.GetByOrderID(t.Context(), r.tid, r.orderID)
+	require.NoError(t, err)
+	require.Equal(t, "29ABCDE1234F1Z5", inv.Seller().GSTIN)
+	for _, li := range inv.LineItems() {
+		require.NotEmpty(t, li.Batches, li.SKU)
+	}
+}
+
+func TestInvoiceOrder_RefusalsTakeNoNumber(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		mod  func(*command.InvoiceOrderDeps, *reopenRig)
+		want string
+	}{
+		"no licence valid that day": {func(d *command.InvoiceOrderDeps, _ *reopenRig) { d.Blocks = invoicetest.Parties{Unlicensed: true} }, "drug_licence"},
+		"held without batches": {func(d *command.InvoiceOrderDeps, r *reopenRig) {
+			d.Batches = invoicetest.Batches{Orders: r.orders, None: true}
+		}, "fewer units allocated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, cmd := packedHeld(t)
+			numbers := invoicenumbertest.NewFakeAllocator()
+			deps := invoiceDeps(stockFresh(), r.orders)
+			c.mod(&deps, r)
+
+			_, err := command.NewInvoiceOrderHandler(fakeUoW{}, r.orders, invoicetest.NewFakeRepository(), numbers, deps, now, invID).
+				Handle(t.Context(), cmd)
+
+			require.ErrorContains(t, err, c.want)
+			require.Empty(t, numbers.Sequences, "a refused invoice takes no number")
+		})
+	}
 }

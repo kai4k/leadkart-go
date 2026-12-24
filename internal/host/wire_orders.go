@@ -158,6 +158,7 @@ func WireOrders(deps Deps) ordersapp.Application {
 	invoiceGuards := orderscommand.InvoiceOrderDeps{
 		Stock: stockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(heldStock)},
 		Parties: supplyStates, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Events: enqueuer,
+		Blocks: bridges.NewInvoiceParties(tx), Batches: ordersadapters.NewBatchAllocations(pool, tx),
 	}
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
 	overriders := ordersquery.WithMemberNames(bridges.NewMemberNames(tx))
@@ -230,8 +231,8 @@ func WireOrders(deps Deps) ordersapp.Application {
 			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, overriders, ordersquery.WithClock(now), ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
-			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
-			GetInvoice:               ordersquery.NewGetInvoiceHandler(orders, invoices, leadAssignments),
+			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, leadAssignments),
+			GetInvoice:               ordersquery.NewGetInvoiceHandler(orders, invoices, creditNotes, leadAssignments),
 			ListInvoices:             ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),
 			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, leadAssignments),

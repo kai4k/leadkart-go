@@ -8,9 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 )
@@ -43,4 +48,17 @@ func RecordStockHeld(t *testing.T, f HTTPFixture, tok, orderPath string) {
 	}); err != nil {
 		t.Fatalf("record the held stock: %v", err)
 	}
+}
+
+// RecordAllocations writes the batch Orders was told is held: with [RecordStockHeld] it fakes the whole answer, which an
+// invoice needs to list its batches.
+func RecordAllocations(t *testing.T, f HTTPFixture, tok, orderPath, productID, batchID string, quantity int64) {
+	t.Helper()
+	tid, orderID := tenancy.ID(TenantOfToken(t, tok)), strings.TrimPrefix(orderPath, "/api/v1/orders/orders/")
+	tx := pg.NewTransactor(f.Pool)
+	o, err := ordersadapters.NewOrderRepository(f.Pool, tx).GetByID(tenancy.WithID(t.Context(), tid), tid, order.ID(orderID))
+	require.NoError(t, err)
+	require.NoError(t, ordersadapters.NewBatchAllocations(f.Pool, tx).ReplaceCurrent(t.Context(), tid, orderID, o.ReservationRequestID(),
+		[]command.BatchAllocation{{ProductID: productID, BatchID: batchID, BatchNumber: "FAKED", ExpiryMonth: "2099-12", MRPPaise: 1, Quantity: quantity}},
+		memberid.ID(uuid.NewString()), time.Now()))
 }

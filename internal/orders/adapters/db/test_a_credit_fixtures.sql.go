@@ -132,9 +132,9 @@ func (q *Queries) FixtureACreditInvoiceReceivables(ctx context.Context, seed str
 const fixtureACreditInvoices = `-- name: FixtureACreditInvoices :exec
 
 INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise,
-		        grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on, company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name)
+		        grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on, company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name, seller_gstin, buyer, seller, payment_details, terms)
 		   SELECT md5($1::text || 'inv' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || g)::uuid, 'invoice', '2026-27', g + 1,
-		          'INV/' || g, 1000, 0, 1000, now() - (g || ' minutes')::interval, gen_random_uuid(), 30, current_date + 30, '29', '29', false, md5($1::text || 'c' || (g % 400))::uuid, 'Buyer'
+		          'INV/' || g, 1000, 0, 1000, now() - (g || ' minutes')::interval, gen_random_uuid(), 30, current_date + 30, '29', '29', false, md5($1::text || 'c' || (g % 400))::uuid, 'Buyer', '29ABCDE1234F1Z5', '{}', '{}', '{}', '{}'
 		   FROM generate_series(0, 29999) g
 `
 

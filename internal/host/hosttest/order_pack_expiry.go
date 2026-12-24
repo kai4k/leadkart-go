@@ -114,6 +114,7 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 		ordersadapters.NewInvoiceNumberAllocator(pool), orderscommand.InvoiceOrderDeps{
 			Stock: stockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(movements)},
 			Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Events: ordersadapters.NewOutboxEnqueuer(),
+			Blocks: bridges.NewInvoiceParties(tx), Batches: ordersadapters.NewBatchAllocations(pool, tx),
 		}, time.Now, func() invoice.ID { return invoice.ID(ids.NewV7().String()) })
 	attach := orderscommand.NewAttachConsignmentHandler(orderRepo)
 

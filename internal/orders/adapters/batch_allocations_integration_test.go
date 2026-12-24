@@ -7,6 +7,7 @@ package adapters_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -57,8 +58,14 @@ func TestBatchAllocations_ReReservationSupersedesAndKeeps(t *testing.T) {
 
 	require.NoError(t, writer.ReplaceCurrent(b.ctx, b.tid, o, second, []command.BatchAllocation{allocationRow("2027-06")}, b.actor, nowUTC()))
 	require.Equal(t, []string{first + ":superseded", second + ":current"}, b.allocationRows(o))
+	current, err := writer.CurrentBatches(b.ctx, tenancy.ID(b.tid), order.ID(o), second)
+	require.NoError(t, err)
+	require.Len(t, current, 1)
+	stale, err := writer.CurrentBatches(b.ctx, tenancy.ID(b.tid), order.ID(o), first)
+	require.NoError(t, err)
+	require.Empty(t, stale, "a superseded request holds nothing")
 
-	err := b.tx.WithinTxPgxTenant(b.ctx, tenancy.ID(b.tid), func(ctx context.Context, tx pgx.Tx) error {
+	err = b.tx.WithinTxPgxTenant(b.ctx, tenancy.ID(b.tid), func(ctx context.Context, tx pgx.Tx) error {
 		return adapterstest.DeleteBatchAllocations(ctx, tx, o)
 	})
 	var pgErr *pgconn.PgError
@@ -121,5 +128,17 @@ func TestBatchAllocations_CurrentReadUsesThePartialIndex(t *testing.T) {
 			require.Regexp(t, `\btenant_id = .*\border_id = [^A]`, n.IndexCond, "%s:\n%s", mode, plan)
 		})
 		require.Positive(t, reads, "%s:\n%s", mode, plan)
+	}
+
+	// the invoice's read of the current batches probes an index by the order's own keys
+	st = pgtest.ShippedStatement(t, "sql/batch_allocations.sql", "ListCurrentOrderBatchAllocations")
+	args = st.Args(t, nil, map[string]any{"tenant_id": tid, "order_id": uuid.NewString(), "reservation_request_id": uuid.NewString()})
+	for mode, plan := range st.PlanBoth(t, ordersPool(t), tid, args...) {
+		probed := false
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			require.NotEqual(t, "Seq Scan", n.NodeType, "%s:\n%s", mode, plan)
+			probed = probed || strings.Contains(n.IndexCond, "order_id = ") || strings.Contains(n.IndexCond, "reservation_request_id = ")
+		})
+		require.True(t, probed, "%s:\n%s", mode, plan)
 	}
 }

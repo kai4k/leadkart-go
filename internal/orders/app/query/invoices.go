@@ -234,15 +234,16 @@ type GetInvoiceQuery struct {
 type GetInvoiceHandler struct {
 	orders   OrderLoader
 	invoices InvoiceFinder
+	notes    CreditNoteLoader
 	leads    LeadSource
 }
 
 // NewGetInvoiceHandler wires the handler.
-func NewGetInvoiceHandler(orders OrderLoader, invoices InvoiceFinder, leads LeadSource) GetInvoiceHandler {
-	if orders == nil || invoices == nil || leads == nil {
-		panic("query: NewGetInvoiceHandler orders, invoices and leads required")
+func NewGetInvoiceHandler(orders OrderLoader, invoices InvoiceFinder, notes CreditNoteLoader, leads LeadSource) GetInvoiceHandler {
+	if orders == nil || invoices == nil || notes == nil || leads == nil {
+		panic("query: NewGetInvoiceHandler orders, invoices, notes and leads required")
 	}
-	return GetInvoiceHandler{orders: orders, invoices: invoices, leads: leads}
+	return GetInvoiceHandler{orders: orders, invoices: invoices, notes: notes, leads: leads}
 }
 
 // Handle returns the invoice, or [ErrInvoiceNotFound] (no such invoice, or one outside the scope:
@@ -261,6 +262,5 @@ func (h GetInvoiceHandler) Handle(ctx context.Context, q GetInvoiceQuery) (*Invo
 		}
 		return nil, fmt.Errorf("orders get_invoice: %w", err)
 	}
-	v := invoiceViewOf(inv)
-	return &v, nil
+	return invoiceWithNotes(ctx, h.notes, q.TenantID, inv)
 }

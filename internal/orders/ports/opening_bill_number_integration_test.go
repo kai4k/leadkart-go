@@ -9,10 +9,11 @@ package ports_test
 
 import (
 	"encoding/json"
-	"github.com/google/go-cmp/cmp"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/google/uuid"
 

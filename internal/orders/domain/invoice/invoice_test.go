@@ -40,6 +40,7 @@ func sampleNumber() invoicenumber.Number {
 func sampleNewInput(t *testing.T) invoice.NewInput {
 	t.Helper()
 	return invoice.NewInput{
+		Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 		ID:        invoice.ID(ids.NewV7().String()),
 		TenantID:  tenancy.ID(ids.NewV7().String()),
 		OrderID:   order.ID(ids.NewV7().String()),
@@ -261,4 +262,23 @@ func TestInvoice_BuyerIsFrozenAtIssue(t *testing.T) {
 		_, err := invoice.New(bad)
 		require.ErrorIs(t, err, invoice.ErrInvalid, name)
 	}
+}
+
+// The frozen blocks survive rehydration, and a seller with no GSTIN is refused.
+func TestInvoice_NewKeepsTheParties(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.Seller.LegalName = "Seller Pharma"
+	in.Payment = invoice.Payment{UPIID: "pay@upi", Bank: &invoice.Bank{IFSC: "HDFC0000001"}}
+	in.Terms = invoice.Terms{Jurisdiction: "Bengaluru"}
+	inv, err := invoice.New(in)
+	require.NoError(t, err)
+	back := invoice.UnmarshalFromDB(invoice.Snapshot{Buyer: inv.Buyer(), Seller: inv.Seller(), Payment: inv.Payment(), Terms: inv.Terms()})
+	require.Equal(t, in.Seller, back.Seller())
+	require.Equal(t, in.Payment, back.Payment())
+	require.Equal(t, in.Terms, back.Terms())
+
+	in.Seller.GSTIN = ""
+	_, err = invoice.New(in)
+	require.ErrorIs(t, err, invoice.ErrInvalid)
 }

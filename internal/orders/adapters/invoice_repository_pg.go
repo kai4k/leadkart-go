@@ -162,6 +162,10 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 	if err != nil {
 		return db.InsertInvoiceParams{}, fmt.Errorf("orders repo: parse customer id: %w", err)
 	}
+	blocks, err := marshalInvoiceBlocks(inv)
+	if err != nil {
+		return db.InsertInvoiceParams{}, err
+	}
 	n := inv.Number()
 	return db.InsertInvoiceParams{
 		ID:                       pgconv.PgUUID(iid),
@@ -170,6 +174,11 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 		CustomerLeadID:           pgconv.PgUUID(lead),
 		BuyerName:                buyer.Name,
 		BuyerGstin:               buyer.GSTIN,
+		SellerGstin:              inv.Seller().GSTIN,
+		Buyer:                    blocks.buyer,
+		Seller:                   blocks.seller,
+		PaymentDetails:           blocks.payment,
+		Terms:                    blocks.terms,
 		NumberKind:               n.Kind().String(),
 		NumberFinancialYear:      n.FinancialYear().String(),
 		NumberSeq:                n.Seq(),
@@ -203,6 +212,10 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 	if err != nil {
 		return nil, err
 	}
+	blocks, err := unmarshalInvoiceBlocks(row)
+	if err != nil {
+		return nil, err
+	}
 	// the number as it was printed: the legal record, never re-derived from today's prefix
 	num := invoicenumber.Restore(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq, row.NumberDisplay)
 	basis, totals := salesTax(quotation.TaxBasis{CompanyState: row.CompanyStateCode, PlaceOfSupply: row.PlaceOfSupply, RoundOff: row.RoundOffRule}, row.SubtotalPaise,
@@ -214,7 +227,10 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:   order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
 		Number:    num,
-		Buyer:     invoice.Buyer{LeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), Name: row.BuyerName, GSTIN: row.BuyerGstin},
+		Buyer:     blocks.buyer,
+		Seller:    blocks.seller,
+		Payment:   blocks.payment,
+		Terms:     blocks.terms,
 		LineItems: items,
 		TaxLines:  taxLines,
 		IssuedAt:  pgconv.TimeFromPg(row.IssuedAt),

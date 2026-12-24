@@ -62,6 +62,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenancy.ID, actor mem
 			return err
 		}
 		inv, err := invoice.New(invoice.NewInput{
+			Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),

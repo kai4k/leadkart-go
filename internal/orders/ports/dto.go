@@ -33,6 +33,18 @@ type LineItemDto struct {
 	// it was kept.
 	HSN            string `json:"hsn,omitzero"`
 	RateOverridden bool   `json:"rate_overridden,omitzero"`
+	// Batches are the batches the line ships: invoice lines only.
+	Batches []LineBatchDto `json:"batches,omitzero"`
+}
+
+// LineBatchDto is one batch on an invoice line; expiry_month is "YYYY-MM", manufactured_on "YYYY-MM-DD".
+type LineBatchDto struct {
+	BatchID        string `json:"batch_id"`
+	BatchNumber    string `json:"batch_number"`
+	ExpiryMonth    string `json:"expiry_month"`
+	ManufacturedOn string `json:"manufactured_on,omitzero"`
+	MRPPaise       int64  `json:"mrp_paise"`
+	Quantity       int64  `json:"quantity"`
 }
 
 // SalesTaxDto is a sales document's GST by head (PUR-I26), embedded in the quotation, order and
@@ -515,7 +527,7 @@ type ListPaymentsResponse struct {
 	HasMore  bool         `json:"has_more"`
 }
 
-// InvoiceDto is the wire shape returned by GET /orders/{id}/invoice.
+// InvoiceDto is the wire shape returned by GET /orders/invoices/{invoiceId} and GET /orders/orders/{id}/invoice.
 type InvoiceDto struct {
 	ID              string        `json:"id"`
 	OrderID         string        `json:"order_id"`
@@ -535,13 +547,93 @@ type InvoiceDto struct {
 	// CustomerLeadID is the customer billed, and Buyer is them as CRM had them at issue; a later edit changes neither.
 	CustomerLeadID string          `json:"customer_lead_id"`
 	Buyer          InvoiceBuyerDto `json:"buyer"`
+	// Seller, PaymentDetails and Terms are the company as it printed itself at issue.
+	Seller         InvoiceSellerDto  `json:"seller"`
+	PaymentDetails InvoicePaymentDto `json:"payment_details"`
+	Terms          InvoiceTermsDto   `json:"terms"`
+	DueOn          string            `json:"due_on"`
+	TermsDays      int               `json:"terms_days"`
+	// AmountInWords is grand_total_paise in words: "Rupees … Only".
+	AmountInWords string                 `json:"amount_in_words"`
+	CreditNotes   []InvoiceCreditNoteDto `json:"credit_notes"`
 }
 
 // InvoiceBuyerDto is the customer as an invoice bills them.
 type InvoiceBuyerDto struct {
-	Name string `json:"name"`
+	Name          string `json:"name"`
+	ContactPerson string `json:"contact_person"`
+	PhoneE164     string `json:"phone_e164"`
+	Email         string `json:"email"`
+	AddressLine1  string `json:"address_line1"`
+	AddressLine2  string `json:"address_line2"`
+	City          string `json:"city"`
+	District      string `json:"district"`
+	Pincode       string `json:"pincode"`
+	StateCode     string `json:"state_code"`
 	// GSTIN is empty for an unregistered buyer.
-	GSTIN string `json:"gstin"`
+	GSTIN              string `json:"gstin"`
+	PAN                string `json:"pan"`
+	DrugLicenceNumbers string `json:"drug_licence_numbers"`
+}
+
+// InvoiceSellerDto is the company as an invoice prints it.
+type InvoiceSellerDto struct {
+	LegalName       string              `json:"legal_name"`
+	DisplayName     string              `json:"display_name"`
+	Street          string              `json:"street"`
+	City            string              `json:"city"`
+	District        string              `json:"district"`
+	Pincode         string              `json:"pincode"`
+	StateCode       string              `json:"state_code"`
+	GSTIN           string              `json:"gstin"`
+	PAN             string              `json:"pan"`
+	Phone           string              `json:"phone"`
+	Email           string              `json:"email"`
+	Website         string              `json:"website"`
+	Licences        []InvoiceLicenceDto `json:"licences"`
+	LogoFileID      string              `json:"logo_file_id"`
+	SignatureFileID string              `json:"signature_file_id"`
+	SignatoryName   string              `json:"signatory_name"`
+	SignatoryTitle  string              `json:"signatory_title"`
+}
+
+// InvoiceLicenceDto is a drug licence valid on the invoice date; valid_to is "" for one with no end.
+type InvoiceLicenceDto struct {
+	Forms   []string `json:"forms"`
+	Number  string   `json:"number"`
+	ValidTo string   `json:"valid_to"`
+}
+
+// InvoiceBankDto is the account to pay into, in full: the invoice prints it.
+type InvoiceBankDto struct {
+	Name          string `json:"name"`
+	Bank          string `json:"bank"`
+	Branch        string `json:"branch"`
+	IFSC          string `json:"ifsc"`
+	AccountNumber string `json:"account_number"`
+}
+
+// InvoicePaymentDto is how the invoice asks to be paid; bank is null when the company printed none.
+type InvoicePaymentDto struct {
+	Bank      *InvoiceBankDto `json:"bank"`
+	UPIID     string          `json:"upi_id"`
+	ShowUPIQR bool            `json:"show_upi_qr"`
+}
+
+// InvoiceTermsDto is the text printed under the invoice.
+type InvoiceTermsDto struct {
+	InvoiceTerms string `json:"invoice_terms"`
+	Declaration  string `json:"declaration"`
+	Jurisdiction string `json:"jurisdiction"`
+}
+
+// InvoiceCreditNoteDto names one credit note of the invoice.
+type InvoiceCreditNoteDto struct {
+	ID         string    `json:"id"`
+	Number     string    `json:"number"`
+	Kind       string    `json:"kind"`
+	TotalPaise int64     `json:"total_paise"`
+	IssuedAt   time.Time `json:"issued_at"`
 }
 
 // TaxLineDto is one row of an invoice's per-HSN summary. Each head is the sum of the lines' heads

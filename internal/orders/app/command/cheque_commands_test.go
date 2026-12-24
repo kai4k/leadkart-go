@@ -2,7 +2,12 @@ package command_test
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -25,9 +30,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
-	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 type chequeRig struct {
@@ -485,6 +487,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 	num, err := alloc.Allocate(t.Context(), tid, now(), invoicenumber.KindInvoice)
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
+		Seller:    invoice.Seller{GSTIN: "29ABCDE1234F1Z5"},
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: seedOrderRow(t, orders, tid), Number: num,
 		Buyer: invoice.Buyer{LeadID: uuid.NewString(), Name: "City Medicos"},

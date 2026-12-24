@@ -15,6 +15,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	db "github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // BatchAllocations is the pg-backed [command.BatchAllocationWriter]: the batches Inventory holds for each order.
@@ -23,7 +25,10 @@ type BatchAllocations struct {
 	q  *db.Queries
 }
 
-var _ command.BatchAllocationWriter = (*BatchAllocations)(nil)
+var (
+	_ command.BatchAllocationWriter = (*BatchAllocations)(nil)
+	_ command.InvoiceBatchReader    = (*BatchAllocations)(nil)
+)
 
 // NewBatchAllocations wires the writer.
 func NewBatchAllocations(pool *pgxpool.Pool, tx *pg.Transactor) *BatchAllocations {
@@ -83,6 +88,49 @@ func (b *BatchAllocations) ReplaceCurrent(
 	return b.tx.WithinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
 		return b.addOnTx(ctx, tx, ins)
 	})
+}
+
+// CurrentBatches satisfies [command.InvoiceBatchReader], joining the transaction on ctx when there is one.
+func (b *BatchAllocations) CurrentBatches(
+	ctx context.Context, tid tenancy.ID, orderID order.ID, requestID string,
+) (map[string][]quotation.LineBatch, error) {
+	tenantID, err := parseTenantUUID(tid)
+	if err != nil {
+		return nil, err
+	}
+	oid, err := parseUUID("order_id", orderID.String())
+	if err != nil {
+		return nil, err
+	}
+	rid, err := parseUUID("reservation_request_id", requestID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]quotation.LineBatch{}
+	read := func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := b.q.WithTx(tx).ListCurrentOrderBatchAllocations(ctx, db.ListCurrentOrderBatchAllocationsParams{
+			TenantID: tenantID, ReservationRequestID: rid, OrderID: oid,
+		})
+		if err != nil {
+			return fmt.Errorf("orders batch allocations: list: %w", err)
+		}
+		for _, r := range rows {
+			made := ""
+			if r.ManufacturedOn.Valid {
+				made = r.ManufacturedOn.Time.Format(time.DateOnly)
+			}
+			pid := pgconv.UUIDFromPg(r.ProductID).String()
+			out[pid] = append(out[pid], quotation.LineBatch{
+				BatchID: pgconv.UUIDFromPg(r.BatchID).String(), BatchNumber: r.BatchNumber,
+				ExpiryMonth: r.ExpiryMonth, ManufacturedOn: made, MRPPaise: r.MrpPaise, Quantity: r.Quantity,
+			})
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return out, read(ctx, tx)
+	}
+	return out, b.tx.WithinTxPgxTenant(ctx, tid, read)
 }
 
 func (b *BatchAllocations) addOnTx(ctx context.Context, tx pgx.Tx, ins db.InsertOrderBatchAllocationsParams) error {

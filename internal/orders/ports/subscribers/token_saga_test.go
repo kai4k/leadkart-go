@@ -2,7 +2,11 @@ package subscribers_test
 
 import (
 	"context"
+	"testing"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -22,8 +26,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer/tokenanswertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 // sagaEvents records what the order's transactions enqueue.

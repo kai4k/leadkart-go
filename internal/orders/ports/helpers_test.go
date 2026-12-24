@@ -3,17 +3,19 @@ package ports
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/query"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/stretchr/testify/require"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 // Apply credit plan 2 T12: the 409 credit_hold body answers the credit to apply the exposure is net of and the overdue

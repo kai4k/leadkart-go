@@ -16,12 +16,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -206,6 +208,11 @@ func TestHTTP_InvoicesListStatusRows(t *testing.T) {
 	}
 	hosttest.WaitFor(t, "the cancellation note is written", func() bool { return len(list("cancelled")) == 1 })
 
+	r := f.AuthedJSON(t, http.MethodGet, "/api/v1/orders/invoices/"+cancelledID, tok, nil)
+	var cancelledInv ordersports.InvoiceDto
+	require.NoError(t, json.Unmarshal(r.Body, &cancelledInv))
+	require.Len(t, cancelledInv.CreditNotes, 1, "%s", r.Body)
+
 	for _, want := range []struct {
 		status, id string
 		owes       bool
@@ -226,7 +233,8 @@ func TestHTTP_InvoicesListStatusRows(t *testing.T) {
 func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewHTTPFixtureAt(t, time.Now)
-	tok := f.RegisterAndLogin(t, "invsnap").AccessToken
+	owner := f.RegisterAndLogin(t, "invsnap")
+	tok := owner.AccessToken
 	orderPath := hosttest.OrdersConfirmedOrder(t, f, tok)
 	leadID := hosttest.ReadOrder(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/")).CustomerLeadID
 
@@ -250,8 +258,6 @@ func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
 			t.Fatalf("%s: %d %s", step.path, r.Status, r.Body)
 		}
 	}
-	edit("Renamed Pharma", "29ABCPE1234F2Z5")
-
 	read := func(path string) ordersports.InvoiceDto {
 		t.Helper()
 		r := f.AuthedJSON(t, http.MethodGet, path, tok, nil)
@@ -261,11 +267,28 @@ func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
 		}
 		return inv
 	}
-	byOrder := read(orderPath + "/invoice")
-	for _, got := range []ordersports.InvoiceDto{byOrder, read("/api/v1/orders/invoices/" + byOrder.ID)} {
-		if got.CustomerLeadID != leadID || got.Buyer != (ordersports.InvoiceBuyerDto{Name: billedName, GSTIN: billedGSTIN}) {
-			t.Errorf("billed %s %+v, want lead %s as it was at issue", got.CustomerLeadID, got.Buyer, leadID)
-		}
+	issued := read(orderPath + "/invoice")
+	require.Equal(t, billedName, issued.Buyer.Name)
+	require.Equal(t, billedGSTIN, issued.Buyer.GSTIN)
+	require.NotEmpty(t, issued.Seller.GSTIN)
+	require.NotEmpty(t, issued.Seller.Licences)
+	require.NotEmpty(t, issued.Items[0].Batches)
+	require.Equal(t, 30, issued.TermsDays)
+	require.NotEmpty(t, issued.DueOn)
+	require.Contains(t, issued.AmountInWords, "Rupees")
+
+	edit("Renamed Pharma", "29ABCPE1234F2Z5")
+	if r := f.AuthedJSON(t, http.MethodPatch, "/api/v1/tenants/"+owner.TenantID+"/profile", tok,
+		identityports.UpdateTenantProfileRequest{LegalName: "Renamed Seller", DisplayName: "Renamed Seller"}); r.Status != http.StatusOK {
+		t.Fatalf("edit the company: %d %s", r.Status, r.Body)
+	}
+
+	for _, got := range []ordersports.InvoiceDto{read(orderPath + "/invoice"), read("/api/v1/orders/invoices/" + issued.ID)} {
+		require.Equal(t, leadID, got.CustomerLeadID)
+		require.Equal(t, issued.Buyer, got.Buyer)
+		require.Equal(t, issued.Seller, got.Seller)
+		require.Equal(t, issued.PaymentDetails, got.PaymentDetails)
+		require.Equal(t, issued.Terms, got.Terms)
 	}
 }
 

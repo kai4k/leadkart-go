@@ -1,15 +1,6 @@
 package adapters_test
 
 import (
-	"github.com/google/go-cmp/cmp"
-	"github.com/google/uuid"
-	"github.com/leadkart/leadkart-go/internal/common/homefacts"
-	"github.com/leadkart/leadkart-go/internal/common/listquery"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/orders/adapters"
-	"github.com/leadkart/leadkart-go/internal/orders/app/query"
-	"github.com/stretchr/testify/require"
 	"os"
 	"reflect"
 	"regexp"
@@ -17,6 +8,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // HomeQueues reads only the pipeline's states (its literal is the predicate of

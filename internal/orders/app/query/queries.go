@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/amountwords"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -43,6 +44,8 @@ type LineItemView struct {
 	GstRateBps     int32
 	HSN            string
 	RateOverridden bool
+	// Batches are the batches the line ships, on invoice lines only.
+	Batches []quotation.LineBatch
 }
 
 // TaxView is a sales document's GST by head and the states it was worked out between (PUR-I26):
@@ -198,6 +201,15 @@ type InvoiceView struct {
 	// CustomerLeadID and Buyer are the customer as billed: the snapshot taken at issue.
 	CustomerLeadID string
 	Buyer          invoice.Buyer
+	Seller         invoice.Seller
+	Payment        invoice.Payment
+	Terms          invoice.Terms
+	DueOn          time.Time
+	TermsDays      int
+	// AmountInWords is GrandTotalPaise as the invoice prints it.
+	AmountInWords string
+	// CreditNotes are the invoice's credit notes, oldest first.
+	CreditNotes []CreditNoteView
 }
 
 // TaxLineView is one row of an invoice's per-HSN summary: the taxable value and each head of the
@@ -241,6 +253,7 @@ func lineItemsView(items []quotation.LineItem) []LineItemView {
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
+			Batches: li.Batches,
 		}
 	}
 	return out
@@ -423,15 +436,16 @@ func orderVisible(ctx context.Context, orders OrderLoader, leads LeadSource, tid
 type GetInvoiceByOrderHandler struct {
 	orders   OrderLoader
 	invoices InvoiceLoader
+	notes    CreditNoteLoader
 	leads    LeadSource
 }
 
 // NewGetInvoiceByOrderHandler wires the handler.
-func NewGetInvoiceByOrderHandler(orders OrderLoader, invoices InvoiceLoader, leads LeadSource) GetInvoiceByOrderHandler {
-	if orders == nil || invoices == nil || leads == nil {
-		panic("query: NewGetInvoiceByOrderHandler orders, invoices and leads required")
+func NewGetInvoiceByOrderHandler(orders OrderLoader, invoices InvoiceLoader, notes CreditNoteLoader, leads LeadSource) GetInvoiceByOrderHandler {
+	if orders == nil || invoices == nil || notes == nil || leads == nil {
+		panic("query: NewGetInvoiceByOrderHandler orders, invoices, notes and leads required")
 	}
-	return GetInvoiceByOrderHandler{orders: orders, invoices: invoices, leads: leads}
+	return GetInvoiceByOrderHandler{orders: orders, invoices: invoices, notes: notes, leads: leads}
 }
 
 // Handle returns the invoice read model, [ErrOrderNotFound] (no such order, or outside
@@ -447,8 +461,7 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		}
 		return nil, fmt.Errorf("orders get_invoice_by_order: %w", err)
 	}
-	v := invoiceViewOf(inv)
-	return &v, nil
+	return invoiceWithNotes(ctx, h.notes, q.TenantID, inv)
 }
 
 func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
@@ -466,7 +479,31 @@ func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
 		IssuedByOperatorPersonID: inv.Issuer().OperatorPersonID,
 		CustomerLeadID:           inv.Buyer().LeadID,
 		Buyer:                    inv.Buyer(),
+		Seller:                   inv.Seller(),
+		Payment:                  inv.Payment(),
+		Terms:                    inv.Terms(),
+		DueOn:                    inv.DueOn(),
+		TermsDays:                inv.TermsDays(),
 	}
+}
+
+// invoiceWithNotes is the single invoice read: the invoice as issued plus its credit notes.
+func invoiceWithNotes(ctx context.Context, notes CreditNoteLoader, tid tenancy.ID, inv *invoice.Invoice) (*InvoiceView, error) {
+	found, err := notes.ListByInvoice(ctx, tid, inv.ID())
+	if err != nil {
+		return nil, fmt.Errorf("orders invoice credit notes: %w", err)
+	}
+	words, err := amountwords.Rupees(inv.GrandTotalPaise())
+	if err != nil {
+		return nil, fmt.Errorf("orders invoice amount in words: %w", err)
+	}
+	v := invoiceViewOf(inv)
+	v.AmountInWords = words
+	v.CreditNotes = make([]CreditNoteView, 0, len(found))
+	for _, n := range found {
+		v.CreditNotes = append(v.CreditNotes, creditNoteView(inv.OrderID(), n))
+	}
+	return &v, nil
 }
 
 // ----- ListPaymentsByOrder --------------------------------------------------

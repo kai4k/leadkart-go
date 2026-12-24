@@ -2,7 +2,13 @@ package command_test
 
 import (
 	"context"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -18,10 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
-	"github.com/stretchr/testify/require"
-	"strings"
-	"testing"
-	"time"
 )
 
 // rigMoney is the rig's order money over its fakes ([command.OrderMoneyReader]): the order's state and invoice, the

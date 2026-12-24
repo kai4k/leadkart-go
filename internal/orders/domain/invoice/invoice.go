@@ -120,13 +120,6 @@ func (i Issuer) check() error {
 	return nil
 }
 
-// Buyer is the customer the invoice bills, as CRM recorded them when it was issued.
-type Buyer struct {
-	LeadID, Name string
-	// GSTIN is "" for an unregistered buyer.
-	GSTIN string
-}
-
 // Invoice is the aggregate root. Append-only.
 type Invoice struct {
 	id        ID
@@ -142,6 +135,9 @@ type Invoice struct {
 	termsDays int
 	dueOn     time.Time
 	buyer     Buyer
+	seller    Seller
+	payment   Payment
+	terms     Terms
 }
 
 // MaxTermsDays bounds the credit terms of an invoice (the column's CHECK).
@@ -154,6 +150,9 @@ type NewInput struct {
 	TenantID  tenancy.ID
 	OrderID   order.ID
 	Buyer     Buyer
+	Seller    Seller
+	Payment   Payment
+	Terms     Terms
 	Number    invoicenumber.Number
 	LineItems []quotation.LineItem
 	// TaxBasis and Totals are the order's (order.Order.TaxBasis / Totals): the invoice prints what
@@ -212,6 +211,9 @@ func New(in NewInput) (*Invoice, error) {
 	if in.Buyer.LeadID == "" || in.Buyer.Name == "" {
 		return nil, fmt.Errorf("%w: the buyer's customer id and name are required", ErrInvalid)
 	}
+	if in.Seller.GSTIN == "" {
+		return nil, fmt.Errorf("%w: the seller's GSTIN is required", ErrInvalid)
+	}
 	if in.Number.IsZero() {
 		return nil, fmt.Errorf("%w: invoice_number required (allocate via invoicenumber.Allocator)", ErrInvalid)
 	}
@@ -252,6 +254,9 @@ func New(in NewInput) (*Invoice, error) {
 		tenantID:  in.TenantID,
 		orderID:   in.OrderID,
 		buyer:     in.Buyer,
+		seller:    in.Seller,
+		payment:   in.Payment,
+		terms:     in.Terms,
 		number:    in.Number,
 		lineItems: items,
 		taxLines:  taxes,
@@ -270,6 +275,9 @@ type Snapshot struct {
 	TenantID  tenancy.ID
 	OrderID   order.ID
 	Buyer     Buyer
+	Seller    Seller
+	Payment   Payment
+	Terms     Terms
 	Number    invoicenumber.Number
 	LineItems []quotation.LineItem
 	TaxLines  []TaxLine
@@ -292,6 +300,9 @@ func UnmarshalFromDB(s Snapshot) *Invoice {
 		tenantID:  s.TenantID,
 		orderID:   s.OrderID,
 		buyer:     s.Buyer,
+		seller:    s.Seller,
+		payment:   s.Payment,
+		terms:     s.Terms,
 		number:    s.Number,
 		lineItems: items,
 		taxLines:  taxes,
@@ -312,6 +323,15 @@ func (inv *Invoice) TenantID() tenancy.ID { return inv.tenantID }
 
 // Buyer returns the customer as the invoice was issued to them; it never changes.
 func (inv *Invoice) Buyer() Buyer { return inv.buyer }
+
+// Seller returns the company as it printed itself on the invoice; it never changes.
+func (inv *Invoice) Seller() Seller { return inv.seller }
+
+// Payment returns how the invoice asks to be paid.
+func (inv *Invoice) Payment() Payment { return inv.payment }
+
+// Terms returns the terms printed on the invoice.
+func (inv *Invoice) Terms() Terms { return inv.terms }
 
 // OrderID returns the source order.
 func (inv *Invoice) OrderID() order.ID { return inv.orderID }

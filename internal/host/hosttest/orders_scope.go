@@ -5,6 +5,7 @@ package hosttest
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,10 +13,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identitydb "github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -42,7 +47,7 @@ const httpGSTIN = "29ABCPE1234F1Z5"
 // quotes, only with one (GOR-I2). It also records the company's address in Karnataka when it has none:
 // an invoice needs the company's state (workbook importer Task 4). A fixture shortcut on the company row;
 // the statutory and profile routes have their own tests. A company that already has a GSTIN or an
-// address keeps it.
+// address keeps it. It records a drug licence too: an invoice is refused without one in force.
 func (f HTTPFixture) GstRegister(t *testing.T, tenantID string) {
 	t.Helper()
 	identitytest.EditTenant(t.Context(), t, f.Pool, tenancy.ID(tenantID), func(p *identitydb.UpdateTenantParams) {
@@ -54,6 +59,14 @@ func (f HTTPFixture) GstRegister(t *testing.T, tenantID string) {
 			p.AdminAddressState, p.AdminAddressStateCode, p.AdminAddressPincode = "Karnataka", "KA", "560001"
 		}
 	})
+	l, err := companylicence.New(companylicence.ID(uuid.NewString()), tenancy.ID(tenantID), companylicence.Fields{
+		Forms: []string{"20B", "21B"}, Number: "KA-B1-FIXTURE", IssuingStateCode: "29", ValidFrom: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+	}, companylicence.Author{OperatorPersonID: uuid.NewString()}, time.Now())
+	require.NoError(t, err)
+	err = identityadapters.NewCompanyLicenceRepository(pg.NewTransactor(f.Pool)).Add(t.Context(), l)
+	if !errors.Is(err, companylicence.ErrDuplicate) {
+		require.NoError(t, err)
+	}
 }
 
 // leadFor seeds a lead in the company the token belongs to (read from the token's own tenant claim)

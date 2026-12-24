@@ -61,6 +61,61 @@ func (q *Queries) InsertOrderBatchAllocations(ctx context.Context, arg InsertOrd
 	return err
 }
 
+const listCurrentOrderBatchAllocations = `-- name: ListCurrentOrderBatchAllocations :many
+SELECT product_id, batch_id, quantity, batch_number, expiry_month, manufactured_on, mrp_paise
+FROM   orders.order_batch_allocations
+WHERE  tenant_id = $1
+AND    reservation_request_id = $2
+AND    order_id = $3
+AND    superseded_at IS NULL
+ORDER  BY product_id, expiry_month, batch_id
+`
+
+type ListCurrentOrderBatchAllocationsParams struct {
+	TenantID             pgtype.UUID
+	ReservationRequestID pgtype.UUID
+	OrderID              pgtype.UUID
+}
+
+type ListCurrentOrderBatchAllocationsRow struct {
+	ProductID      pgtype.UUID
+	BatchID        pgtype.UUID
+	Quantity       int64
+	BatchNumber    string
+	ExpiryMonth    string
+	ManufacturedOn pgtype.Date
+	MrpPaise       int64
+}
+
+// The batches of the order's current reservation request, first expiry first; reads the primary key's prefix.
+func (q *Queries) ListCurrentOrderBatchAllocations(ctx context.Context, arg ListCurrentOrderBatchAllocationsParams) ([]ListCurrentOrderBatchAllocationsRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentOrderBatchAllocations, arg.TenantID, arg.ReservationRequestID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentOrderBatchAllocationsRow
+	for rows.Next() {
+		var i ListCurrentOrderBatchAllocationsRow
+		if err := rows.Scan(
+			&i.ProductID,
+			&i.BatchID,
+			&i.Quantity,
+			&i.BatchNumber,
+			&i.ExpiryMonth,
+			&i.ManufacturedOn,
+			&i.MrpPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const supersedeOrderBatchAllocations = `-- name: SupersedeOrderBatchAllocations :exec
 
 UPDATE orders.order_batch_allocations

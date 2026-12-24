@@ -3,7 +3,12 @@ package command_test
 import (
 	"context"
 	"errors"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -28,9 +33,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
-	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 func quoteCommand(tid tenancy.ID, actor memberid.ID) command.CreateQuotationCommand {
@@ -258,7 +260,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.Equal(t, customerLead, packed.CustomerLeadID)
 
 	// Invoice → invoiced + gapless number.
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, invoiceDeps(stockFresh()), now, invID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, invoiceDeps(stockFresh(), orders), now, invID)
 	invRes, err := invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
 		TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor},
 	})
@@ -473,7 +475,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 		return true, nil
 	}))
 	invoices := invoicetest.NewFakeRepository()
-	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now, invID).
+	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), orders), now, invID).
 		Handle(ctx, command.InvoiceOrderCommand{TenantID: tid, OrderID: o.ID(), IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 	require.NoError(t, err)
 	inv, err := invoices.GetByOrderID(ctx, tid, o.ID())

@@ -24,3 +24,13 @@ FROM   ROWS FROM (
            unnest(sqlc.arg('manufactured_ons')::date[]), unnest(sqlc.arg('mrps')::bigint[])
        ) AS a(product_id, batch_id, quantity, batch_number, expiry_month, manufactured_on, mrp_paise)
 ON CONFLICT (tenant_id, reservation_request_id, batch_id) DO NOTHING;
+
+-- name: ListCurrentOrderBatchAllocations :many
+-- The batches of the order's current reservation request, first expiry first; reads the primary key's prefix.
+SELECT product_id, batch_id, quantity, batch_number, expiry_month, manufactured_on, mrp_paise
+FROM   orders.order_batch_allocations
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    reservation_request_id = sqlc.arg('reservation_request_id')
+AND    order_id = sqlc.arg('order_id')
+AND    superseded_at IS NULL
+ORDER  BY product_id, expiry_month, batch_id;

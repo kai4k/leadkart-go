@@ -2,7 +2,12 @@ package command_test
 
 import (
 	"context"
+	"math"
+	"testing"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
@@ -20,9 +25,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
-	"github.com/stretchr/testify/require"
-	"math"
-	"testing"
 )
 
 // settleRig is the cancel rig with the settlement's own books: its ledger, the payments, the advance refunds and the

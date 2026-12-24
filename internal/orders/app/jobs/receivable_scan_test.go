@@ -2,19 +2,21 @@ package jobs_test
 
 import (
 	"context"
-	"github.com/google/uuid"
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
-	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
-	"github.com/stretchr/testify/require"
 	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 type fakePolicy struct{ p commercepolicy.Policy }

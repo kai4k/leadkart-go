@@ -21,6 +21,15 @@ import (
 // Adapter-local DTOs with snake_case tags decouple the stored shape from the
 // domain struct's Go field names (state-based persistence, ADR 0063).
 
+type jsonLineBatch struct {
+	BatchID        string `json:"batch_id"`
+	BatchNumber    string `json:"batch_number"`
+	ExpiryMonth    string `json:"expiry_month"`
+	ManufacturedOn string `json:"manufactured_on,omitempty"`
+	MRPPaise       int64  `json:"mrp_paise"`
+	Quantity       int64  `json:"quantity"`
+}
+
 type jsonLineItem struct {
 	ProductID      string `json:"product_id"`
 	SKU            string `json:"sku"`
@@ -33,6 +42,8 @@ type jsonLineItem struct {
 	GstRateBps     int32  `json:"gst_rate_bps"`
 	HSN            string `json:"hsn"`
 	RateOverridden bool   `json:"rate_overridden,omitempty"`
+	// Batches are on invoice lines only.
+	Batches []jsonLineBatch `json:"batches,omitzero"`
 }
 
 // jsonTaxBasis is a revision's company state, place of supply and round-off rule (PUR-I26, GOR-I1).
@@ -106,7 +117,12 @@ func unmarshalCreditLines(raw []byte) ([]creditnote.Line, error) {
 }
 
 func lineItemToJSON(li quotation.LineItem) jsonLineItem {
+	var batches []jsonLineBatch
+	for _, b := range li.Batches {
+		batches = append(batches, jsonLineBatch(b))
+	}
 	return jsonLineItem{
+		Batches:   batches,
 		ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 		Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 		ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
@@ -115,7 +131,12 @@ func lineItemToJSON(li quotation.LineItem) jsonLineItem {
 }
 
 func lineItemFromJSON(j jsonLineItem) quotation.LineItem {
+	var batches []quotation.LineBatch
+	for _, b := range j.Batches {
+		batches = append(batches, quotation.LineBatch(b))
+	}
 	return quotation.LineItem{
+		Batches:   batches,
 		ProductID: j.ProductID, SKU: j.SKU, Description: j.Description,
 		Quantity: j.Quantity, UnitMrpPaise: j.UnitMrpPaise,
 		ListRatePaise: j.ListRatePaise, DiscountBps: j.DiscountBps,

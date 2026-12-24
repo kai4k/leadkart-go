@@ -3,7 +3,12 @@ package command_test
 import (
 	"context"
 	"errors"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -18,9 +23,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
-	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 // packedOrder is a packed order (the step before its invoice) and its customer lead.
@@ -41,7 +43,7 @@ func issueWith(t *testing.T, parties quotationtest.SupplyStates, stock *fakeStoc
 	t.Helper()
 	orders, tid, orderID, actor, lead := packedOrder(t)
 	invoices := invoicetest.NewFakeRepository()
-	deps := invoiceDeps(stock)
+	deps := invoiceDeps(stock, orders)
 	deps.Parties = parties
 	_, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), deps, now, invID).
 		Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
@@ -118,7 +120,7 @@ func TestInvoiceOrder_NumbersInTheFinancialYearOfTheISTBusinessDay(t *testing.T)
 	}))
 	firstMinutesOfApril := func() time.Time { return time.Date(2027, time.March, 31, 18, 40, 0, 0, time.UTC) }
 	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(),
-		invoiceDeps(stockFresh()), firstMinutesOfApril, invID)
+		invoiceDeps(stockFresh(), orders), firstMinutesOfApril, invID)
 
 	res, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 
@@ -138,7 +140,7 @@ func TestInvoiceOrder_RefusesAnOrderHoldingExpiredStockHoweverLateItIsAsked(t *t
 	}))
 	invoices := invoicetest.NewFakeRepository()
 	guard := &fakeStockGuard{expired: true} // the printed month ended after the pack
-	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(guard), now, invID)
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(guard, orders), now, invID)
 
 	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 
@@ -159,7 +161,7 @@ func TestInvoiceOrder_FailsWhenTheStockGuardCannotAnswer(t *testing.T) {
 		TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
 	}))
 	boom := errors.New("inventory down")
-	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(&fakeStockGuard{err: boom}), now, invID)
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(&fakeStockGuard{err: boom}, orders), now, invID)
 
 	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 
@@ -194,8 +196,9 @@ func (g *fakeStockGuard) HeldBatchMissingForInvoice(context.Context, tenancy.ID,
 
 // invoiceDeps are the invoice guards: stock (expiry and MRP) and the default parties (a registered
 // company and a customer, both with their states).
-func invoiceDeps(stock *fakeStockGuard) command.InvoiceOrderDeps {
-	return command.InvoiceOrderDeps{Stock: stock, HeldGaps: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30(), Events: &fakeEnqueuer{}}
+func invoiceDeps(stock *fakeStockGuard, orders order.Repository) command.InvoiceOrderDeps {
+	return command.InvoiceOrderDeps{Stock: stock, HeldGaps: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30(), Events: &fakeEnqueuer{},
+		Blocks: invoicetest.Parties{}, Batches: invoicetest.Batches{Orders: orders}}
 }
 
 // fakeTerms is the company's credit terms and business-day offset, fixed.
