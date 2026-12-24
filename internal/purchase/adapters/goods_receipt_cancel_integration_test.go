@@ -131,6 +131,8 @@ func TestGoodsReceiptRepository_TheSameDeliveryIsBookedOnce(t *testing.T) {
 	require.NoError(t, err)
 
 	var dup *goodsreceipt.DuplicateError
-	require.ErrorAs(t, repo.Add(t.Context(), again), &dup)
+	err = repo.Add(t.Context(), again)
+	require.ErrorIs(t, err, goodsreceipt.ErrDuplicate)
+	require.ErrorAs(t, err, &dup)
 	require.Equal(t, int64(1), dup.NumberSeq)
 }

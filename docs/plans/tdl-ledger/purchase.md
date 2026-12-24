@@ -76,7 +76,7 @@ internal/purchase/adapters/debit_note_round_off_integration_test.go | keep | rea
 internal/purchase/adapters/document_lists_integration_test.go | new | list filters, search, payment list sort/filter/cursor (replaces ports list_filters, _ListSearch, credit list) | -
 internal/purchase/adapters/due_scan_jobwork_integration_test.go | keep | real SQL / constraint / race proof | -
 internal/purchase/adapters/fixture_integration_test.go | keep | test support | -
-internal/purchase/adapters/goods_receipt_cancel_integration_test.go | keep | real SQL / constraint / race proof | -
+internal/purchase/adapters/goods_receipt_cancel_integration_test.go | keep | real SQL / constraint / race proof; TheSameDeliveryIsBookedOnce raises goodsreceipt.ErrDuplicate from uq_purchase_grn_keys_live (sabotage-checked) | -
 internal/purchase/adapters/import_credits_integration_test.go | keep (proofs added) | failed second batch, racing payment (ports import_credits) | -
 internal/purchase/adapters/list_pages_explain_integration_test.go | keep | query-plan gate on the real schema | -
 internal/purchase/adapters/list_status_filters_explain_integration_test.go | keep | query-plan gate on the real schema | -
