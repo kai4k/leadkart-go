@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
@@ -63,6 +64,12 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		permission.IdentityPermissions.Inventory.Stock.Manage)
 	stockManage := authn.RequirePermission(verifier, stampValidator,
 		permission.IdentityPermissions.Inventory.Stock.Manage)
+	stockApprove := authn.RequirePermission(verifier, stampValidator,
+		permission.IdentityPermissions.Inventory.Stock.Approve)
+	stockChangeRead := authn.RequireAnyPermission(verifier, stampValidator,
+		permission.IdentityPermissions.Inventory.Stock.Read,
+		permission.IdentityPermissions.Inventory.Stock.Manage,
+		permission.IdentityPermissions.Inventory.Stock.Approve)
 	// ----- Products -----------------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/products",
 		catalogManage(handleCreateProduct(log, a)))
@@ -98,6 +105,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockRead(handleGetBatch(log, a)))
 	mux.Handle("PATCH /api/v1/inventory/batches/{batchId}",
 		stockManage(handleFillBatch(log, a)))
+
+	// ----- Write-off and adjustment requests (two people) ----------------------
+	mux.Handle("POST /api/v1/inventory/adjustment-requests", authn.RejectTenantScope(stockManage(handleRequestStockChange(log, a))))
+	mux.Handle("GET /api/v1/inventory/adjustment-requests", authn.RejectTenantScope(stockChangeRead(handleListStockChanges(log, a))))
+	mux.Handle("GET /api/v1/inventory/adjustment-requests/{requestId}", authn.RejectTenantScope(stockChangeRead(handleGetStockChange(log, a))))
+	mux.Handle("POST /api/v1/inventory/adjustment-requests/{requestId}/approve", authn.RejectTenantScope(stockApprove(handleDecideStockChange(log, a, approveStockChange))))
+	mux.Handle("POST /api/v1/inventory/adjustment-requests/{requestId}/reject", authn.RejectTenantScope(stockApprove(handleDecideStockChange(log, a, rejectStockChange))))
+	mux.Handle("POST /api/v1/inventory/adjustment-requests/{requestId}/cancel", authn.RejectTenantScope(stockManage(handleDecideStockChange(log, a, withdrawStockChange))))
 
 	// ----- Stock movements ---------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/corrections",
@@ -702,6 +717,9 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		switch {
+		case errors.Is(err, stockchange.ErrApprovalRequired):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeApprovalRequired, err.Error())
+			return
 		case errors.Is(err, batch.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "batch not found")
 			return

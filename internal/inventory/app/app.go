@@ -28,6 +28,9 @@ type Commands struct {
 	ReactivateProduct command.ReactivateProductHandler
 	AddBatch          command.AddBatchHandler
 	LogStockMovement  command.LogStockMovementHandler
+	// RequestStockChange and DecideStockChange are the two-person write-off and adjustment.
+	RequestStockChange command.RequestStockChangeHandler
+	DecideStockChange  command.DecideStockChangeHandler
 	// CorrectBatch changes printed details typed wrong on a batch not yet committed.
 	CorrectBatch command.CorrectBatchHandler
 	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
@@ -59,8 +62,10 @@ type Queries struct {
 	FefoBatches              query.FefoBatchesHandler
 	ListProductCategories    query.ListProductCategoriesHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
-	ScheduleUsage query.ScheduleUsageHandler
-	GetPolicy     query.GetPolicyHandler
+	ScheduleUsage    query.ScheduleUsageHandler
+	GetPolicy        query.GetPolicyHandler
+	GetStockChange   query.GetStockChangeHandler
+	ListStockChanges query.ListStockChangesHandler
 	// JudgeReceipt answers which lines of a goods receipt Inventory would refuse, by the rule the receipt
 	// step runs (design X4E §3). Purchase asks it before it posts.
 	JudgeReceipt query.JudgeReceiptHandler

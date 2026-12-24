@@ -6590,8 +6590,10 @@ paths:
         on a batch past its printed expiry month), conflict (concurrent
         modification after retry cap).
 
-        Accepted types: `inbound`, `outbound`, `adjustment`, `quarantine`,
-        `release_quarantine`, `write_off` and `return_to_maker`.
+        Accepted types: `inbound`, `outbound`, `quarantine`,
+        `release_quarantine` and `return_to_maker`. `write_off` and
+        `adjustment` need a second person: here they are 409
+        `approval_required`; ask with `POST /api/v1/inventory/adjustment-requests`.
         `reservation` and `release` belong to the order saga; asking for
         them (or any other type) is `422 invalid_movement_type`, nothing
         written.
@@ -6615,7 +6617,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Insufficient stock / batch expired / concurrency conflict
+          description: "`approval_required` (a write-off or adjustment) / insufficient stock / batch expired / concurrency conflict"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -6648,8 +6650,144 @@ paths:
               schema: { $ref: '#/components/schemas/ListMovementsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-  # ===== CRM ============================================================
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/inventory/adjustment-requests:
+    post:
+      tags: [inventory]
+      summary: Ask to write stock off or adjust it
+      description: |
+        Requires `inventory.stock.manage`. Records the request; no stock moves until another member approves it.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestStockChangeRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The new request's id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedStockChangeResponse' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: "`validation_failed`, `direction_required`, `invalid_direction` or `direction_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    get:
+      tags: [inventory]
+      summary: List write-off and adjustment requests (cursor-paginated)
+      description: |
+        Requires `inventory.stock.read`, `inventory.stock.manage` or `inventory.stock.approve`.
+        `box=mine` (default) is the caller's own requests, newest first; `box=to_decide` is the pending
+        requests of others, oldest first, and needs `inventory.stock.approve`.
+      parameters:
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, to_decide] } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [pending, approved, rejected, withdrawn] } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Page of requests
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListStockChangesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+  /api/v1/inventory/adjustment-requests/{requestId}:
+    get:
+      tags: [inventory]
+      summary: Read one write-off or adjustment request
+      description: |
+        Requires `inventory.stock.read`, `inventory.stock.manage` or `inventory.stock.approve`.
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockChangeDto' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/inventory/adjustment-requests/{requestId}/approve:
+    post:
+      tags: [inventory]
+      summary: Approve a write-off or adjustment
+      description: |
+        Requires `inventory.stock.approve`. Applies the movement in the same transaction; the ledger names the requester.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The request after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockChangeDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { description: "`forbidden`, or `own_request` (nobody decides their own request; only the requester cancels)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined` or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`, or `missing_field` as for a movement", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/inventory/adjustment-requests/{requestId}/reject:
+    post:
+      tags: [inventory]
+      summary: Reject a write-off or adjustment
+      description: |
+        Requires `inventory.stock.approve`. No stock moves.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectStockChangeRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The request after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockChangeDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { description: "`forbidden`, or `own_request` (nobody decides their own request; only the requester cancels)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined` or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`, or `missing_field` as for a movement", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/inventory/adjustment-requests/{requestId}/cancel:
+    post:
+      tags: [inventory]
+      summary: Withdraw your own pending request
+      description: |
+        Requires `inventory.stock.manage`. No stock moves.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The request after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockChangeDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { description: "`forbidden`, or `own_request` (nobody decides their own request; only the requester cancels)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined` or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`, or `missing_field` as for a movement", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  # ===== CRM ============================================================
   /api/v1/crm/leads:
     post:
       tags: [crm]
@@ -20286,11 +20424,74 @@ components:
       type: object
       required: [type, quantity, reason]
       properties:
-        type:             { type: string, enum: [inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker], description: 'Request-only enum: the types a caller may log. `quarantine` sets free units apart as "Not for sale" (never available or shippable); `release_quarantine` returns them (refused once the printed expiry month is over); `write_off` and `return_to_maker` take quarantined units out of on hand (write-off: destroyed or disposed of; return to the maker: sent back to the manufacturer; both are state changes: the batch and every ledger row stay; 409 `insufficient_quarantined` when asked for more than is set apart; both are allowed past the printed expiry). `outbound` is refused once the batch is past its PRINTED expiry (409 `batch_expired`): expired stock is never shipped, whoever reserved it. `reservation` and `release` belong to the order saga; they appear in the movement ledger READ shape (`MovementDto.type`) but are refused here with 422 invalid_movement_type, like any other value.' }
-        quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type, and explicit in `direction` for an adjustment.' }
-        direction:        { type: string, enum: [up, down], description: 'C-6: REQUIRED when `type` is `adjustment` (422 `direction_required`; any other value is 422 `invalid_direction`), refused for every other type (422 `direction_not_allowed`). `up` adds `quantity` to the batch, `down` takes it away under the same rule as stock out (409 `insufficient_stock` below the units held by reservations and quarantine).' }
+        type:             { type: string, enum: [inbound, outbound, quarantine, release_quarantine, return_to_maker], description: 'Request-only enum: the types a caller may log directly (`write_off` and `adjustment` are 409 `approval_required`: use `/inventory/adjustment-requests`). `quarantine` sets free units apart as "Not for sale" (never available or shippable); `release_quarantine` returns them (refused once the printed expiry month is over); `write_off` and `return_to_maker` take quarantined units out of on hand (write-off: destroyed or disposed of; return to the maker: sent back to the manufacturer; both are state changes: the batch and every ledger row stay; 409 `insufficient_quarantined` when asked for more than is set apart; both are allowed past the printed expiry). `outbound` is refused once the batch is past its PRINTED expiry (409 `batch_expired`): expired stock is never shipped, whoever reserved it. `reservation` and `release` belong to the order saga; they appear in the movement ledger READ shape (`MovementDto.type`) but are refused here with 422 invalid_movement_type, like any other value.' }
+        quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type.' }
         reason:           { type: string, minLength: 1, maxLength: 500 }
         source_reference: { type: string, maxLength: 200 }
+
+    RequestStockChangeRequest:
+      type: object
+      required: [batch_id, type, quantity, reason]
+      properties:
+        batch_id:  { type: string, format: uuid }
+        type:      { type: string, enum: [write_off, adjustment] }
+        direction: { type: string, enum: [up, down], description: 'Required for an adjustment, refused for a write-off.' }
+        quantity:  { type: integer, format: int64, minimum: 1 }
+        reason:    { type: string, minLength: 1, maxLength: 500 }
+
+    RejectStockChangeRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    CreatedStockChangeResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    StockChangeDto:
+      type: object
+      required: [id, state, type, quantity, reason, batch, product, requested_by_name, requested_by_me, requested_at]
+      properties:
+        id:        { type: string, format: uuid }
+        state:     { type: string, enum: [pending, approved, rejected, withdrawn] }
+        type:      { type: string, enum: [write_off, adjustment] }
+        direction: { type: string, enum: [up, down] }
+        quantity:  { type: integer, format: int64, minimum: 1 }
+        reason:    { type: string }
+        batch:
+          type: object
+          required: [id, number, expiry_date]
+          properties:
+            id:          { type: string, format: uuid }
+            number:      { type: string }
+            expiry_date: { type: string, format: date }
+        product:
+          type: object
+          required: [id, name, sku]
+          properties:
+            id:   { type: string, format: uuid }
+            name: { type: string }
+            sku:  { type: string }
+        value_at_cost_paise: { type: integer, format: int64, description: 'Only for callers with `purchase.bills.read`, and only when the cost is known.' }
+        requested_by_name:   { type: string }
+        requested_by_me:     { type: boolean }
+        requested_at:        { type: string, format: date-time }
+        decided_by_name:     { type: string }
+        decided_at:          { type: string, format: date-time }
+        decision_reason:     { type: string }
+
+    ListStockChangesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/StockChangeDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
 
     LogMovementResponse:
       type: object

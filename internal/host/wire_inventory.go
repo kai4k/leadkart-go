@@ -15,6 +15,7 @@ import (
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
@@ -39,6 +40,7 @@ func WireInventory(deps Deps) inventoryapp.Application {
 	productReader := inventoryadapters.NewProductReader(pool, tx)
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
+	changes := inventoryadapters.NewStockChangeRepository(pool, tx)
 	// The company expiry rule (business day, cut-off, the one SQL bound) is read
 	// from the Inventory replica of the policy; it joins the caller transaction.
 	policyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
@@ -47,6 +49,7 @@ func WireInventory(deps Deps) inventoryapp.Application {
 	newProductID := func() product.ID { return product.ID(ids.NewV7().String()) }
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
+	newChangeID := func() stockchange.ID { return stockchange.ID(ids.NewV7().String()) }
 
 	inventory := inventoryapp.Application{
 		Commands: inventoryapp.Commands{
@@ -58,10 +61,12 @@ func WireInventory(deps Deps) inventoryapp.Application {
 			BulkProductState: inventorycommand.NewBulkProductStateHandler(
 				inventorycommand.NewDeactivateProductHandler(products, time.Now),
 				inventorycommand.NewReactivateProductHandler(products, time.Now)),
-			AddBatch:         inventorycommand.NewAddBatchHandler(tx, products, batches, movements, policyReplica, time.Now, newBatchID, newMovementID),
-			LogStockMovement: inventorycommand.NewLogStockMovementHandler(tx, batches, movements, policyReplica, time.Now, newMovementID),
-			CorrectBatch:     inventorycommand.NewCorrectBatchHandler(batches, policyReplica, time.Now),
-			FillBatch:        inventorycommand.NewFillBatchHandler(batches, policyReplica, time.Now),
+			AddBatch:           inventorycommand.NewAddBatchHandler(tx, products, batches, movements, policyReplica, time.Now, newBatchID, newMovementID),
+			LogStockMovement:   inventorycommand.NewLogStockMovementHandler(tx, batches, movements, policyReplica, time.Now, newMovementID),
+			RequestStockChange: inventorycommand.NewRequestStockChangeHandler(batches, changes, time.Now, newChangeID),
+			DecideStockChange:  inventorycommand.NewDecideStockChangeHandler(tx, changes, batches, movements, policyReplica, time.Now, newMovementID),
+			CorrectBatch:       inventorycommand.NewCorrectBatchHandler(batches, policyReplica, time.Now),
+			FillBatch:          inventorycommand.NewFillBatchHandler(batches, policyReplica, time.Now),
 		},
 		Queries: inventoryapp.Queries{
 			GetProduct:               inventoryquery.NewGetProductHandler(productReader, policyReplica, time.Now),
@@ -76,6 +81,8 @@ func WireInventory(deps Deps) inventoryapp.Application {
 			FefoBatches:              inventoryquery.NewFefoBatchesHandler(batches, policyReplica, time.Now),
 			ListProductCategories:    inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(pool)),
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
+			GetStockChange:           inventoryquery.NewGetStockChangeHandler(inventoryadapters.NewStockChangeReader(pool, tx), bridges.NewMemberNames(tx)),
+			ListStockChanges:         inventoryquery.NewListStockChangesHandler(inventoryadapters.NewStockChangeReader(pool, tx), bridges.NewMemberNames(tx)),
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 			// JudgeReceipt answers, before a goods receipt is posted, which lines Inventory would refuse (X4E).
 			JudgeReceipt: inventoryquery.NewJudgeReceiptHandler(inventoryadapters.NewReceiptFactsReader(tx, products, batches), policyReplica, time.Now),

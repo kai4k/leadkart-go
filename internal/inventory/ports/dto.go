@@ -404,6 +404,12 @@ const (
 	ErrCodeUnauthenticated     = "unauthenticated"
 	ErrCodeForbidden           = "forbidden"
 	ErrCodeInsufficientStock   = "insufficient_stock"
+	// ErrCodeApprovalRequired: a write-off or adjustment was logged directly.
+	ErrCodeApprovalRequired = "approval_required"
+	// ErrCodeOwnRequest: a requester tried to decide their own request.
+	ErrCodeOwnRequest = "own_request"
+	// ErrCodeRequestNotPending: the request is already decided.
+	ErrCodeRequestNotPending = "request_not_pending"
 	// ErrCodeInsufficientQuarantined: a release or write-off asked for more
 	// quarantined units than the batch holds.
 	ErrCodeInsufficientQuarantined = "insufficient_quarantined"

@@ -268,9 +268,7 @@ func TestLogStockMovement_AdjustmentDirection(t *testing.T) {
 			b := seedBatch(t, batches, p, actor, "LOT-ADJ")
 			require.NoError(t, b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow))
 			_ = b.PullEvents()
-			h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
-
-			out, err := h.Handle(t.Context(), command.LogStockMovementCommand{
+			err := approved(t, batches, movements, command.LogStockMovementCommand{
 				TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementAdjustment,
 				Quantity: 30, Direction: tc.direction, Reason: "stock count",
 			})
@@ -281,8 +279,9 @@ func TestLogStockMovement_AdjustmentDirection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.wantOnHand, out.QuantityOnHandAfter)
+			require.Len(t, movements.Movements, 1)
 			for _, m := range movements.Movements {
+				require.Equal(t, tc.wantOnHand, m.QuantityOnHandAfter())
 				require.Equal(t, tc.wantLedger, m.Quantity(), "the ledger row carries the signed count")
 				require.Equal(t, tc.direction, batch.DirectionOfLedger(batch.MovementAdjustment, m.Quantity()), "the read side derives the same direction")
 			}
@@ -298,8 +297,7 @@ func TestLogStockMovement_AdjustmentDownBelowTheHeldUnitsIsInsufficientStock(t *
 	b := seedBatch(t, batches, p, actor, "LOT-ADJ2")
 	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 10, fixedNow, fixedNow))
 	_ = b.PullEvents()
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
-	_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
+	err := approved(t, batches, movements, command.LogStockMovementCommand{
 		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementAdjustment,
 		Quantity: 11, Direction: batch.DirectionDown, Reason: "recount",
 	})
@@ -392,9 +390,13 @@ func TestLogStockMovementHandler_ABatchWithoutItsNumberNeverLeavesAsASale(t *tes
 	b := seedNumberless(t, batches, p, actor, "1001|||", 10)
 	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 	log := func(mt batch.MovementType, dir batch.Direction) error {
-		_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
+		cmd := command.LogStockMovementCommand{
 			TenantID: p.TenantID(), BatchID: b.ID(), ActorMembershipID: actor, Type: mt, Direction: dir, Quantity: 1, Reason: "count",
-		})
+		}
+		if mt == batch.MovementAdjustment {
+			return approved(t, batches, movements, cmd)
+		}
+		_, err := h.Handle(t.Context(), cmd)
 		return err
 	}
 

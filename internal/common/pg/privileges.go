@@ -43,6 +43,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900004_platform_lead_discount_rule_kept.sql",
 	"20261231900006_dispatch_order_invoices.sql",
 	"20261231900007_orders_schemes.sql",
+	"20261231900009_inventory_stock_change_requests_grants.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -121,6 +122,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"identity.membership_logins": {"SELECT", "INSERT", "UPDATE"},
 		// Inventory's saga decision ledger is append-only: a request is decided once and never changed (design X4E §1).
 		"inventory.stock_requests": {"SELECT", "INSERT"},
+		// A write-off or adjustment request is decided once and never deleted.
+		"inventory.stock_change_requests": {"SELECT", "INSERT", "UPDATE"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
 		// An impersonation session is ended, never deleted (production lane Task 12).

@@ -29,7 +29,7 @@ func TestHTTP_Inventory_ProductLedgerAdjustmentDirectionAndHeldBack(t *testing.T
 
 	move := func(batch string, body map[string]any) hosttest.HttpResp {
 		t.Helper()
-		return f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batch+"/movements", tok, body)
+		return hosttest.InvMoveBody(t, f, tok, batch, body)
 	}
 
 	// C-6: an adjustment needs a direction; up adds, down takes away, the DTO says which

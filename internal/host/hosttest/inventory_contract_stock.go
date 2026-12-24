@@ -45,7 +45,7 @@ func InvBatchWithStock(t *testing.T, f HTTPFixture, tok, productID, number strin
 		t.Fatalf("add batch %s: status %d body %s", number, resp.Status, resp.Body)
 	}
 	id, _ := InvObj(t, resp.Body)["batch_id"].(string)
-	resp = f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+id+"/movements", tok, InvMovementBody(moveType, qty, "test stock"))
+	resp = InvMoveBody(t, f, tok, id, InvMovementBody(moveType, qty, "test stock"))
 	if resp.Status != http.StatusCreated {
 		t.Fatalf("stock batch %s: status %d body %s", number, resp.Status, resp.Body)
 	}

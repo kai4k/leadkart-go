@@ -3,6 +3,7 @@
 package hosttest
 
 import (
+	"maps"
 	"net/http"
 	"strconv"
 	"testing"
@@ -12,13 +13,37 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	csports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 )
 
 func InvMove(t *testing.T, f HTTPFixture, tok, batchID, kind string, qty int) HttpResp {
 	t.Helper()
-	return f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok,
-		InvMovementBody(kind, qty, "http "+kind))
+	return InvMoveBody(t, f, tok, batchID, InvMovementBody(kind, qty, "http "+kind))
+}
+
+// InvMoveBody logs a movement. A write-off or adjustment needs two people, so tok asks and a new
+// Accounts Manager approves; success answers 201 like a direct movement, else the refusing response.
+func InvMoveBody(t *testing.T, f HTTPFixture, tok, batchID string, body map[string]any) HttpResp {
+	t.Helper()
+	if body["type"] != "write_off" && body["type"] != "adjustment" {
+		return f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok, body)
+	}
+	body = maps.Clone(body)
+	body["batch_id"] = batchID
+	asked := f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/adjustment-requests", tok, body)
+	if asked.Status != http.StatusCreated {
+		return asked
+	}
+	m := f.CreateMember(t, RegisteredTenant{AccessToken: tok}, "stockapprover")
+	f.AssignRole(t, tok, m.MembershipID, f.RoleIDByName(t, tok, role.SystemRoles.Tenant.AccountsManager))
+	id, _ := InvObj(t, asked.Body)["id"].(string)
+	r := f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/adjustment-requests/"+id+"/approve",
+		f.LoginToken(t, m.Email, m.Password), nil)
+	if r.Status == http.StatusOK {
+		r.Status = http.StatusCreated
+	}
+	return r
 }
 
 // httpRate adds a rate to the company GST list (the company confirms it by name) and

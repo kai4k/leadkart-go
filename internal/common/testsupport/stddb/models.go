@@ -1092,6 +1092,24 @@ type InventoryProductStockFact struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+// Write-off and adjustment requests awaiting a second person. Never deleted; tenant-scoped, FORCE RLS.
+type InventoryStockChangeRequest struct {
+	ID                      string
+	TenantID                string
+	BatchID                 string
+	Type                    string
+	Direction               string
+	Quantity                int64
+	Reason                  string
+	State                   string
+	RequestedByMembershipID string
+	RequestedAt             pgtype.Timestamptz
+	DecidedByMembershipID   pgtype.UUID
+	DecidedAt               pgtype.Timestamptz
+	DecisionReason          string
+	MovementID              pgtype.UUID
+}
+
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).
 type InventoryStockMovement struct {
 	ID                  string

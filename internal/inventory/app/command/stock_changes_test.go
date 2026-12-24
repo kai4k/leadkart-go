@@ -1,0 +1,85 @@
+package command_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement/stockmovementtest"
+)
+
+type fakeChanges struct{ c *stockchange.Change }
+
+func (f *fakeChanges) Add(_ context.Context, c *stockchange.Change) error { f.c = c; return nil }
+
+func (f *fakeChanges) UpdateByID(_ context.Context, _ tenancy.ID, id stockchange.ID, fn func(*stockchange.Change) (bool, error)) error {
+	if f.c == nil || f.c.ID() != id {
+		return stockchange.ErrNotFound
+	}
+	draft := stockchange.UnmarshalChangeFromDB(f.c.Snapshot())
+	save, err := fn(draft)
+	if err == nil && save {
+		f.c = draft
+	}
+	return err
+}
+
+// approved runs cmd the only way a write-off or adjustment can happen: requested by cmd's actor, approved
+// by a second member.
+func approved(t *testing.T, batches *batchtest.FakeRepository, movements *stockmovementtest.FakeRepository, cmd command.LogStockMovementCommand) error {
+	t.Helper()
+	changes := &fakeChanges{}
+	now := func() time.Time { return fixedNow }
+	id, err := command.NewRequestStockChangeHandler(batches, changes, now, func() stockchange.ID { return "change-1" }).
+		Handle(t.Context(), command.RequestStockChangeCommand{
+			TenantID: cmd.TenantID, ActorID: cmd.ActorMembershipID, BatchID: cmd.BatchID, Type: cmd.Type,
+			Direction: cmd.Direction, Quantity: cmd.Quantity, Reason: cmd.Reason,
+		})
+	if err != nil {
+		return err
+	}
+	return command.NewDecideStockChangeHandler(&fakeUoW{}, changes, batches, movements, policytest.Default(), now, testNewMovementID).
+		Handle(t.Context(), command.DecideStockChangeCommand{Decision: command.ApproveStockChange, TenantID: cmd.TenantID, ActorID: newMembershipID(t), ID: id})
+}
+
+func TestStockChange_NothingMovesUntilASecondMemberApproves(t *testing.T) {
+	t.Parallel()
+	batches, movements, changes := newFakeBatchRepo(), newFakeMovementRepo(), &fakeChanges{}
+	tid, actor := newTenantID(t), newMembershipID(t)
+	p := seedProduct(t, newFakeProductRepo(), tid, actor, "CHG")
+	b := seedBatch(t, batches, p, actor, "LOT-CHG")
+	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow))
+	now := func() time.Time { return fixedNow }
+
+	direct := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), now, testNewMovementID)
+	_, err := direct.Handle(t.Context(), command.LogStockMovementCommand{
+		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementAdjustment,
+		Direction: batch.DirectionDown, Quantity: 30, Reason: "count",
+	})
+	require.ErrorIs(t, err, stockchange.ErrApprovalRequired)
+
+	id, err := command.NewRequestStockChangeHandler(batches, changes, now, func() stockchange.ID { return "change-1" }).
+		Handle(t.Context(), command.RequestStockChangeCommand{
+			TenantID: tid, ActorID: actor, BatchID: b.ID(), Type: batch.MovementAdjustment,
+			Direction: batch.DirectionDown, Quantity: 30, Reason: "count",
+		})
+	require.NoError(t, err)
+	decide := command.NewDecideStockChangeHandler(&fakeUoW{}, changes, batches, movements, policytest.Default(), now, testNewMovementID)
+	require.ErrorIs(t, decide.Handle(t.Context(), command.DecideStockChangeCommand{Decision: command.ApproveStockChange, TenantID: tid, ActorID: actor, ID: id}), stockchange.ErrOwnRequest)
+	require.Empty(t, movements.Movements)
+
+	require.NoError(t, decide.Handle(t.Context(), command.DecideStockChangeCommand{Decision: command.ApproveStockChange, TenantID: tid, ActorID: newMembershipID(t), ID: id}))
+	require.Len(t, movements.Movements, 1)
+	for _, m := range movements.Movements {
+		require.Equal(t, int64(-30), m.Quantity())
+		require.Equal(t, int64(70), m.QuantityOnHandAfter())
+	}
+}

@@ -1,0 +1,145 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+)
+
+// RequestStockChangeCommand asks to write stock off or adjust it. Nothing moves yet.
+type RequestStockChangeCommand struct {
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
+	BatchID   batch.ID
+	Type      batch.MovementType
+	Direction batch.Direction
+	Quantity  int64
+	Reason    string
+}
+
+// RequestStockChangeHandler records a request for another member to decide.
+type RequestStockChangeHandler struct {
+	batches batch.Repository
+	changes stockchange.Repository
+	now     func() time.Time
+	newID   func() stockchange.ID
+}
+
+// NewRequestStockChangeHandler wires the handler.
+func NewRequestStockChangeHandler(batches batch.Repository, changes stockchange.Repository, now func() time.Time, newID func() stockchange.ID) RequestStockChangeHandler {
+	if batches == nil || changes == nil || now == nil || newID == nil {
+		panic("command: NewRequestStockChangeHandler needs batches, requests, clock and id factory")
+	}
+	return RequestStockChangeHandler{batches: batches, changes: changes, now: now, newID: newID}
+}
+
+// Handle records the request and returns its id, or [batch.ErrNotFound].
+func (h RequestStockChangeHandler) Handle(ctx context.Context, cmd RequestStockChangeCommand) (stockchange.ID, error) {
+	c, err := stockchange.New(stockchange.Snapshot{
+		ID: h.newID(), TenantID: cmd.TenantID, BatchID: cmd.BatchID, Type: cmd.Type, Direction: cmd.Direction,
+		Quantity: cmd.Quantity, Reason: cmd.Reason, RequestedBy: cmd.ActorID,
+	}, h.now())
+	if err != nil {
+		return "", err
+	}
+	if _, err := h.batches.GetByID(ctx, cmd.TenantID, cmd.BatchID); err != nil {
+		return "", fmt.Errorf("request stock change: %w", err)
+	}
+	if err := h.changes.Add(ctx, c); err != nil {
+		return "", fmt.Errorf("request stock change: %w", err)
+	}
+	return c.ID(), nil
+}
+
+// StockChangeDecision is what a member does with a pending request.
+type StockChangeDecision int
+
+// The three decisions.
+const (
+	ApproveStockChange StockChangeDecision = iota + 1
+	RejectStockChange
+	WithdrawStockChange
+)
+
+// DecideStockChangeCommand names a pending request, who acts on it and how. Reason is for a rejection.
+type DecideStockChangeCommand struct {
+	TenantID tenancy.ID
+	ActorID  memberid.ID
+	ID       stockchange.ID
+	Decision StockChangeDecision
+	Reason   string
+}
+
+// DecideStockChangeHandler approves, rejects or withdraws a request.
+type DecideStockChangeHandler struct {
+	uow           pg.UnitOfWork
+	changes       stockchange.Repository
+	batches       batch.Repository
+	movements     stockmovement.Repository
+	policy        PolicyReader
+	now           func() time.Time
+	newMovementID func() stockmovement.ID
+}
+
+// NewDecideStockChangeHandler wires the handler.
+func NewDecideStockChangeHandler(uow pg.UnitOfWork, changes stockchange.Repository, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) DecideStockChangeHandler {
+	if uow == nil || changes == nil || batches == nil || movements == nil || policy == nil || now == nil || newMovementID == nil {
+		panic("command: NewDecideStockChangeHandler needs every dependency")
+	}
+	return DecideStockChangeHandler{uow: uow, changes: changes, batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}
+}
+
+// Handle approves, rejects or withdraws the request.
+func (h DecideStockChangeHandler) Handle(ctx context.Context, cmd DecideStockChangeCommand) error {
+	switch cmd.Decision {
+	case ApproveStockChange:
+		return h.approve(ctx, cmd)
+	case RejectStockChange:
+		return h.decide(ctx, cmd, func(c *stockchange.Change) error { return c.Reject(cmd.ActorID, cmd.Reason, h.now()) })
+	case WithdrawStockChange:
+		return h.decide(ctx, cmd, func(c *stockchange.Change) error { return c.Withdraw(cmd.ActorID, h.now()) })
+	}
+	return fmt.Errorf("%w: decision %d", stockchange.ErrInvalid, cmd.Decision)
+}
+
+// approve applies the movement and records the decision in one transaction: a movement the batch refuses
+// leaves the request pending.
+func (h DecideStockChangeHandler) approve(ctx context.Context, cmd DecideStockChangeCommand) error {
+	now := h.now()
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, now)
+	if err != nil {
+		return fmt.Errorf("approve stock change: %w", err)
+	}
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		movementID := h.newMovementID()
+		return h.changes.UpdateByID(ctx, cmd.TenantID, cmd.ID, func(c *stockchange.Change) (bool, error) {
+			if err := c.Approve(cmd.ActorID, movementID.String(), now); err != nil {
+				return false, err
+			}
+			s := c.Snapshot()
+			if _, err := applyMovement(ctx, h.batches, h.movements, LogStockMovementCommand{
+				TenantID: cmd.TenantID, BatchID: s.BatchID, ActorMembershipID: s.RequestedBy,
+				Type: s.Type, Direction: s.Direction, Quantity: s.Quantity, Reason: s.Reason,
+			}, s.Quantity, movementID, now, w); err != nil {
+				return false, err
+			}
+			return true, nil
+		})
+	})
+}
+
+func (h DecideStockChangeHandler) decide(ctx context.Context, cmd DecideStockChangeCommand, apply func(*stockchange.Change) error) error {
+	return h.changes.UpdateByID(ctx, cmd.TenantID, cmd.ID, func(c *stockchange.Change) (bool, error) {
+		if err := apply(c); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+}
