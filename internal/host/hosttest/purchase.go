@@ -139,12 +139,3 @@ func (r PurchaseRig) BatchOf(t *testing.T, grnID string) (id string, onHand, qua
 	}
 	return id, dto.QuantityOnHand, dto.QuantityQuarantined
 }
-
-// wantPurchaseFieldError asserts 422 validation_failed with errors[key] = [code].
-func WantPurchaseFieldError(t *testing.T, what string, st int, out map[string]any, key, code string) {
-	t.Helper()
-	errs, _ := out["errors"].(map[string]any)
-	if got, _ := errs[key].([]any); st != http.StatusUnprocessableEntity || CodeOf(out) != "validation_failed" || len(got) != 1 || got[0] != code {
-		t.Fatalf("%s: %d %v, want 422 validation_failed %s: [%s]", what, st, out, key, code)
-	}
-}

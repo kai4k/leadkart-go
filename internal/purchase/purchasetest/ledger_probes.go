@@ -6,7 +6,6 @@ package purchasetest
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -75,28 +74,6 @@ func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, 
 // NewOpeningID is a fresh opening payable id.
 func NewOpeningID() string { return uuid.NewString() }
 
-// OutstandingOf sums the outstanding paise of the opening payables.
-func OutstandingOf(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, openingIDs []string) (int64, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
-	if err != nil {
-		return 0, err
-	}
-	q := db.New(tx)
-	var sum int64
-	for _, s := range openingIDs {
-		id, err := pgconv.ParseUUID("opening id", s)
-		if err != nil {
-			return 0, err
-		}
-		o, err := q.GetOpeningPayable(ctx, db.GetOpeningPayableParams{TenantID: tid, ID: id})
-		if err != nil {
-			return 0, fmt.Errorf("read opening payable %s: %w", s, err)
-		}
-		sum += o.OutstandingPaise
-	}
-	return sum, nil
-}
-
 // ApplicationAuthors is who wrote each of a supplier's credit applications.
 type ApplicationAuthors struct{ CreatedBy, OperatorPerson string }
 
@@ -134,52 +111,6 @@ func farFuture() pgtype.Timestamptz { return pgconv.PgRequiredTimestamp(time.Now
 
 func maxUUID() pgtype.UUID {
 	return pgtype.UUID{Bytes: [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, Valid: true}
-}
-
-// CreditRowsOfSource counts a source's applications and reversals.
-func CreditRowsOfSource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) (applications, reversals int, err error) {
-	rows, err := listBySource(ctx, tx, tenantID, sourceID)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, r := range rows {
-		if r.ReversesID.Valid {
-			reversals++
-		} else {
-			applications++
-		}
-	}
-	return applications, reversals, nil
-}
-
-// LiveApplicationOf is the id of the one application of source to target that no reversal undoes.
-func LiveApplicationOf(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID, targetID string) (string, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
-	if err != nil {
-		return "", err
-	}
-	src, err := pgconv.ParseUUID("source id", sourceID)
-	if err != nil {
-		return "", err
-	}
-	tgt, err := pgconv.ParseUUID("target id", targetID)
-	if err != nil {
-		return "", err
-	}
-	rows, err := db.New(tx).ListLiveCreditApplicationsBySource(ctx, db.ListLiveCreditApplicationsBySourceParams{TenantID: tid, SourceID: src})
-	if err != nil {
-		return "", err
-	}
-	var found []string
-	for _, r := range rows {
-		if r.TargetID == tgt {
-			found = append(found, pgconv.UUIDFromPg(r.ID).String())
-		}
-	}
-	if len(found) != 1 {
-		return "", fmt.Errorf("%d live applications of %s to %s; want one", len(found), sourceID, targetID)
-	}
-	return found[0], nil
 }
 
 func listBySource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) ([]db.ListCreditApplicationsBySourceRow, error) {
