@@ -99,6 +99,14 @@ func TestIdentityReaders_UnderRLS(t *testing.T) {
 	holderB := w.add(tnB, "Eve", w.role(tnB, "Editor", false, 40, permission.IdentityPermissions.Users.Update))
 	holderA := w.add(tnA, "Hal", w.role(tnA, "Editor", false, 40, permission.IdentityPermissions.Users.Update))
 
+	// the member-status reader answers a caller that carries no tenant, for its own company only
+	statuses := adapters.NewMemberStatuses(w.members, w.persons)
+	status, err := statuses.MemberStatus(t.Context(), tnA, lead)
+	require.NoError(t, err)
+	require.Equal(t, membership.StatusActive, status)
+	_, err = statuses.MemberStatus(t.Context(), tnA, holderB)
+	require.ErrorIs(t, err, membership.ErrNotFound, "a member of another company")
+
 	rolesRead := adapters.NewMemberRolesPG(pool, tx)
 	people, err := query.NewTargetPeopleHandler(rolesRead).Handle(t.Context(), query.TargetPeopleQuery{TenantID: tnA, All: true})
 	require.NoError(t, err)
