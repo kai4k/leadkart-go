@@ -87,6 +87,7 @@ type listing struct {
 	saleLimit      int
 	basePrice      int64
 	override       *int64
+	discount       VolumeDiscount
 	purchaseCount  int // slots held: confirmed purchases and pending ones
 	currentPrice   int64
 	verifiedVia    VerifiedVia
@@ -140,7 +141,8 @@ func newListing(p Publish, now time.Time) (listing, error) {
 		}
 	}
 	li := listing{
-		state: Listed, saleLimit: p.SaleLimit, basePrice: p.BasePricePaisa, override: cloneInt64(p.PriceOverridePaisa),
+		discount: DefaultVolumeDiscount,
+		state:    Listed, saleLimit: p.SaleLimit, basePrice: p.BasePricePaisa, override: cloneInt64(p.PriceOverridePaisa),
 		verifiedVia: p.VerifiedVia, lastVerifiedAt: now, consent: p.Consent, publicNote: strings.TrimSpace(p.PublicNote), version: 1,
 		dncVersion: p.DoNotContactVersion,
 	}
@@ -153,7 +155,8 @@ func newListing(p Publish, now time.Time) (listing, error) {
 
 func listingFromSnapshot(s ListingSnapshot) listing {
 	return listing{
-		state: s.State, saleLimit: s.SaleLimit, basePrice: s.BasePricePaisa, override: cloneInt64(s.PriceOverridePaisa),
+		discount: DefaultVolumeDiscount,
+		state:    s.State, saleLimit: s.SaleLimit, basePrice: s.BasePricePaisa, override: cloneInt64(s.PriceOverridePaisa),
 		purchaseCount: s.PurchaseCount, currentPrice: s.CurrentPricePaisa, verifiedVia: s.VerifiedVia,
 		lastVerifiedAt: s.LastVerifiedAt, consent: s.Consent, publicNote: s.PublicNote, unlistedReason: s.UnlistedReason, version: s.Version,
 		dncVersion: s.DoNotContactVersion, dncOn: s.DoNotContactOn,
@@ -161,14 +164,20 @@ func listingFromSnapshot(s ListingSnapshot) listing {
 }
 
 // priceFor is the price the next buyer pays when buyers already hold slots: the price override, else the base, less the
-// volume discount (the pricing rules of ADR 0065; no package discount yet).
+// volume discount (ADR 0065; no package discount yet).
 func (li listing) priceFor(buyers int) int64 {
 	base := li.basePrice
 	if li.override != nil {
 		base = *li.override
 	}
-	return ComputePurchasePricePaisa(base, buyers, 0)
+	return ComputePurchasePricePaisa(base, buyers, li.discount, 0)
 }
+
+// PriceBy gives the lead the volume rule staff set; the repository calls it on a lead it loads to change. The stored price
+// follows at the lead's next purchase or listing change.
+//
+// shortcut: a changed rule reprices no lead by itself; add a repricing job if staff need it at once.
+func (l *PlatformLead) PriceBy(rule VolumeDiscount) { l.listing.discount = rule }
 
 func cloneInt64(p *int64) *int64 {
 	if p == nil {

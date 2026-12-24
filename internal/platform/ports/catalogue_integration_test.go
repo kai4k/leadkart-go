@@ -157,6 +157,33 @@ func TestHTTP_Catalogue_ReverifyAndTiers(t *testing.T) {
 	}
 }
 
+// A changed discount rule prices a lead from its next purchase; a value outside 0..5000 is refused by field.
+func TestHTTP_Catalogue_DiscountRule(t *testing.T) {
+	t.Parallel()
+	f := hosttest.NewPlatformHTTP(t)
+	hosttest.StartLeadPurchaseStack(t, f.Pool)
+	op := f.MintPlatformOperatorToken(t)
+	_, lead := f.VerifiedContact(t, op, hosttest.SupplyForm("Discount Rule Traders"))
+	path := hosttest.CataloguePath + "/discount-rules"
+
+	if r := f.Id.AuthedJSON(t, http.MethodPut, path, op, platformports.SetDiscountRuleRequest{PerShareBps: 5001, Reason: "x"}); r.Status != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "per_share_bps") {
+		t.Errorf("out of range = %d %s, want 422 naming per_share_bps", r.Status, r.Body)
+	}
+	put := f.Id.AuthedJSON(t, http.MethodPut, path, op, platformports.SetDiscountRuleRequest{PerShareBps: 1000, CapBps: 4000, Reason: "pilot"})
+	var rule platformports.DiscountRuleDto
+	if put.Status != http.StatusOK || json.Unmarshal(put.Body, &rule) != nil || rule.PerShareBps != 1000 || rule.CapBps != 4000 || rule.UpdatedBy == nil {
+		t.Fatalf("set rule: %d %s", put.Status, put.Body)
+	}
+	before := f.CatalogueLead(t, op, lead)
+	buyer := f.BuyerWithAllowance(t, "discrule", 1)
+	if r := f.RequestPurchase(t, buyer, lead); r.Status >= http.StatusBadRequest {
+		t.Fatalf("purchase: %d %s", r.Status, r.Body)
+	}
+	hosttest.WaitFor(t, "the price to follow the rule", func() bool {
+		return f.CatalogueLead(t, op, lead).CurrentPricePaisa == before.BasePricePaisa*9000/10000
+	})
+}
+
 // Every write of the catalogue is idempotent through X-Command-Id: the replay answers the first answer and writes once.
 func TestHTTP_Catalogue_WritesReplayOnce(t *testing.T) {
 	t.Parallel()
@@ -196,6 +223,7 @@ func TestHTTP_Catalogue_OnlyStaffWithThePermission(t *testing.T) {
 	for _, p := range []struct{ method, path string }{
 		{http.MethodGet, hosttest.CataloguePath + "/leads"}, {http.MethodGet, hosttest.CataloguePath + "/tiers"},
 		{http.MethodPut, hosttest.CataloguePath + "/tiers/standard"},
+		{http.MethodGet, hosttest.CataloguePath + "/discount-rules"}, {http.MethodPut, hosttest.CataloguePath + "/discount-rules"},
 	} {
 		if r := f.Id.AuthedJSON(t, p.method, p.path, buyer.AccessToken, platformports.SetTierRequest{}); r.Status != http.StatusForbidden {
 			t.Errorf("a company at %s %s = %d, want 403", p.method, p.path, r.Status)

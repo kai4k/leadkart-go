@@ -261,3 +261,52 @@ func onlyState(states []string) *string {
 	}
 	return &states[0]
 }
+
+// DiscountRule answers the volume discount rule. Implements [query.DiscountRuleReader].
+func (r *CatalogueReader) DiscountRule(ctx context.Context) (query.DiscountRuleView, error) {
+	var out query.DiscountRuleView
+	err := r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := r.q.WithTx(tx).GetLeadDiscountRule(ctx)
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped below
+		}
+		out = query.DiscountRuleView{PerShareBps: int(row.PerShareBps), CapBps: int(row.CapBps), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt)}
+		if row.UpdatedBy.Valid {
+			out.UpdatedBy = pgconv.UUIDFromPg(row.UpdatedBy).String()
+		}
+		return nil
+	})
+	if err != nil {
+		return query.DiscountRuleView{}, fmt.Errorf("catalogue reader: discount rule: %w", err)
+	}
+	return out, nil
+}
+
+// SetDiscountRule stores the volume discount rule, stamped with who changed it and when. Implements [command.DiscountRuleWriter].
+func (r *CatalogueReader) SetDiscountRule(ctx context.Context, rule platformlead.VolumeDiscount, by unverifiedcontact.MembershipID, at time.Time) error {
+	var who pgtype.UUID
+	if by != "" {
+		id, err := uuid.Parse(by.String())
+		if err != nil {
+			return fmt.Errorf("catalogue reader: staff id: %w", err)
+		}
+		who = pgconv.PgUUID(id)
+	}
+	err := r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		n, err := r.q.WithTx(tx).UpdateLeadDiscountRule(ctx, db.UpdateLeadDiscountRuleParams{
+			PerShareBps: int32(rule.PerShareBps), CapBps: int32(rule.CapBps), //nolint:gosec // G115: 0..5000 by construction
+			UpdatedAt: pgconv.PgRequiredTimestamp(at), UpdatedBy: who,
+		})
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped below
+		}
+		if n != 1 {
+			return errors.New("the seeded rule row is missing")
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("catalogue reader: set discount rule: %w", err)
+	}
+	return nil
+}

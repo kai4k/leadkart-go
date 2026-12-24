@@ -107,6 +107,7 @@ func NewPlatformHTTP(t *testing.T) PlatformHTTP {
 			// staff re-verify an hour after the fixed clock verified the lead, so the lead has a newer time to move to
 			ReverifyContact: platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, func() time.Time { return now().Add(time.Hour) }, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			SetTier:         platformcommand.NewSetTierHandler(catalogue, now),
+			SetDiscountRule: platformcommand.NewSetDiscountRuleHandler(catalogue, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader, now),
@@ -126,6 +127,7 @@ func NewPlatformHTTP(t *testing.T) PlatformHTTP {
 			ListCatalogue:          platformquery.NewListCatalogueHandler(catalogue),
 			GetCatalogueLead:       platformquery.NewGetCatalogueLeadHandler(catalogue),
 			GetTiers:               platformquery.NewGetTiersHandler(catalogue),
+			GetDiscountRule:        platformquery.NewGetDiscountRuleHandler(catalogue),
 		},
 	}
 

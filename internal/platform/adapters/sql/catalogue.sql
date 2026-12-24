@@ -116,3 +116,12 @@ UPDATE platform.lead_tiers
 SET    default_sale_limit = sqlc.arg(default_sale_limit), base_price_paisa = sqlc.arg(base_price_paisa),
        updated_at = sqlc.arg(updated_at), updated_by = sqlc.arg(updated_by)
 WHERE  code = sqlc.arg(code);
+
+-- name: GetLeadDiscountRule :one
+SELECT per_share_bps, cap_bps, updated_at, updated_by
+FROM   platform.lead_discount_rule;
+
+-- name: UpdateLeadDiscountRule :execrows
+UPDATE platform.lead_discount_rule
+SET    per_share_bps = sqlc.arg(per_share_bps), cap_bps = sqlc.arg(cap_bps),
+       updated_at = sqlc.arg(updated_at), updated_by = sqlc.arg(updated_by);

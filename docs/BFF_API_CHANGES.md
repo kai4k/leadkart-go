@@ -2350,3 +2350,12 @@ All additive.
 | `GET /users` | New `sort` (`added:desc` default, `name`, `joined_on`), `department`, `employment_type`. A cursor belongs to its sort. `UserDto` gained `joined_on`, `employment_type`. | 400 `invalid_sort`, `invalid_filter`, `invalid_cursor` | Drop the cursor when the sort changes. |
 | permissions | New `people.*` names and `identity.users.employment.manage` in the catalogue and role bundles. | none | Label them in the permissions UI. |
 
+
+## 5hh. The volume discount rule is staff-editable (branch `feat/pbi-27-discount-and-alerts`; PBI-27)
+
+`GET` and `PUT /platform/catalogue/discount-rules` (`platform.marketplace_catalogue.manage`): `{per_share_bps, cap_bps}` in basis points, seeded 500 and 3000. All new, nothing else changes.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `per_share_bps` or `cap_bps` outside 0 to 5000; no `reason` | 422 `validation_failed` naming the field | Show on the field. |
+| A changed rule | A lead's price follows it from that lead's next purchase or listing change | Say so beside the form. |

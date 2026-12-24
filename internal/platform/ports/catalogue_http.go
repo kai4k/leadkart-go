@@ -38,6 +38,7 @@ const (
 //	POST /api/v1/platform/catalogue/leads/{id}/unlist | relist | reverifications
 //	GET  /api/v1/platform/catalogue/tiers                       the tiers (the catalogue's or the verifiers' permission)
 //	PUT  /api/v1/platform/catalogue/tiers/{code}                set a tier's defaults (the catalogue's permission)
+//	GET, PUT /api/v1/platform/catalogue/discount-rules           the volume discount (the catalogue's permission)
 func AddCatalogueRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -55,6 +56,8 @@ func AddCatalogueRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application,
 	mux.Handle("POST /api/v1/platform/catalogue/leads/{id}/reverifications", authn.RejectTenantScope(manage(handleReverify(log, a))))
 	mux.Handle("GET /api/v1/platform/catalogue/tiers", authn.RejectTenantScope(platformOnly(anyOf(handleTiers(log, a)))))
 	mux.Handle("PUT /api/v1/platform/catalogue/tiers/{tierId}", authn.RejectTenantScope(manage(handleSetTier(log, a))))
+	mux.Handle("GET /api/v1/platform/catalogue/discount-rules", authn.RejectTenantScope(manage(handleDiscountRule(log, a))))
+	mux.Handle("PUT /api/v1/platform/catalogue/discount-rules", authn.RejectTenantScope(manage(handleSetDiscountRule(log, a))))
 }
 
 func handleListCatalogue(log *slog.Logger, a app.Application) http.Handler {
@@ -377,6 +380,65 @@ func handleSetTier(log *slog.Logger, a app.Application) http.Handler {
 				return TierDto{}, command.ErrTierNotFound
 			},
 			MapErr: func(w http.ResponseWriter, err error) { catalogueFault(w, r, log, "set tier", err) },
+		})
+	})
+}
+
+// SetDiscountRuleRequest is the PUT body: the volume discount and why.
+type SetDiscountRuleRequest struct {
+	PerShareBps int    `json:"per_share_bps"`
+	CapBps      int    `json:"cap_bps"`
+	Reason      string `json:"reason"`
+}
+
+// DiscountRuleDto is the volume discount rule, in basis points.
+type DiscountRuleDto struct {
+	PerShareBps int       `json:"per_share_bps"`
+	CapBps      int       `json:"cap_bps"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	UpdatedBy   *string   `json:"updated_by"`
+}
+
+// readDiscountRuleDto is the one loader of the rule: the GET answers it, so does the write.
+func readDiscountRuleDto(ctx context.Context, a app.Application) (DiscountRuleDto, error) {
+	v, err := a.Queries.GetDiscountRule.Handle(ctx, query.DiscountRuleQuery{})
+	if err != nil {
+		return DiscountRuleDto{}, err //nolint:wrapcheck // the loader's own answer
+	}
+	return DiscountRuleDto{PerShareBps: v.PerShareBps, CapBps: v.CapBps, UpdatedAt: v.UpdatedAt.UTC(), UpdatedBy: nullable(v.UpdatedBy)}, nil
+}
+
+func handleDiscountRule(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dto, err := readDiscountRuleDto(r.Context(), a)
+		if err != nil {
+			log.ErrorContext(r.Context(), "read discount rule failed", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
+	})
+}
+
+func handleSetDiscountRule(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		membershipID, ok := membershipIDFromCtx(r)
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			return
+		}
+		var req SetDiscountRuleRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		err := a.Commands.SetDiscountRule.Handle(r.Context(), command.SetDiscountRuleCommand{
+			PerShareBps: req.PerShareBps, CapBps: req.CapBps, Reason: req.Reason, By: unverifiedcontact.MembershipID(membershipID),
+		})
+		httpanswer.Answer(w, r, httpanswer.Mutation[DiscountRuleDto]{
+			Log: log, What: "read discount rule after write", Status: http.StatusOK, Err: err, WriteJSON: httpanswer.WriteJSON,
+			Read:   func(ctx context.Context) (DiscountRuleDto, error) { return readDiscountRuleDto(ctx, a) },
+			MapErr: func(w http.ResponseWriter, err error) { catalogueFault(w, r, log, "set discount rule", err) },
 		})
 	})
 }

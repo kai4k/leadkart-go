@@ -76,6 +76,7 @@ func WirePlatform(deps Deps) platformapp.Application {
 			RelistLead:              platformcommand.NewRelistLeadHandler(tx, contacts, mobiles, leads, now),
 			ReverifyContact:         platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			SetTier:                 platformcommand.NewSetTierHandler(catalogue, now),
+			SetDiscountRule:         platformcommand.NewSetDiscountRuleHandler(catalogue, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader, now),
@@ -95,6 +96,7 @@ func WirePlatform(deps Deps) platformapp.Application {
 			ListCatalogue:          platformquery.NewListCatalogueHandler(catalogue),
 			GetCatalogueLead:       platformquery.NewGetCatalogueLeadHandler(catalogue),
 			GetTiers:               platformquery.NewGetTiersHandler(catalogue),
+			GetDiscountRule:        platformquery.NewGetDiscountRuleHandler(catalogue),
 		},
 	}
 }

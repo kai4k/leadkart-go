@@ -190,3 +190,36 @@ func (h GetTiersHandler) Handle(ctx context.Context, _ TiersQuery) ([]TierView, 
 	}
 	return out, nil
 }
+
+// DiscountRuleView is the volume discount rule and who last changed it.
+type DiscountRuleView struct {
+	PerShareBps int
+	CapBps      int
+	UpdatedAt   time.Time
+	UpdatedBy   string
+}
+
+// DiscountRuleReader is the read side of the discount rule.
+type DiscountRuleReader interface {
+	DiscountRule(ctx context.Context) (DiscountRuleView, error)
+}
+
+// DiscountRuleQuery asks for the rule.
+type DiscountRuleQuery struct{}
+
+// GetDiscountRuleHandler answers the volume discount rule.
+type GetDiscountRuleHandler struct{ rules DiscountRuleReader }
+
+// NewGetDiscountRuleHandler wires the handler.
+func NewGetDiscountRuleHandler(rules DiscountRuleReader) GetDiscountRuleHandler {
+	return GetDiscountRuleHandler{rules: rules}
+}
+
+// Handle answers the rule.
+func (h GetDiscountRuleHandler) Handle(ctx context.Context, _ DiscountRuleQuery) (DiscountRuleView, error) {
+	out, err := h.rules.DiscountRule(ctx)
+	if err != nil {
+		return DiscountRuleView{}, fmt.Errorf("discount rule: %w", err)
+	}
+	return out, nil
+}

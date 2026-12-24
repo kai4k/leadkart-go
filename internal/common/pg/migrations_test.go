@@ -647,6 +647,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"platform.unverified_contacts": {"SELECT", "INSERT", "UPDATE"},
 		"platform.verification_calls":  {"SELECT", "INSERT"},
 		"platform.lead_tiers":          {"SELECT", "INSERT", "UPDATE"},
+		"platform.lead_discount_rule":  {"SELECT", "INSERT", "UPDATE"},
 		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
 		"crm.lead_notes":           {"SELECT", "INSERT"},
 		"crm.lead_purchase_links":  {"SELECT", "INSERT"},
