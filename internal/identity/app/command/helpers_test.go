@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -39,3 +40,6 @@ func requirePanics(t *testing.T, builds map[string]func()) {
 		})
 	}
 }
+
+// testNow is the package's shared clock.
+var testNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)

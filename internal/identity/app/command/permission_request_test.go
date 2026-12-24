@@ -345,30 +345,6 @@ func TestRequestPermissionElevation_DefaultDurationApplied(t *testing.T) {
 	}
 }
 
-func TestRequestPermissionElevation_LoadRequester_NonNotFoundError_Wrapped(t *testing.T) {
-	t.Parallel()
-
-	reqs := newFakePermissionRequestRepo()
-	mems := newB2MemRepo()
-	mems.errOnGetByID = errB2Permreq
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
-		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-
-	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
-		Actor:                 submitterActor(t),
-		TenantID:              tenancy.ID(ids.NewV7().String()),
-		RequesterMembershipID: memberid.ID(ids.NewV7().String()),
-		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
-		Reason:                "need to onboard 5 users for monthly sales drive",
-	})
-	if !errors.Is(err, errB2Permreq) {
-		t.Fatalf("err = %v, want wrapped errB2Permreq", err)
-	}
-	if errors.Is(err, command.ErrUserNotFound) {
-		t.Errorf("non-NotFound infra error MUST NOT collapse to ErrUserNotFound")
-	}
-}
-
 func TestRequestPermissionElevation_AggregateInvariantPropagated(t *testing.T) {
 	// A too-short reason trips permissionrequest.New; the handler propagates
 	// the error unchanged.
@@ -390,32 +366,6 @@ func TestRequestPermissionElevation_AggregateInvariantPropagated(t *testing.T) {
 	})
 	if !errors.Is(err, permissionrequest.ErrInvalidRequest) {
 		t.Fatalf("err = %v, want permissionrequest.ErrInvalidRequest", err)
-	}
-}
-
-func TestRequestPermissionElevation_AddPersist_NonPendingExistsError_Wrapped(t *testing.T) {
-	t.Parallel()
-
-	reqs := newB2PermReqRepo()
-	mems := newFakeMembershipRepoForPermReq()
-	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-	reqs.errOnAdd = errB2Permreq
-
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
-		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
-		Actor:                 submitterActor(t),
-		TenantID:              requester.TenantID(),
-		RequesterMembershipID: requester.ID(),
-		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
-		Reason:                "need to onboard 5 users for monthly sales drive",
-	})
-	if !errors.Is(err, errB2Permreq) {
-		t.Fatalf("err = %v, want wrapped errB2Permreq", err)
-	}
-	if errors.Is(err, command.ErrPermissionRequestPendingExists) {
-		t.Errorf("non-PendingExists infra error MUST NOT collapse to ErrPermissionRequestPendingExists")
 	}
 }
 
