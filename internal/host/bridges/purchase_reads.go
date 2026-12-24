@@ -108,13 +108,19 @@ func (b PurchaseReceiptJudge) JudgeReceipt(ctx context.Context, tenantID tenancy
 	return out, nil
 }
 
-// PurchaseQuarantine binds Purchase's question (how many units of this batch are held in quarantine) to
-// Inventory's GetBatchHandler: a read only; the units go back to the maker by Inventory's own answer to the note.
+// PurchaseQuarantine binds Purchase's questions about a batch (units held in quarantine, batches
+// re-batched into it) to Inventory's reads; the units go back to the maker by Inventory's own answer to the note.
 type PurchaseQuarantine struct {
-	Query inventoryquery.GetBatchHandler
+	Query   inventoryquery.GetBatchHandler
+	Sources inventoryquery.RebatchSourcesHandler
 }
 
 var _ purchasecommand.QuarantineReader = PurchaseQuarantine{}
+
+// RebatchedFrom answers the batches whose units were re-batched into batchID, latest first.
+func (b PurchaseQuarantine) RebatchedFrom(ctx context.Context, tenantID tenancy.ID, batchID string) ([]string, error) {
+	return b.Sources.Handle(ctx, inventoryquery.RebatchSourcesQuery{TenantID: tenantID, BatchID: batchID})
+}
 
 // Quarantined answers the units the batch holds in quarantine, or Purchase's batch-not-found.
 func (b PurchaseQuarantine) Quarantined(ctx context.Context, tenantID tenancy.ID, batchID string) (int64, error) {

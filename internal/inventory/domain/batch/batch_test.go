@@ -784,3 +784,18 @@ func TestApplyMovement_PurchaseReversalTakesOnlyFreeUnits(t *testing.T) {
 		t.Fatalf("reversal: on-hand %d, %v", b.QuantityOnHand(), err)
 	}
 }
+
+// PBI-23: only free units leave in a re-batch, and units arriving past expiry are quarantined.
+func TestRebatch_OnlyFreeUnitsLeaveAndExpiredArrivalsAreQuarantined(t *testing.T) {
+	t.Parallel()
+	from := stocked(t, 10)
+	require.NoError(t, from.ApplyMovement(batch.MovementQuarantine, 4, fixedNow, fixedNow))
+	require.ErrorIs(t, from.ApplyMovement(batch.MovementRebatchOut, 7, fixedNow, fixedNow), batch.ErrInsufficientFree)
+
+	to := freshBatch(t)
+	_, expiry := farFutureDates()
+	quarantined, err := to.ReceiveRebatched(6, 100, true, fixedNow, expiry.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	require.True(t, quarantined)
+	require.EqualValues(t, 6, to.QuantityQuarantined())
+}

@@ -28,6 +28,8 @@ type RequestStockChangeRequest struct {
 	Direction string `json:"direction,omitzero"`
 	Quantity  int64  `json:"quantity"`
 	Reason    string `json:"reason"`
+	// TargetBatchID is the right batch of a rebatch; required for it, refused otherwise.
+	TargetBatchID string `json:"target_batch_id,omitzero"`
 }
 
 // RejectStockChangeRequest is the body of POST .../{id}/reject.
@@ -59,6 +61,8 @@ type StockChangeDto struct {
 	Reason    string                `json:"reason"`
 	Batch     StockChangeBatchDto   `json:"batch"`
 	Product   StockChangeProductDto `json:"product"`
+	// TargetBatch is the right batch of a rebatch.
+	TargetBatch *StockChangeBatchDto `json:"target_batch,omitzero"`
 	// ValueAtCostPaise is absent without a purchase price or purchase.bills.read.
 	ValueAtCostPaise *int64    `json:"value_at_cost_paise,omitzero"`
 	RequestedByName  string    `json:"requested_by_name"`
@@ -101,6 +105,12 @@ func stockChangeDto(ctx context.Context, v query.StockChangeView) StockChangeDto
 	if !v.ExpiryDate.IsZero() {
 		d.Batch.ExpiryDate = v.ExpiryDate.Format(time.DateOnly)
 	}
+	if v.TargetBatchID != "" {
+		d.TargetBatch = &StockChangeBatchDto{ID: v.TargetBatchID, Number: v.TargetBatchNumber}
+		if !v.TargetExpiryDate.IsZero() {
+			d.TargetBatch.ExpiryDate = v.TargetExpiryDate.Format(time.DateOnly)
+		}
+	}
 	if authn.Satisfies(ctx, permission.IdentityPermissions.Purchase.Bills.Read) {
 		d.ValueAtCostPaise = v.ValueAtCostPaise
 	}
@@ -123,9 +133,16 @@ func handleRequestStockChange(log *slog.Logger, a app.Application) http.Handler 
 		if !ok {
 			return
 		}
+		var targetID string
+		if req.TargetBatchID != "" {
+			if targetID, ok = httpanswer.QueryID(w, "target_batch_id", req.TargetBatchID); !ok {
+				return
+			}
+		}
 		id, err := a.Commands.RequestStockChange.Handle(r.Context(), command.RequestStockChangeCommand{
 			TenantID: tenancy.ID(effTenant), ActorID: memberid.ID(c.MembershipID), BatchID: batch.ID(batchID),
 			Type: batch.MovementType(req.Type), Direction: batch.Direction(req.Direction), Quantity: req.Quantity, Reason: req.Reason,
+			TargetBatchID: batch.ID(targetID),
 		})
 		if err != nil {
 			writeStockChangeError(w, r, log, "request stock change failed", err)
@@ -280,6 +297,8 @@ func writeStockChangeError(w http.ResponseWriter, r *http.Request, log *slog.Log
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeInsufficientStock, err.Error())
 	case errors.Is(err, batch.ErrInsufficientQuarantined):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeInsufficientQuarantined, err.Error())
+	case errors.Is(err, stockchange.ErrNotSameProduct):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeNotSameProduct, err.Error())
 	case errors.Is(err, stockchange.ErrInvalid), errors.Is(err, batch.ErrInvalid):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
 	default:

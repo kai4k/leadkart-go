@@ -83,3 +83,28 @@ func TestStockChange_NothingMovesUntilASecondMemberApproves(t *testing.T) {
 		require.Equal(t, int64(70), m.QuantityOnHandAfter())
 	}
 }
+
+// PBI-23: an approved re-batch moves the units to the other batch and leaves a movement on each.
+func TestStockChange_RebatchMovesStockToTheOtherBatch(t *testing.T) {
+	t.Parallel()
+	batches, movements := newFakeBatchRepo(), newFakeMovementRepo()
+	tid, actor := newTenantID(t), newMembershipID(t)
+	products := newFakeProductRepo()
+	p := seedProduct(t, products, tid, actor, "RBT")
+	wrong := seedBatch(t, batches, p, actor, "LOT-WRONG")
+	right := seedBatch(t, batches, p, actor, "LOT-RIGHT")
+	require.NoError(t, wrong.ApplyMovement(batch.MovementInbound, 10, fixedNow, fixedNow))
+
+	changes := &fakeChanges{}
+	now := func() time.Time { return fixedNow }
+	ask := command.NewRequestStockChangeHandler(batches, changes, now, func() stockchange.ID { return "change-1" })
+	id, err := ask.Handle(t.Context(), command.RequestStockChangeCommand{TenantID: tid, ActorID: actor, BatchID: wrong.ID(),
+		Type: stockchange.TypeRebatch, TargetBatchID: right.ID(), Quantity: 10, Reason: "wrong batch"})
+	require.NoError(t, err)
+	require.Empty(t, movements.Movements)
+	require.NoError(t, command.NewDecideStockChangeHandler(&fakeUoW{}, changes, batches, movements, policytest.Default(), now, testNewMovementID).
+		Handle(t.Context(), command.DecideStockChangeCommand{Decision: command.ApproveStockChange, TenantID: tid, ActorID: newMembershipID(t), ID: id}))
+	require.Zero(t, wrong.QuantityOnHand())
+	require.EqualValues(t, 10, right.QuantityOnHand())
+	require.Len(t, movements.Movements, 2)
+}

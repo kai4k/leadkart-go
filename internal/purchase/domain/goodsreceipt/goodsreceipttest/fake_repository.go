@@ -4,6 +4,7 @@
 package goodsreceipttest
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -77,8 +78,8 @@ func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenancy.ID, supp
 }
 
 // GetLatestWithBatch returns the supplier's latest stored receipt carrying the batch.
-func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenancy.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
-	var out *goodsreceipt.GoodsReceipt
+func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenancy.ID, supplierID, batchID string, sources ...string) (*goodsreceipt.GoodsReceipt, error) {
+	var out, other *goodsreceipt.GoodsReceipt
 	for _, g := range r.Receipts {
 		if g.TenantID() != tenantID || g.SupplierID() != supplierID {
 			continue
@@ -87,8 +88,12 @@ func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenancy.
 			if l.BatchID == batchID && (out == nil || g.NumberSeq() > out.NumberSeq()) {
 				out = g
 			}
+			if slices.Contains(sources, l.BatchID) && (other == nil || g.NumberSeq() > other.NumberSeq()) {
+				other = g
+			}
 		}
 	}
+	out = cmp.Or(out, other)
 	if out == nil {
 		return nil, goodsreceipt.ErrNotFound
 	}

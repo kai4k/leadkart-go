@@ -5994,7 +5994,7 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['occurred:desc', 'occurred:asc']
             default: 'occurred:desc'
-        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in] } } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
@@ -6369,7 +6369,7 @@ paths:
         Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
       parameters:
         - { $ref: '#/components/parameters/ProductId' }
-        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in] }, description: 'Any other value is 400 `invalid_query`.' }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -6641,7 +6641,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal]
+            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in]
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -6656,9 +6656,12 @@ paths:
   /api/v1/inventory/adjustment-requests:
     post:
       tags: [inventory]
-      summary: Ask to write stock off or adjust it
+      summary: Ask to write stock off, adjust it or re-batch it
       description: |
         Requires `inventory.stock.manage`. Records the request; no stock moves until another member approves it.
+        `type: rebatch` moves free units to `target_batch_id`, an existing batch of the same product (add it first,
+        with no stock). Units set apart or reserved must be released first. Units arriving in a batch past its
+        printed expiry are quarantined. A debit note then names the new batch.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/XTenantId'
@@ -6677,7 +6680,7 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { description: "`validation_failed`, `direction_required`, `invalid_direction` or `direction_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`, `direction_required`, `invalid_direction`, `direction_not_allowed` or `not_same_product`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [inventory]
       summary: List write-off and adjustment requests (cursor-paginated)
@@ -21010,7 +21013,7 @@ components:
         batch_id:                 { type: string, format: uuid }
         product_id:               { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
-        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal] }
+        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in] }
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
@@ -21051,8 +21054,9 @@ components:
       required: [batch_id, type, quantity, reason]
       properties:
         batch_id:  { type: string, format: uuid }
-        type:      { type: string, enum: [write_off, adjustment] }
-        direction: { type: string, enum: [up, down], description: 'Required for an adjustment, refused for a write-off.' }
+        type:      { type: string, enum: [write_off, adjustment, rebatch] }
+        direction: { type: string, enum: [up, down], description: 'Required for an adjustment, refused otherwise.' }
+        target_batch_id: { type: string, format: uuid, description: 'Required for a rebatch, refused otherwise.' }
         quantity:  { type: integer, format: int64, minimum: 1 }
         reason:    { type: string, minLength: 1, maxLength: 500 }
 
@@ -21074,12 +21078,20 @@ components:
       properties:
         id:        { type: string, format: uuid }
         state:     { type: string, enum: [pending, approved, rejected, withdrawn] }
-        type:      { type: string, enum: [write_off, adjustment] }
+        type:      { type: string, enum: [write_off, adjustment, rebatch] }
         direction: { type: string, enum: [up, down] }
         quantity:  { type: integer, format: int64, minimum: 1 }
         reason:    { type: string }
         batch:
           type: object
+          required: [id, number, expiry_date]
+          properties:
+            id:          { type: string, format: uuid }
+            number:      { type: string }
+            expiry_date: { type: string, format: date }
+        target_batch:
+          type: object
+          description: Only for a rebatch.
           required: [id, number, expiry_date]
           properties:
             id:          { type: string, format: uuid }

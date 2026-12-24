@@ -47,10 +47,17 @@ func (r *StockChangeRepository) Add(ctx context.Context, c *stockchange.Change) 
 	if err != nil {
 		return fmt.Errorf("stock change repo: %w", err)
 	}
+	var target pgtype.UUID
+	if s.TargetBatchID != "" {
+		if target, err = pgconv.ParseUUID("target batch id", s.TargetBatchID.String()); err != nil {
+			return fmt.Errorf("stock change repo: %w", err)
+		}
+	}
 	insert := func(ctx context.Context, tx pgx.Tx) error {
 		return r.q.WithTx(tx).InsertStockChange(ctx, db.InsertStockChangeParams{
 			ID: id, TenantID: tid, BatchID: bid, Type: string(s.Type), Direction: string(s.Direction), Quantity: s.Quantity,
 			Reason: s.Reason, State: string(s.State), RequestedByMembershipID: by, RequestedAt: pgconv.PgRequiredTimestamp(s.RequestedAt),
+			TargetBatchID: target,
 		})
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
@@ -93,6 +100,9 @@ func (r *StockChangeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenan
 		Reason: row.Reason, State: stockchange.State(row.State),
 		RequestedBy: memberid.ID(pgconv.UUIDFromPg(row.RequestedByMembershipID).String()), RequestedAt: row.RequestedAt.Time,
 		DecisionReason: row.DecisionReason,
+	}
+	if row.TargetBatchID.Valid {
+		snap.TargetBatchID = batch.ID(pgconv.UUIDFromPg(row.TargetBatchID).String())
 	}
 	c := stockchange.UnmarshalChangeFromDB(snap)
 	save, err := fn(c)

@@ -269,21 +269,28 @@ FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
 AND    status = 'received'
 AND    supplier_id = $2
-AND    lines @> jsonb_build_array(jsonb_build_object('batch_id', $3::text))
-ORDER  BY created_at DESC, id DESC
+AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('batch_id', b)) FROM unnest($3::text[]) AS b))
+ORDER  BY lines @> jsonb_build_array(jsonb_build_object('batch_id', $4::text)) DESC, created_at DESC, id DESC
 LIMIT  1
 `
 
 type LatestGoodsReceiptWithBatchParams struct {
 	TenantID   pgtype.UUID
 	SupplierID pgtype.UUID
+	BatchIds   []string
 	BatchID    string
 }
 
 // The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves
-// the containment): a return is valued and taxed from that receipt line.
+// the containment): a return is valued and taxed from that receipt line. batch_ids holds batch_id and the
+// batches re-batched into it; a receipt of batch_id itself wins.
 func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoodsReceiptWithBatchParams) (PurchaseGoodsReceipt, error) {
-	row := q.db.QueryRow(ctx, latestGoodsReceiptWithBatch, arg.TenantID, arg.SupplierID, arg.BatchID)
+	row := q.db.QueryRow(ctx, latestGoodsReceiptWithBatch,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.BatchIds,
+		arg.BatchID,
+	)
 	var i PurchaseGoodsReceipt
 	err := row.Scan(
 		&i.ID,

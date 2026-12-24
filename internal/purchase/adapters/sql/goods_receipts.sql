@@ -221,7 +221,8 @@ WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL;
 
 -- name: LatestGoodsReceiptWithBatch :one
 -- The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves
--- the containment): a return is valued and taxed from that receipt line.
+-- the containment): a return is valued and taxed from that receipt line. batch_ids holds batch_id and the
+-- batches re-batched into it; a receipt of batch_id itself wins.
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
        failure_field_code, failed_at, requested_at,
@@ -232,8 +233,8 @@ FROM   purchase.goods_receipts
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status = 'received'
 AND    supplier_id = sqlc.arg('supplier_id')
-AND    lines @> jsonb_build_array(jsonb_build_object('batch_id', sqlc.arg('batch_id')::text))
-ORDER  BY created_at DESC, id DESC
+AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('batch_id', b)) FROM unnest(sqlc.arg('batch_ids')::text[]) AS b))
+ORDER  BY lines @> jsonb_build_array(jsonb_build_object('batch_id', sqlc.arg('batch_id')::text)) DESC, created_at DESC, id DESC
 LIMIT  1;
 
 -- name: ListGoodsReceiptsOfOrder :many

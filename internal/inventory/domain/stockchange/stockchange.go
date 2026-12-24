@@ -49,6 +49,8 @@ var ErrNotFound = errs.New(errs.KindNotFound, "stock_change", "stock change requ
 var (
 	// ErrApprovalRequired refuses a write-off or adjustment made directly.
 	ErrApprovalRequired = errs.New(errs.KindConflict, "stock_change", "a write-off or adjustment needs a second person: request it for approval")
+	// ErrNotSameProduct refuses a re-batch onto another product's batch.
+	ErrNotSameProduct = errs.New(errs.KindInvalidInput, "stock_change", "the target batch must be of the same product")
 	// ErrInvalid is a request or decision that breaks a rule.
 	ErrInvalid = errs.New(errs.KindInvalidInput, "stock_change", "invalid stock change request")
 	// ErrNotPending refuses a second decision.
@@ -59,8 +61,13 @@ var (
 	ErrNotRequester = errs.New(errs.KindPermissionDenied, "stock_change", "only the requester can withdraw a request")
 )
 
-// Change is one request. Quantity is the positive magnitude; Direction is set for an adjustment only.
+// Change is one request: a write-off, an adjustment, or a re-batch ([TypeRebatch]). Quantity is the
+// positive magnitude; Direction is set for an adjustment only, TargetBatchID for a re-batch only.
 type Change struct{ s Snapshot }
+
+// TypeRebatch asks to move units to another batch of the same product. It names a request, not a
+// movement: approving it writes a rebatch_out and a rebatch_in row.
+const TypeRebatch batch.MovementType = "rebatch"
 
 // Snapshot is the stored form of a [Change].
 type Snapshot struct {
@@ -79,16 +86,22 @@ type Snapshot struct {
 	DecisionReason string
 	// MovementID is the ledger row an approval wrote.
 	MovementID string
+	// TargetBatchID is the right batch of a re-batch.
+	TargetBatchID batch.ID
 }
 
-// New asks for a write-off or an adjustment.
+// New asks for a write-off, an adjustment or a re-batch.
 func New(s Snapshot, now time.Time) (*Change, error) {
 	s.Reason = strings.TrimSpace(s.Reason)
 	switch {
 	case s.ID == "" || s.TenantID.IsZero() || s.BatchID == "" || s.RequestedBy == "":
 		return nil, fmt.Errorf("%w: id, tenant, batch and requester are required", ErrInvalid)
-	case s.Type != batch.MovementWriteOff && s.Type != batch.MovementAdjustment:
-		return nil, fmt.Errorf("%w: type must be write_off or adjustment", ErrInvalid)
+	case s.Type != batch.MovementWriteOff && s.Type != batch.MovementAdjustment && s.Type != TypeRebatch:
+		return nil, fmt.Errorf("%w: type must be write_off, adjustment or rebatch", ErrInvalid)
+	case (s.Type == TypeRebatch) != (s.TargetBatchID != ""):
+		return nil, fmt.Errorf("%w: a target batch is required for a rebatch, and only for it", ErrInvalid)
+	case s.TargetBatchID == s.BatchID:
+		return nil, fmt.Errorf("%w: the target must be another batch", ErrInvalid)
 	case s.Quantity <= 0:
 		return nil, fmt.Errorf("%w: quantity must be a positive magnitude", ErrInvalid)
 	case s.Reason == "" || utf8.RuneCountInString(s.Reason) > MaxReason:

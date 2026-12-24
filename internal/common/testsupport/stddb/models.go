@@ -1109,6 +1109,7 @@ type InventoryStockChangeRequest struct {
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
 	MovementID              pgtype.UUID
+	TargetBatchID           pgtype.UUID
 }
 
 // Physical stock counts. Never deleted; tenant-scoped, FORCE RLS.

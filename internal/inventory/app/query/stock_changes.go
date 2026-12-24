@@ -32,6 +32,10 @@ type StockChangeView struct {
 	SKU         string
 	// ValueAtCostPaise is nil when the batch has no purchase price.
 	ValueAtCostPaise *int64
+	// Target* name a re-batch's right batch; blank otherwise.
+	TargetBatchID     string
+	TargetBatchNumber string
+	TargetExpiryDate  time.Time
 
 	// RequestedByName and DecidedByName are resolved for the reader; blank when unknown.
 	RequestedByName string
@@ -46,6 +50,28 @@ type StockChangeReader interface {
 	Queue(ctx context.Context, tenantID tenancy.ID, caller string, cursor pagination.Cursor, limit int) ([]StockChangeView, error)
 	// Mine returns caller's requests, newest first; state "" is every state.
 	Mine(ctx context.Context, tenantID tenancy.ID, caller string, state stockchange.State, cursor pagination.Cursor, limit int) ([]StockChangeView, error)
+	// RebatchSources returns the batches whose units were re-batched into batchID, latest first.
+	RebatchSources(ctx context.Context, tenantID tenancy.ID, batchID string) ([]string, error)
+}
+
+// RebatchSourcesHandler answers where a batch's re-batched units were first recorded, so a debit
+// note can find the goods receipt they came in on.
+type RebatchSourcesHandler struct{ reader StockChangeReader }
+
+// NewRebatchSourcesHandler wires the handler.
+func NewRebatchSourcesHandler(reader StockChangeReader) RebatchSourcesHandler {
+	return RebatchSourcesHandler{reader: reader}
+}
+
+// RebatchSourcesQuery names one batch.
+type RebatchSourcesQuery struct {
+	TenantID tenancy.ID
+	BatchID  string
+}
+
+// Handle returns the source batch ids.
+func (h RebatchSourcesHandler) Handle(ctx context.Context, q RebatchSourcesQuery) ([]string, error) {
+	return h.reader.RebatchSources(ctx, q.TenantID, q.BatchID)
 }
 
 // MemberNameResolver resolves membership ids to names.

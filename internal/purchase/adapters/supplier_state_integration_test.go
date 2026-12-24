@@ -42,6 +42,10 @@ func (companyIn29) CompanyGST(_ context.Context, tid tenancy.ID) (company.GST, e
 
 type quarantineAll struct{}
 
+func (quarantineAll) RebatchedFrom(context.Context, tenancy.ID, string) ([]string, error) {
+	return nil, nil
+}
+
 func (quarantineAll) Quarantined(context.Context, tenancy.ID, string) (int64, error) {
 	return 1_000, nil
 }

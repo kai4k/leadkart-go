@@ -70,6 +70,7 @@ type Queries struct {
 	GetPolicy        query.GetPolicyHandler
 	GetStockChange   query.GetStockChangeHandler
 	ListStockChanges query.ListStockChangesHandler
+	RebatchSources   query.RebatchSourcesHandler
 	GetStockCount    query.GetStockCountHandler
 	ListStockCounts  query.ListStockCountsHandler
 	// JudgeReceipt answers which lines of a goods receipt Inventory would refuse, by the rule the receipt

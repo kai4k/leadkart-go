@@ -148,10 +148,13 @@ func NewPurchaseReceiptJudge(tx *pg.Transactor, now func() time.Time) PurchaseRe
 	return PurchaseReceiptJudge{Query: inventoryquery.NewJudgeReceiptHandler(facts, inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 }
 
-// NewPurchaseQuarantine binds Purchase's quarantine question to Inventory's batch read.
+// NewPurchaseQuarantine binds Purchase's batch questions to Inventory's reads.
 func NewPurchaseQuarantine(tx *pg.Transactor, now func() time.Time) PurchaseQuarantine {
 	pool := tx.Pool()
-	return PurchaseQuarantine{Query: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
+	return PurchaseQuarantine{
+		Query:   inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryadapters.NewPolicyReplicaRepository(pool, tx), now),
+		Sources: inventoryquery.NewRebatchSourcesHandler(inventoryadapters.NewStockChangeReader(pool, tx)),
+	}
 }
 
 // NewPurchaseCompany binds Purchase's company GST question to Identity's company record.

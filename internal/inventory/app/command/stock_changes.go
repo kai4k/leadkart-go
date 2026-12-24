@@ -22,6 +22,8 @@ type RequestStockChangeCommand struct {
 	Direction batch.Direction
 	Quantity  int64
 	Reason    string
+	// TargetBatchID is set for a re-batch only.
+	TargetBatchID batch.ID
 }
 
 // RequestStockChangeHandler records a request for another member to decide.
@@ -44,13 +46,23 @@ func NewRequestStockChangeHandler(batches batch.Repository, changes stockchange.
 func (h RequestStockChangeHandler) Handle(ctx context.Context, cmd RequestStockChangeCommand) (stockchange.ID, error) {
 	c, err := stockchange.New(stockchange.Snapshot{
 		ID: h.newID(), TenantID: cmd.TenantID, BatchID: cmd.BatchID, Type: cmd.Type, Direction: cmd.Direction,
-		Quantity: cmd.Quantity, Reason: cmd.Reason, RequestedBy: cmd.ActorID,
+		Quantity: cmd.Quantity, Reason: cmd.Reason, RequestedBy: cmd.ActorID, TargetBatchID: cmd.TargetBatchID,
 	}, h.now())
 	if err != nil {
 		return "", err
 	}
-	if _, err := h.batches.GetByID(ctx, cmd.TenantID, cmd.BatchID); err != nil {
+	source, err := h.batches.GetByID(ctx, cmd.TenantID, cmd.BatchID)
+	if err != nil {
 		return "", fmt.Errorf("request stock change: %w", err)
+	}
+	if cmd.TargetBatchID != "" {
+		target, err := h.batches.GetByID(ctx, cmd.TenantID, cmd.TargetBatchID)
+		if err != nil {
+			return "", fmt.Errorf("request stock change: target: %w", err)
+		}
+		if target.ProductID() != source.ProductID() {
+			return "", stockchange.ErrNotSameProduct
+		}
 	}
 	if err := h.changes.Add(ctx, c); err != nil {
 		return "", fmt.Errorf("request stock change: %w", err)
@@ -124,6 +136,9 @@ func (h DecideStockChangeHandler) approve(ctx context.Context, cmd DecideStockCh
 				return false, err
 			}
 			s := c.Snapshot()
+			if s.Type == stockchange.TypeRebatch {
+				return true, h.rebatch(ctx, s, movementID, now, w)
+			}
 			if _, err := applyMovement(ctx, h.batches, h.movements, LogStockMovementCommand{
 				TenantID: cmd.TenantID, BatchID: s.BatchID, ActorMembershipID: s.RequestedBy,
 				Type: s.Type, Direction: s.Direction, Quantity: s.Quantity, Reason: s.Reason,
@@ -133,6 +148,66 @@ func (h DecideStockChangeHandler) approve(ctx context.Context, cmd DecideStockCh
 			return true, nil
 		})
 	})
+}
+
+// rebatch moves the units from the recorded batch to the right one, one ledger row on each side.
+// movementID names the outgoing row. It must run inside a unit of work.
+func (h DecideStockChangeHandler) rebatch(ctx context.Context, s stockchange.Snapshot, movementID stockmovement.ID, now time.Time, w batch.SaleWindow) error {
+	// Lock both batches in id order first, so opposite re-batches cannot deadlock.
+	var source, target *batch.Batch
+	err := h.batches.UpdateByIDs(ctx, s.TenantID, []batch.ID{s.BatchID, s.TargetBatchID}, func(b *batch.Batch) (bool, error) {
+		if b.ID() == s.BatchID {
+			source = b
+		} else {
+			target = b
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if source == nil || target == nil {
+		return batch.ErrNotFound
+	}
+	if source.ProductID() != target.ProductID() {
+		return stockchange.ErrNotSameProduct
+	}
+	cost, costKnown := source.PurchasePricePaise()
+	reference := string(s.ID)
+	if _, err := applyMovement(ctx, h.batches, h.movements, LogStockMovementCommand{
+		TenantID: s.TenantID, BatchID: s.BatchID, ActorMembershipID: s.RequestedBy,
+		Type: batch.MovementRebatchOut, Reason: s.Reason, SourceReference: &reference,
+	}, s.Quantity, movementID, now, w); err != nil {
+		return err
+	}
+	var quarantined bool
+	err = h.batches.UpdateByID(ctx, s.TenantID, s.TargetBatchID, func(b *batch.Batch) (bool, error) {
+		var err error
+		quarantined, err = b.ReceiveRebatched(s.Quantity, cost, costKnown, now, w.Today)
+		target = b
+		return err == nil, err
+	})
+	if err != nil {
+		return err
+	}
+	types := []batch.MovementType{batch.MovementRebatchIn}
+	if quarantined {
+		types = append(types, batch.MovementQuarantine)
+	}
+	for _, mt := range types {
+		m, err := stockmovement.New(h.newMovementID(), stockmovement.Spec{
+			BatchID: target.ID(), ProductID: target.ProductID(), TenantID: s.TenantID, Type: mt,
+			Quantity: s.Quantity, QuantityOnHandAfter: target.QuantityOnHand(), Reason: s.Reason,
+			ActorMembershipID: s.RequestedBy, SourceReference: &reference,
+		}, now)
+		if err != nil {
+			return fmt.Errorf("rebatch: construct movement: %w", err)
+		}
+		if err := h.movements.Add(ctx, m); err != nil {
+			return fmt.Errorf("rebatch: persist movement: %w", err)
+		}
+	}
+	return nil
 }
 
 func (h DecideStockChangeHandler) decide(ctx context.Context, cmd DecideStockChangeCommand, apply func(*stockchange.Change) error) error {

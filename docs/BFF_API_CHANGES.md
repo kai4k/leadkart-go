@@ -2435,3 +2435,13 @@ All new. Readers hold any `people.attendance.*` permission or `people.configure`
 ## 5nn. A lead's record history (branch `feat/pbi-26-history`; PBI-26)
 
 - `GET /v1/crm/leads/{leadId}/history` (`crm.leads.read`, lead scope): `{events, has_more, next_cursor}`, newest first. Rows are the audit feed's without a person id; `payload` keeps only `method`, `route`, `code`, `stage`, `suppressed`.
+
+## 5nn. Re-batch stock (branch feat/pbi-23-rebatch; PBI-23)
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /v1/inventory/adjustment-requests` `{batch_id, type:"rebatch", target_batch_id, quantity, reason}` | 201 `{id}`; 404 `not_found`; 422 `validation_failed`, `not_same_product` | Gate `inventory.stock.manage`; the target batch must exist (add it with no stock first) |
+| `POST .../{id}/approve` of a rebatch | 200; 409 `insufficient_stock` (only free units move), `request_not_pending`; 403 `own_request` | Ask to release quarantine or reservations first |
+| Request reads | `type: rebatch`, `target_batch {id, number, expiry_date}` | Show both batches |
+| Batch movements | new types `rebatch_out`, `rebatch_in`; `source_reference` = request id | Label them; they cannot be logged directly |
+| `POST /v1/purchase/debit-notes` | unchanged body; `batch_id` is the new batch | The bill and rate come from the receipt the units came in on |

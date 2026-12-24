@@ -89,6 +89,10 @@ const (
 	// MovementPurchaseReversal takes the free units of a cancelled goods receipt back out. Allowed past
 	// expiry: the goods were never ours to keep.
 	MovementPurchaseReversal MovementType = "purchase_reversal"
+	// MovementRebatchOut and MovementRebatchIn are the two ledger rows of moving units that were
+	// recorded under the wrong batch to the right batch of the same product (PBI-23).
+	MovementRebatchOut MovementType = "rebatch_out"
+	MovementRebatchIn  MovementType = "rebatch_in"
 )
 
 // IsValid reports whether m is in the closed catalogue.
@@ -96,7 +100,8 @@ func (m MovementType) IsValid() bool {
 	switch m {
 	case MovementInbound, MovementOutbound, MovementAdjustment,
 		MovementReservation, MovementRelease,
-		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal:
+		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
+		MovementRebatchOut, MovementRebatchIn:
 		return true
 	default:
 		return false
@@ -110,7 +115,8 @@ func (m MovementType) IsValid() bool {
 // true-hold reservation semantics adopted per ADR 0063 §4.
 func (m MovementType) IsMutating() bool {
 	switch m {
-	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal:
+	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
+		MovementRebatchOut, MovementRebatchIn:
 		return true
 	default:
 		return false
@@ -584,6 +590,32 @@ func (b *Batch) ReceivePurchase(quantity, landedRatePaise int64, now, today time
 	return nil
 }
 
+// ReceiveRebatched takes in units moved from a wrongly recorded batch and reports whether they were
+// set apart because this batch is past its printed expiry (they must not become sellable). The units
+// bring the source's cost into the weighted average; an unknown source cost leaves this batch's as is.
+func (b *Batch) ReceiveRebatched(quantity, cost int64, costKnown bool, now, today time.Time) (quarantined bool, err error) {
+	before := b.quantityOnHand
+	if err := b.ApplyMovement(MovementRebatchIn, quantity, now, today); err != nil {
+		return false, err
+	}
+	b.blendCost(cost, costKnown, before, quantity)
+	return b.quarantineIfExpired(quantity, now, today)
+}
+
+func (b *Batch) blendCost(rate int64, rateKnown bool, before, quantity int64) {
+	if rateKnown {
+		b.purchasePricePaise = costAfterReceipt(b.purchasePricePaise, b.hasPurchasePrice, before, rate, quantity)
+		b.hasPurchasePrice = true
+	}
+}
+
+func (b *Batch) quarantineIfExpired(quantity int64, now, today time.Time) (bool, error) {
+	if !b.IsPastPrintedExpiry(today) {
+		return false, nil
+	}
+	return true, b.ApplyMovement(MovementQuarantine, quantity, now, today)
+}
+
 // costAfterReceipt is the batch's cost once a receipt of quantity units at rate lands on the before
 // units it held: the weighted cost, or the receipt's rate when the cost was not known (an imported
 // batch without a purchase price).
@@ -712,9 +744,30 @@ func (l stockLevels) after(movement MovementType, quantity int64, pastExpiry boo
 			return l, fmt.Errorf("%w: requested %d, reserved %d", ErrReleaseExceedsReserved, quantity, l.reserved)
 		}
 		l.reserved -= quantity
+	case MovementRebatchOut, MovementRebatchIn:
+		return l.afterRebatch(movement, quantity)
 	default:
 		return l.afterQuarantine(movement, quantity, pastExpiry, expired)
 	}
+	return l, nil
+}
+
+// afterRebatch moves free units out of, or into, a batch being corrected. It ignores the printed
+// expiry: the label on the units was wrong, and nothing is sold or shipped by it.
+func (l stockLevels) afterRebatch(movement MovementType, quantity int64) (stockLevels, error) {
+	if quantity <= 0 {
+		return l, fmt.Errorf("%w: %s quantity must be > 0 (got %d)", ErrInvalid, movement, quantity)
+	}
+	if movement == MovementRebatchIn {
+		l.onHand += quantity
+		return l, nil
+	}
+	// shortcut: only free units move; reserved and quarantined ones stay until released.
+	if quantity > l.available() {
+		return l, fmt.Errorf("%w: requested %d, free %d (on-hand %d, reserved %d, quarantined %d)",
+			ErrInsufficientFree, quantity, l.available(), l.onHand, l.reserved, l.quarantined)
+	}
+	l.onHand -= quantity
 	return l, nil
 }
 

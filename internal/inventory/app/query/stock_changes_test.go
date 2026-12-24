@@ -26,6 +26,10 @@ func (f changesFake) Mine(context.Context, tenancy.ID, string, stockchange.State
 	return nil, nil
 }
 
+func (changesFake) RebatchSources(context.Context, tenancy.ID, string) ([]string, error) {
+	return nil, nil
+}
+
 func (changesFake) MemberNames(context.Context, tenancy.ID, []string) (map[string]string, error) {
 	return map[string]string{"asker": "Asha", "decider": "Dev"}, nil
 }

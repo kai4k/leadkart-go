@@ -409,6 +409,7 @@ const (
 	// ErrCodeOwnRequest: a requester tried to decide their own request.
 	ErrCodeOwnRequest = "own_request"
 	// ErrCodeRequestNotPending: the request is already decided.
+	ErrCodeNotSameProduct    = "not_same_product"
 	ErrCodeRequestNotPending = "request_not_pending"
 	// ErrCodeCountWrongState: the stock count's state does not allow the action.
 	ErrCodeCountWrongState = "count_wrong_state"
