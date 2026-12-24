@@ -2285,3 +2285,14 @@ Sign-in stays email and password, plus an ALTCHA proof of work that filters bots
 | `GET /exports/{id}/file` | signed in, the requester only, who still holds the export's permissions | the file as an attachment; `409 export_not_ready`, `410 export_expired` (24 h), `403 forbidden` | Stream it through. No impersonation. Each download leaves one `api.export` audit row. |
 
 The activity and audit `module` filter also takes `exports`. No route asks for an export yet.
+
+## 5cc. Company record search (branch `feat/pbi-12-record-search`; PBI-12)
+
+`GET /search/records?q=&limit=` answers `{groups: [{kind, hits: [{id, title, subtitle, parent_id?}]}], has_partial}`. New route, nothing else changes.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `q` under 2 or over 100 characters; `limit` outside 1 to 10 | 400 `search_query_too_short` / `search_query_too_long` / `invalid_page_size` | Do not call with under 2 characters. |
+| Caller may see no kind of record; operator without a company scope | 403 `forbidden` / `company_scope_required` | Show no records section. |
+| A kind failed or was slow | 200, `has_partial: true` | Say some results may be missing. |
+| `parent_id` | set for an invoice (its order) and a batch (its product); a customer's `id` is its lead id | Open the parent where the record has no page of its own. |
