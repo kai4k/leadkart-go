@@ -109,6 +109,7 @@ func TestConsignmentNote_MarkFailed_FromAnyNonTerminal(t *testing.T) {
 	{
 		cn, _ := consignmentnote.New(sampleNewInput(t))
 		cn.PullEvents()
+		require.ErrorIs(t, cn.MarkFailed("  ", actor, fixedNow().Add(time.Hour)), consignmentnote.ErrInvalid, "a failure names its reason")
 		if err := cn.MarkFailed("address not found", actor, fixedNow().Add(time.Hour)); err != nil {
 			t.Fatalf("fail from pending: %v", err)
 		}

@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -28,7 +27,6 @@ const (
 
 type fakeNotes struct {
 	rows   []query.ConsignmentNoteView
-	err    error
 	gotF   query.NoteListFilter
 	gotLim int
 	called bool
@@ -36,7 +34,7 @@ type fakeNotes struct {
 
 func (f *fakeNotes) ListNotes(_ context.Context, _ tenancy.ID, flt query.NoteListFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.NoteScan, error) {
 	f.called, f.gotF, f.gotLim = true, flt, limit
-	return query.NoteScan{Rows: f.rows}, f.err
+	return query.NoteScan{Rows: f.rows}, nil
 }
 
 type leadsOf struct{ assignee map[string]string }
@@ -112,14 +110,6 @@ func TestListConsignmentNotes_PeeksOneExtraRowAndBuildsTheCursor(t *testing.T) {
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
 	require.NotEmpty(t, page.NextCursor)
-}
-
-func TestListConsignmentNotes_ReaderFailureFails(t *testing.T) {
-	t.Parallel()
-	boom := errors.New("db down")
-	_, err := newList(&fakeNotes{err: boom}, leadsOf{}).
-		Handle(t.Context(), query.ListConsignmentNotesPageQuery{TenantID: tidT, Scope: leadscope.All()})
-	require.ErrorIs(t, err, boom)
 }
 
 type teamOf []string

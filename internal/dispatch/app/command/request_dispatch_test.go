@@ -418,3 +418,25 @@ func TestRequestDispatch_RefusesAWithdrawnNote(t *testing.T) {
 	requireStatus(t, r.notes, r.cmd.TenantID, cn.ID(), consignmentnote.StatusWithdrawn)
 	require.Empty(t, requestedEvents(r.notes))
 }
+
+// seedPending writes a pending ConsignmentNote into the fake repo
+// + returns (tenantID, cnID, actor) for the test to drive transitions.
+func seedPending(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenancy.ID, consignmentnote.ID, memberid.ID) {
+	t.Helper()
+	tID := tenancy.ID(ids.NewV7().String())
+	actor := memberid.ID(ids.NewV7().String())
+	cn, err := consignmentnote.New(consignmentnote.NewInput{
+		ID:                    consignmentnote.ID(ids.NewV7().String()),
+		TenantID:              tID,
+		OrderID:               consignmentnote.OrderID(ids.NewV7().String()),
+		CustomerLeadID:        consignmentnote.LeadID(ids.NewV7().String()),
+		CarrierName:           "BlueDart",
+		BoxCount:              3,
+		WeightGrams:           7500,
+		CreatedByMembershipID: actor,
+		Now:                   fixedNow(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), cn))
+	return tID, cn.ID(), actor
+}

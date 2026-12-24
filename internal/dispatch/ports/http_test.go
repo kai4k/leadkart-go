@@ -144,6 +144,12 @@ type ewayWarns struct{}
 
 func (ewayWarns) EwayBlocks(context.Context, tenancy.ID) (bool, error) { return false, nil }
 
+type noPincode struct{}
+
+func (noPincode) AddressFacts(context.Context, tenancy.ID, string) (command.AddressFacts, error) {
+	return command.AddressFacts{Name: "City Medicos", HasAddress: true}, nil
+}
+
 type addressedCustomer struct{}
 
 func (addressedCustomer) AddressFacts(context.Context, tenancy.ID, string) (command.AddressFacts, error) {
@@ -184,6 +190,16 @@ func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
 		handleRequestDispatch(log, a).ServeHTTP(rec, r)
 		return rec
 	}
+
+	// a customer without a pincode: 422 missing_field naming the customer, and nothing is recorded
+	unaddressed := a
+	unaddressed.Commands.RequestDispatch = command.NewRequestDispatchHandler(repo, noPincode{}, ewayWarns{}, uuid.NewString, now, messaging.SagaStalled)
+	complete := a
+	a = unaddressed
+	if rec := post("BDX-1", read, manage, all); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "missing_field") {
+		t.Fatalf("no pincode: %d %s, want 422 missing_field", rec.Code, rec.Body.String())
+	}
+	a = complete
 
 	rec := post("BDX-1", read, manage, all)
 	if rec.Code != http.StatusOK {
