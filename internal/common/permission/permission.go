@@ -86,7 +86,7 @@ type platformPermissions struct {
 	TenantsOwnership string
 }
 type tenantsPermissions struct {
-	View, Update, UpdateSettings, Suspend, Activate string
+	View, ViewAudit, Update, UpdateSettings, Suspend, Activate string
 }
 type usersPermissions struct {
 	View, Create, Update, Deactivate, Reactivate, Unlock, UpdatePermissions string
@@ -433,6 +433,7 @@ var IdentityPermissions = struct {
 	},
 	Tenants: tenantsPermissions{
 		View:           "identity.tenants.view",
+		ViewAudit:      "identity.tenants.view_audit",
 		Update:         "identity.tenants.update",
 		UpdateSettings: "identity.tenants.update_settings",
 		Suspend:        "identity.tenants.suspend",
@@ -627,7 +628,7 @@ func allNames() []string {
 		p.Platform.UsersView, p.Platform.UsersCreate, p.Platform.UsersManage,
 		p.Platform.RolesView, p.Platform.RolesManage, p.Platform.ImpersonationManage, p.Platform.TenantsOwnership,
 		p.Platform.AuditView,
-		p.Tenants.View, p.Tenants.Update, p.Tenants.UpdateSettings,
+		p.Tenants.View, p.Tenants.ViewAudit, p.Tenants.Update, p.Tenants.UpdateSettings,
 		p.Tenants.Suspend, p.Tenants.Activate,
 		p.Users.View, p.Users.Create, p.Users.Update,
 		p.Users.Deactivate, p.Users.Reactivate, p.Users.Unlock,

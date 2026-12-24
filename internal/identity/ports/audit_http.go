@@ -72,7 +72,7 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 // GET /api/v1/tenants/{tenantId}/audit/events.
 //
 // Returns the audit-event feed scoped to one tenant. Auth: the route is
-// gated by authn.RequireTenantPermission (tenants.view in the PATH tenant:
+// gated by authn.RequireTenantPermission (tenants.view_audit in the PATH tenant:
 // a same-tenant caller holding it or tenant.admin, a super user, or a
 // slug-anchored platform operator). An X-Tenant-Id operator scope is accepted
 // only when it names the same tenant as the path; a different one is a 400

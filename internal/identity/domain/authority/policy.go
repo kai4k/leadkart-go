@@ -965,7 +965,7 @@ var adminMustHold = func() map[string]struct{} {
 		p.Tenants.Update, p.Tenants.UpdateSettings,
 		p.Marketplace.Leads.Purchase, p.Marketplace.Wallet.Read, p.Orders.Payments.Record, p.Orders.WriteOffs.Approve,
 		p.Purchase.Payments.Record, p.Purchase.Bills.AcceptVariance,
-		p.Meta.RequestPermissionElevation, p.Users.View, p.Roles.View, p.Tenants.View,
+		p.Meta.RequestPermissionElevation, p.Users.View, p.Roles.View, p.Tenants.View, p.Tenants.ViewAudit,
 		p.Crm.Leads.ReadAll, p.Tasks.WorkItems.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Invoices.Read,
 	}

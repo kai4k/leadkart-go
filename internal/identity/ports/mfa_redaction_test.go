@@ -960,7 +960,7 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 		{"PATCH", tn + "/admin-contact", p.Tenants.Update},
 		{"PATCH", tn + "/settings", p.Tenants.UpdateSettings},
 		{"PATCH", tn + "/display-preferences", p.Tenants.Update},
-		{"GET", tn + "/audit/events", p.Tenants.View},
+		{"GET", tn + "/audit/events", p.Tenants.ViewAudit},
 	}
 	for _, rt := range routes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
