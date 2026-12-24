@@ -284,7 +284,7 @@ Tasks are owned by assignee and not by lead because a task is a general work req
 
 **A2. A record's history is read with the record.** Whoever can read a lead can read its assignment history and its call logs; whoever can read an order can read its payments, invoice and credit notes. Two reads are missing today and are added: the calls and the assignments of a lead. The G4 fix wave adds two more, so that every reassignment is readable: the reassignment history of a task (`GET /tasks/work-items/{id}/assignments`) and the moves of a lead's reminders (`GET /crm/leads/{id}/reminder-assignments`), each following the scope of its record.
 
-**A3. A person's trail.** "Everything X did in this company" is the company audit feed filtered by actor. It works for an inactive member. Readers: Company Owner and the Administrator tier (`identity.tenants.view`, the feed's existing gate), a Super Admin and platform users. A member reads their own trail (`/auth/me/activity`) while active.
+**A3. A person's trail.** "Everything X did in this company" is the company audit feed filtered by actor. It works for an inactive member. Readers: Company Owner and the Administrator tier (`identity.tenants.view_audit`, the feed's own permission, so viewing a company does not grant its trail; `tenant.admin` implies it), a Super Admin and platform users. A member reads their own trail (`/auth/me/activity`) while active.
 
 **A4. Managers do not read the system audit log.** They see what their team did through the records themselves (A2). The raw log is for administrators, by least privilege.
 
