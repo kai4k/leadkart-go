@@ -3,7 +3,6 @@
 package bridges
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -21,6 +20,7 @@ import (
 	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
+	documentsservice "github.com/leadkart/leadkart-go/internal/documents/service"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
@@ -29,7 +29,6 @@ import (
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
-	"go.opentelemetry.io/otel"
 )
 
 // NewDocuments composes the documents module over store: the API's and the worker's pre-render's, so
@@ -38,35 +37,23 @@ func NewDocuments(cfg config.DocumentsConfig, tx *pg.Transactor, tree *identitya
 	store documentsapp.ObjectStore, now func() time.Time,
 ) (documentsapp.Application, error) {
 	pool := tx.Pool()
-	kit, err := documentsrender.New()
-	if err != nil {
-		return documentsapp.Application{}, fmt.Errorf("document templates: %w", err)
-	}
 	var renderer documentsapp.PDFRenderer = documentsadapters.UnconfiguredRenderer{}
 	if cfg.GotenbergURL != "" {
 		renderer = documentsadapters.NewGotenberg(cfg.GotenbergURL, cfg.RenderTimeout, documentsadapters.NewRendererClient())
 	}
 	letterheads := newDocumentLetterheads(tx, store)
-	return documentsapp.New(documentsapp.Deps{
-		Files:       documentsadapters.NewFileRepository(tx),
-		Renditions:  documentsadapters.NewRenditionRepository(tx),
-		ShareLinks:  documentsadapters.NewShareLinkRepository(tx),
-		Names:       NewMemberNames(tx),
+	return documentsservice.NewApplication(tx, now, documentsservice.Neighbours{
 		Store:       store,
 		Renderer:    renderer,
-		Pages:       kit,
-		Kinds:       kind.Registered(),
+		Names:       NewMemberNames(tx),
 		Loaders:     documentLoaders(tx, letterheads, now),
 		Letterheads: letterheads,
 		Labels: CopyLabels{Labels: companysettingsquery.NewCopyLabelsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(pool, tx))},
 		LeadTeam: tree,
-		Now:      now,
-		Meter:    otel.GetMeterProvider().Meter("leadkart/api"),
-	}), nil
+	})
 }
 
-// newDocumentLetterheads reads the company's letterhead from the modules that own its parts.
 func newDocumentLetterheads(tx *pg.Transactor, store documentsapp.ObjectStore) sources.Letterheads {
 	pool := tx.Pool()
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)

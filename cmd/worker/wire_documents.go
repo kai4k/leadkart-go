@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
-	documentssubscribers "github.com/leadkart/leadkart-go/internal/documents/ports/subscribers"
+	documentsservice "github.com/leadkart/leadkart-go/internal/documents/service"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
@@ -48,6 +48,5 @@ func wireDocuments(deps hostDeps) (moduleWiring, error) {
 	if err != nil {
 		return moduleWiring{}, err
 	}
-	return moduleWiring{handlers: documentssubscribers.Handlers(
-		documentssubscribers.NewPrerender(app.Commands.RenderDocument, deps.Log))}, nil
+	return moduleWiring{handlers: documentsservice.NewEventHandlers(app, deps.Log)}, nil
 }

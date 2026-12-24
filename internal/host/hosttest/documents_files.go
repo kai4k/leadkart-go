@@ -143,10 +143,3 @@ func SmallPNG(t *testing.T) []byte {
 	}
 	return buf.Bytes()
 }
-
-// kept is how many pictures reached the object store: one per accepted upload.
-func (m *MemoryObjects) Kept() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.Objects)
-}
