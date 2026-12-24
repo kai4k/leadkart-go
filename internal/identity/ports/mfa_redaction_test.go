@@ -1349,6 +1349,8 @@ func TestRouteAuthz_AddUserIsRefusedBelowTheAdministratorTier(t *testing.T) {
 var codeRoutesPaths = []string{
 	"http.go",
 	"import_http.go",
+	// Record search registers under the /api/v1/search namespace this gate covers.
+	"../../search/ports/http.go",
 }
 
 // specPath is the canonical OpenAPI spec.
