@@ -23,7 +23,7 @@ func leadsExport(log *slog.Logger, a app.Application, names query.MemberNameRead
 	p := permission.IdentityPermissions.Crm.Leads
 	return tablehttp.ListExport[leadExportRow, query.ListLeadsQuery]{
 		Route: leadsExportRoute, Name: "Leads", Stem: "leads", Permissions: []string{p.Export, p.Read},
-		Spec: leadsList, TextParams: []string{"name", "q", "city", "pincode"}, Columns: leadExportColumns,
+		Spec: leadsList, TextParams: []string{"name", "q", "city", "pincode", "district", "product_range", "dosage_form", "gstin"}, Columns: leadExportColumns,
 		Note: func(ctx context.Context, o tablehttp.Outcome) {
 			authn.NoteExport(ctx, authn.ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: o.Params})
 		},
