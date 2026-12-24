@@ -134,14 +134,6 @@ func ForeignSavedViewDefault(ctx context.Context, t testing.TB, d db.DBTX, listK
 	return db.New(d).SeedForeignSavedViewDefault(ctx, db.SeedForeignSavedViewDefaultParams{ListKey: listKey, ViewID: id(t, view)})
 }
 
-// TenantsBySlug counts the companies of the slug.
-func TenantsBySlug(ctx context.Context, t testing.TB, d db.DBTX, slug string) int {
-	t.Helper()
-	n, err := db.New(d).CountTenantsBySlug(ctx, slug)
-	must(t, err)
-	return int(n)
-}
-
 // EnsureLogin gives a membership with no login one (a fresh stamp, no password).
 func EnsureLogin(ctx context.Context, d db.DBTX, person, tenant string) error {
 	var p, tn pgtype.UUID

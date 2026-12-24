@@ -11,17 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countTenantsBySlug = `-- name: CountTenantsBySlug :one
-SELECT count(*)::bigint AS tenants FROM identity.tenants WHERE slug = $1::text
-`
-
-func (q *Queries) CountTenantsBySlug(ctx context.Context, slug string) (int64, error) {
-	row := q.db.QueryRow(ctx, countTenantsBySlug, slug)
-	var tenants int64
-	err := row.Scan(&tenants)
-	return tenants, err
-}
-
 const failDividingByZero = `-- name: FailDividingByZero :exec
 SELECT 1 / 0
 `

@@ -305,3 +305,26 @@ func TestCachedSearch_LimitClampNegativeAndMax(t *testing.T) {
 }
 
 var _ = time.Second // keeps time import alive
+
+// A cached answer for one set of categories is never served to a caller asking for another:
+// the categories are what the caller is authorised for.
+func TestCachedSearch_CacheDoesNotCrossCategories(t *testing.T) {
+	t.Parallel()
+	idx := &fakeSearchIndex{
+		personsRows: []query.SearchPersonHit{{ID: "p1"}},
+		tenantsRows: []query.SearchTenantHit{{ID: "t1"}},
+	}
+	hc := newHybridCacheForTest(t)
+	h := query.NewCachedSearchHandler(query.NewSearchHandler(idx), hc)
+
+	for _, c := range []struct{ persons, tenants bool }{{true, true}, {true, false}, {false, true}} {
+		view, err := h.Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: c.persons, IncludeTenants: c.tenants})
+		if err != nil {
+			t.Fatalf("Handle %+v: %v", c, err)
+		}
+		if (len(view.Persons) == 1) != c.persons || (len(view.Tenants) == 1) != c.tenants {
+			t.Errorf("asked %+v, got %d persons and %d tenants", c, len(view.Persons), len(view.Tenants))
+		}
+		hc.L1.Wait()
+	}
+}

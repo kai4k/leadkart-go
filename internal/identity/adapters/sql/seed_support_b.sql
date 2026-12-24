@@ -166,9 +166,6 @@ FROM generate_series(1, 20000) g;
 INSERT INTO identity.saved_view_defaults (tenant_id, created_by_membership_id, list_key, view_id, updated_at)
 VALUES (gen_random_uuid(), gen_random_uuid(), sqlc.arg(list_key)::text, sqlc.arg(view_id)::uuid, now());
 
--- name: CountTenantsBySlug :one
-SELECT count(*)::bigint AS tenants FROM identity.tenants WHERE slug = sqlc.arg(slug)::text;
-
 -- name: FixtureEnsureLogin :exec
 -- A membership with no login yet is given one (a fresh stamp, no password).
 INSERT INTO identity.membership_logins (membership_id, security_stamp, updated_at)

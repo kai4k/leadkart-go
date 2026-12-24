@@ -1,7 +1,16 @@
 package subscribers_test
 
 import (
+	"bytes"
+	"io"
+	"log/slog"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -9,12 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
-	"io"
-	"log/slog"
-	"strconv"
-	"strings"
-	"testing"
-	"time"
 )
 
 var tenantCascadeNow = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
@@ -184,5 +187,80 @@ func TestRevokeFamilies_PasswordChanged_SparesASessionOpenedAfterTheChange(t *te
 	}
 	if f, _ := repo.GetByID(t.Context(), after.ID()); f.IsRevoked() {
 		t.Fatal("the session opened with the new password was ended by the change's late event")
+	}
+}
+
+// A global suspension, and an email or password change that names no company, end the person's
+// sessions everywhere; an email change that names one ends them there only. Nobody else's end.
+func TestRevokeFamilies_PersonChanges_EndTheRightSessions(t *testing.T) {
+	t.Parallel()
+	at := tenantCascadeNow.Add(time.Minute)
+	type handler = subscribers.RevokeFamiliesOnSecurityChange
+	for name, c := range map[string]struct {
+		handle func(h *handler, pid, tid uuid.UUID) error
+		reason string
+		onlyA  bool
+	}{
+		"globally suspended": {func(h *handler, pid, _ uuid.UUID) error {
+			return h.HandleGloballySuspended(t.Context(), &integrationevents.PersonGloballySuspendedV1{PersonID: pid})
+		}, "globally_suspended", false},
+		"email changed by staff": {func(h *handler, pid, _ uuid.UUID) error {
+			return h.HandleEmailChanged(t.Context(), &integrationevents.PersonEmailChangedV1{PersonID: pid})
+		}, "email_changed", false},
+		"membership moved to another email": {func(h *handler, pid, tid uuid.UUID) error {
+			return h.HandleEmailChanged(t.Context(), &integrationevents.PersonEmailChangedV1{PersonID: pid, TenantID: tid})
+		}, "email_changed", true},
+		"password changed, no company": {func(h *handler, pid, _ uuid.UUID) error {
+			return h.HandlePasswordChanged(t.Context(), &integrationevents.PersonPasswordChangedV1{PersonID: pid, OccurredAtUTC: at})
+		}, "password_changed", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := refreshtokentest.NewFakeRepository()
+			pid := person.ID(ids.NewV7().String())
+			a, b := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
+			inA := []*refreshtoken.Family{seedPersonFamily(t, repo, pid, a, 1), seedPersonFamily(t, repo, pid, a, 2)}
+			inB := seedPersonFamily(t, repo, pid, b, 3)
+			stranger := seedPersonFamily(t, repo, person.ID(ids.NewV7().String()), a, 4)
+			h := subscribers.NewRevokeFamiliesOnSecurityChange(repo, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return at })
+
+			// Twice: the outbox delivers at least once.
+			for range 2 {
+				if err := c.handle(h, uuid.MustParse(pid.String()), uuid.MustParse(a.String())); err != nil {
+					t.Fatalf("handle: %v", err)
+				}
+			}
+
+			revoked := map[*refreshtoken.Family]bool{inA[0]: true, inA[1]: true, inB: !c.onlyA, stranger: false}
+			for f, want := range revoked {
+				got, err := repo.GetByID(t.Context(), f.ID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.IsRevoked() != want || (want && got.RevokeReason() != c.reason) {
+					t.Errorf("family in %s of %s: revoked=%v reason=%q, want %v %s", f.TenantID(), f.PersonID(), got.IsRevoked(), got.RevokeReason(), want, c.reason)
+				}
+			}
+		})
+	}
+}
+
+// The SIEM subscriber warns for the two reuse reasons only.
+func TestReuseDetectedSIEM_WarnsOnReuseOnly(t *testing.T) {
+	t.Parallel()
+	for reason, warns := range map[string]bool{
+		"reuse_detected": true,
+		refreshtoken.RevokeReasonReuseAfterExpiry: true,
+		"logout": false,
+		"":       false,
+	} {
+		var out bytes.Buffer
+		h := subscribers.NewReuseDetectedSIEM(slog.New(slog.NewTextHandler(&out, nil)))
+		if err := h.Handle(t.Context(), &integrationevents.RefreshTokenFamilyRevokedV1{Reason: reason}); err != nil {
+			t.Fatalf("%q: %v", reason, err)
+		}
+		if got := strings.Contains(out.String(), "level=WARN"); got != warns {
+			t.Errorf("reason %q: warned=%v, want %v (%s)", reason, got, warns, out.String())
+		}
 	}
 }
