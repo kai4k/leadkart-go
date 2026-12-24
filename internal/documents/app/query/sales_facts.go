@@ -173,3 +173,28 @@ type TermsFacts struct {
 	Declaration  string
 	Jurisdiction string
 }
+
+// StatementEntryFacts is one line of a statement of account; a positive balance is owed by the customer.
+type StatementEntryFacts struct {
+	Date                                  time.Time
+	Number, Narration                     string
+	DebitPaise, CreditPaise, AppliedPaise int64
+	BalancePaise                          int64
+}
+
+// StatementBillFacts is one unpaid bill.
+type StatementBillFacts struct {
+	Number                        string
+	Date, DueOn                   time.Time
+	AmountPaise, OutstandingPaise int64
+	DaysOverdue                   int
+}
+
+// StatementFacts is what one customer owes and why over [From, To].
+type StatementFacts struct {
+	From, To                                                      time.Time
+	Customer                                                      PartyFacts
+	OpeningPaise, TotalDebitPaise, TotalCreditPaise, ClosingPaise int64
+	Entries                                                       []StatementEntryFacts
+	OpenBills                                                     []StatementBillFacts
+}

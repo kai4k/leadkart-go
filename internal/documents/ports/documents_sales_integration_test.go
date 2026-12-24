@@ -42,9 +42,10 @@ func TestHTTP_SalesDocuments(t *testing.T) {
 		"credit-note/" + notes.CreditNotes[0].ID: "Credit note",
 		"receipt/" + receipts.Items[0].ID:        "Receipt",
 		"packing-slip/" + o.NoteID:               "Packing slip",
+		"customer-statement/" + hosttest.ReadOrder(t, f, tok, o.OrderID).CustomerLeadID: "Statement of account",
 	} {
 		assert.Contains(t, f.Printed(t, tok, path), title, path)
-		_, nobody := f.CreateMemberAndLogin(t, hosttest.RegisteredTenant{TenantID: r.Tid, AccessToken: tok}, "clerk-"+path[:3])
+		_, nobody := f.CreateMemberAndLogin(t, hosttest.RegisteredTenant{TenantID: r.Tid, AccessToken: tok}, "clerk-"+path[:3]+title[:1])
 		denied := f.AuthedJSON(t, http.MethodGet, "/api/v1/documents/"+path, nobody, nil)
 		f.WantStatus(t, "without its permission: "+path, denied, http.StatusForbidden)
 	}

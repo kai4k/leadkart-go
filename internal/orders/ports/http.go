@@ -91,6 +91,7 @@ import (
 //	GET  imports/{importId}/credit-application-proposals   an import's credits applied oldest first, previewed (payments.read)
 //	POST imports/{importId}/credit-applications   apply it for every customer that has not moved (payments.record)
 //	GET  customers/{customerLeadId}/credits                    a customer's credits still to apply (payments.read)
+//	GET  customers/{customerLeadId}/statements                  a customer's statement of account (payments.read)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
@@ -196,6 +197,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// still to apply (the apply dialog's sources), each probed for the caller's lead scope
 	mux.Handle("GET /api/v1/orders/credit-applications", paymentRead(handleListCreditApplications(log, a)))
 	mux.Handle("GET /api/v1/orders/customers/{customerLeadId}/credits", paymentRead(handleGetCustomerCredits(log, a)))
+	mux.Handle("GET /api/v1/orders/customers/{customerLeadId}/statements", paymentRead(handleGetCustomerStatement(log, a)))
 	// apply credit 3: an import's credits applied oldest first for every customer (import_credits_http.go)
 	mux.Handle("GET /api/v1/orders/imports/{importId}/credit-application-proposals", paymentRead(handleImportCreditPreview(log, a)))
 	mux.Handle("POST /api/v1/orders/imports/{importId}/credit-applications", paymentRecord(handleApplyImportCredits(log, a)))

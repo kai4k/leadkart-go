@@ -9,6 +9,7 @@ const (
 	errCodeInvalidOrderID     = "invalid_order_id"
 	errCodeQuotationNotFound  = "quotation_not_found"
 	errCodeLeadNotFound       = "lead_not_found"
+	errCodeStatementTooLong   = "statement_too_long"
 	errCodeOrderNotFound      = "order_not_found"
 	errCodeInvoiceNotFound    = "invoice_not_found"
 	errCodeInvalidTransition  = "invalid_state_transition"

@@ -56,6 +56,7 @@ func Registered() Registry {
 			Slug: PackingSlip, Title: "Packing slip", ReadPermission: permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read,
 			LeadScope: leads, LabelsConfigurable: true,
 		},
+		{Slug: CustomerStatement, Title: "Statement of account", ReadPermission: orders.Payments.Read, LeadScope: leads, TakesPeriod: true},
 		{Slug: PurchaseOrder, Title: "Purchase order", ReadPermission: purchase.Orders.Read},
 		{Slug: DebitNote, Title: "Debit note", ReadPermission: purchase.Bills.Read, LabelsConfigurable: true},
 		{Slug: JobWorkChallan, Title: "Delivery challan for job work", ReadPermission: purchase.JobWork.Read, LabelsConfigurable: true},
