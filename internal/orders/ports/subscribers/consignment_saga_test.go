@@ -71,6 +71,14 @@ func (*fakeMoneyLock) LockMoney(context.Context, tenancy.ID, string) error { ret
 
 func (*fakeMoneyLock) LockMoneyOfMany(context.Context, tenancy.ID, []string) error { return nil }
 
+// recordingEnqueuer keeps the events a command records.
+type recordingEnqueuer struct{ events []integrationevents.Event }
+
+func (r *recordingEnqueuer) EnqueueInTx(_ context.Context, evs ...integrationevents.Event) error {
+	r.events = append(r.events, evs...)
+	return nil
+}
+
 // nopEnqueuer drops the events a command records.
 type nopEnqueuer struct{}
 
@@ -103,6 +111,7 @@ type fixture struct {
 	cancelComp  *subscribers.CancelCompensationSubscriber
 
 	settlements *cancelsettlementtest.FakeRepository
+	noteEvents  recordingEnqueuer
 }
 
 // invoicedOpen is the order money of the fixture's books: an order with an invoice has its receivable open; nothing is
@@ -155,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 		Orders: f.orders, Settlements: f.settlements, Receipts: receipttest.NewFakeRepository(), Payments: paymenttest.NewFakeRepository(),
 		Refunds: advancerefundtest.NewFakeRepository(), Numbers: documentnumbertest.NewFakeAllocator(), OnOrder: invoicedOpen{f.orders},
 		Receivables: invoicedOpen{f.orders}, Terms: fakeTerms{},
-		Notes:        command.MintCreditNoteDeps{CreditNotes: f.notes, Invoices: f.invoices, Allocator: alloc, Now: now, NewCreditNoteID: newNoteID},
+		Notes:        command.MintCreditNoteDeps{Events: &f.noteEvents, CreditNotes: f.notes, Invoices: f.invoices, Allocator: alloc, Now: now, NewCreditNoteID: newNoteID},
 		NewPaymentID: func() payment.ID { return payment.ID(uuid.NewString()) }, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },
 		NewRefundID: func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) },
 	}, now)
@@ -411,6 +420,10 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, 1, f.settlements.Len())
+	require.Len(t, f.noteEvents.events, 1, "the cancellation note is published once, redelivery adds none")
+	ev, ok := f.noteEvents.events[0].(integrationevents.CreditNoteIssuedV1)
+	require.True(t, ok)
+	require.Equal(t, "cancellation_note", ev.Kind)
 
 	// The settlement is judged on the order's stored request (review m1), so an event that lost its member is no malformed one: it acks
 	// and settles nothing twice. An order that is not there is never retried.

@@ -513,7 +513,7 @@ func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	alloc := invoicenumbertest.NewFakeAllocator()
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{Events: &fakeEnqueuer{}, CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
 	do := func(amount int64) error {
 		_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
 			TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return",
@@ -539,7 +539,7 @@ func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
 func TestMintCreditNote_UnknownInvoice(t *testing.T) {
 	t.Parallel()
 	tid := tenancy.ID(uuid.NewString())
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, ordertest.NewFakeRepository(), command.MintCreditNoteDeps{
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, ordertest.NewFakeRepository(), command.MintCreditNoteDeps{Events: &fakeEnqueuer{},
 		CreditNotes: creditnotetest.NewFakeRepository(), Invoices: invoicetest.NewFakeRepository(), Allocator: invoicenumbertest.NewFakeAllocator(), Now: now, NewCreditNoteID: cnID,
 	})
 	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
@@ -627,7 +627,7 @@ func TestMintCreditNote_ReadsTheInvoiceOnce(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	alloc := invoicenumbertest.NewFakeAllocator()
 	inv := seedInvoice(t, invoices.FakeRepository, orders, alloc, tid, 100000)
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{Events: &fakeEnqueuer{},
 		CreditNotes: creditnotetest.NewFakeRepository(), Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID,
 	})
 	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{

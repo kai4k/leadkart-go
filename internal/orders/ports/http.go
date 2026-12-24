@@ -162,6 +162,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	paymentRead := authn.RequirePermission(verifier, stampValidator, p.Payments.Read)
 	mux.Handle("GET /api/v1/orders/invoices", invoiceRead(handleListInvoices(log, a)))
 	mux.Handle("GET /api/v1/orders/invoices/{invoiceId}", invoiceRead(handleGetInvoiceByID(log, a)))
+	mux.Handle("GET /api/v1/orders/credit-notes/{creditNoteId}", invoiceRead(handleGetCreditNoteByID(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over
@@ -276,6 +277,10 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		_, operator, ok := creditAuthor(w, r)
+		if !ok {
+			return
+		}
 		var req MintCreditNoteRequest
 		if !decode(w, r, &req) {
 			return
@@ -303,12 +308,13 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			lines[i] = creditnote.LineRequest{Line: l.Line, TaxablePaise: l.TaxableValuePaise}
 		}
 		res, err := a.Commands.MintCreditNote.Handle(r.Context(), command.MintCreditNoteCommand{
-			TenantID:           tid,
-			InvoiceID:          invoice.ID(inv.ID),
-			Kind:               invoicenumber.KindCreditNote.String(),
-			Reason:             req.Reason,
-			Lines:              lines,
-			IssuedByMembership: actor,
+			TenantID:                 tid,
+			InvoiceID:                invoice.ID(inv.ID),
+			Kind:                     invoicenumber.KindCreditNote.String(),
+			Reason:                   req.Reason,
+			Lines:                    lines,
+			IssuedByMembership:       actor,
+			IssuedByOperatorPersonID: operator,
 		})
 		le, onLine := creditnote.IsLineError(err)
 		switch {

@@ -2271,3 +2271,8 @@ Sign-in stays email and password, plus an ALTCHA proof of work that filters bots
 - Both invoice reads (`/orders/invoices/{invoiceId}` and `/orders/orders/{orderId}/invoice`) now answer the whole printed invoice: `buyer` gains the contact, address, state, PAN and drug-licence fields; new `seller`, `payment_details` (bank account number in full; `bank` may be null), `terms`, `due_on`, `terms_days`, `amount_in_words`, `items[].batches` and `credit_notes`. All are as at issue except `credit_notes`.
 - Issuing an invoice is now refused with 422 `missing_field` (`errors.drug_licence`, company) when the company has no drug licence valid that day.
 - Existing dev data: invoices now require the snapshot columns. Re-create the dev database.
+
+## 5ca. One credit note, and its event (branch `feat/pbi-06-credit-note-event`; PBI-06)
+
+- **New `GET /api/v1/orders/credit-notes/{creditNoteId}`** (`orders.invoices.read`): a `CreditNoteDto` plus `against: {kind, id, number, date}`, the invoice the note credits (`kind` is `invoice`). 404 `credit_note_not_found`, also for a note whose order is outside the caller's lead scope; 400 `invalid_credit_note_id`. Regenerate the web API types.
+- Every issued credit or cancellation note now publishes `orders.credit_note_issued.v1` through the outbox. No request or existing response changed.
