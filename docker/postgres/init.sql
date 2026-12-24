@@ -60,4 +60,6 @@ $$;
 \getenv app_password POSTGRES_APP_PASSWORD
 \if :{?app_password}
 ALTER ROLE leadkart_app WITH PASSWORD :'app_password';
+-- Tests never run here, and the role's committed password must not log in.
+ALTER ROLE leadkart_test NOLOGIN;
 \endif
