@@ -236,6 +236,8 @@ tags:
     description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
   - name: documents
     description: Documents - the printed letterhead images and, later, the documents rendered and shared from them (ADR 0091)
+  - name: exports
+    description: Files built by a background job; the requester polls the ask and downloads the file (ADR 0094)
   - name: imports
     description: The import log - one line per bulk import of a company (who, which file, how many created and failed, running, done or stopped), fed by each kind's chunk events (ADR 0080)
 
@@ -1911,7 +1913,7 @@ paths:
           description: "Keep the events of these modules (repeated). A write's module is its route's, an event's its action prefix."
           schema:
             type: array
-            items: { type: string, enum: [companysettings, crm, dispatch, documents, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
+            items: { type: string, enum: [companysettings, crm, dispatch, documents, exports, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
           style: form
           explode: true
         - name: record_id
@@ -14862,6 +14864,58 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`file_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/exports/{id}:
+    get:
+      tags: [exports]
+      summary: Read the state of an export you asked for
+      description: |
+        Only the member who asked sees it; for anyone else it does not exist.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The export
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, format, rows]
+                properties:
+                  status: { type: string, enum: [pending, ready, failed] }
+                  format: { type: string, enum: [csv, xlsx, json] }
+                  file_name: { type: string, description: Present once ready }
+                  rows: { type: integer }
+                  ready_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time, description: The file is served until then }
+        '400': { description: invalid_id, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: unauthenticated, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: export_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/exports/{id}/file:
+    get:
+      tags: [exports]
+      summary: Download a ready export
+      description: |
+        The requester only, while the file lives (24 hours) and they still hold the export's
+        permissions. Each download leaves one `api.export` audit row; impersonation is refused.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The file, as an attachment
+          content:
+            text/csv: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+            application/json: { schema: { type: string, format: binary } }
+        '400': { description: invalid_id, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: unauthenticated, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: forbidden or impersonation_not_allowed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: export_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: export_not_ready, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '410': { description: export_expired, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/documents/{kindId}/{sourceId}:

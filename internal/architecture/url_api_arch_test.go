@@ -286,6 +286,7 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"handover-summary":  true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)
 		"data-completeness": true, // uncountable read: what the caller's company's data misses (GET /data-completeness, workbook importer Task 12)
 		"reporting-history": true, // uncountable sub-resource: a member's manager-change history (ADR 0076 L12), the path the ADR names
+		"file":              true, // singleton sub-resource: one export's one file (ADR 0094), like /email
 		"email":             true, // singleton sub-resource: a person's one sign-in email, replaced by PUT (ADR 0078), like /manager
 		"search":            true,
 		"login":             true,

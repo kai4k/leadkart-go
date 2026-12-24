@@ -463,6 +463,24 @@ type DocumentsShareLink struct {
 	RevokedByOperatorPersonID pgtype.UUID
 }
 
+// no-author: membership_id names the member who asked; only the export job changes a row
+type ExportsRequest struct {
+	TenantID     pgtype.UUID
+	ID           pgtype.UUID
+	MembershipID pgtype.UUID
+	Route        string
+	Name         string
+	Format       string
+	Query        string
+	Claims       []byte
+	Status       string
+	RowCount     int32
+	FileName     string
+	ObjectKey    string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
+}
+
 type GooseDbVersion struct {
 	VersionID int64
 }

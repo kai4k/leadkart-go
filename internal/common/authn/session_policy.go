@@ -90,6 +90,7 @@ var impersonationRefusedRoutes = []string{
 	"GET /api/v1/auth/me/mfa",
 	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
+	"GET /api/v1/exports/{id}",
 	"GET /api/v1/search",
 	"PATCH /api/v1/saved-views/{viewId}",
 	"POST /api/v1/auth/change-password",

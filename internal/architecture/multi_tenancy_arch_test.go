@@ -43,6 +43,8 @@ var tenantOwningSchemas = map[string]bool{
 	// imports (ADR 0080): the import log and its chunk ledger, both tenant-scoped, RLS + FORCE.
 	"imports":   true,
 	"documents": true,
+	// exports (ADR 0094): one member's asks for a built file, tenant-scoped, RLS + FORCE.
+	"exports": true,
 }
 
 // rlsOptOutTables: tables that may omit RLS via the explicit marker

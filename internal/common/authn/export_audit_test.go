@@ -157,10 +157,14 @@ func TestImpersonationRefused_EveryExportRoute(t *testing.T) {
 	assert.False(t, authn.ImpersonationRefused("GET /api/v1/crm/leads/{leadId}"))
 }
 
-func TestIsExportRoute_IsAGetEndingInExport(t *testing.T) {
+func TestIsExportRoute_IsAnExportOrABuiltFile(t *testing.T) {
 	t.Parallel()
 	assert.True(t, authn.IsExportRoute("GET /api/v1/crm/leads/export"))
-	assert.False(t, authn.IsExportRoute("POST /api/v1/crm/leads/export"))
+	assert.True(t, authn.IsExportRoute("POST /api/v1/crm/leads/export"))
+	assert.True(t, authn.IsExportRoute("GET /api/v1/exports/{id}/file"))
+	assert.False(t, authn.IsExportRoute("PUT /api/v1/crm/leads/export"))
+	assert.False(t, authn.IsExportRoute("GET /api/v1/exports/{id}"))
+	assert.False(t, authn.IsExportRoute("GET /api/v1/documents/files/{id}/file"))
 	assert.False(t, authn.IsExportRoute("GET /api/v1/crm/exports"))
 	assert.False(t, authn.IsExportRoute(""))
 }

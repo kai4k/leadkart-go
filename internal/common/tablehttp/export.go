@@ -153,10 +153,7 @@ func (ex *Exporter) send(w http.ResponseWriter, r *http.Request, d download, not
 
 func (ex *Exporter) stream(ctx context.Context, w http.ResponseWriter, r *http.Request, end time.Time, d download, write writeFunc, o Outcome, note Note) {
 	out := &paced{w: w, rc: http.NewResponseController(w), stall: ex.limits.Stall, end: end, log: ex.log}
-	h := w.Header()
-	h.Set("Content-Type", d.contentType)
-	h.Set("Content-Disposition", `attachment; filename="`+d.name+`"`)
-	h.Set("Cache-Control", "no-store")
+	fileHeaders(w, d.name, d.contentType)
 	w.WriteHeader(http.StatusOK)
 	// a gone client fails the next write too
 	_ = out.flush()
@@ -305,6 +302,13 @@ func writeCSV(w io.Writer, flush func() error, columns []ColumnMeta, rows func(a
 		return n, fmt.Errorf("tablehttp: write csv: %w", err)
 	}
 	return n, nil
+}
+
+func fileHeaders(w http.ResponseWriter, name, contentType string) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	h.Set("Cache-Control", "no-store")
 }
 
 var contentTypes = map[Format]string{

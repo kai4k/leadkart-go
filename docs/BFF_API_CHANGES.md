@@ -2271,3 +2271,12 @@ Sign-in stays email and password, plus an ALTCHA proof of work that filters bots
 - Both invoice reads (`/orders/invoices/{invoiceId}` and `/orders/orders/{orderId}/invoice`) now answer the whole printed invoice: `buyer` gains the contact, address, state, PAN and drug-licence fields; new `seller`, `payment_details` (bank account number in full; `bank` may be null), `terms`, `due_on`, `terms_days`, `amount_in_words`, `items[].batches` and `credit_notes`. All are as at issue except `credit_notes`.
 - Issuing an invoice is now refused with 422 `missing_field` (`errors.drug_licence`, company) when the company has no drug licence valid that day.
 - Existing dev data: invoices now require the snapshot columns. Re-create the dev database.
+
+## 5ca. Exports are built by a job (branch `feat/m1-export-foundation`; [ADR 0094](adr/0094-exports-are-built-by-a-job.md))
+
+| Route | Gate | Answer | What the BFF must do |
+|---|---|---|---|
+| `GET /exports/{id}` | signed in, the requester only | `200 {status, format, file_name, rows, ready_at, expires_at}`; `404 export_not_found` | Poll while `status` is `pending`; `ready` and `failed` are final. |
+| `GET /exports/{id}/file` | signed in, the requester only, who still holds the export's permissions | the file as an attachment; `409 export_not_ready`, `410 export_expired` (24 h), `403 forbidden` | Stream it through. No impersonation. Each download leaves one `api.export` audit row. |
+
+The activity and audit `module` filter also takes `exports`. No route asks for an export yet.

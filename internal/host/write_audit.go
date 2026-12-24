@@ -79,6 +79,8 @@ type writePayload struct {
 	Format string            `json:"format,omitzero"`
 	Rows   *int              `json:"rows,omitzero"`
 	Params map[string]string `json:"params,omitzero"`
+	// ExportRoute is the POST route that asked for a downloaded file (ADR 0094).
+	ExportRoute string `json:"export_route,omitzero"`
 }
 
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
@@ -114,7 +116,7 @@ func RowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (
 	succeeded := rec.Status >= http.StatusOK && rec.Status < http.StatusMultipleChoices
 	aborted := rec.Export != nil && rec.Export.Aborted
 	if ex := rec.Export; ex != nil {
-		body.Format, body.Params = ex.Format, ex.Params
+		body.Format, body.Params, body.ExportRoute = ex.Format, ex.Params, ex.Route
 		// a refused export sent nothing: it has no row count
 		if succeeded || ex.Rows > 0 {
 			body.Rows = &ex.Rows

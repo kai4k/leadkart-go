@@ -21,6 +21,9 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/auth/logout":  "public: revokes the presented refresh family",
 	// Public: the sign-in captcha (ADR 0093).
 	"GET /api/v1/auth/login/challenges": "public: a sign-in captcha; no account is involved",
+	// The requester's own export (ADR 0094); the file also checks the export's permissions.
+	"GET /api/v1/exports/{id}":      "requester only: the state of the caller's own export",
+	"GET /api/v1/exports/{id}/file": "requester only: the handler checks the export's permissions",
 	// Public: a shared document (ADR 0091); the share token in the path is the credential.
 	"GET /api/v1/shared-documents/{shareTokenId}": "public: the share token in the path is the credential",
 	// Public: the company choice (ADR 0079) — the signed company-choice token a right password

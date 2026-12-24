@@ -265,6 +265,10 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	if err != nil {
 		return err
 	}
+	exportStore, err := wireExportStore(cfg.ObjectStore)
+	if err != nil {
+		return err
+	}
 	mwChain, err := BuildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
 		NewRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {
@@ -278,6 +282,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 			WithPurchase(importing.Purchase),
 			WithImports(importing.Imports),
 			WithDocuments(documents),
+			WithExports(WireExports(deps, exportStore, nil)),
 			WithBulkImports(wiring.BulkImport))),
 		"leadkart-api"))
 	srv := &http.Server{

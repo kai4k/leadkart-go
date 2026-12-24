@@ -461,6 +461,24 @@ type DocumentsShareLink struct {
 	RevokedByOperatorPersonID pgtype.UUID
 }
 
+// no-author: membership_id names the member who asked; only the export job changes a row
+type ExportsRequest struct {
+	TenantID     string
+	ID           string
+	MembershipID string
+	Route        string
+	Name         string
+	Format       string
+	Query        string
+	Claims       json.RawMessage
+	Status       string
+	RowCount     int32
+	FileName     string
+	ObjectKey    string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
+}
+
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
 type IdentityAuthRouting struct {
 	Email          string
