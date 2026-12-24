@@ -42,7 +42,7 @@ func TestWiring_TheDeadLetterReplayJobIsRegisteredAndScheduled(t *testing.T) {
 // registered once: without them no products or batches chunk reaches the import log.
 func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
 	t.Parallel()
-	f, err := parser.ParseFile(token.NewFileSet(), "wire_imports.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "../../internal/imports/service/events.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
 			return true
 		}
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "importssubscribers" {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "subscribers" {
 				calls[sel.Sel.Name]++
 			}
 		}
@@ -61,7 +61,7 @@ func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
 	})
 	for _, want := range []string{"NewInventoryChunksSubscriber", "InventoryHandlers"} {
 		if calls[want] != 1 {
-			t.Errorf("cmd/worker calls importssubscribers.%s %d times, want once", want, calls[want])
+			t.Errorf("imports/service calls subscribers.%s %d times, want once", want, calls[want])
 		}
 	}
 }
