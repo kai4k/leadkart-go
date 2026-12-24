@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -501,4 +502,17 @@ func optionalUUID(what, s string) (pgtype.UUID, error) {
 		return pgtype.UUID{}, fmt.Errorf("platform lead repo: parse %s: %w", what, err)
 	}
 	return pgconv.PgUUID(id), nil
+}
+
+// CountStalledPurchases is the purchase saga's waits for the leadkart.saga.stalled gauge: purchases pending since
+// before cutoff, across every company (platform scope).
+func (r *PlatformLeadRepository) CountStalledPurchases(ctx context.Context, cutoff time.Time) (n int64, err error) {
+	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		n, err = r.q.WithTx(tx).CountStalledLeadPurchases(ctx, pgconv.PgRequiredTimestamp(cutoff))
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("platform lead repo: count stalled purchases: %w", err)
+	}
+	return n, nil
 }

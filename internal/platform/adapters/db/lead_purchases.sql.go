@@ -28,6 +28,19 @@ func (q *Queries) CountPendingPurchases(ctx context.Context, tenantID pgtype.UUI
 	return column_1, err
 }
 
+const countStalledLeadPurchases = `-- name: CountStalledLeadPurchases :one
+SELECT count(*)::bigint AS stalled FROM platform.lead_purchases
+WHERE  state = 'pending' AND requested_at <= $1::timestamptz
+`
+
+// Purchases pending past the cutoff, across every company (platform scope): the leadkart.saga.stalled gauge.
+func (q *Queries) CountStalledLeadPurchases(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	row := q.db.QueryRow(ctx, countStalledLeadPurchases, cutoff)
+	var stalled int64
+	err := row.Scan(&stalled)
+	return stalled, err
+}
+
 const getLeadIDByPurchase = `-- name: GetLeadIDByPurchase :one
 SELECT lead_id FROM platform.lead_purchases WHERE id = $1
 `
