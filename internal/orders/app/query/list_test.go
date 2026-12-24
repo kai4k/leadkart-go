@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -135,4 +136,32 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 
 func (f *fakeOrderReader) CountOrders(context.Context, tenancy.ID, query.OrderListFilter, int) (int, error) {
 	return 0, nil
+}
+
+// The owner and team filters only ever narrow the caller's scope: asking outside it answers nothing, never a refusal.
+func TestLists_OwnerAndTeamStayInsideTheScope(t *testing.T) {
+	t.Parallel()
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	peer := scopeOf(t, leadscope.Input{MembershipID: scopePeer})
+	for name, tc := range map[string]struct {
+		owners listquery.OwnerQuery
+		scope  leadscope.Scope
+		want   []string
+	}{
+		"an owner":               {listquery.OwnerQuery{Owners: []string{scopeReport}}, leadscope.All(), []string{cnLead}},
+		"a team":                 {listquery.OwnerQuery{Team: scopeMe}, leadscope.All(), []string{cnLead}},
+		"an owner out of scope":  {listquery.OwnerQuery{Owners: []string{scopeReport}}, peer, nil},
+		"a team outside the own": {listquery.OwnerQuery{Team: scopeMe}, peer, nil},
+	} {
+		r := &fakeQuotationReader{}
+		h := query.NewListQuotationsPageHandler(r, leads, query.WithTeam(teamFake{under: map[string][]string{scopeMe: {scopeMe, scopeReport}}}))
+		_, err := h.Handle(t.Context(), query.ListQuotationsPageQuery{TenantID: scopeTenant, Scope: tc.scope, Owners: tc.owners})
+		require.NoError(t, err, name)
+		if tc.want == nil {
+			require.Zero(t, r.gotLim, "%s: nothing is read", name)
+			continue
+		}
+		require.True(t, r.gotF.RestrictToLeads, name)
+		require.Equal(t, tc.want, r.gotF.LeadIDs, name)
+	}
 }

@@ -563,3 +563,37 @@ func TestRecordPayment_ARefundDayIsStoredAsTheBusinessDaysStartInTheCompanysOffs
 		require.True(t, now().Equal(p.ReceivedAt()), "today: now")
 	}
 }
+
+// Goods that never left cannot come back: a note with returns on an undispatched order is refused and writes nothing.
+func TestMintCreditNote_ReturnsBeforeDispatchAreRefused(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	notes := creditnotetest.NewFakeRepository()
+	invoices := invoicetest.NewFakeRepository()
+	orders := ordertest.NewFakeRepository()
+	alloc := invoicenumbertest.NewFakeAllocator()
+	inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
+	events := &fakeEnqueuer{}
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{Events: events, CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
+
+	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
+		TenantID: tid, InvoiceID: inv.ID(), Kind: string(invoicenumber.KindCreditNote), Reason: "return",
+		Lines:              []creditnote.LineRequest{{Line: 0, Returns: []creditnote.Return{{}}}},
+		IssuedByMembership: memberid.ID(uuid.NewString()),
+	})
+
+	require.ErrorIs(t, err, command.ErrGoodsNotDispatched)
+	require.Empty(t, events.events)
+}
+
+// A refund dated after the company's business day is refused and records nothing.
+func TestRecordPayment_AFuturePaidOnIsRefused(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	orders := ordertest.NewFakeRepository()
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, paymenttest.NewFakeRepository(), fixedFacts{}, now, fakeTerms{days: 30}, payID)
+
+	_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: tid, OrderID: seedOrderRow(t, orders, tid), PaidOn: now().AddDate(0, 0, 2)})
+
+	require.ErrorIs(t, err, command.ErrFutureDate)
+}

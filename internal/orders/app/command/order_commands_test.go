@@ -388,3 +388,27 @@ func TestIssueInvoice_DueOnIsTheBusinessDatePlusTheTerms(t *testing.T) {
 	require.Equal(t, 30, issued.TermsDays())
 	require.Equal(t, now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 30), issued.DueOn())
 }
+
+// expiresOnLock ends the printed month while the invoice waits for the order's lock.
+type expiresOnLock struct {
+	order.Repository
+	guard *fakeStockGuard
+}
+
+func (r expiresOnLock) UpdateByID(ctx context.Context, tid tenancy.ID, id order.ID, mutate func(*order.Order) (bool, error)) error {
+	r.guard.expired = true
+	return r.Repository.UpdateByID(ctx, tid, id, mutate)
+}
+
+// Review G2d B2: the expiry check and the invoice commit are one decision, taken under the lock.
+func TestInvoiceOrder_JudgesExpiryAfterTheOrderLock(t *testing.T) {
+	t.Parallel()
+	orders, tid, orderID, actor := confirmedOrder(t)
+	require.NoError(t, command.NewPackOrderHandler(fakeUoW{}, orders, &fakeEnqueuer{}, stockFresh(), now).Handle(t.Context(), command.PackOrderCommand{
+		TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
+	}))
+	guard := &fakeStockGuard{}
+	h := command.NewInvoiceOrderHandler(fakeUoW{}, expiresOnLock{orders, guard}, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(guard, orders), now, invID)
+	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
+	require.ErrorIs(t, err, order.ErrStockExpired)
+}

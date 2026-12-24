@@ -879,6 +879,7 @@ func TestCancelReceipt_OrderMovedWhileWaitingRefusesTheChoice(t *testing.T) {
 // AC3b part 3: "Try again" of a receipt cancel the order has not answered sends the cancel's own word to the order again
 // (the same event, from what the cancel kept), under the customer's money lock. Once the order's step is recorded, or when the
 // order no longer names the receipt, nothing waits; a receipt that was not cancelled, or has no order, has no such step.
+// try-again: receipt_cancel
 func TestResendReceiptCancel(t *testing.T) {
 	t.Parallel()
 	r := newCancelRig(t)

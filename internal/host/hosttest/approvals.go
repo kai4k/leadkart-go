@@ -59,20 +59,3 @@ func (w approvalsWorld) Quote(t *testing.T, discountBps int32) string {
 	}
 	return c.QuotationID
 }
-
-func (w approvalsWorld) GetQuote(t *testing.T, tok, id string) ordersports.QuotationDto {
-	t.Helper()
-	r := w.F.AuthedJSON(t, http.MethodGet, w.Quotes+"/"+id, tok, nil)
-	var q ordersports.QuotationDto
-	if r.Status != http.StatusOK || json.Unmarshal(r.Body, &q) != nil {
-		t.Fatalf("get quotation: %d %s", r.Status, r.Body)
-	}
-	return q
-}
-
-func WantCode(t *testing.T, what string, r HttpResp, status int, code string) {
-	t.Helper()
-	if r.Status != status || (code != "" && DecodeErrorCode(t, r.Body) != code) {
-		t.Fatalf("%s: %d %s, want %d %s", what, r.Status, r.Body, status, code)
-	}
-}

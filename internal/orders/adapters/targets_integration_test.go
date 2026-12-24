@@ -68,6 +68,11 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 	byDay, err := facts.SalesByDay(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, billed, from, to)
 	require.NoError(t, err)
 	require.Len(t, byDay, 1)
+
+	// booked counts the order's pre-tax value for its seller; a credit note does not lower it
+	booked, err := facts.MemberSales(t.Context(), tid, all, commercepolicy.TargetsBooked, from, to)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int64{seller.String(): sub}, booked)
 }
 
 // A month's plans are saved together under per-plan versions; the board reads the plans and
@@ -159,6 +164,9 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 	require.Len(t, history, 2)
 	require.Equal(t, "raised", history[0].Reason)
 	require.EqualValues(t, 200, *history[0].ValuePaise)
+	foreign, err := reader.History(t.Context(), tenancy.ID(uuid.NewString()), rep.String(), period.String())
+	require.NoError(t, err)
+	require.Empty(t, foreign, "another company reads no trail")
 
 	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, uuid.NewString(), func(*targetplan.Plan) (bool, error) { return true, nil }), targetplan.ErrNotFound)
 	require.ErrorIs(t, repo.UpdateByID(t.Context(), tenancy.ID(uuid.NewString()), planID, func(*targetplan.Plan) (bool, error) { return true, nil }),

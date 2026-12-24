@@ -334,3 +334,60 @@ func TestOpeningReceivableDto_CarriesNoReceived(t *testing.T) {
 	require.NotContains(t, string(body), "received_paise")
 	require.NotContains(t, string(body), "− received", "the outstanding adds up without it")
 }
+
+// The approvals routes need an asking or approving permission; a requester's own reads and withdraw stay open to any
+// Orders reader (APR-M13); writing off needs write_offs.manage.
+func TestOrdersHTTP_ApprovalRoutePermissions(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Orders
+	id := uuid.NewString()
+	status := func(perms []string, method, path string) int {
+		return routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), perms, method, "/api/v1/orders/"+path, `{}`).Code
+	}
+	readers := []string{p.Quotations.Read, p.Orders.Read, p.Invoices.Read}
+	for _, path := range []string{"approvals/bulk-approve", "approvals/" + id + "/approve", "approvals/" + id + "/reject", "orders/" + id + "/write-offs"} {
+		require.Equal(t, http.StatusForbidden, status(readers, http.MethodPost, path), path)
+	}
+	// Past the permission check a malformed request is refused before the (empty) app is reached.
+	require.Equal(t, http.StatusBadRequest, status(readers, http.MethodGet, "approvals"))
+	require.NotEqual(t, http.StatusForbidden, status(readers, http.MethodPost, "approvals/x/cancel"))
+	none := []string{p.Payments.Read}
+	require.Equal(t, http.StatusForbidden, status(none, http.MethodGet, "approvals"))
+	require.Equal(t, http.StatusForbidden, status(none, http.MethodGet, "approvals/"+id))
+	require.Equal(t, http.StatusForbidden, status(none, http.MethodPost, "approvals/"+id+"/cancel"))
+}
+
+// A sales executive records money but does not reconcile it or manage credit: those routes are 403 before the handler runs.
+func TestOrdersHTTP_ReconcileAndCreditRoutesRefuseARep(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Orders
+	rep := []string{p.Payments.Record, p.Payments.Read, p.Orders.Read}
+	id := uuid.NewString()
+	for _, r := range [][2]string{
+		{http.MethodPost, "/api/v1/orders/invoices/" + id + "/due-date-changes"},
+		{http.MethodPut, "/api/v1/orders/customer-accounts/" + id},
+		{http.MethodPost, "/api/v1/orders/cheques/" + id + "/deposits"},
+		{http.MethodPost, "/api/v1/orders/cheques/" + id + "/clearances"},
+		{http.MethodPost, "/api/v1/orders/cheques/" + id + "/bounces"},
+		{http.MethodGet, "/api/v1/orders/deposit-slips"},
+		{http.MethodPost, "/api/v1/orders/deposit-slips"},
+		{http.MethodPost, "/api/v1/orders/deposit-slips/" + id + "/deposits"},
+	} {
+		rec := routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), rep, r[0], r[1], `{}`)
+		require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", r[0], r[1])
+	}
+}
+
+// Each list needs its own module's read permission.
+func TestOrdersHTTP_ListRoutePermissions(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Orders
+	for path, lacking := range map[string][]string{
+		"orders":     {p.Quotations.Read, p.Invoices.Read},
+		"quotations": {p.Orders.Read, p.Invoices.Read},
+		"invoices":   {p.Orders.Read, p.Quotations.Read},
+	} {
+		rec := routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), lacking, http.MethodGet, "/api/v1/orders/"+path, "")
+		require.Equal(t, http.StatusForbidden, rec.Code, path)
+	}
+}

@@ -929,6 +929,7 @@ func TestOrder_ConfirmKeepsItsReservationRequest(t *testing.T) {
 // Try again of a stalled stock release (ADR 0086 §5): the order asks Inventory again under the release the return kept,
 // with the facts of the first ask (what the order was, what it had reserved, when and by whom it went back), and restarts
 // its stall clock. An order that waits for nothing has nothing to send.
+// try-again: stock_release
 func TestOrder_ResendStockRelease(t *testing.T) {
 	t.Parallel()
 	actor := memberid.ID(ids.NewV7().String())

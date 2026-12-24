@@ -84,6 +84,7 @@ func requireNoStock(t *testing.T, o *order.Order) {
 	require.Nil(t, o.StockGap())
 }
 
+// try-again: stock_reservation
 func TestOrder_RetryReservation(t *testing.T) {
 	t.Parallel()
 	request, next, actor := ids.NewV7().String(), ids.NewV7().String(), memberid.ID(ids.NewV7().String())
@@ -108,6 +109,8 @@ func TestOrder_RetryReservation(t *testing.T) {
 		RetriedBy: actor, RetriedAt: later,
 	}}, o.PullEvents())
 	require.False(t, o.StockReserved(request, later), "the first request's late answer")
+	require.True(t, o.StockReserved(next, later))
+	require.ErrorIs(t, o.RetryReservation(ids.NewV7().String(), actor, later), order.ErrStockNotShort, "held stock is not asked for again")
 }
 
 func TestOrder_PacksOnlyWithItsStockHeld(t *testing.T) {

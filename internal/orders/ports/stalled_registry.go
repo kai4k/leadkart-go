@@ -9,7 +9,7 @@ import "github.com/leadkart/leadkart-go/internal/orders/app/query"
 type StalledState struct {
 	// Name is the state in a person's words.
 	Name string
-	// Cause is the key of the state: why the step reads stalled (query.StallCause), one per way a wait has its own way out. The end-to-end scenarios are keyed by it.
+	// Cause is the key of the state: why the step reads stalled (query.StallCause), one per way a wait has its own way out. The test of its Try again is marked "// try-again: <cause>".
 	Cause query.StallCause
 	// Producers are the DTO fields ("Type.Field" of dto.go) that read stalled in this state.
 	Producers []string

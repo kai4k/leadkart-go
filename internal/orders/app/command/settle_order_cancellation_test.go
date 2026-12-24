@@ -117,6 +117,7 @@ func TestSettleOrderCancellation_OperatorsCancelIsAuthoredByTheOperator(t *testi
 
 // AC3b B: "Try again" of a stalled cancellation sends the settlement's request again from the order: the same request, the
 // stall clock restarted. Once the settlement is recorded, or the order is not cancelled, nothing is pending.
+// try-again: cancel_settlement
 func TestResendOrderCancellation(t *testing.T) {
 	t.Parallel()
 	r := newSettleRig(t)
