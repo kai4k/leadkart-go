@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,8 +53,6 @@ type ConformanceRig struct {
 	Owner RegisteredTenant
 	// inventory is Inventory's subscriber, so a test can deliver a release to it again.
 	Inventory *inventorysubscribers.HeldRowsReleasedSubscriber
-	// relinks counts the supplier chunks Inventory's maker relink has handled (a test waits on it to see a link NOT happen).
-	Relinks atomic.Int64
 	// ownerRelinked holds what the owner relink has consumed (ownerRelinkKey): a test waits on it to see a claim
 	// NOT happen.
 	ownerRelinked sync.Map
@@ -106,7 +103,7 @@ func NewConformanceRig(t *testing.T, opts ConformanceOpts) *ConformanceRig {
 	rig.Inventory = inventorysubscribers.NewHeldRowsReleasedSubscriber(apps.Inventory.Commands.ImportProducts, apps.Inventory.Commands.ImportBatches, SilentLogger())
 	cascade := [][]cqrs.EventHandler{
 		inventorysubscribers.Handlers(nil, nil, nil, rig.Inventory, nil, nil, nil, nil, nil),
-		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.Relinks}, SilentLogger())),
+		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(apps.Inventory.Commands.LinkMakers, SilentLogger())),
 		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, SilentLogger()).WithLeads(*crm.Commands.ImportLeads).WithFollowUps(*crm.Commands.ImportFollowUps)),
 		crmsubscribers.LeadProjectionHandlers(crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(importPool, pg.NewTransactor(importPool)))),
 		newDistributionHandlers(importPool),

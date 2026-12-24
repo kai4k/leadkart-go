@@ -20,7 +20,6 @@ import (
 type (
 	ReceivePurchasedStockCommand = receiveLine
 	ReceivePurchasedStockResult  = receivedLine
-	ReturnStockToMakerCommand    = returnLine
 )
 
 // ReceivePurchasedStockHandler runs the receipt step for one line.
@@ -49,19 +48,6 @@ func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePur
 	res, err := h.step.apply(ctx, p, cmd, w, facts.Batch != nil)
 	res.Warnings = warnings
 	return res, err
-}
-
-// ReturnStockToMakerHandler runs the return step for one batch.
-type ReturnStockToMakerHandler struct{ step returnStep }
-
-// NewReturnStockToMakerHandler wires the return step.
-func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
-	return ReturnStockToMakerHandler{step: returnStep{batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}}
-}
-
-// Handle writes the return_to_maker movement.
-func (h ReturnStockToMakerHandler) Handle(ctx context.Context, cmd ReturnStockToMakerCommand) error {
-	return h.step.returnBatch(ctx, cmd)
 }
 
 // ShipOrderStockCommand ships an order's hold: for every holding batch it releases the hold and ships

@@ -89,32 +89,3 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 		t.Fatalf("payload source: got %q", payload.Source)
 	}
 }
-
-// TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce asserts the
-// producer writes exactly one row per create. Drain idempotency is the
-// library forwarder's concern (ADR 0064).
-func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	tid := seedTenant(t, pool)
-	ctx := tenantCtx(t, tid)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-
-	tx := pg.NewTransactor(pool)
-	products := adapters.NewProductRepository(pool, tx)
-
-	actor := memberid.ID(ids.NewV7().String())
-	p, _ := product.New(product.ID(ids.NewV7().String()), tid, actor,
-		product.Spec{SKU: "IDEM-1", Name: "Idem", DosageForm: "Tablet",
-			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)
-	if err := products.Add(ctx, p); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	// Filter to inventory topic — relay also holds the identity seed event.
-	rows := messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, pool), integrationevents.Topic)
-	if len(rows) != 1 {
-		t.Fatalf("inventory outbox rows: got %d want 1 (exactly-once enqueue)", len(rows))
-	}
-}

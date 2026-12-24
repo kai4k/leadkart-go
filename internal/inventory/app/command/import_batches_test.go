@@ -7,7 +7,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -137,6 +136,7 @@ func TestImportBatches_OwnerRulesForProblemRows(t *testing.T) {
 	require.Equal(t, w.product, b5.ProductID())
 	facts := chunkFacts(t, w.events.got[0])
 	require.Equal(t, []string{"B4"}, heldKeys(facts))
+	require.Len(t, w.batches.Batches, 4, "a row waiting for its product makes no batch")
 	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}, facts.Holds[0].WaitingFor)
 }
 
@@ -353,30 +353,6 @@ func TestImportBatches_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
 }
 
-// The import and the hand-made batch share one inbound rule, [receiving.Receive]: what the create
-// path refuses, the import lands with a note (never a second, divergent judgement).
-func TestImportBatches_UsesTheOneInboundRule(t *testing.T) {
-	t.Parallel()
-	w := newBatchWorld(t)
-	productRepo := newFakeProductRepo()
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, w.tid, actor, "RULE-1")
-	byHand := command.NewAddBatchHandler(&fakeUoW{}, productRepo, w.batches, w.movements, policytest.Default(),
-		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
-
-	// an expired batch with stock: refused by hand, landed without its stock by import
-	_, err := byHand.Handle(t.Context(), command.AddBatchCommand{
-		TenantID: w.tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "OLD",
-		ExpiryDate: time.Date(2025, 1, 31, 0, 0, 0, 0, time.UTC), ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1",
-		MRPPaise: 100, PurchasePricePaise: 50, InitialQuantity: 10,
-	})
-	require.ErrorIs(t, err, batch.ErrExpired)
-	res := w.commit(t, batchRow("O1", "1001", "OLD", expiry("2025-01"), stock("10")))
-	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "expired_no_stock", Original: "10"}}, res.Rows[0].Notes)
-	require.Empty(t, w.movementsOf(res.Rows[0].ID))
-	require.Zero(t, w.stored(t, res.Rows[0].ID).QuantityOnHand())
-}
-
 func TestImportBatches_AMakerKeyNotYetLandedIsKeptToLinkLater(t *testing.T) {
 	t.Parallel()
 	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-1"}
@@ -436,18 +412,6 @@ func TestImportBatches_ADryRunOfNumberlessRowsAnswersAsTheCommit(t *testing.T) {
 	}
 	again := w.chunk(t, imp, false, nil, nil, batchRow("K3", "1001", "", printed))
 	require.Equal(t, bulkimport.StateIncomplete, again.Rows[0].State, "a numberless batch never clashes with another")
-}
-
-// A numbered duplicate still clashes (an identity clash corrupts data): the rule applies to a number that
-// is there.
-func TestImportBatches_ANumberedDuplicateStillClashes(t *testing.T) {
-	t.Parallel()
-	w := newBatchWorld(t)
-	res := w.commit(t, batchRow("B1", "1001", "NB1", printed), batchRow("B2", "1001", "NB1", printed))
-	require.Equal(t, bulkimport.StateCreated, res.Rows[0].State)
-	require.Equal(t, bulkimport.StateToFix, res.Rows[1].State)
-	require.Equal(t, "clashes_with", res.Rows[1].Reasons[0].Code)
-	require.Equal(t, "batch_number", res.Rows[1].Reasons[0].Field)
 }
 
 // A fractional opening stock (MARG holds 196.9 units) lands the batch with no stock, never rounded, and

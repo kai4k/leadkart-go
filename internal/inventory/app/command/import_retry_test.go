@@ -63,39 +63,6 @@ func (w productWorld) retry(t *testing.T, row bulkimport.HeldRowView) (bulkimpor
 	}, uuid.New())
 }
 
-// A record imported before answers already_there from its own key, not from a ledger of the import.
-func TestImportProducts_AlreadyThereFromTheRecordsOwnKey(t *testing.T) {
-	t.Parallel()
-	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
-	earlier := landedProduct(t, w.products, w.tid, "K1")
-	res := w.commit(t, productRow("K1", "SAME KEY, ANOTHER NAME"))
-	require.Equal(t, []bulkimport.State{bulkimport.StateAlreadyThere}, states(res))
-	require.Equal(t, earlier.ID().String(), res.Rows[0].ID)
-	require.Len(t, w.products.Products, 1, "nothing new was made")
-}
-
-// A batch whose product key has not landed waits for it, holding the row (no record, no stock).
-func TestImportBatches_WaitsForAProductKeyNotLanded(t *testing.T) {
-	t.Parallel()
-	w := newBatchWorld(t)
-	res := w.commit(t, batchRow("B1", "NOT-YET", "NB1", printed, stock("4")))
-	require.Equal(t, []bulkimport.State{bulkimport.StateToFix}, states(res))
-	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Field: "product_key", Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "NOT-YET"}}, res.Rows[0].Reasons[0])
-	require.Empty(t, w.batches.Batches)
-	require.Empty(t, w.movements.Movements)
-	require.Equal(t, []string{"B1"}, heldKeys(chunkFacts(t, w.events.got[0])))
-}
-
-// A maker key resolves through Purchase's answer for the key, not through a ledger of the import.
-func TestImportBatches_ManufacturerByKeyFromPurchase(t *testing.T) {
-	t.Parallel()
-	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-77"}
-	w := newBatchWorld(t, medisun)
-	w.suppliers.keys["S1"] = medisun.ID
-	res := w.commit(t, batchRow("B1", "1001", "NB1", printed, batchMaker("", "S1", "")))
-	require.Equal(t, medisun.ID, w.stored(t, res.Rows[0].ID).SupplierID())
-}
-
 // A chunk's claims, holds, retried rows and cascade kinds all travel on its one chunk event.
 func TestImportProducts_HoldsAndClaimsTravelOnTheChunkEvent(t *testing.T) {
 	t.Parallel()
@@ -227,19 +194,6 @@ func TestImportBatches_ReleasedRowsOfAnotherImportFailClosed(t *testing.T) {
 		Rows:         []bulkimport.RowRef{{RowID: v.RowID, Version: v.Version}}})
 	require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent)
 	require.Empty(t, w.events.got)
-}
-
-func TestImportHandlers_PanicOnNilNow(t *testing.T) {
-	t.Parallel()
-	pw, bw := newProductWorld(t, commercepolicy.DrugScheduleOptional), newBatchWorld(t)
-	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
-	require.Panics(t, func() {
-		command.NewImportProductsHandler(&fakeUoW{}, pw.products, pol, pw.suppliers, newFakeHeldRows(), pw.events, nil, testNewProductID, uuid.New)
-	})
-	require.Panics(t, func() {
-		command.NewImportBatchesHandler(&fakeUoW{}, bw.batches, bw.products, bw.movements, pol, bw.suppliers, newFakeHeldRows(), bw.events,
-			nil, testNewBatchID, testNewMovementID, uuid.New)
-	})
 }
 
 func batchPolicy() command.PolicyReader {

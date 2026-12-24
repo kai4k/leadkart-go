@@ -2,6 +2,7 @@ package ports
 
 import (
 	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/stretchr/testify/require"
 	"net/http"
@@ -60,4 +61,20 @@ func TestParseProductList_W3(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, target)
 		require.Contains(t, rec.Body.String(), `"`+code+`"`, target)
 	}
+}
+
+// Stock value is quantity times purchase price, so ordering by it needs the right to read that price.
+func TestParseProductList_StockValueSortNeedsPurchaseBillsRead(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	parse := func(perms ...string) (int, bool) {
+		rec := httptest.NewRecorder()
+		_, ok := parseProductListQuery(rec, discardLog(), importRequest(t, http.MethodGet, "/?sort=stock_value:desc", "", tid.String(), perms...), tid)
+		return rec.Code, ok
+	}
+	code, ok := parse()
+	require.False(t, ok)
+	require.Equal(t, http.StatusForbidden, code)
+	_, ok = parse(permission.IdentityPermissions.Purchase.Bills.Read)
+	require.True(t, ok)
 }

@@ -1,0 +1,67 @@
+# inventory: domain, app, integrationevents
+
+- `internal/inventory/app/command/add_batch_test.go`: keep, trimmed: deleted HappyPath (InitialQuantity test), DuplicateBatchNumber (repo pass-through), InvalidSpec (domain/batch New rules)
+- `internal/inventory/app/command/apply_policy_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/bulk_product_state_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/change_product_status_test.go`: delete: glue; domain/product Deactivate/Activate tests
+- `internal/inventory/app/command/correct_batch_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/correct_product_test.go`: delete: glue; domain/product/correction_test.go
+- `internal/inventory/app/command/create_product_test.go`: keep, trimmed: deleted invalid spec, duplicate SKU x2, repo error, GST required, drug schedule table (domain/product product_test and catalogue_test; repo pass-through)
+- `internal/inventory/app/command/export_test.go`: keep (helper): ReturnStockToMaker wrapper removed
+- `internal/inventory/app/command/fakes_test.go`: keep (helper): errSentinel removed, unused
+- `internal/inventory/app/command/fill_batch_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/helpers_test.go`: keep (helper)
+- `internal/inventory/app/command/import_batches_test.go`: keep, trimmed: numbered duplicate (ABatchNumberClash) and one-inbound-rule (add_batch expired refusal, OwnerRules B2) deleted; B4 now asserts no batch
+- `internal/inventory/app/command/import_fakes_test.go`: keep (helper)
+- `internal/inventory/app/command/import_products_test.go`: keep, trimmed: off-slab percent deleted (GSTRateMatching)
+- `internal/inventory/app/command/import_retry_test.go`: keep, trimmed: deleted 4 (SupplierLinkIsInformation; CommitClaimsHoldsAndEmitsOneEvent; OwnerRules B4; constructor nil-panic wiring)
+- `internal/inventory/app/command/link_makers_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/log_stock_movement_test.go`: keep, trimmed: unknown direction and direction-on-other-type now in domain/batch/direction_test.go
+- `internal/inventory/app/command/order_hold_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/receive_customer_return_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/receive_purchased_stock_test.go`: keep, trimmed: future manufacture date (stock_requests ReceiveGoodsReceipt refusals, domain/receiving)
+- `internal/inventory/app/command/recompute_stock_facts_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/release_order_stock_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/reserve_order_stock_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/return_stock_to_maker_test.go`: delete: quarantine-only return proven by stock_requests_test ReturnDebitNoteGoods and domain/batch ReturnToMaker tests (zero quantity added there)
+- `internal/inventory/app/command/reverse_goods_receipt_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/ship_order_stock_test.go`: delete: all 3 duplicate reserve_order_stock_test.go (ShipsAndReleasesHold, HoldMustEqualConfirmedQuantity, NothingHeld)
+- `internal/inventory/app/command/stock_changes_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/stock_counts_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/stock_requests_test.go`: keep: handler orchestration or a rule in the handler
+- `internal/inventory/app/command/update_product_test.go`: keep GST-list and inactive-schedule handler wiring; rest deleted (domain/product Update and ResolveCatalogue tests)
+- `internal/inventory/app/jobs/jobs_test.go`: keep: job orchestration (alerts, dedup, tenant failure, schedule)
+- `internal/inventory/app/query/batch_register_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/judge_receipt_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/movement_register_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/policy_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/product_facts_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/product_movement_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/product_names_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/product_prices_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/product_test.go`: keep handler mapping/window/paging; deleted NotFound x2, reader-error table, categories pass-through (forwarding)
+- `internal/inventory/app/query/products_below_reorder_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/schedule_usage_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/stock_changes_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/app/query/stock_counts_test.go`: keep: rule or mapping in the query (guards, window, business day, filtering)
+- `internal/inventory/domain/batch/batch_import_test.go`: keep: domain rules
+- `internal/inventory/domain/batch/batch_test.go`: keep: batch business rules; ReturnToMaker added to the zero-quantity loop
+- `internal/inventory/domain/batch/correction_test.go`: keep: domain rules
+- `internal/inventory/domain/batch/direction_test.go`: keep (new): Direction.CheckFor and DirectionOfLedger rules
+- `internal/inventory/domain/batch/import_spec_test.go`: keep: domain rules
+- `internal/inventory/domain/batch/sale_window_test.go`: keep: domain rules
+- `internal/inventory/domain/product/catalogue_test.go`: keep: domain rules
+- `internal/inventory/domain/product/correction_test.go`: keep: domain rules
+- `internal/inventory/domain/product/hsn_test.go`: keep: domain rules
+- `internal/inventory/domain/product/product_import_test.go`: keep: domain rules
+- `internal/inventory/domain/product/product_test.go`: keep: domain rules
+- `internal/inventory/domain/receiving/judge_test.go`: keep: domain rules
+- `internal/inventory/domain/receiving/receive_test.go`: keep: domain rules
+- `internal/inventory/domain/stockchange/stockchange_test.go`: keep: domain rules
+- `internal/inventory/domain/stockcount/stockcount_test.go`: keep: domain rules
+- `internal/inventory/domain/stockmovement/movement_import_test.go`: keep: domain rules
+- `internal/inventory/domain/stockmovement/stockmovement_test.go`: keep: domain rules
+- `internal/inventory/domain/stockrequest/stockrequest_test.go`: keep: domain rules
+- `internal/inventory/integrationevents/arch_test.go`: keep: event catalogue/mapping contract
+- `internal/inventory/integrationevents/mapping_test.go`: keep: event catalogue/mapping contract
+- `internal/inventory/integrationevents/saga_events_test.go`: keep: event catalogue/mapping contract
