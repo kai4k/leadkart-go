@@ -2436,7 +2436,7 @@ All new. Readers hold any `people.attendance.*` permission or `people.configure`
 
 - `GET /v1/crm/leads/{leadId}/history` (`crm.leads.read`, lead scope): `{events, has_more, next_cursor}`, newest first. Rows are the audit feed's without a person id; `payload` keeps only `method`, `route`, `code`, `stage`, `suppressed`.
 
-## 5nn. Re-batch stock (branch feat/pbi-23-rebatch; PBI-23)
+## 5oo. Re-batch stock (branch feat/pbi-23-rebatch; PBI-23)
 
 | What | Status / code | What the BFF must do |
 |---|---|---|
