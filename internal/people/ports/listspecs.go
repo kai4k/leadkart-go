@@ -10,7 +10,7 @@ func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{daysSpec} 
 
 var daysSpec = &listquery.ListSpec{
 	Key:   pagination.ListPeopleAttendanceDays,
-	Route: "GET /api/v1/people/attendance/days",
+	Route: "GET /api/v1/people/attendance-days",
 	Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "date", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 		{Sort: listquery.Sort{Key: "date", Dir: listquery.Asc}, Kind: pagination.ValueTime},

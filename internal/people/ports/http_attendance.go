@@ -63,7 +63,7 @@ func dayDto(v query.DayView) AttendanceDayDto {
 }
 
 func readToday(ctx context.Context, a app.Application, tid tenancy.ID, member string) (TodayDto, error) {
-	v, err := a.Queries.Today.Handle(ctx, tid, member)
+	v, err := a.Queries.Today.Handle(ctx, query.TodayQuery{TenantID: tid, Member: member})
 	if err != nil {
 		return TodayDto{}, err
 	}
@@ -111,11 +111,15 @@ func handleDayWrite(log *slog.Logger, a app.Application, what string, write dayW
 }
 
 func handleStartDay(log *slog.Logger, a app.Application) http.Handler {
-	return handleDayWrite(log, a, "start day", a.Commands.StartDay.Handle)
+	return handleDayWrite(log, a, "start day", func(ctx context.Context, c command.DayCommand) error {
+		return a.Commands.StartDay.Handle(ctx, c)
+	})
 }
 
 func handleEndDay(log *slog.Logger, a app.Application) http.Handler {
-	return handleDayWrite(log, a, "end day", a.Commands.EndDay.Handle)
+	return handleDayWrite(log, a, "end day", func(ctx context.Context, c command.DayCommand) error {
+		return a.Commands.EndDay.Handle(ctx, c)
+	})
 }
 
 // The list's open ends.
@@ -186,7 +190,7 @@ func handleGetDay(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidID, "dayId path parameter must be a UUID")
 			return
 		}
-		v, err := a.Queries.GetDay.Handle(r.Context(), tid, attendance.ID(id))
+		v, err := a.Queries.GetDay.Handle(r.Context(), query.GetDayQuery{TenantID: tid, ID: attendance.ID(id)})
 		if err != nil {
 			answerError(w, r, log, "get day", err)
 			return

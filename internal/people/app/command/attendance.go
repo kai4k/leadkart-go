@@ -51,7 +51,7 @@ func (h StartDayHandler) Handle(ctx context.Context, cmd DayCommand) error {
 		return fmt.Errorf("start day: %w", err)
 	}
 	now := h.now()
-	d, err := attendance.Start(h.newID(), cmd.TenantID, cmd.Member, expiry.BusinessDay(now, h.offset), now, cmd.Note, rules.Settings(), h.offset)
+	d, err := attendance.NewDay(h.newID(), cmd.TenantID, cmd.Member, expiry.BusinessDay(now, h.offset), now, cmd.Note, rules.Settings(), h.offset)
 	if err != nil {
 		return fmt.Errorf("start day: %w", err)
 	}

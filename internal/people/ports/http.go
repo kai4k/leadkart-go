@@ -35,11 +35,11 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	configure := authn.RequirePermission(verifier, stampValidator, p.Configure)
 
 	record := authn.RequirePermission(verifier, stampValidator, p.Attendance.Record)
-	mux.Handle("GET /api/v1/people/attendance/today", read(handleToday(log, a)))
-	mux.Handle("POST /api/v1/people/attendance/day-starts", record(handleStartDay(log, a)))
-	mux.Handle("POST /api/v1/people/attendance/day-ends", record(handleEndDay(log, a)))
-	mux.Handle("GET /api/v1/people/attendance/days", read(handleListDays(log, a)))
-	mux.Handle("GET /api/v1/people/attendance/days/{dayId}", read(handleGetDay(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-days/me", read(handleToday(log, a)))
+	mux.Handle("POST /api/v1/people/attendance-day-starts", record(handleStartDay(log, a)))
+	mux.Handle("POST /api/v1/people/attendance-day-ends", record(handleEndDay(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-days", read(handleListDays(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-days/{dayId}", read(handleGetDay(log, a)))
 
 	mux.Handle("GET /api/v1/people/workday-rules", read(handleGetPolicy(log, a)))
 	mux.Handle("PATCH /api/v1/people/workday-rules", configure(handlePatchPolicy(log, a)))

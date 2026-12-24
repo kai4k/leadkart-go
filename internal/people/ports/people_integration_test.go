@@ -96,7 +96,7 @@ func TestHTTP_AttendanceDay(t *testing.T) {
 		return f.LoginToken(t, m.Email, m.Password)
 	}
 	member, peer := recorder("rep"), recorder("peer")
-	const base = "/api/v1/people/attendance"
+	const base = "/api/v1/people"
 
 	refused := func(path, token, code string) {
 		t.Helper()
@@ -106,30 +106,30 @@ func TestHTTP_AttendanceDay(t *testing.T) {
 			t.Errorf("%s code = %q, want %q", path, got, code)
 		}
 	}
-	refused("/day-ends", member, ports.ErrCodeDayNotStarted)
+	refused("/attendance-day-ends", member, ports.ErrCodeDayNotStarted)
 	command := map[string]string{"X-Command-Id": uuid.NewString()}
 	for range 2 {
-		got := hosttest.CsDecode[ports.TodayDto](t, f.DoWithHeaders(t, http.MethodPost, base+"/day-starts", member, map[string]any{"note": "field"}, command), http.StatusOK)
+		got := hosttest.CsDecode[ports.TodayDto](t, f.DoWithHeaders(t, http.MethodPost, base+"/attendance-day-starts", member, map[string]any{"note": "field"}, command), http.StatusOK)
 		if got.State != "working" || got.StartedAt == nil {
 			t.Fatalf("started: %+v", got)
 		}
 	}
-	refused("/day-starts", member, ports.ErrCodeDayAlreadyStarted)
+	refused("/attendance-day-starts", member, ports.ErrCodeDayAlreadyStarted)
 
-	days := hosttest.CsDecode[ports.ListAttendanceDaysResponse](t, f.AuthedJSON(t, http.MethodGet, base+"/days", member, nil), http.StatusOK).Items
+	days := hosttest.CsDecode[ports.ListAttendanceDaysResponse](t, f.AuthedJSON(t, http.MethodGet, base+"/attendance-days", member, nil), http.StatusOK).Items
 	if len(days) != 1 || days[0].StartNote != "field" {
 		t.Fatalf("days: %+v", days)
 	}
-	one := base + "/days/" + days[0].ID
-	of := base + "/days?member=" + days[0].MembershipID
+	one := base + "/attendance-days/" + days[0].ID
+	of := base + "/attendance-days?member=" + days[0].MembershipID
 	f.WantStatus(t, "owner reads", f.AuthedJSON(t, http.MethodGet, one, owner.AccessToken, nil), http.StatusOK)
 	f.WantStatus(t, "owner lists", f.AuthedJSON(t, http.MethodGet, of, owner.AccessToken, nil), http.StatusOK)
 	f.WantStatus(t, "peer reads", f.AuthedJSON(t, http.MethodGet, one, peer, nil), http.StatusNotFound)
 	f.WantStatus(t, "peer lists", f.AuthedJSON(t, http.MethodGet, of, peer, nil), http.StatusNotFound)
 
-	ended := hosttest.CsDecode[ports.TodayDto](t, f.AuthedJSON(t, http.MethodPost, base+"/day-ends", member, ports.DayNoteRequest{}), http.StatusOK)
+	ended := hosttest.CsDecode[ports.TodayDto](t, f.AuthedJSON(t, http.MethodPost, base+"/attendance-day-ends", member, ports.DayNoteRequest{}), http.StatusOK)
 	if ended.State != "ended" || ended.EndedAt == nil {
 		t.Fatalf("ended: %+v", ended)
 	}
-	refused("/day-ends", member, ports.ErrCodeDayAlreadyEnded)
+	refused("/attendance-day-ends", member, ports.ErrCodeDayAlreadyEnded)
 }

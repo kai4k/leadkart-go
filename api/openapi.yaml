@@ -13311,7 +13311,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/people/attendance/today:
+  /api/v1/people/attendance-days/me:
     get:
       tags: [people]
       summary: The caller's business day
@@ -13325,7 +13325,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/people/attendance/day-starts:
+  /api/v1/people/attendance-day-starts:
     post:
       tags: [people]
       summary: Start my day
@@ -13348,7 +13348,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/people/attendance/day-ends:
+  /api/v1/people/attendance-day-ends:
     post:
       tags: [people]
       summary: End my day
@@ -13371,7 +13371,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/people/attendance/days:
+  /api/v1/people/attendance-days:
     get:
       tags: [people]
       summary: One member's days (cursor-paginated)
@@ -13403,7 +13403,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/people/attendance/days/{dayId}:
+  /api/v1/people/attendance-days/{dayId}:
     get:
       tags: [people]
       summary: One day

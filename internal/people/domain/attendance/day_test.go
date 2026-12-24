@@ -16,7 +16,7 @@ func start(t *testing.T, utc string) *attendance.Day {
 	t.Helper()
 	at, err := time.Parse(time.RFC3339, utc)
 	require.NoError(t, err)
-	d, err := attendance.Start("d", "t", "m", time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), at, "", workdaypolicy.Defaults(), ist)
+	d, err := attendance.NewDay("d", "t", "m", time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), at, "", workdaypolicy.Defaults(), ist)
 	require.NoError(t, err)
 	return d
 }

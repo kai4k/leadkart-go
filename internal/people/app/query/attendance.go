@@ -49,9 +49,27 @@ type TodayView struct {
 	WeeklyOff       bool
 }
 
+// DayReadModel reads stored days.
+type DayReadModel interface {
+	GetByID(ctx context.Context, tenantID tenancy.ID, id attendance.ID) (*attendance.Day, error)
+	GetByMemberDate(ctx context.Context, tenantID tenancy.ID, member string, date time.Time) (*attendance.Day, error)
+}
+
+// TodayQuery names whose day.
+type TodayQuery struct {
+	TenantID tenancy.ID
+	Member   string
+}
+
+// GetDayQuery names one day.
+type GetDayQuery struct {
+	TenantID tenancy.ID
+	ID       attendance.ID
+}
+
 // TodayHandler reads the caller's business day.
 type TodayHandler struct {
-	days     attendance.Repository
+	days     DayReadModel
 	policies PolicyLoader
 	holidays HolidayLoader
 	now      func() time.Time
@@ -59,7 +77,7 @@ type TodayHandler struct {
 }
 
 // NewTodayHandler wires the handler.
-func NewTodayHandler(days attendance.Repository, policies PolicyLoader, holidays HolidayLoader, now func() time.Time, offsetMinutes int) TodayHandler {
+func NewTodayHandler(days DayReadModel, policies PolicyLoader, holidays HolidayLoader, now func() time.Time, offsetMinutes int) TodayHandler {
 	if days == nil || policies == nil || holidays == nil || now == nil {
 		panic("query: NewTodayHandler dependencies required")
 	}
@@ -67,7 +85,8 @@ func NewTodayHandler(days attendance.Repository, policies PolicyLoader, holidays
 }
 
 // Handle answers today.
-func (h TodayHandler) Handle(ctx context.Context, tenantID tenancy.ID, member string) (TodayView, error) {
+func (h TodayHandler) Handle(ctx context.Context, q TodayQuery) (TodayView, error) {
+	tenantID, member := q.TenantID, q.Member
 	today := expiry.BusinessDay(h.now(), h.offset)
 	policy, err := h.policies.GetByID(ctx, tenantID)
 	if err != nil {
@@ -139,10 +158,10 @@ func (h ListDaysHandler) Handle(ctx context.Context, q ListDaysQuery) (paginatio
 }
 
 // GetDayHandler reads one day.
-type GetDayHandler struct{ days attendance.Repository }
+type GetDayHandler struct{ days DayReadModel }
 
 // NewGetDayHandler wires the handler.
-func NewGetDayHandler(days attendance.Repository) GetDayHandler {
+func NewGetDayHandler(days DayReadModel) GetDayHandler {
 	if days == nil {
 		panic("query: NewGetDayHandler days required")
 	}
@@ -150,8 +169,8 @@ func NewGetDayHandler(days attendance.Repository) GetDayHandler {
 }
 
 // Handle answers the day.
-func (h GetDayHandler) Handle(ctx context.Context, tenantID tenancy.ID, id attendance.ID) (DayView, error) {
-	d, err := h.days.GetByID(ctx, tenantID, id)
+func (h GetDayHandler) Handle(ctx context.Context, q GetDayQuery) (DayView, error) {
+	d, err := h.days.GetByID(ctx, q.TenantID, q.ID)
 	if err != nil {
 		return DayView{}, fmt.Errorf("get day: %w", err)
 	}

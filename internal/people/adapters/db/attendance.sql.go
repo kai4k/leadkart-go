@@ -12,7 +12,8 @@ import (
 )
 
 const getAttendanceDay = `-- name: GetAttendanceDay :one
-SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note FROM people.attendance_days WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days WHERE tenant_id = $1 AND id = $2
 `
 
 type GetAttendanceDayParams struct {
@@ -39,7 +40,8 @@ func (q *Queries) GetAttendanceDay(ctx context.Context, arg GetAttendanceDayPara
 }
 
 const getAttendanceDayByMemberDate = `-- name: GetAttendanceDayByMemberDate :one
-SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note FROM people.attendance_days
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days
 WHERE tenant_id = $1 AND membership_id = $2 AND business_date = $3
 `
 
@@ -68,7 +70,8 @@ func (q *Queries) GetAttendanceDayByMemberDate(ctx context.Context, arg GetAtten
 }
 
 const getAttendanceDayForUpdate = `-- name: GetAttendanceDayForUpdate :one
-SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note FROM people.attendance_days WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetAttendanceDayForUpdateParams struct {
@@ -131,7 +134,8 @@ func (q *Queries) InsertAttendanceDay(ctx context.Context, arg InsertAttendanceD
 }
 
 const listAttendanceDaysNewestFirst = `-- name: ListAttendanceDaysNewestFirst :many
-SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note FROM people.attendance_days
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days
 WHERE tenant_id = $1 AND membership_id = $2
   AND business_date BETWEEN $3 AND $4
   AND ($5::date IS NULL OR business_date < $5::date)
@@ -187,7 +191,8 @@ func (q *Queries) ListAttendanceDaysNewestFirst(ctx context.Context, arg ListAtt
 }
 
 const listAttendanceDaysOldestFirst = `-- name: ListAttendanceDaysOldestFirst :many
-SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note FROM people.attendance_days
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days
 WHERE tenant_id = $1 AND membership_id = $2
   AND business_date BETWEEN $3 AND $4
   AND ($5::date IS NULL OR business_date > $5::date)

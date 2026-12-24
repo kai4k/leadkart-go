@@ -14,9 +14,11 @@ import (
 
 const maxNote = 500
 
+// ErrNotFound means the member has no such day.
+var ErrNotFound = errors.New("attendance: day not found")
+
 // Refusals of a day.
 var (
-	ErrNotFound       = errors.New("attendance: day not found")
 	ErrNotStarted     = errors.New("attendance: day not started")
 	ErrAlreadyStarted = errors.New("attendance: day already started")
 	ErrAlreadyEnded   = errors.New("attendance: day already ended")
@@ -68,9 +70,9 @@ type Day struct {
 	events []any
 }
 
-// Start begins a day at the given instant. It is late by the minutes past work start plus grace, in the
+// NewDay begins a day at the given instant. It is late by the minutes past work start plus grace, in the
 // civil time offsetMinutes east of UTC.
-func Start(id ID, tenantID tenancy.ID, member string, businessDate, at time.Time, note string, rules workdaypolicy.Settings, offsetMinutes int) (*Day, error) {
+func NewDay(id ID, tenantID tenancy.ID, member string, businessDate, at time.Time, note string, rules workdaypolicy.Settings, offsetMinutes int) (*Day, error) {
 	if id == "" || tenantID == "" || member == "" || businessDate.IsZero() || at.IsZero() {
 		return nil, errors.New("attendance: id, tenant, member, date and time required")
 	}

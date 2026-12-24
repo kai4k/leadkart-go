@@ -93,8 +93,8 @@ type DayNoteRequest struct {
 type TodayDto struct {
 	BusinessDate    string     `json:"business_date"`
 	State           string     `json:"state"`
-	StartedAt       *time.Time `json:"started_at,omitempty"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	StartedAt       *time.Time `json:"started_at,omitzero"`
+	EndedAt         *time.Time `json:"ended_at,omitzero"`
 	Late            bool       `json:"late"`
 	LateMinutes     int        `json:"late_minutes"`
 	WorkedMinutes   int        `json:"worked_minutes"`
@@ -109,7 +109,7 @@ type AttendanceDayDto struct {
 	MembershipID  string     `json:"membership_id"`
 	BusinessDate  string     `json:"business_date"`
 	StartedAt     time.Time  `json:"started_at"`
-	EndedAt       *time.Time `json:"ended_at,omitempty"`
+	EndedAt       *time.Time `json:"ended_at,omitzero"`
 	Late          bool       `json:"late"`
 	LateMinutes   int        `json:"late_minutes"`
 	WorkedMinutes int        `json:"worked_minutes"`

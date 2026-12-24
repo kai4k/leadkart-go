@@ -4,7 +4,7 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 
 ## People attendance (PBI-29)
 
-- New: `GET /api/v1/people/attendance/today`, `POST .../day-starts` and `.../day-ends` (`{note?}`, both answer the today read, not 201/204), `GET .../days` (cursor list, `date:desc` default) and `GET .../days/{dayId}`.
+- New: `GET /api/v1/people/attendance-days/me`, `POST /api/v1/people/attendance-day-starts` and `.../attendance-day-ends` (`{note?}`, both answer the today read, not 201/204), `GET .../attendance-days` (cursor list, `date:desc` default) and `GET .../attendance-days/{dayId}`.
 - Codes: `day_already_started`, `day_not_started`, `day_already_ended` (409), `attendance_day_not_found` (404), `membership_required` (403).
 
 ## 1. Contract-wide rules
