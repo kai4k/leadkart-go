@@ -203,13 +203,9 @@ func TestHTTP_SuspendedTenant_CascadeRevokesLiveSessions(t *testing.T) {
 	live := identitytest.ActiveFamilies(t.Context(), t, f.Pool, tenancy.ID(owner.TenantID))
 	f.SuspendTenantHTTP(t, owner.TenantID)
 
-	deadline := time.Now().Add(15 * time.Second)
-	for f.ActiveFamiliesOfTenant(t, owner.TenantID) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d live sessions of the suspended tenant after 15 s: the cascade did not run", f.ActiveFamiliesOfTenant(t, owner.TenantID))
-		}
-		time.Sleep(100 * time.Millisecond) // arch-test:wait-justified — poll interval inside a deadline-bounded loop awaiting the async tenant-suspension cascade (forwarder→router→subscriber)
-	}
+	hosttest.WaitFor(t, "the tenant-suspension cascade ends every live session", func() bool {
+		return f.ActiveFamiliesOfTenant(t, owner.TenantID) == 0
+	})
 	if reasons := identitytest.CountRevokedAs(t.Context(), t, f.Pool, live, "tenant_suspended"); reasons != len(live) {
 		t.Fatalf("%d families revoked as tenant_suspended, want exactly the %d that were live", reasons, len(live))
 	}
