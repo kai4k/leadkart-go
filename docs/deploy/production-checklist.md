@@ -2,7 +2,7 @@
 
 One page. Read it before every production deploy and keep it next to
 `docker/compose.prod.yml` and `docker/.env.example`. It is a checklist, not a
-runbook: Task 14's runbook will link here. Every item names the setting, why it
+runbook (those are in [docs/runbooks](../runbooks/README.md)). Every item names the setting, why it
 matters and how to check it.
 
 ## Launch gate (BLOCKING: do not launch without it)
@@ -215,7 +215,8 @@ their inbox, and the deciders of a request in theirs.
     after a rotation a token that was consumed less than the grace window ago and is
     presented again (a lost response, a second tab) no longer matches, is treated as
     reuse, and its session is revoked: that person signs in again. Everything else
-    carries over (`LEADKART_JWT__PREVIOUS_KEYS` keeps old access tokens valid).
+    is refused too: `compose.prod.yml` passes no previous keys, so every access token
+   issued under the old key stops working at once ([key rotation](../runbooks/key-rotation.md)).
 9. **`LEADKART_REFRESH__GRACE_WINDOW`** (default 30s, at most 120s, 0 = strict
     rotation). A just-rotated refresh token may be presented again for this long, and
     only by the SAME client that rotated it (the client address the rate limiters use:
