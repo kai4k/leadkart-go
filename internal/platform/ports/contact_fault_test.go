@@ -126,3 +126,13 @@ func TestContactFaults_EveryConsoleErrorHasARow(t *testing.T) {
 		t.Errorf("found %d declared errors for %d rows: a row stands for an error that is gone, or the scan lost a file", found, len(contactFaults))
 	}
 }
+
+// The duplicate answer names who holds the number, so the console can link to it.
+func TestContactFaults_ADuplicateNamesItsHolder(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	writeContactFault(rec, &unverifiedcontact.DuplicateError{Holder: unverifiedcontact.Holder{Kind: unverifiedcontact.HolderLead, ID: "lead-1"}}, "route_invalid")
+	if body := rec.Body.String(); !strings.Contains(body, `"holder_kind":"lead"`) || !strings.Contains(body, `"holder_id":"lead-1"`) {
+		t.Errorf("body = %s, want the holder's kind and id", body)
+	}
+}

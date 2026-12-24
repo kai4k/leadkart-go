@@ -34,18 +34,6 @@ func CsDecode[T any](t *testing.T, r HttpResp, wantStatus int) T {
 	return out
 }
 
-// csFieldErrors returns the errors{field:[code]} map of a refusal.
-func CsFieldErrors(t *testing.T, r HttpResp) map[string][]string {
-	t.Helper()
-	var e struct {
-		Errors map[string][]string `json:"errors"`
-	}
-	if err := json.Unmarshal(r.Body, &e); err != nil {
-		t.Fatalf("decode %s: %v", r.Body, err)
-	}
-	return e.Errors
-}
-
 // csTokenAt mints a token for the registered tenant's admin person at the given
 // rank holding exactly perms, so a rank below the Administrator tier can be
 // shown to hold a company_settings grant that is inert.

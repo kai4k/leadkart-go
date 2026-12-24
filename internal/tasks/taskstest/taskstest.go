@@ -71,21 +71,6 @@ func WorkItem(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID te
 	return out
 }
 
-// LeadWorkItemCount counts the live work items raised for one lead, through the
-// shipped ListLeadWorkItemsPage (one big page).
-func LeadWorkItemCount(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID string) int {
-	t.Helper()
-	var n int
-	InTenant(ctx, t, pool, tenantID, func(ctx context.Context, q *db.Queries) error {
-		rows, err := q.ListLeadWorkItemsPage(ctx, db.ListLeadWorkItemsPageParams{
-			TenantID: uid(t, "tenant id", tenantID.String()), LeadID: uid(t, "lead id", leadID), PageSize: 1000,
-		})
-		n = len(rows)
-		return err
-	})
-	return n
-}
-
 // SeedLeadOwner records a lead's owner of record at assignment version 0, through
 // the shipped AdvanceLeadOwner.
 func SeedLeadOwner(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, leadID, owner string) {

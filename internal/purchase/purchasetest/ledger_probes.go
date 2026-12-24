@@ -6,6 +6,7 @@ package purchasetest
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -73,3 +74,47 @@ func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, 
 
 // NewOpeningID is a fresh opening payable id.
 func NewOpeningID() string { return uuid.NewString() }
+
+// BackdateReceiptRequest moves a receipt's stock request back by d, as if Inventory had not
+// answered for that long: the shipped read-modify-write with every other column carried across.
+func BackdateReceiptRequest(ctx context.Context, tx pgx.Tx, receiptID string, d time.Duration) error {
+	id, err := pgconv.ParseUUID("receipt id", receiptID)
+	if err != nil {
+		return err
+	}
+	q := db.New(tx)
+	g, err := q.GetGoodsReceiptByIDForUpdate(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read receipt %s: %w", receiptID, err)
+	}
+	return q.UpdateGoodsReceipt(ctx, db.UpdateGoodsReceiptParams{
+		ID: g.ID, Billing: g.Billing, Lines: g.Lines, Version: g.Version, Status: g.Status,
+		FailureCode: g.FailureCode, FailureLineNo: g.FailureLineNo, FailureField: g.FailureField,
+		FailureFieldCode: g.FailureFieldCode, FailedAt: g.FailedAt,
+		RequestedAt:  pgconv.PgRequiredTimestamp(g.RequestedAt.Time.Add(-d)),
+		CancelReason: g.CancelReason, CancelRequestedAt: g.CancelRequestedAt,
+		CancelRequestedByMembershipID: g.CancelRequestedByMembershipID, CancelAttemptID: g.CancelAttemptID,
+		CancelStep: g.CancelStep, CancelMaterialsOut: g.CancelMaterialsOut, CancelFailureCode: g.CancelFailureCode,
+		CancelFailureBatchID: g.CancelFailureBatchID, CancelFailureBatchNumber: g.CancelFailureBatchNumber,
+		CancelFailureShortQty: g.CancelFailureShortQty, CancelledAt: g.CancelledAt, ReleasedBillIds: g.ReleasedBillIds,
+	})
+}
+
+// BackdateDebitNoteRequest is [BackdateReceiptRequest] for a debit note.
+func BackdateDebitNoteRequest(ctx context.Context, tx pgx.Tx, noteID string, d time.Duration) error {
+	id, err := pgconv.ParseUUID("note id", noteID)
+	if err != nil {
+		return err
+	}
+	q := db.New(tx)
+	n, err := q.GetDebitNoteByIDForUpdate(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read note %s: %w", noteID, err)
+	}
+	return q.UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
+		ID: n.ID, SupplierCreditRef: n.SupplierCreditRef, Version: n.Version, Status: n.Status,
+		FailureCode: n.FailureCode, FailureBatchID: n.FailureBatchID, FailedAt: n.FailedAt,
+		RequestedAt:    pgconv.PgRequiredTimestamp(n.RequestedAt.Time.Add(-d)),
+		UnappliedPaise: n.UnappliedPaise,
+	})
+}

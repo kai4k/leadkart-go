@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
@@ -220,4 +222,16 @@ func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "dispatch_in_progress") {
 		t.Fatalf("another docket while dispatching: %d %s, want 409 dispatch_in_progress", rec.Code, rec.Body.String())
 	}
+}
+
+// A text over its column limit answers 422 with the limit's own code, not the generic invalid_body.
+func TestWriteInvalid_ATextOverItsLimitNamesTheRule(t *testing.T) {
+	t.Parallel()
+	err := textlimit.Chars("docket", "abc", 2)
+	te, ok := textlimit.Of(err)
+	require.True(t, ok)
+	rec := httptest.NewRecorder()
+	writeInvalid(rec, fmt.Errorf("wrapped: %w", err))
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Contains(t, rec.Body.String(), te.Code())
 }

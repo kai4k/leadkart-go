@@ -1227,3 +1227,25 @@ func storedToken(t *testing.T, tid tenancy.ID, id order.ID) order.TokenRef {
 	}))
 	return ref
 }
+
+// Two credit notes that each fit the invoice alone cannot both be minted: the second queues and counts the first.
+func TestMoneyLock_ConcurrentCreditNotesCannotExceedTheInvoice(t *testing.T) {
+	t.Parallel()
+	b := newMoneyBooks(t)
+	_, inv := b.invoicedAndOpen(uuid.NewString())
+	cmd := b.creditNoteOn(inv)
+	cmd.Lines[0].TaxablePaise = inv.TaxLines()[0].TaxableValuePaise
+	note := func(uow pg.UnitOfWork) error {
+		_, err := b.mintCreditNote(uow).Handle(b.ctx, cmd)
+		return err
+	}
+
+	queued, first, second := pair(t, b, advisoryWait, note, func() error { return note(b.tx) })
+
+	require.NoError(t, queued, "the second note queues behind the first on the customer's money lock")
+	require.NoError(t, first)
+	require.ErrorIs(t, second, creditnote.ErrExceedsInvoice)
+	notes, err := adapters.NewCreditNoteRepository(b.pool, b.tx).ListByInvoice(b.ctx, b.tid, inv.ID())
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+}

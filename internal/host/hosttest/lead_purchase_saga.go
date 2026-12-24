@@ -178,23 +178,6 @@ func CreatedID(t *testing.T, r HttpResp) string {
 	return out.ID
 }
 
-func (f PlatformHTTP) WalletUsed(t *testing.T, b RegisteredTenant) int {
-	t.Helper()
-	w := f.Id.AuthedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
-	var wallet platformports.LeadWalletResponse
-	if err := json.Unmarshal(w.Body, &wallet); err != nil {
-		t.Fatalf("wallet %s: %v", w.Body, err)
-	}
-	return wallet.AllowanceUsed
-}
-
-func (f PlatformHTTP) TryAgain(t *testing.T, b RegisteredTenant, id string) {
-	t.Helper()
-	if r := f.Id.AuthedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases/"+id+"/retry", b.AccessToken, nil); r.Status != http.StatusOK {
-		t.Fatalf("try again: %d %s", r.Status, r.Body)
-	}
-}
-
 var publishSteps sync.Map
 
 // startPublishStep runs, once per pool, the step that publishes a lead when its contact is verified, as cmd/worker wires it.

@@ -165,6 +165,24 @@ func TestComponent_UploadedBatchIsApprovedAndPublished(t *testing.T) {
 	}
 }
 
+// The mark reaches the published lead by event: it leaves the marketplace.
+func TestComponent_DoNotContactTakesTheLeadOffTheMarketplace(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, nil)
+	op, buyer := s.operator(), s.buyer(uuid.NewString())
+	var created ports.CreateUnverifiedContactResponse
+	s.call(t, op, http.MethodPost, contactsPath, contactRequest("+919876543240"), http.StatusCreated, &created)
+	contact := contactsPath + "/" + created.ID
+	s.call(t, op, http.MethodPost, contact+"/verify", ports.VerifyUnverifiedContactRequest{Tier: "standard", ConsentGiven: true}, http.StatusOK, nil)
+	leadID := s.publishedLead(t, op, created.ID)
+	if !s.listed(t, buyer.token, leadID) {
+		t.Fatalf("lead %s is not in the marketplace before the mark", leadID)
+	}
+
+	s.call(t, op, http.MethodPost, contact+"/do-not-contact", ports.DoNotContactRequest{Reason: "asked us to stop"}, http.StatusOK, nil)
+	waitFor(t, "the lead to leave the marketplace", func() bool { return !s.listed(t, buyer.token, leadID) })
+}
+
 func contactRequest(mobile string) ports.CreateUnverifiedContactRequest {
 	return ports.CreateUnverifiedContactRequest{
 		ContactName: "Component Pharmacy", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",

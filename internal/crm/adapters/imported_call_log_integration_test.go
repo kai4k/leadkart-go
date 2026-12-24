@@ -64,3 +64,26 @@ func TestCallLogRepository_ImportedCallsKeepTheirKeyAndRefuseARepeat(t *testing.
 	require.NoError(t, err)
 	require.Empty(t, again, "a refused batch writes nothing")
 }
+
+// A logged call's callback window reads back: it is what the CRM reminder is made from.
+func TestCallLogRepository_KeepsTheCallbackWindow(t *testing.T) {
+	t.Parallel()
+	pool := crmRepoFixture(t)
+	tx := pg.NewTransactor(pool)
+	leads, calls := adapters.NewCrmLeadRepository(pool, tx), adapters.NewCallLogRepository(pool, tx)
+	ctx := t.Context()
+	tid := tenancy.ID(ids.NewV7().String())
+	member := ids.NewV7().String()
+	lead := importedCustomer(t, tid, crmlead.Profile{ContactName: "Asha Pharma", Pincode: "302001"}, uuid.NewString(), member, uuid.Nil)
+	require.NoError(t, leads.Add(ctx, lead))
+	start := time.Date(2026, 11, 3, 4, 30, 0, 0, time.UTC)
+	c, err := calllog.NewWithCallback(calllog.ID(ids.NewV7().String()), tid, lead.ID(), calllog.OutcomeCallbackRequested, "later", member, start,
+		calllog.CallbackWindow{Start: start.Add(time.Hour), End: start.Add(2 * time.Hour)})
+	require.NoError(t, err)
+	require.NoError(t, calls.Add(ctx, c))
+
+	got, err := calls.GetByID(ctx, tid, c.ID())
+	require.NoError(t, err)
+	require.True(t, got.CallbackWindow().Start.Equal(start.Add(time.Hour)), got.CallbackWindow())
+	require.True(t, got.CallbackWindow().End.Equal(start.Add(2*time.Hour)), got.CallbackWindow())
+}

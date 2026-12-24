@@ -21,11 +21,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/stretchr/testify/require"
 )
 
 // TestProductRepository_Add_DuplicateSKU_ReturnsErrSKUTaken verifies that
@@ -88,4 +90,25 @@ func TestProductRepository_Add_SKUHeldByInactiveProduct_ReturnsErrSKUTakenByInac
 	if err := products.Add(ctx, third); !errors.Is(err, product.ErrSKUTakenByInactive) {
 		t.Fatalf("inactive holder: got %v want ErrSKUTakenByInactive", err)
 	}
+}
+
+// A nil-rated product (0 bps) is stored as a rate, not as "no rate".
+func TestProductRepository_KeepsAZeroGSTRate(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	tid := seedTenant(t, pool)
+	ctx := tenantCtx(t, tid)
+	products := adapters.NewProductRepository(pool, pg.NewTransactor(pool))
+
+	p, err := product.New(product.ID(ids.NewV7().String()), tid, memberid.ID(ids.NewV7().String()), product.Spec{
+		SKU: "NIL-1", Name: "Nil rated", DosageForm: "Tablet", PackSize: "10", HSNCode: "3004", GSTRateID: uuid.NewString(),
+	}, fixedNow)
+	require.NoError(t, err)
+	require.NoError(t, products.Add(ctx, p))
+
+	got, err := products.GetByID(ctx, tid, p.ID())
+	require.NoError(t, err)
+	bps, has := got.GSTRateBps()
+	require.True(t, has)
+	require.Zero(t, bps)
 }

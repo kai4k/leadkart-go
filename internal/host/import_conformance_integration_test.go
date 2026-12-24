@@ -64,26 +64,16 @@ func inboxRows(t *testing.T, f hosttest.HTTPFixture, token, kind, status string)
 	return hosttest.DecodeInto[importsports.ListInboxResponse](t, r.Body).Items
 }
 
-// A held product fixed in the inbox is landed by Inventory's own retry route, and the batch waiting on
-// it lands through the cascade; the log lines settle on what landed.
-func TestImportInbox_RetryResubmitsToTheOwningModule(t *testing.T) {
-	t.Parallel()
-	r := hosttest.NewConformanceRig(t, hosttest.ConformanceOpts{})
-	r.ProductsToBatches(t)
-	if open := inboxRows(t, r.F, r.Owner.AccessToken, "batches", "open"); len(open) != 0 {
-		t.Fatalf("open batch rows after the cascade = %+v, want none", open)
-	}
-}
-
-// The Import inbox's retry lands a customer through CRM's own route and the cascade runs on across
+// A held row fixed in the inbox is landed by its owning module's own retry route. The retry lands a customer through CRM's own route and the cascade runs on across
 // modules: customers -> accounts -> receivables (CRM -> Orders), and, within a module, a product -> its
 // batches and a supplier -> its payables.
 func TestImportInbox_CascadeCrossesModules(t *testing.T) {
 	t.Parallel()
 	r := hosttest.NewConformanceRig(t, hosttest.ConformanceOpts{})
+	r.ProductsToBatches(t)
 	r.CustomersToReceivables(t)
 	r.SuppliersToPayables(t)
-	for _, kind := range []string{"customers", "customer_accounts", "opening_receivables", "suppliers", "opening_payables"} {
+	for _, kind := range []string{"batches", "customers", "customer_accounts", "opening_receivables", "suppliers", "opening_payables"} {
 		if open := inboxRows(t, r.F, r.Owner.AccessToken, kind, "open"); len(open) != 0 {
 			t.Fatalf("open %s rows after the cascade = %+v, want none", kind, open)
 		}

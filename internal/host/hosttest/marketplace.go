@@ -6,25 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
-	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 )
-
-// openAccount gives a registered company its (paid, empty) lead account, as the registration subscriber does in the worker.
-func (f PlatformHTTP) OpenAccount(t *testing.T, c RegisteredTenant) {
-	t.Helper()
-	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
-	if _, err := platformcommand.NewInitialiseLeadAccountHandler(f.Accounts, now).Handle(t.Context(), platformcommand.InitialiseLeadAccountCommand{
-		TenantID: leadaccount.TenantID(c.TenantID), CompanyName: "Company " + c.Slug, CompanySlug: c.Slug,
-	}); err != nil {
-		t.Fatalf("open account: %v", err)
-	}
-}
 
 // inCrmBuyer registers a company whose member browses, buys and keeps a CRM, with an allowance of three.
 func (f PlatformHTTP) InCrmBuyer(t *testing.T, slug string) RegisteredTenant {
