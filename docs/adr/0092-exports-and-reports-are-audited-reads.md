@@ -1,6 +1,6 @@
 # ADR 0092 — Exports and reports are audited reads
 
-**Status:** Accepted
+**Status:** Accepted; delivery amended by [ADR 0094](0094-exports-are-built-by-a-job.md)
 **Date:** 2026-12-19
 
 **Amends** [ADR 0087](0087-every-write-is-audited-at-the-edge.md) (decision 5: an export is recorded although it is a read) and [ADR 0051](0051-shared-kernel-classification.md) (two new `internal/common` packages). Builds on ADR 0038 and 0089 (the list grammar), 0075 (lead scope), 0076 and 0045 (operator scope and impersonation).
