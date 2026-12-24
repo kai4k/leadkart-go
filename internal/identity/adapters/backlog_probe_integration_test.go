@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/common/email"
 )
 
 func TestProbeBacklog_ReadsTheRealTables(t *testing.T) {
