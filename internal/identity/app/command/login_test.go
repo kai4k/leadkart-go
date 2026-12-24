@@ -44,13 +44,6 @@ import (
 // shape locks. No SQL contract is exercised — per TDL canon §6 + ADR
 // 0062 the coverage belongs at the fake-backed unit layer, not the
 // integration tier.
-//
-// Replaces TestFlow_LoginUnknownEmail_GenericFailure +
-// TestFlow_LoginWrongPassword_GenericFailure in
-// flow_integration_test.go — both asserted only `errors.Is(err,
-// ErrInvalidCredentials)`, an observable mirror-able by the fake.
-// Wall time: ~200ms per failure-only test vs. testcontainer +
-// miniredis + JWT issuer boot for the integration equivalents.
 
 // loginTestSigningKey is the deterministic HS256 secret used by the
 // happy-path / claim-shape login tests. 32+ bytes per RFC 7518 §3.2.
@@ -1301,7 +1294,7 @@ func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
 // handler asks of its collaborators (verify arguments, one clock read after the
 // verify, a refusal answered the same on every branch) and the Person-side
 // behaviours the atomic statement must keep. The concurrency itself is proven
-// against Postgres in login_concurrency_integration_test.go.
+// against Postgres in adapters/lockout_atomic_integration_test.go.
 
 // verifyCall is one argument pair the handler gave its password verifier.
 type verifyCall struct{ password, encoded string }
@@ -2748,5 +2741,58 @@ func TestLogin_MembershipOrTenantChangesBetweenVerifyAndInsert_IsRefused(t *test
 				t.Fatalf("%d active families after a refused login, want 0", len(fams))
 			}
 		})
+	}
+}
+
+// lostAddressPersons is a registration that loses the owner's address: between its look-up and its
+// insert another one commits the same person.
+type lostAddressPersons struct {
+	person.Repository
+	winner *person.Person
+	lost   bool
+}
+
+func (r *lostAddressPersons) Add(ctx context.Context, p *person.Person) error {
+	if r.lost {
+		return r.Repository.Add(ctx, p)
+	}
+	r.lost = true
+	if err := r.Repository.Add(ctx, r.winner); err != nil {
+		return err
+	}
+	return person.ErrEmailTaken
+}
+
+// rolledBackTenants drops the first insert, as the rolled-back first attempt does in the database.
+type rolledBackTenants struct {
+	tenant.Repository
+	adds int
+}
+
+func (r *rolledBackTenants) Add(ctx context.Context, t *tenant.Tenant) error {
+	if r.adds++; r.adds == 1 {
+		return nil
+	}
+	return r.Repository.Add(ctx, t)
+}
+
+func TestRegisterTenant_LosingTheOwnerAddress_StartsOverAndJoinsThatPerson(t *testing.T) {
+	t.Parallel()
+	deps := b2NewRegisterDeps()
+	cmd := b2RegisterCmd(t)
+	winner := b2PrebuiltPerson(t, cmd.AdminEmail, person.ID("0190b0a0-0000-7000-8000-000000000001"))
+	tenants := &rolledBackTenants{Repository: deps.tenants}
+	deps.tenants = tenants
+	deps.persons = &lostAddressPersons{Repository: deps.persons, winner: winner}
+
+	out, err := b2NewRegisterHandler(deps).Handle(t.Context(), cmd)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if out.PersonID != winner.ID() || tenants.adds != 2 {
+		t.Fatalf("person %s after %d tenant inserts, want the winner %s after 2", out.PersonID, tenants.adds, winner.ID())
+	}
+	if l := loginOf(t, deps.logins, out.MembershipID); l.PersonID() != winner.ID() || !l.MustChangePassword() {
+		t.Fatalf("the owner's login here: person %s must-change %v", l.PersonID(), l.MustChangePassword())
 	}
 }

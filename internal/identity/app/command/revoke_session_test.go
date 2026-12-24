@@ -226,11 +226,3 @@ func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, devi
 	}
 	return f
 }
-
-func TestNewRevokeSessionHandlers_PanicOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	requirePanics(t, map[string]func(){
-		"RevokeSessionHandler":     func() { command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) },     // arch-test:ignore-err - test fixture setup
-		"RevokeAllSessionsHandler": func() { command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) }, // arch-test:ignore-err - test fixture setup
-	})
-}

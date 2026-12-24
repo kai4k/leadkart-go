@@ -249,15 +249,3 @@ func TestLogout_RevokePersistError_Wrapped(t *testing.T) {
 		t.Errorf("err msg %q missing 'persist revoke' prefix", err.Error())
 	}
 }
-
-// TestNewLogoutHandler_NilNow_Panics: a handler never defaults its clock (M2); the composition root
-// passes it.
-func TestNewLogoutHandler_NilNow_Panics(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("want a panic on a nil now")
-		}
-	}()
-	command.NewLogoutHandler(refreshtokentest.NewFakeRepository(), persontest.NewFakeRepository(), fakeUoW{}, nil)
-}

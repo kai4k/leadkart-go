@@ -33,10 +33,8 @@ import (
 // refresh_test.go — handler-unit tests for the RefreshHandler. Covers
 // every branch of refresh.go::Handle per ADR 0062 §6 (handler-unit
 // MANY). The reuse-detection branch (RFC 9700 §4.13) is security-load-
-// bearing: covered both by integration (flow_integration_test.go) AND
-// here at the unit layer per the doctrine that security invariants
-// MUST have unit-layer coverage that exercises the orchestration
-// directly, not just the end-to-end flow.
+// bearing: security invariants MUST have unit-layer coverage that
+// exercises the orchestration directly.
 //
 // Wired against the per-aggregate fakes (refreshtokentest,
 // persontest, membershiptest, tenanttest, roletest) + a real test-
@@ -758,18 +756,6 @@ func TestRefresh_ResolverError_Wrapped(t *testing.T) {
 		t.Errorf("err msg %q missing 'resolve permissions' prefix", err.Error())
 	}
 }
-
-// Documented gap — RefreshHandler's `"refresh: issue jwt"` wrap is
-// covered by integration tests in flow_integration_test.go, NOT by a
-// handler-unit test. Reason: *jwt.Issuer is a concrete struct (not an
-// interface) so Issue() failure cannot be deterministically injected
-// without rewriting the handler signature. The branch is reachable
-// only through programmer error (e.g. empty PersonID, which the
-// aggregate ctors reject upstream). Adding a no-op test here just to
-// claim a stub-name would trip TestArch_TestsHaveAtLeastOneAssertion.
-//
-// TODO(future): if jwt.Issuer becomes an interface (single-impl is
-// often a smell), add direct unit coverage for the issue-error wrap.
 
 // ----- helpers -------------------------------------------------------------
 
