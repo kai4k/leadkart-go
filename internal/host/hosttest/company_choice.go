@@ -53,14 +53,6 @@ func (f HTTPFixture) ChoiceRequired(t *testing.T, w twoCompanies) ports.CompanyC
 	return got
 }
 
-// capabilitiesTenant is the company an access token is in.
-func (f HTTPFixture) CapabilitiesTenant(t *testing.T, token string) string {
-	t.Helper()
-	r := f.AuthedJSON(t, http.MethodGet, "/api/v1/auth/me/capabilities", token, nil)
-	f.WantStatus(t, "capabilities", r, http.StatusOK)
-	return DecodeInto[ports.CapabilitiesDto](t, r.Body).TenantID
-}
-
 // chooseCompany signs the person in again and chooses membershipID from the choice.
 func (f HTTPFixture) ChooseCompany(t *testing.T, w twoCompanies, membershipID string) ports.LoginResponse {
 	t.Helper()

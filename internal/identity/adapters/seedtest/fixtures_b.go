@@ -6,11 +6,9 @@ package seedtest
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 )
 
@@ -179,56 +177,4 @@ func OpenNewSession(ctx context.Context, d db.DBTX, person, tenant string) (stri
 // ClearMustChangePassword clears the flag on every login of the email and answers how many changed.
 func ClearMustChangePassword(ctx context.Context, d db.DBTX, email string) (int64, error) {
 	return db.New(d).FixtureClearMustChangePassword(ctx, email)
-}
-
-// SetPermissionRequestPermission rewrites the stored permission name and answers how many rows changed.
-func SetPermissionRequestPermission(ctx context.Context, d db.DBTX, request, permission string) (int64, error) {
-	var r pgtype.UUID
-	if err := r.Scan(request); err != nil {
-		return 0, err
-	}
-	return db.New(d).FixtureSetPermissionRequestPermission(ctx, db.FixtureSetPermissionRequestPermissionParams{Permission: permission, ID: r})
-}
-
-// CountFamilyTokens counts the token rows of the family holding the token with this hash.
-func CountFamilyTokens(ctx context.Context, d db.DBTX, tokenHash string) (int64, error) {
-	return db.New(d).FixtureCountFamilyTokens(ctx, tokenHash)
-}
-
-// RestoreTemporaryPassword makes the login's password temporary again and answers how many rows changed.
-func RestoreTemporaryPassword(ctx context.Context, d db.DBTX, membership string, expiresAt time.Time) (int64, error) {
-	var m pgtype.UUID
-	if err := m.Scan(membership); err != nil {
-		return 0, err
-	}
-	return db.New(d).FixtureRestoreTemporaryPassword(ctx, db.FixtureRestoreTemporaryPasswordParams{ExpiresAt: pgconv.PgRequiredTimestamp(expiresAt), MembershipID: m})
-}
-
-// CountPersonsWithEmail counts the persons holding the address.
-func CountPersonsWithEmail(ctx context.Context, d db.DBTX, email string) (int64, error) {
-	return db.New(d).FixtureCountPersonsWithEmail(ctx, email)
-}
-
-// CountMfaFactors counts the person's live and revoked second factors.
-func CountMfaFactors(ctx context.Context, d db.DBTX, person string) (live, revoked int64, err error) {
-	var p pgtype.UUID
-	if err := p.Scan(person); err != nil {
-		return 0, 0, err
-	}
-	r, err := db.New(d).FixtureCountMfaFactors(ctx, p)
-	return r.Live, r.Revoked, err
-}
-
-// CountUsedRecoveryCodes counts the spent recovery codes of the person's factors.
-func CountUsedRecoveryCodes(ctx context.Context, d db.DBTX, person string) (int64, error) {
-	var p pgtype.UUID
-	if err := p.Scan(person); err != nil {
-		return 0, err
-	}
-	return db.New(d).FixtureCountUsedRecoveryCodes(ctx, p)
-}
-
-// SettlePassword ages the password of every login of the email past the lockout window and answers how many changed.
-func SettlePassword(ctx context.Context, d db.DBTX, email string) (int64, error) {
-	return db.New(d).FixtureSettlePassword(ctx, email)
 }

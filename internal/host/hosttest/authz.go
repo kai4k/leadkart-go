@@ -26,9 +26,6 @@ type CreatedMember struct {
 	FirstName, LastName                     string
 }
 
-// displayName is the name the member lists and search return.
-func (m CreatedMember) DisplayName() string { return m.FirstName + " " + m.LastName }
-
 func (f HTTPFixture) CreateMember(t *testing.T, owner RegisteredTenant, prefix string) CreatedMember {
 	t.Helper()
 	gen := f.Gen(t)

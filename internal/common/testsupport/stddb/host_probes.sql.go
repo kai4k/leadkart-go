@@ -29,28 +29,6 @@ func (q *Queries) AnalyzeDatabase(ctx context.Context) error {
 	return err
 }
 
-const backendPid = `-- name: BackendPid :one
-SELECT pg_backend_pid()::int AS pid
-`
-
-func (q *Queries) BackendPid(ctx context.Context) (int32, error) {
-	row := q.db.QueryRow(ctx, backendPid)
-	var pid int32
-	err := row.Scan(&pid)
-	return pid, err
-}
-
-const countCommandIdempotency = `-- name: CountCommandIdempotency :one
-SELECT count(*) FROM common.command_idempotency
-`
-
-func (q *Queries) CountCommandIdempotency(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countCommandIdempotency)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countCreditApplicationsByMember = `-- name: CountCreditApplicationsByMember :one
 SELECT count(*) FROM orders.credit_applications WHERE tenant_id = $1::uuid AND created_by_membership_id = $2::uuid
 `
@@ -179,30 +157,6 @@ func (q *Queries) CountStockRequestsOfSource(ctx context.Context, sourceID strin
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const deleteLoginDeviceTrustOfMember = `-- name: DeleteLoginDeviceTrustOfMember :execrows
-DELETE FROM identity.login_device_trust WHERE membership_id = $1::uuid
-`
-
-func (q *Queries) DeleteLoginDeviceTrustOfMember(ctx context.Context, memberID string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteLoginDeviceTrustOfMember, memberID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const holdMembershipLoginLock = `-- name: HoldMembershipLoginLock :one
-SELECT 1::int AS held FROM identity.membership_logins WHERE membership_id = $1::uuid FOR NO KEY UPDATE
-`
-
-// Takes the member's login row lock (the first lock of the known-device login) and holds it to the end of the transaction.
-func (q *Queries) HoldMembershipLoginLock(ctx context.Context, memberID string) (int32, error) {
-	row := q.db.QueryRow(ctx, holdMembershipLoginLock, memberID)
-	var held int32
-	err := row.Scan(&held)
-	return held, err
 }
 
 const listAuditRowsOfRoute = `-- name: ListAuditRowsOfRoute :many

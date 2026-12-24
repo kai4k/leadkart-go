@@ -2,9 +2,7 @@ package identitytest
 
 import (
 	"context"
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -45,21 +43,4 @@ func EditTenant(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID 
 		edit(&p)
 		return q.UpdateTenant(ctx, p)
 	}), "identitytest.EditTenant(%s)", tenantID)
-}
-
-// LeaveMembership marks a membership as left now, through the shipped UpdateMembershipStatus. It
-// answers an error and takes no testing.TB, because a test calls it from a hook that runs on the
-// server's goroutine.
-func LeaveMembership(ctx context.Context, pool *pgxpool.Pool, tenantID tenancy.ID, membershipID string) error {
-	id, err := pgconv.ParseUUID("membership id", membershipID)
-	if err != nil {
-		return err
-	}
-	err = pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		return db.New(tx).UpdateMembershipStatus(ctx, db.UpdateMembershipStatusParams{ID: id, Status: "left", LeftAt: pgconv.PgRequiredTimestamp(time.Now())})
-	})
-	if err != nil {
-		return fmt.Errorf("identitytest.LeaveMembership(%s): %w", membershipID, err)
-	}
-	return nil
 }

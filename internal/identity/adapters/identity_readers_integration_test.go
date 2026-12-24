@@ -41,12 +41,11 @@ import (
 )
 
 type readersWorld struct {
-	t           *testing.T
-	persons     *adapters.PersonRepository
-	members     *adapters.MembershipRepository
-	roles       *adapters.RoleRepository
-	tnA, tnB    tenancy.ID
-	seededRoles map[string]role.ID
+	t        *testing.T
+	persons  *adapters.PersonRepository
+	members  *adapters.MembershipRepository
+	roles    *adapters.RoleRepository
+	tnA, tnB tenancy.ID
 }
 
 func (w *readersWorld) role(tn tenancy.ID, name string, system bool, level int, perms ...string) *role.Role {

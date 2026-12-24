@@ -3,7 +3,6 @@
 package hosttest
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -27,12 +26,6 @@ func IsPlatformRoleWrite(method, path string) bool {
 		return false
 	}
 	return true
-}
-
-// tokenFacts reads the claims a test token carries (no verification: the server does that).
-func tokenFacts(token string) (tenantID string, platform, impersonating bool) {
-	tenantID, platform, impersonating, _ = roleTokenClaims(token)
-	return tenantID, platform, impersonating
 }
 
 // tokenClaims is [tokenFacts] plus the permissions the token carries.
@@ -109,12 +102,4 @@ func (f HTTPFixture) RoleWrite(t *testing.T, method, path, token string, body an
 	t.Helper()
 	op, hdr := f.asPlatformForRoleWrite(t, method, path, token, nil)
 	return f.DoWithHeaders(t, method, path, op, body, hdr)
-}
-
-// callRoleWrite is [attackWorld.call] for a role write: the racer is the platform operator that reaches
-// the company, resolved up front (the swap needs the test handle).
-func (w *AttackWorld) CallRoleWrite(t *testing.T, method, path, tok string, body any) ReqFn {
-	t.Helper()
-	opTok, hdr := w.F.asPlatformForRoleWrite(t, method, path, tok, nil)
-	return func(ctx context.Context) (HttpResp, error) { return w.F.TryDo(ctx, method, path, opTok, body, hdr) }
 }

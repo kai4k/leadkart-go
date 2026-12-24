@@ -19,16 +19,3 @@ func (f HTTPFixture) ApproverQueue(t *testing.T, token string) ports.ListPermiss
 	}
 	return out
 }
-
-func (f HTTPFixture) RequestElevationFor(t *testing.T, token, perm string, days int) (HttpResp, string) {
-	t.Helper()
-	r := f.AuthedJSON(t, http.MethodPost, "/api/v1/permission-requests", token,
-		ports.CreatePermissionRequestRequest{Permission: perm, Reason: ElevationReason, DurationDays: days})
-	var out ports.CreatePermissionRequestResponse
-	if r.Status == http.StatusCreated {
-		if err := json.Unmarshal(r.Body, &out); err != nil {
-			t.Fatalf("decode request: %v", err)
-		}
-	}
-	return r, out.RequestID
-}

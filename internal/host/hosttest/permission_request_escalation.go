@@ -37,12 +37,6 @@ func (f HTTPFixture) RequestElevation(t *testing.T, token, perm string) (HttpRes
 	return r, out.RequestID
 }
 
-func (f HTTPFixture) ApproveRequest(t *testing.T, token, requestID string) HttpResp {
-	t.Helper()
-	return f.AuthedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+requestID+"/approve", token,
-		ports.ApprovePermissionRequestRequest{DecisionReason: "ok"})
-}
-
 // registerPlatformTenant onboards the tenant whose slug is "platform", so its
 // members' tokens are slug-anchored platform principals.
 func (f HTTPFixture) RegisterPlatformTenant(t *testing.T) RegisteredTenant {
