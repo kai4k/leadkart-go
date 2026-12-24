@@ -125,3 +125,16 @@ func TestDeviceToken_EverySignedInRouteReadsTheSessionThroughOneFunction(t *test
 		}
 	}
 }
+
+// The self confirmation answers the codes and nothing else: no token, no cookie, never cached.
+func TestWriteRecoveryCodes_AnswersTheCodesOnly(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	writeRecoveryCodes(rec, command.RecoveryCodes{"aaaa", "bbbb"})
+	if body := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || body != `{"recovery_codes":["aaaa","bbbb"]}` {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "" {
+		t.Errorf("headers %v", rec.Header())
+	}
+}

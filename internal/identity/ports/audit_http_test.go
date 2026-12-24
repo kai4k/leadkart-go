@@ -63,3 +63,22 @@ func TestTenantAudit_ActorAndTimeFiltersOnTheWire(t *testing.T) {
 		t.Errorf("filter = %+v", got[0])
 	}
 }
+
+type supportRow struct{ audit.Reader }
+
+func (supportRow) ListByTenant(context.Context, uuid.UUID, audit.TenantFilter, time.Time, uuid.UUID, int32) ([]audit.Entry, *audit.Position, error) {
+	operator := uuid.MustParse(azOther)
+	return []audit.Entry{{ID: uuid.MustParse(azRole), Action: "user.membership_left", UserID: operator, ActOperatorID: operator, Succeeded: true}}, nil, nil
+}
+
+// The company's feed says THAT support acted, never which operator.
+func TestTenantAudit_ASupportRowSaysSoAndNamesNobody(t *testing.T) {
+	t.Parallel()
+	a := app.Application{}
+	a.Queries.ListAuditEventsByTenant = query.NewListAuditEventsByTenantHandler(supportRow{})
+	rec := azServeApp(t, a, azClaims(permission.IdentityPermissions.Tenants.ViewAudit), http.MethodGet, "/api/v1/tenants/"+azTenant+"/audit/events", "")
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"changed_by_support":true`) || strings.Contains(body, azOther) {
+		t.Errorf("%d %s", rec.Code, body)
+	}
+}
