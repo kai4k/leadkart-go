@@ -2287,3 +2287,14 @@ Sign-in stays email and password, plus an ALTCHA proof of work that filters bots
 The activity and audit `module` filter also takes `exports`.
 
 **ITC-04 (breaking).** `POST /api/v1/purchase/job-work-returns/export?from&to&table=4\|5A` (`purchase.jobwork.read` and `purchase.jobwork.export`; own company, no impersonation) answers `202 {id}`; the file is `itc-04-table-<t>-<from>-to-<to>.csv`. The same ask while pending answers the same id; 10 pending per member, then `429 export_pending_limit` (`Retry-After`). `400 invalid_filter` (table or period), `422 period_too_large`; a missing company GSTIN now ends the export as `failed`. `429 export_busy` and `export_aborted` are gone. The web polls `GET /exports/{id}`, then downloads `/file`. The member who asked is also told in their inbox when the export is ready or failed: category `export`, target kind `export` with the export id.
+
+## 5cc. Company record search (branch `feat/pbi-12-record-search`; PBI-12)
+
+`GET /search/records?q=&limit=` answers `{groups: [{kind, hits: [{id, title, subtitle, parent_id?}]}], has_partial}`. New route, nothing else changes.
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `q` under 2 or over 100 characters; `limit` outside 1 to 10 | 400 `search_query_too_short` / `search_query_too_long` / `invalid_page_size` | Do not call with under 2 characters. |
+| Caller may see no kind of record; operator without a company scope | 403 `forbidden` / `company_scope_required` | Show no records section. |
+| A kind failed or was slow | 200, `has_partial: true` | Say some results may be missing. |
+| `parent_id` | set for an invoice (its order) and a batch (its product); a customer's `id` is its lead id | Open the parent where the record has no page of its own. |

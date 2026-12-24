@@ -48,6 +48,8 @@ import (
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 
+	searchports "github.com/leadkart/leadkart-go/internal/search/ports"
+
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 )
@@ -136,6 +138,7 @@ func NewServer(
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, homeTargetReach, homeCallerAuthority, verifier, validator)
 		homeports.AddCompletenessRoutes(mux, log, cfg.home.completeness, verifier, validator)
 	}
+	searchports.AddRoutes(mux, log, recordSearchGroups(crmApp, ordersApp, inventoryAppInstance, cfg.purchase), verifier, validator)
 	if cfg.routes != nil {
 		cfg.routes.index(mux)
 	}

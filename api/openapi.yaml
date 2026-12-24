@@ -3940,6 +3940,40 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/search/records:
+    get:
+      tags: [search]
+      summary: Company record search (Cmd+K)
+      description: |
+        Finds the caller's company records by typing part of them, grouped by kind in the order leads,
+        customers, orders, quotations, invoices, products, batches, suppliers, cheques. Each kind is the
+        first rows of that record's own list, so it is narrowed by the caller's permissions and scope the
+        same way; a kind the caller may not see is absent, and a caller who may see no kind is 403
+        `forbidden`. A phone number asks leads and customers, a document number asks orders,
+        quotations and invoices, a GSTIN asks leads and customers, text asks every name. A kind that
+        fails or takes over 200 ms is left out and `has_partial` is true. Suppliers match by name only.
+        A platform operator needs a company scope.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 100 } }
+        - name: limit
+          in: query
+          required: false
+          x-result-cap: true
+          description: Most hits per kind
+          schema: { type: integer, minimum: 1, maximum: 10, default: 5 }
+      responses:
+        '200':
+          description: The matching records
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordSearchResponse' }
+        '400': { description: "`search_query_too_short`, `search_query_too_long`, `invalid_page_size`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden`, `company_scope_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   # ===== PERMISSION REQUESTS (ADR 0055) =================================
   /api/v1/permission-requests:
     post:
@@ -18085,6 +18119,30 @@ components:
           items: { $ref: '#/components/schemas/ImpersonationSessionDto' }
 
     # ===== Search ======================================================
+    RecordSearchResponse:
+      type: object
+      required: [groups, has_partial]
+      properties:
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/RecordSearchGroup' }
+        has_partial: { type: boolean, description: A kind could not be searched; some results may be missing }
+    RecordSearchGroup:
+      type: object
+      required: [kind, hits]
+      properties:
+        kind: { type: string, description: "`leads`, `customers`, `orders`, `quotations`, `invoices`, `products`, `batches`, `suppliers` or `cheques`" }
+        hits:
+          type: array
+          items: { $ref: '#/components/schemas/RecordSearchHit' }
+    RecordSearchHit:
+      type: object
+      required: [id, title, subtitle]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        subtitle: { type: string }
+        parent_id: { type: string, format: uuid, description: "The record to open where the hit has no page of its own: an invoice's order, a batch's product" }
     SearchResponse:
       type: object
       required: [persons, tenants, has_partial]

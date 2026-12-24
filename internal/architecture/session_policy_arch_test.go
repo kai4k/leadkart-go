@@ -62,6 +62,7 @@ import (
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+	searchports "github.com/leadkart/leadkart-go/internal/search/ports"
 	tasksapp "github.com/leadkart/leadkart-go/internal/tasks/app"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
 )
@@ -138,6 +139,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
+	searchports.AddRoutes(mux, log, nil, verifier, validator)
 	documentsports.AddRoutes(mux, log, documentsapp.Application{}, verifier, validator)
 	exportsports.AddRoutes(mux, log, exportsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, nil, verifier, validator)
