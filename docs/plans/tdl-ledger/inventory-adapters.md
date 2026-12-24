@@ -1,0 +1,52 @@
+# inventory/adapters test ledger
+
+48 files, 107 tests before; 48 files, 105 tests after. Nothing moved or merged.
+
+- `internal/inventory/adapters/batch_committed_integration_test.go`: keep. SQL-only rule: committed_at written once through UpdateByID/UpdateByIDs.
+- `internal/inventory/adapters/batch_number_integration_test.go`: keep. unique/NULL batch-number constraint; sellable/FEFO/invoice SQL for numberless stock.
+- `internal/inventory/adapters/batch_page_integration_test.go`: keep. keyset paging SQL across no-expiry rows.
+- `internal/inventory/adapters/batch_register_integration_test.go`: keep. register filter/sort SQL.
+- `internal/inventory/adapters/batch_register_sorts_explain_integration_test.go`: keep. index plan gate.
+- `internal/inventory/adapters/batchsqlgen/batchsqlgen_test.go`: keep. generator drift guard (our logic, no database).
+- `internal/inventory/adapters/catalog_import_integration_test.go`: keep. set-based AddMany/key lookups, tenant isolation, refusal.
+- `internal/inventory/adapters/completeness_counts_pg_integration_test.go`: keep. SQL counts must mirror the domain rule.
+- `internal/inventory/adapters/fixture_integration_test.go`: keep. fixture.
+- `internal/inventory/adapters/home_facts_integration_test.go`: keep. counts SQL, tenant isolation, plan gate.
+- `internal/inventory/adapters/import_fields_integration_test.go`: keep. round trip and SQL gap filters for imported records.
+- `internal/inventory/adapters/import_gaps_pins_integration_test.go`: keep. SQL-only protections for numberless/gapped records.
+- `internal/inventory/adapters/import_integration_test.go`: keep (1 test deleted). concurrent-commit race and key replay over real SQL kept; TestImports_OpeningStockPostsOncePerBatch deleted: opening movements proven in app/command/import_batches_test.go (LeadKartStaffPostTheOpeningStock, zero/none cases), SQL write of batches+movements in catalog_import_integration_test.go.
+- `internal/inventory/adapters/inventory_flow_integration_test.go`: keep. unique SKU constraint mapping.
+- `internal/inventory/adapters/keyset_explain_integration_test.go`: keep. index plan gate.
+- `internal/inventory/adapters/ledger_and_held_back_explain_integration_test.go`: keep. index plan gates and shared gate helpers.
+- `internal/inventory/adapters/log_stock_movement_contention_integration_test.go`: keep. lost-update race.
+- `internal/inventory/adapters/movement_register_integration_test.go`: keep. filter/sort SQL, tenant isolation.
+- `internal/inventory/adapters/movement_register_sorts_explain_integration_test.go`: keep. index plan gate.
+- `internal/inventory/adapters/movementsqlgen/movementsqlgen_test.go`: keep. generator drift guard.
+- `internal/inventory/adapters/order_hold_lock_integration_test.go`: keep. concurrent release race.
+- `internal/inventory/adapters/origin_helper_integration_test.go`: keep. helper.
+- `internal/inventory/adapters/outbox_forwarder_integration_test.go`: keep (1 test deleted). Add enqueues the enveloped event; TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce deleted: the same file's EnqueuesEnvelopedEvent already asserts exactly one row.
+- `internal/inventory/adapters/pending_maker_integration_test.go`: keep. pending-key round trip, row-lock race, bulk rollback, 500-row batch chunks (app test chunks products only).
+- `internal/inventory/adapters/policy_replica_integration_test.go`: keep. version guard, RLS, joins caller tx.
+- `internal/inventory/adapters/product_category_reader_integration_test.go`: keep. ordering SQL over reference table.
+- `internal/inventory/adapters/product_facts_reader_integration_test.go`: keep. RLS and company predicates.
+- `internal/inventory/adapters/product_list_filters_integration_test.go`: keep. filter SQL.
+- `internal/inventory/adapters/product_prices_integration_test.go`: keep. price SQL and plan gates.
+- `internal/inventory/adapters/product_reader_integration_test.go`: keep. stock bucket SQL; SQL/Go sellability agreement.
+- `internal/inventory/adapters/product_repository_explain_integration_test.go`: keep. index plan gate.
+- `internal/inventory/adapters/product_sorts_explain_integration_test.go`: keep. index plan gate.
+- `internal/inventory/adapters/product_sorts_integration_test.go`: keep. sort/paging SQL.
+- `internal/inventory/adapters/productsqlgen/productsqlgen_test.go`: keep. generator drift guard.
+- `internal/inventory/adapters/read_joins_tx_integration_test.go`: keep. reads join surrounding tx.
+- `internal/inventory/adapters/receipt_facts_reader_test.go`: keep. adapter orchestration over fakes, needs no database.
+- `internal/inventory/adapters/receipt_fault_integration_test.go`: keep. rollback on fault.
+- `internal/inventory/adapters/release_stock_subscriber_integration_test.go`: keep. only proof of the event-to-command mapping on the success path and of the reopen replay over the request row (ports tests cover rejects only).
+- `internal/inventory/adapters/reservation_lifecycle_integration_test.go`: keep. hold/ship/release writes, expiry SQL, reopen ledger.
+- `internal/inventory/adapters/reserve_answer_atomic_integration_test.go`: keep. atomic rollback.
+- `internal/inventory/adapters/reserve_retry_integration_test.go`: keep. only proof of HandleRetried mapping and redelivery.
+- `internal/inventory/adapters/reserve_void_race_integration_test.go`: keep. request-key race.
+- `internal/inventory/adapters/source_key_integration_test.go`: keep. unique source-key constraint, AddMany single event.
+- `internal/inventory/adapters/stock_facts_integration_test.go`: keep. projection SQL, idempotency, tenant isolation.
+- `internal/inventory/adapters/stock_movement_author_check_integration_test.go`: keep. CHECK constraint.
+- `internal/inventory/adapters/stock_movement_repository_explain_integration_test.go`: keep. index plan gate.
+- `internal/inventory/adapters/stock_request_repository_pg_integration_test.go`: keep. round trip, duplicate, missing row, RLS.
+- `internal/inventory/adapters/surviving_protections_integration_test.go`: keep. CHECK constraints and sellable-only reorder SQL.

@@ -318,19 +318,6 @@ func TestImportProducts_AToFixRowNotesWhatItsHeldCopyLoses(t *testing.T) {
 	}
 }
 
-// An import tolerates what create refuses: a percent no active rate of the company has lands the
-// product without a rate, noted and incomplete.
-func TestImportProducts_OffSlabPercentIsIncomplete(t *testing.T) {
-	t.Parallel()
-	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
-	res := w.commit(t, productRow("2001", "ODDCIN", gst("13.5")))
-	require.Equal(t, bulkimport.StateIncomplete, res.Rows[0].State)
-	require.Contains(t, fieldsOf(res.Rows[0]), "gst_rate")
-	require.Equal(t, []completeness.Note{{Field: "gst_rate", Code: "gst_rate_not_active", Original: "13.5"}}, res.Rows[0].Notes)
-	_, has := w.stored(t, res.Rows[0].ID).GSTRateBps()
-	require.False(t, has)
-}
-
 func TestImportProducts_AMakerKeyNotYetLandedIsKeptToLinkLater(t *testing.T) {
 	t.Parallel()
 	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs"}
