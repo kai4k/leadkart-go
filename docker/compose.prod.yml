@@ -80,6 +80,7 @@ services:
       POSTGRES_USER: ${POSTGRES_OWNER}
       POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}  # read by init.sql
     volumes:
       - postgres_data:/var/lib/postgresql/data
       # init.sql provisions leadkart_app + leadkart_test roles per the
@@ -205,6 +206,7 @@ services:
       # Idle timeout (Refresh.SlidingTTL): a session not refreshed for this long ends
       # (owner ruling 2026-11-21: 24 hours).
       LEADKART_REFRESH__SLIDING_TTL: "${LEADKART_REFRESH__SLIDING_TTL:-24h}"
+      LEADKART_REFRESH__GRACE_WINDOW: "${LEADKART_REFRESH__GRACE_WINDOW:-30s}"
       # Bounds on concurrent Argon2id work (docker/.env.example "Argon2 concurrency").
       LEADKART_ARGON2__MAX_CONCURRENT: "${LEADKART_ARGON2__MAX_CONCURRENT:-16}"
       LEADKART_ARGON2__QUEUE_TIMEOUT: "${LEADKART_ARGON2__QUEUE_TIMEOUT:-2s}"
