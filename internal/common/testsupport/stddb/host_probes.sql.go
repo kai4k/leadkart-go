@@ -95,20 +95,6 @@ func (q *Queries) CountCreditApplicationsOfTenant(ctx context.Context, tenantID 
 	return count, err
 }
 
-const countDistributionPicks = `-- name: CountDistributionPicks :one
-
-SELECT count(*) FROM crm.distribution_picks
-`
-
-// Test-support probes for the wired (host) http tests: counts and reads of other modules' tables, taken as the schema owner
-// or in the company's transaction. ADR 0004: tests go through sqlc too. Test support only; never used by production code.
-func (q *Queries) CountDistributionPicks(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countDistributionPicks)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countHandoverRetriesByMember = `-- name: CountHandoverRetriesByMember :one
 SELECT count(*) FROM identity.member_handover_retries WHERE handover_id = $1::uuid AND created_by_membership_id = $2::uuid
 `
@@ -160,9 +146,12 @@ func (q *Queries) CountOpeningDifferencesOfImport(ctx context.Context, importID 
 }
 
 const countOpeningReceivablesOfTenant = `-- name: CountOpeningReceivablesOfTenant :one
+
 SELECT count(*) FROM orders.opening_receivables WHERE tenant_id = $1::uuid
 `
 
+// Test-support probes for the wired (host) http tests: counts and reads of other modules' tables, taken as the schema owner
+// or in the company's transaction. ADR 0004: tests go through sqlc too. Test support only; never used by production code.
 func (q *Queries) CountOpeningReceivablesOfTenant(ctx context.Context, tenantID string) (int64, error) {
 	row := q.db.QueryRow(ctx, countOpeningReceivablesOfTenant, tenantID)
 	var count int64
