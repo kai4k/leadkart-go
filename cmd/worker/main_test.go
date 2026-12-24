@@ -131,7 +131,7 @@ func TestWiring_TheOwnerRelinkIsRegistered(t *testing.T) {
 // gives it back when the line is returned), built once and registered once: without it a cheque never pays a token.
 func TestWiring_TheChequeTokenIsRegistered(t *testing.T) {
 	t.Parallel()
-	f, err := parser.ParseFile(token.NewFileSet(), "wire_orders.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "../../internal/orders/service/subscribers.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestWiring_TheChequeTokenIsRegistered(t *testing.T) {
 	})
 	for _, want := range []string{"NewChequeTokenSubscriber", "ChequeTokenHandlers", "NewTakeChequeTokenHandler", "NewReturnChequeTokenHandler"} {
 		if calls[want] != 1 {
-			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+			t.Errorf("orders/service calls %s %d times, want once", want, calls[want])
 		}
 	}
 }
@@ -160,7 +160,7 @@ func TestWiring_TheChequeTokenIsRegistered(t *testing.T) {
 // is never owed.
 func TestWiring_TheInvoiceReceivableIsRegistered(t *testing.T) {
 	t.Parallel()
-	f, err := parser.ParseFile(token.NewFileSet(), "wire_orders.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "../../internal/orders/service/subscribers.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestWiring_TheInvoiceReceivableIsRegistered(t *testing.T) {
 	})
 	for _, want := range []string{"NewInvoiceReceivableSubscriber", "InvoiceReceivableHandlers", "NewOpenInvoiceReceivableHandler"} {
 		if calls[want] != 1 {
-			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+			t.Errorf("orders/service calls %s %d times, want once", want, calls[want])
 		}
 	}
 }
