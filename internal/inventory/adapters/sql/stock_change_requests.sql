@@ -1,0 +1,63 @@
+-- Write-off and adjustment requests. Every statement names the tenant on top of RLS.
+
+-- name: InsertStockChange :exec
+INSERT INTO inventory.stock_change_requests (
+    id, tenant_id, batch_id, type, direction, quantity, reason, state,
+    requested_by_membership_id, requested_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+
+-- name: GetStockChangeForUpdate :one
+SELECT batch_id, type, direction, quantity, reason, state, requested_by_membership_id,
+       requested_at, decision_reason
+FROM   inventory.stock_change_requests
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+FOR    NO KEY UPDATE;
+
+-- name: DecideStockChange :exec
+UPDATE inventory.stock_change_requests
+SET    state = sqlc.arg('state'), decided_by_membership_id = sqlc.arg('decided_by_membership_id'),
+       decided_at = sqlc.arg('decided_at'), decision_reason = sqlc.arg('decision_reason'),
+       movement_id = sqlc.arg('movement_id')
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: GetStockChangeView :one
+SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
+       p.id AS product_id, p.name AS product_name, p.sku
+FROM   inventory.stock_change_requests r
+JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
+JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
+WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('id');
+
+-- name: ListStockChangeQueue :many
+-- Pending requests another member made, oldest first.
+SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
+       p.id AS product_id, p.name AS product_name, p.sku
+FROM   inventory.stock_change_requests r
+JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
+JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.state = 'pending'
+AND    r.requested_by_membership_id <> sqlc.arg('caller')
+AND    (r.requested_at, r.id) > (sqlc.arg('cursor_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY r.requested_at, r.id
+LIMIT  sqlc.arg('limit');
+
+-- name: ListMyStockChanges :many
+-- The caller's own requests, newest first. state '' = every state.
+SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
+       p.id AS product_id, p.name AS product_name, p.sku
+FROM   inventory.stock_change_requests r
+JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
+JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.requested_by_membership_id = sqlc.arg('caller')
+AND    (sqlc.arg('state')::text = '' OR r.state = sqlc.arg('state')::text)
+AND    (r.requested_at, r.id) < (sqlc.arg('cursor_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY r.requested_at DESC, r.id DESC
+LIMIT  sqlc.arg('limit');

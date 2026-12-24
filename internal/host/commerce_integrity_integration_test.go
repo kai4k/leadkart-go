@@ -144,8 +144,14 @@ func TestHTTP_Inventory_PublicMovementRouteRefusesReservationAndRelease(t *testi
 			t.Fatalf("type %q: status %d body %s; want 422 invalid_movement_type", typ, resp.Status, resp.Body)
 		}
 	}
-	// The three public types still work.
-	for _, typ := range []string{"inbound", "adjustment", "outbound"} {
+	// The direct public types still work; a write-off or adjustment needs a second person.
+	for _, typ := range []string{"adjustment", "write_off"} {
+		resp := f.AuthedJSON(t, http.MethodPost, path, tok, hosttest.InvMovementBody(typ, 1, "alone"))
+		if resp.Status != http.StatusConflict || hosttest.ErrorCode(t, resp.Body) != "approval_required" {
+			t.Fatalf("type %q: status %d body %s; want 409 approval_required", typ, resp.Status, resp.Body)
+		}
+	}
+	for _, typ := range []string{"inbound", "outbound"} {
 		resp := f.AuthedJSON(t, http.MethodPost, path, tok, hosttest.InvMovementBody(typ, 1, "ok"))
 		if resp.Status != http.StatusCreated {
 			t.Fatalf("type %q: status %d body %s; want 201", typ, resp.Status, resp.Body)

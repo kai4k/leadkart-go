@@ -2322,6 +2322,7 @@ The document routes (`GET /documents/{kindId}/{sourceId}/pdf` and the share link
 
 All four follow the caller's lead scope (`404 document_not_found` outside it). Invoices, credit notes and receipts are archived by the worker at issue.
 
+
 ## 5ff. Cancel a goods receipt (branch `feat/pbi-18-cancel-receipt`; PBI-18)
 
 All additive.
@@ -2349,6 +2350,7 @@ All additive.
 | `PUT /users/{userId}/employment-details` | New. `{joined_on, employment_type}`, both sent, `""` clears. Needs `identity.users.employment.manage` and, for another member, a higher rank. | 200; 403; 422 | Offer the edit only with the permission. |
 | `GET /users` | New `sort` (`added:desc` default, `name`, `joined_on`), `department`, `employment_type`. A cursor belongs to its sort. `UserDto` gained `joined_on`, `employment_type`. | 400 `invalid_sort`, `invalid_filter`, `invalid_cursor` | Drop the cursor when the sort changes. |
 | permissions | New `people.*` names and `identity.users.employment.manage` in the catalogue and role bundles. | none | Label them in the permissions UI. |
+
 
 
 ## 5hh. The volume discount rule is staff-editable (branch `feat/pbi-27-discount-and-alerts`; PBI-27)
@@ -2384,3 +2386,15 @@ All additive. Needs `scheme.enabled` on in the company policy.
 | Quotation line request `scheme_id` | 422 `schemes_off`, `scheme_not_applicable` on `items[i].scheme_id` | Send the chosen scheme. |
 | Lines gain `scheme_id`, `free_quantity`, `display_quantity`, `scheme_discount_paise` | 200 | Show "10 + 1 free"; under discount_equivalent show the quantity and discount given. |
 | Permission `orders.schemes.manage` | | Seeded on SalesManager and SeniorManager of new companies. |
+
+## 5kk. Write-off and adjustment need a second person (branch feat/pbi-21-stock-changes; PBI-21)
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /v1/inventory/batches/{id}/movements` with `write_off` or `adjustment` | 409 `approval_required` | Do not send them here; `direction` is gone from this body |
+| `POST /v1/inventory/adjustment-requests` `{batch_id, type, direction?, quantity, reason}` | 201 `{id}` | Gate `inventory.stock.manage`; stock does not change yet |
+| `GET /v1/inventory/adjustment-requests?box=mine|to_decide&state=` and `GET .../{id}` | 200 | `to_decide` needs `inventory.stock.approve` |
+| `POST .../{id}/approve`, `/reject` `{reason}`, `/cancel` | 200 request; 403 `own_request`; 409 `request_not_pending`, `insufficient_stock`, `insufficient_quarantined` | Approve and reject need `inventory.stock.approve`; cancel is the requester's |
+| New permission `inventory.stock.approve` | Accounts Manager and administrators | Add its label in the role editor |
+
+

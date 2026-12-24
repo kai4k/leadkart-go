@@ -188,7 +188,7 @@ type inventoryCatalogPermissions struct{ Read, Manage, Import, Export string }
 // inventoryStockPermissions cover Batch + StockMovement reads + writes.
 // Manage gates POST /v1/inventory/batches + POST .../movements; Read
 // gates GET .../batches + .../movements + .../products/{id}/batches.
-type inventoryStockPermissions struct{ Read, Manage, Export string }
+type inventoryStockPermissions struct{ Read, Manage, Export, Approve string }
 
 // inventoryPermissions groups the Inventory bounded context surface —
 // paired Catalog (product master) + Stock (batches + movements) per
@@ -521,6 +521,8 @@ var IdentityPermissions = struct {
 			Read:   "inventory.stock.read",
 			Manage: "inventory.stock.manage",
 			Export: "inventory.stock.export",
+			// Approve = decide another member\'s write-off or adjustment request.
+			Approve: "inventory.stock.approve",
 		},
 	},
 
@@ -698,7 +700,7 @@ func allNames() []string {
 
 		// Inventory bounded context (ADR 0061).
 		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Catalog.Import, p.Inventory.Catalog.Export,
-		p.Inventory.Stock.Read, p.Inventory.Stock.Manage, p.Inventory.Stock.Export,
+		p.Inventory.Stock.Read, p.Inventory.Stock.Manage, p.Inventory.Stock.Export, p.Inventory.Stock.Approve,
 
 		// Tasks bounded context (BRD §6.8).
 		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadTeam, p.Tasks.WorkItems.ReadAll,

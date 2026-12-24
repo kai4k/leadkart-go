@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
@@ -99,6 +100,9 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 	if magnitude < 0 {
 		return LogStockMovementResult{}, fmt.Errorf("%w: quantity must be a positive magnitude (got %d)", batch.ErrInvalid, magnitude)
 	}
+	if cmd.Type == batch.MovementWriteOff || cmd.Type == batch.MovementAdjustment {
+		return LogStockMovementResult{}, stockchange.ErrApprovalRequired
+	}
 	if err := cmd.Direction.CheckFor(cmd.Type); err != nil {
 		return LogStockMovementResult{}, err
 	}
@@ -116,56 +120,65 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 // StockMovement.occurredAt match exactly in audit/ledger queries.
 func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMovementCommand, magnitude int64, now time.Time, w batch.SaleWindow) (LogStockMovementResult, error) {
 	var result LogStockMovementResult
-	var warnings []string
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		var loaded *batch.Batch
-		updateErr := h.batches.UpdateByID(ctx, cmd.TenantID, cmd.BatchID, func(b *batch.Batch) (bool, error) {
-			if err := b.ApplyMovement(cmd.Type, appliedQuantity(cmd, magnitude), now, w.Today); err != nil {
-				return false, namedSaleGap(b, err)
-			}
-			if cmd.Type == batch.MovementInbound && b.HasExpiry() && !w.IsSellable(b.ExpiryDate()) {
-				warnings = []string{WarningPastSellableCutoff}
-			}
-			loaded = b
-			// Persist always: ApplyMovement bumps version on every
-			// successful call, so the row write must follow.
-			return true, nil
-		})
-		if updateErr != nil {
-			return updateErr
-		}
-		// Construct the StockMovement from the post-ApplyMovement state
-		// with the signed quantity and new on-hand snapshot.
-		signed := signedQuantityForType(cmd.Type, appliedQuantity(cmd, magnitude))
-		m, err := stockmovement.New(h.newMovementID(), stockmovement.Spec{
-			BatchID:             loaded.ID(),
-			ProductID:           loaded.ProductID(),
-			TenantID:            loaded.TenantID(),
-			Type:                cmd.Type,
-			Quantity:            signed,
-			QuantityOnHandAfter: loaded.QuantityOnHand(),
-			Reason:              cmd.Reason,
-			ActorMembershipID:   cmd.ActorMembershipID,
-			SourceReference:     cmd.SourceReference,
-		}, now)
-		if err != nil {
-			return fmt.Errorf("log stock movement: construct: %w", err)
-		}
-		if err := h.movements.Add(ctx, m); err != nil {
-			return fmt.Errorf("log stock movement: persist movement: %w", err)
-		}
-		result = LogStockMovementResult{
-			MovementID:               m.ID(),
-			QuantityOnHandAfter:      loaded.QuantityOnHand(),
-			QuantityQuarantinedAfter: loaded.QuantityQuarantined(),
-			Warnings:                 warnings,
-		}
-		return nil
+		var err error
+		result, err = applyMovement(ctx, h.batches, h.movements, cmd, magnitude, h.newMovementID(), now, w)
+		return err
 	})
 	if err != nil {
 		return LogStockMovementResult{}, err
 	}
 	return result, nil
+}
+
+// applyMovement changes the batch and writes its ledger row inside the caller's transaction.
+func applyMovement(ctx context.Context, batches batch.Repository, movements stockmovement.Repository,
+	cmd LogStockMovementCommand, magnitude int64, id stockmovement.ID, now time.Time, w batch.SaleWindow,
+) (LogStockMovementResult, error) {
+	var (
+		warnings []string
+		loaded   *batch.Batch
+	)
+	err := batches.UpdateByID(ctx, cmd.TenantID, cmd.BatchID, func(b *batch.Batch) (bool, error) {
+		if err := b.ApplyMovement(cmd.Type, appliedQuantity(cmd, magnitude), now, w.Today); err != nil {
+			return false, namedSaleGap(b, err)
+		}
+		if cmd.Type == batch.MovementInbound && b.HasExpiry() && !w.IsSellable(b.ExpiryDate()) {
+			warnings = []string{WarningPastSellableCutoff}
+		}
+		loaded = b
+		// Persist always: ApplyMovement bumps version on every
+		// successful call, so the row write must follow.
+		return true, nil
+	})
+	if err != nil {
+		return LogStockMovementResult{}, err
+	}
+	// Construct the StockMovement from the post-ApplyMovement state
+	// with the signed quantity and new on-hand snapshot.
+	m, err := stockmovement.New(id, stockmovement.Spec{
+		BatchID:             loaded.ID(),
+		ProductID:           loaded.ProductID(),
+		TenantID:            loaded.TenantID(),
+		Type:                cmd.Type,
+		Quantity:            signedQuantityForType(cmd.Type, appliedQuantity(cmd, magnitude)),
+		QuantityOnHandAfter: loaded.QuantityOnHand(),
+		Reason:              cmd.Reason,
+		ActorMembershipID:   cmd.ActorMembershipID,
+		SourceReference:     cmd.SourceReference,
+	}, now)
+	if err != nil {
+		return LogStockMovementResult{}, fmt.Errorf("log stock movement: construct: %w", err)
+	}
+	if err := movements.Add(ctx, m); err != nil {
+		return LogStockMovementResult{}, fmt.Errorf("log stock movement: persist movement: %w", err)
+	}
+	return LogStockMovementResult{
+		MovementID:               m.ID(),
+		QuantityOnHandAfter:      loaded.QuantityOnHand(),
+		QuantityQuarantinedAfter: loaded.QuantityQuarantined(),
+		Warnings:                 warnings,
+	}, nil
 }
 
 // appliedQuantity is the quantity handed to the batch: the positive magnitude, except an adjustment,
