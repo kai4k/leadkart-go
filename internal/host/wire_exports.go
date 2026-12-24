@@ -36,7 +36,7 @@ func wireStoredFiles(ctx context.Context, cfg config.AppConfig, deps Deps, build
 	return WithDocuments(docs), WithExports(WireExports(deps, store, builders)), nil
 }
 
-// WireExports composes the exports module over store. No module has a builder yet.
+// WireExports composes the exports module over store.
 func WireExports(deps Deps, store exportsquery.ObjectReader, builders []exportsapp.Builder) exportsapp.Application {
 	return exportsapp.New(exportsadapters.NewExportRequestRepository(deps.Tx), store, builders, deps.Now)
 }

@@ -28,6 +28,7 @@ type server struct {
 	log      *slog.Logger
 	a        app.Application
 	exporter *tablehttp.Exporter
+	requests tablehttp.Requester
 }
 
 // AddRoutes registers the Purchase HTTP handlers on mux per Mat Ryer 2024 canon, all under /api/v1/purchase/.
@@ -49,6 +50,7 @@ type server struct {
 // There is no purchase-order approval (owner decision 2026-11-30): placing an order needs only .manage.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier,
 	stampValidator authn.StampValidator, exporter *tablehttp.Exporter,
+	requests tablehttp.Requester,
 ) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -59,7 +61,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	if exporter == nil {
 		panic("purchase: an exporter is required")
 	}
-	s := server{log: log, a: a, exporter: exporter}
+	if requests == nil {
+		panic("purchase: an export requester is required")
+	}
+	s := server{log: log, a: a, exporter: exporter, requests: requests}
 	pu := permission.IdentityPermissions.Purchase
 
 	s.supplierRoutes(mux, verifier, stampValidator)

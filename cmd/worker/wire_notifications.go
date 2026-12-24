@@ -79,5 +79,8 @@ func wireNotifications(deps hostDeps) moduleWiring {
 	// Staff two-step sign-in: a second-factor reset and a recovery code used tell the person.
 	handlers = append(handlers, notificationssubscribers.MfaNoticesHandlers(
 		notificationssubscribers.NewMfaNoticesSubscriber(notificationsCreate, logger))...)
+	// Exports (ADR 0094): the member who asked is told the file is ready or failed.
+	handlers = append(handlers, notificationssubscribers.ExportHandlers(
+		notificationssubscribers.NewExportSubscriber(notificationsCreate))...)
 	return moduleWiring{handlers: handlers}
 }

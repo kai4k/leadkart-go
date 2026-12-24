@@ -62,6 +62,8 @@ const (
 	SourceMfaRecoveryCodesRegenerated = "mfa_recovery_codes_regenerated"
 	// SourceMfaWrongCodes is the notice of wrong codes that set no lock (round 5, F1b).
 	SourceMfaWrongCodes = "mfa_wrong_codes"
+	// SourceExport is a finished or failed export, told to its requester; the source id is the export.
+	SourceExport = "export"
 )
 
 // SourceTypes is every source type the subscribers write.

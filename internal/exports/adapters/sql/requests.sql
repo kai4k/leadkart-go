@@ -44,3 +44,13 @@ SET    status     = sqlc.arg('status'),
        ready_at   = sqlc.narg('ready_at')
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    id         = sqlc.arg('id');
+
+-- name: ListTenantsWithRequestsBefore :many
+SELECT DISTINCT tenant_id
+FROM   exports.requests
+WHERE  created_at < sqlc.arg('before');
+
+-- name: DeleteRequestsBefore :exec
+DELETE FROM exports.requests
+WHERE  tenant_id  = sqlc.arg('tenant_id')
+AND    created_at < sqlc.arg('before');

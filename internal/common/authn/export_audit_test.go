@@ -21,7 +21,7 @@ func exportTree(rows *writeLog, export http.HandlerFunc) http.Handler {
 	gate := authn.RequireFreshStamp(v, alwaysFresh{})
 	read := gate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{}") }))
 	mux := http.NewServeMux()
-	mux.Handle("GET "+exportPath, gate(export))
+	mux.Handle("POST "+exportPath, gate(export))
 	mux.Handle("GET /api/v1/x", read)
 	mux.Handle("GET /api/v1/x/{id}", read)
 	return authn.AuditWrites(rows.record, time.Now)(mux)
@@ -35,11 +35,11 @@ func TestAuditWrites_RecordsAnExportRouteOnce(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	serveAudit(t, h, auditReq(t, http.MethodGet, exportPath+"?format=csv"))
+	serveAudit(t, h, auditReq(t, http.MethodPost, exportPath+"?format=csv"))
 
 	got := onlyRow(t, &rows)
-	assert.Equal(t, http.MethodGet, got.Method)
-	assert.Equal(t, "GET "+exportPath, got.Route)
+	assert.Equal(t, http.MethodPost, got.Method)
+	assert.Equal(t, "POST "+exportPath, got.Route)
 	assert.True(t, got.IsExport)
 	assert.Equal(t, memberClaims().Subject, got.PersonID)
 	require.NotNil(t, got.Export)
@@ -67,7 +67,7 @@ func TestAuditWrites_ARefusedExportIsAPIExport(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":"forbidden"}`)
 	})
 
-	serveAudit(t, h, auditReq(t, http.MethodGet, exportPath))
+	serveAudit(t, h, auditReq(t, http.MethodPost, exportPath))
 
 	got := onlyRow(t, &rows)
 	assert.Equal(t, http.StatusForbidden, got.Status)
@@ -89,30 +89,10 @@ func TestAuditWrites_ARefusedExportKeepsOnlyAKnownFormat(t *testing.T) {
 		var rows writeLog
 		h := exportTree(&rows, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
 
-		serveAudit(t, h, auditReq(t, http.MethodGet, exportPath+query))
+		serveAudit(t, h, auditReq(t, http.MethodPost, exportPath+query))
 
 		assert.Equal(t, want, onlyRow(t, &rows).Export, query)
 	}
-}
-
-func TestAuditWrites_AnAbortedStreamStillRecords(t *testing.T) {
-	t.Parallel()
-	var rows writeLog
-	h := exportTree(&rows, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		authn.NoteExport(r.Context(), authn.ExportRecord{Format: "xlsx", Rows: 2, Aborted: true})
-		panic(http.ErrAbortHandler)
-	})
-
-	func() {
-		defer func() { assert.Equal(t, http.ErrAbortHandler, recover()) }()
-		serveAudit(t, h, auditReq(t, http.MethodGet, exportPath))
-	}()
-
-	got := onlyRow(t, &rows)
-	assert.Equal(t, http.StatusOK, got.Status)
-	require.NotNil(t, got.Export)
-	assert.True(t, got.Export.Aborted)
 }
 
 func TestAuditRefusalsBeforeRouting_RecordsARefusedExport(t *testing.T) {
@@ -123,7 +103,7 @@ func TestAuditRefusalsBeforeRouting_RecordsARefusedExport(t *testing.T) {
 		Verifier: v, Stamps: alwaysFresh{},
 		RouteOf: func(r *http.Request) string {
 			if r.URL.Path == exportPath {
-				return "GET " + exportPath
+				return "POST " + exportPath
 			}
 			return "GET /api/v1/x/{id}"
 		},
@@ -141,7 +121,7 @@ func TestAuditRefusalsBeforeRouting_RecordsARefusedExport(t *testing.T) {
 	serveAudit(t, h, auditReq(t, http.MethodGet, "/api/v1/x/other/export")) // a record read, not an export
 	serveAudit(t, h, auditReq(t, http.MethodGet, "/api/v1/x"))
 	require.Empty(t, rows.rows)
-	serveAudit(t, h, auditReq(t, http.MethodGet, exportPath+"?format=csv"))
+	serveAudit(t, h, auditReq(t, http.MethodPost, exportPath+"?format=csv"))
 
 	got := onlyRow(t, &rows)
 	assert.True(t, got.IsExport)
@@ -152,14 +132,15 @@ func TestAuditRefusalsBeforeRouting_RecordsARefusedExport(t *testing.T) {
 
 func TestImpersonationRefused_EveryExportRoute(t *testing.T) {
 	t.Parallel()
-	assert.True(t, authn.ImpersonationRefused("GET /api/v1/crm/leads/export"))
+	assert.True(t, authn.ImpersonationRefused("POST /api/v1/crm/leads/export"))
+	assert.True(t, authn.ImpersonationRefused("GET /api/v1/exports/{id}/file"))
 	assert.False(t, authn.ImpersonationRefused("GET /api/v1/crm/leads"))
 	assert.False(t, authn.ImpersonationRefused("GET /api/v1/crm/leads/{leadId}"))
 }
 
 func TestIsExportRoute_IsAnExportOrABuiltFile(t *testing.T) {
 	t.Parallel()
-	assert.True(t, authn.IsExportRoute("GET /api/v1/crm/leads/export"))
+	assert.False(t, authn.IsExportRoute("GET /api/v1/crm/leads/export"))
 	assert.True(t, authn.IsExportRoute("POST /api/v1/crm/leads/export"))
 	assert.True(t, authn.IsExportRoute("GET /api/v1/exports/{id}/file"))
 	assert.False(t, authn.IsExportRoute("PUT /api/v1/crm/leads/export"))

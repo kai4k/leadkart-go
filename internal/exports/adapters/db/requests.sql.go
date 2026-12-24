@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteRequestsBefore = `-- name: DeleteRequestsBefore :exec
+DELETE FROM exports.requests
+WHERE  tenant_id  = $1
+AND    created_at < $2
+`
+
+type DeleteRequestsBeforeParams struct {
+	TenantID pgtype.UUID
+	Before   pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteRequestsBefore(ctx context.Context, arg DeleteRequestsBeforeParams) error {
+	_, err := q.db.Exec(ctx, deleteRequestsBefore, arg.TenantID, arg.Before)
+	return err
+}
+
 const finishRequest = `-- name: FinishRequest :exec
 UPDATE exports.requests
 SET    status     = $1,
@@ -196,6 +212,32 @@ func (q *Queries) ListPendingByMember(ctx context.Context, arg ListPendingByMemb
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantsWithRequestsBefore = `-- name: ListTenantsWithRequestsBefore :many
+SELECT DISTINCT tenant_id
+FROM   exports.requests
+WHERE  created_at < $1
+`
+
+func (q *Queries) ListTenantsWithRequestsBefore(ctx context.Context, before pgtype.Timestamptz) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listTenantsWithRequestsBefore, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var tenant_id pgtype.UUID
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

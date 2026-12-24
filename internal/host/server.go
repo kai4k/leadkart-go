@@ -104,8 +104,7 @@ func NewServer(
 	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
-	// ADR 0092: one exporter per process, so its slots bound every file the API writes
-	exporter := tablehttp.NewExporter(log, tablehttp.DefaultLimits(), authn.ExportCaller, time.Now)
+	exporter := tablehttp.NewExporter(log, time.Now)
 	if cfg.documents != nil {
 		documentsports.AddRoutes(mux, log, *cfg.documents, verifier, validator)
 	}
@@ -113,7 +112,12 @@ func NewServer(
 		exportsports.AddRoutes(mux, log, *cfg.exports, verifier, validator)
 	}
 	if cfg.purchase != nil {
-		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter)
+		// production always serves exports; a test tree without them registers the ask and never calls it
+		var asks exportsports.Requests
+		if cfg.exports != nil {
+			asks.Handler = cfg.exports.Commands.RequestExport
+		}
+		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter, asks)
 	}
 	if cfg.imports != nil {
 		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)

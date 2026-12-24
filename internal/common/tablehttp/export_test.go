@@ -1,6 +1,7 @@
 package tablehttp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,10 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/xuri/excelize/v2"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 const exportTarget = "/api/v1/crm/leads/export?format=csv"
@@ -40,35 +41,6 @@ func exportSpec() tablehttp.Export[row] {
 	}
 }
 
-type who struct {
-	tenant tenancy.ID
-	member string
-}
-
-type whoKey struct{}
-
-func as(ctx context.Context, tenant tenancy.ID, member string) context.Context {
-	return context.WithValue(ctx, whoKey{}, who{tenant, member})
-}
-
-// caller reads who [as] named, else one default member.
-func caller(ctx context.Context) (tenancy.ID, string, bool) {
-	if w, ok := ctx.Value(whoKey{}).(who); ok {
-		return w.tenant, w.member, w.member != ""
-	}
-	return "t1", "m1", true
-}
-
-func exporterWith(limits tablehttp.Limits) *tablehttp.Exporter {
-	return tablehttp.NewExporter(slog.New(slog.DiscardHandler), limits, caller,
-		func() time.Time { return time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC) })
-}
-
-// exporter has slots exports at once, all of them open to one member.
-func exporter(slots int) *tablehttp.Exporter {
-	return exporterWith(tablehttp.Limits{Slots: slots, TenantSlots: slots, MemberSlots: slots, Deadline: time.Minute, Stall: time.Minute})
-}
-
 func count(n int) tablehttp.Probe {
 	return func(context.Context, int) (int, error) { return n, nil }
 }
@@ -88,17 +60,6 @@ type notes []tablehttp.Outcome
 
 func (n *notes) note(_ context.Context, o tablehttp.Outcome) { *n = append(*n, o) }
 
-func discardNote(context.Context, tablehttp.Outcome) {}
-
-func run(t *testing.T, target string, spec tablehttp.Export[row], probe tablehttp.Probe, walk tablehttp.Walk[row]) (*httptest.ResponseRecorder, notes) {
-	t.Helper()
-	var n notes
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
-	tablehttp.Run(exporter(1), rec, req, spec, probe, walk, 330, n.note)
-	return rec, n
-}
-
 func problem(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var p map[string]any
@@ -106,79 +67,178 @@ func problem(t *testing.T, body []byte) map[string]any {
 	return p
 }
 
-func TestRun_CSVHasBOMHeaderAndFormattedCells(t *testing.T) {
-	t.Parallel()
-	rec, _ := run(t, exportTarget, exportSpec(), count(1), walkOf(row{name: "Asha", paise: 123450}))
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "\uFEFFName,Amount,Day\r\nAsha,1234.50,2026-11-03\r\n", rec.Body.String())
-	assert.Equal(t, "text/csv; charset=utf-8", rec.Header().Get("Content-Type"))
-	assert.Equal(t, `attachment; filename="leads-2026-12-01.csv"`, rec.Header().Get("Content-Disposition"), "the IST business day")
-	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
-	assert.Empty(t, rec.Header().Get("Content-Length"))
+func exporter() *tablehttp.Exporter {
+	return tablehttp.NewExporter(slog.New(slog.DiscardHandler), func() time.Time { return time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC) })
 }
 
-func TestRun_NeutralisesFormulaCells(t *testing.T) {
-	t.Parallel()
-	rec, _ := run(t, exportTarget, exportSpec(), count(1), walkOf(row{name: `=HYPERLINK("x")`, paise: -5}))
-
-	assert.Contains(t, rec.Body.String(), `"'=HYPERLINK(""x"")",-0.05`, "a negative amount stays a number")
+// asks is a [tablehttp.Requester] that answers err, and remembers the asks.
+type asks struct {
+	err     error
+	formats []tablehttp.Format
 }
 
-func TestRun_OverTheCapRefusesBeforeAnyByte(t *testing.T) {
-	t.Parallel()
-	var asked int
-	probe := func(_ context.Context, limit int) (int, error) { asked = limit; return limit, nil }
-	walked := false
-	rec, n := run(t, exportTarget, exportSpec(), probe, func(context.Context, func(row) bool) error {
-		walked = true
-		return nil
+func (a *asks) Request(_ context.Context, _, _ string, format tablehttp.Format, _ url.Values) (string, error) {
+	a.formats = append(a.formats, format)
+	return "id-1", a.err
+}
+
+func accept(t *testing.T, target string, req *asks, probe tablehttp.Probe) (*httptest.ResponseRecorder, notes) {
+	t.Helper()
+	var n notes
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, nil)
+	exporter().Accept(rec, r, req, tablehttp.AcceptSpec{
+		Route: "POST /api/v1/crm/leads/export", Name: "Leads", Formats: []tablehttp.Format{tablehttp.FormatCSV, tablehttp.FormatXLSX},
+		List: exportList, TextParams: []string{"q"}, Probe: probe, Note: n.note,
 	})
-
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
-	assert.Equal(t, tablehttp.MaxExportRows+1, asked)
-	assert.False(t, walked)
-	assert.Empty(t, rec.Header().Get("Content-Disposition"))
-	p := problem(t, rec.Body.Bytes())
-	assert.Equal(t, "export_too_large", p["error"])
-	assert.InDelta(t, tablehttp.MaxExportRows, p["max_rows"], 0)
-	require.Len(t, n, 1)
-	assert.True(t, n[0].Refused)
-	assert.Zero(t, n[0].Rows)
+	return rec, n
 }
 
-func TestRun_AFailedProbeIsAnInternalError(t *testing.T) {
+func TestAccept_AnswersTheIDAndNotesTheAsk(t *testing.T) {
 	t.Parallel()
-	rec, n := run(t, exportTarget, exportSpec(), func(context.Context, int) (int, error) {
-		return 0, errors.New("db down")
-	}, walkOf())
+	req := &asks{}
+	rec, n := accept(t, exportTarget+"&q=Asha+Rao&status=new&foo=1", req, count(2))
 
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.NotContains(t, rec.Body.String(), "db down")
-	require.Len(t, n, 1)
-	assert.True(t, n[0].Refused)
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	assert.JSONEq(t, `{"id":"id-1"}`, rec.Body.String())
+	assert.Equal(t, []tablehttp.Format{tablehttp.FormatCSV}, req.formats)
+	assert.Equal(t, notes{{Format: tablehttp.FormatCSV, Params: map[string]string{"q": "set", "status": "new"}}}, n)
 }
 
-func TestRun_InvalidFormat(t *testing.T) {
+func TestAccept_OverTheCapRefusesBeforeARequestIsStored(t *testing.T) {
 	t.Parallel()
-	for _, format := range []string{"", "pdf", "json"} {
-		rec, n := run(t, "/api/v1/crm/leads/export?format="+format, exportSpec(), count(0), walkOf())
+	for format, rowCap := range map[string]int{"csv": tablehttp.MaxExportRows, "xlsx": tablehttp.MaxXLSXRows} {
+		req := &asks{}
+		var asked int
+		rec, n := accept(t, "/x/export?format="+format, req, func(_ context.Context, limit int) (int, error) {
+			asked = limit
+			return limit, nil
+		})
 
-		require.Equal(t, http.StatusBadRequest, rec.Code, format)
-		assert.Equal(t, "invalid_format", problem(t, rec.Body.Bytes())["error"], format)
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, format)
+		assert.Equal(t, rowCap+1, asked, format)
+		assert.Empty(t, req.formats, format)
+		p := problem(t, rec.Body.Bytes())
+		assert.Equal(t, "export_too_large", p["error"], format)
+		assert.InDelta(t, rowCap, p["max_rows"], 0, format)
 		require.Len(t, n, 1, format)
 		assert.True(t, n[0].Refused, format)
 	}
 }
 
-func TestRun_NotesFormatRowsAndParams(t *testing.T) {
+func TestAccept_Refusals(t *testing.T) {
 	t.Parallel()
-	_, n := run(t, exportTarget+"&q=Asha+Rao&status=new&foo=1", exportSpec(), count(2), walkOf(row{}, row{}))
+	for name, c := range map[string]struct {
+		target, code string
+		status       int
+		req          *asks
+		probe        tablehttp.Probe
+	}{
+		"no format":      {target: "/x/export", req: &asks{}, status: 400, code: "invalid_format"},
+		"wrong format":   {target: "/x/export?format=pdf", req: &asks{}, status: 400, code: "invalid_format"},
+		"failed probe":   {target: exportTarget, req: &asks{}, status: 500, code: "internal_error", probe: func(context.Context, int) (int, error) { return 0, errors.New("db down") }},
+		"pending limit":  {target: exportTarget, req: &asks{err: tablehttp.ErrPendingLimit}, status: 429, code: "export_pending_limit"},
+		"failed request": {target: exportTarget, req: &asks{err: errors.New("db down")}, status: 500, code: "internal_error"},
+	} {
+		rec, n := accept(t, c.target, c.req, c.probe)
 
-	require.Len(t, n, 1)
-	assert.Equal(t, tablehttp.Outcome{
-		Format: tablehttp.FormatCSV, Rows: 2, Params: map[string]string{"q": "set", "status": "new"},
-	}, n[0])
+		require.Equal(t, c.status, rec.Code, name)
+		assert.Equal(t, c.code, problem(t, rec.Body.Bytes())["error"], name)
+		assert.NotContains(t, rec.Body.String(), "db down", name)
+		require.Len(t, n, 1, name)
+		assert.True(t, n[0].Refused, name)
+	}
+}
+
+func write(t *testing.T, format tablehttp.Format, spec tablehttp.Export[row], walk tablehttp.Walk[row]) (string, int) {
+	t.Helper()
+	var out bytes.Buffer
+	n, err := tablehttp.WriteList(t.Context(), &out, format, spec, walk)
+	require.NoError(t, err)
+	return out.String(), n
+}
+
+func TestWrite_CSVHasBOMHeaderAndFormattedCells(t *testing.T) {
+	t.Parallel()
+	body, n := write(t, tablehttp.FormatCSV, exportSpec(), walkOf(row{name: "Asha", paise: 123450}))
+
+	assert.Equal(t, "\uFEFFName,Amount,Day\r\nAsha,1234.50,2026-11-03\r\n", body)
+	assert.Equal(t, 1, n)
+}
+
+func TestWrite_NeutralisesFormulaCells(t *testing.T) {
+	t.Parallel()
+	body, _ := write(t, tablehttp.FormatCSV, exportSpec(), walkOf(row{name: `=HYPERLINK("x")`, paise: -5}))
+
+	assert.Contains(t, body, `"'=HYPERLINK(""x"")",-0.05`, "a negative amount stays a number")
+}
+
+// Rows added between the probe and the walk must not be dropped from a file that looks whole.
+func TestWrite_AListPastTheCapFails(t *testing.T) {
+	t.Parallel()
+	for format, rowCap := range map[tablehttp.Format]int{tablehttp.FormatCSV: tablehttp.MaxExportRows, tablehttp.FormatXLSX: tablehttp.MaxXLSXRows} {
+		n, err := tablehttp.WriteList(t.Context(), io.Discard, format, exportSpec(), func(_ context.Context, yield func(row) bool) error {
+			for range rowCap + 1 {
+				if !yield(row{}) {
+					break
+				}
+			}
+			return nil
+		})
+
+		require.Error(t, err, format)
+		assert.Equal(t, rowCap, n, format)
+	}
+}
+
+func TestWrite_XLSXHasTypedCellsFrozenHeaderAndTotals(t *testing.T) {
+	t.Parallel()
+	spec := exportSpec()
+	spec.Totals = true
+	body, n := write(t, tablehttp.FormatXLSX, spec, walkOf(row{name: `=HYPERLINK("x")`, paise: 123450}, row{name: "Asha", paise: 50}))
+	assert.Equal(t, 2, n)
+	f := workbook(t, []byte(body))
+	assert.Equal(t, []string{"Leads"}, f.GetSheetList())
+	assert.Equal(t, "Name", cell(t, f, "Leads", "A1"))
+	assert.True(t, bold(t, f, "Leads", "A1"))
+	assert.Equal(t, "1234.5", cell(t, f, "Leads", "B2", excelize.Options{RawCellValue: true}), "a number, not text")
+	assert.Equal(t, "1,234.50", cell(t, f, "Leads", "B2"))
+	assert.Equal(t, "03-11-2026", cell(t, f, "Leads", "C2"))
+	assert.Equal(t, `=HYPERLINK("x")`, cell(t, f, "Leads", "A2"), "a string cell keeps the text")
+	formula, err := f.GetCellFormula("Leads", "A2")
+	require.NoError(t, err)
+	assert.Empty(t, formula)
+	assert.Equal(t, "Total", cell(t, f, "Leads", "A4"))
+	assert.Equal(t, "1,235.00", cell(t, f, "Leads", "B4"))
+	assert.True(t, bold(t, f, "Leads", "B4"))
+	panes, err := f.GetPanes("Leads")
+	require.NoError(t, err)
+	assert.True(t, panes.Freeze)
+	assert.Equal(t, 1, panes.YSplit)
+}
+
+func workbook(t *testing.T, body []byte) *excelize.File {
+	t.Helper()
+	f, err := excelize.OpenReader(bytes.NewReader(body))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+func cell(t *testing.T, f *excelize.File, sheet, ref string, opts ...excelize.Options) string {
+	t.Helper()
+	v, err := f.GetCellValue(sheet, ref, opts...)
+	require.NoError(t, err)
+	return v
+}
+
+func bold(t *testing.T, f *excelize.File, sheet, ref string) bool {
+	t.Helper()
+	id, err := f.GetCellStyle(sheet, ref)
+	require.NoError(t, err)
+	style, err := f.GetStyle(id)
+	require.NoError(t, err)
+	return style.Font != nil && style.Font.Bold
 }
 
 func TestAuditParams_NeverKeepsFreeText(t *testing.T) {
@@ -198,144 +258,67 @@ func TestAuditParams_NeverKeepsFreeText(t *testing.T) {
 		tablehttp.AuditParams(url.Values{"status": {"new"}}, list, []string{"status"}))
 }
 
-// answer is what a client saw of a served export; the body is closed with the test.
-type answer struct {
-	StatusCode int
-	Body       io.Reader
+func bookOf(sheets ...tablehttp.BookSheet) tablehttp.BookLoader {
+	return func(context.Context, int) ([]tablehttp.BookSheet, error) { return sheets, nil }
 }
 
-// streamed serves one export over a real connection, so deadlines and flushes are real.
-func streamed(t *testing.T, ex *tablehttp.Exporter, writeTimeout time.Duration, walk tablehttp.Walk[row], note tablehttp.Note) answer {
-	t.Helper()
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tablehttp.Run(ex, w, r, exportSpec(), count(1), walk, 330, note)
-	}))
-	srv.Config.WriteTimeout = writeTimeout
-	srv.Start()
-	t.Cleanup(srv.Close)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+exportTarget, nil)
-	require.NoError(t, err)
-	res, err := srv.Client().Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = res.Body.Close() })
-	return answer{StatusCode: res.StatusCode, Body: res.Body}
-}
-
-func TestRun_HeadersLeaveBeforeTheWalk(t *testing.T) {
+func TestWriteBook_OneSheetEach(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	res := streamed(t, exporter(1), time.Minute, func(context.Context, func(row) bool) error {
-		<-release
-		return nil
-	}, discardNote)
+	meta := []tablehttp.ColumnMeta{{Key: "qty", Label: "Qty", Kind: tablehttp.KindQuantity, Total: true, Priority: 1}}
+	var out bytes.Buffer
+	n, err := exporter().WriteBook(t.Context(), &out, bookOf(
+		tablehttp.BookSheet{Name: "B2B", Columns: meta, Rows: [][]tablehttp.Cell{{tablehttp.Quantity(3)}}, Totals: true},
+		tablehttp.BookSheet{Name: "HSN", Columns: meta},
+	))
 
-	assert.Equal(t, http.StatusOK, res.StatusCode, "answered while the walk is still blocked")
-	close(release)
-	_, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	f := workbook(t, out.Bytes())
+	assert.Equal(t, []string{"B2B", "HSN"}, f.GetSheetList())
+	assert.Equal(t, "3", cell(t, f, "B2B", "A2"))
+	assert.Equal(t, "Qty", cell(t, f, "HSN", "A1"))
 }
 
-type flushCounter struct {
-	*httptest.ResponseRecorder
-	flushes int
-}
-
-func (f *flushCounter) Flush() { f.flushes++ }
-
-func TestRun_FlushesEveryPage(t *testing.T) {
+func TestWriteBook_OverTheCapFails(t *testing.T) {
 	t.Parallel()
-	rec := &flushCounter{ResponseRecorder: httptest.NewRecorder()}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, exportTarget, nil)
-	tablehttp.Run(exporter(1), rec, req, exportSpec(), count(450), walkOf(make([]row, 450)...), 330, discardNote)
+	var out bytes.Buffer
+	_, err := exporter().WriteBook(t.Context(), &out, bookOf(
+		tablehttp.BookSheet{Name: "A", Rows: make([][]tablehttp.Cell, tablehttp.MaxXLSXRows)},
+		tablehttp.BookSheet{Name: "B", Rows: make([][]tablehttp.Cell, 1)},
+	))
 
-	assert.Equal(t, 4, rec.flushes, "the headers, two full pages of 200 and the rest")
+	require.Error(t, err)
+	assert.Zero(t, out.Len())
 }
 
-func TestRun_AFailureAfterTheHeadersAbortsTheConnection(t *testing.T) {
+func TestWriteFile_LoadsThenWritesUnlessOverTheCap(t *testing.T) {
 	t.Parallel()
-	for name, fail := range map[string]func() error{
-		"error": func() error { return errors.New("page two failed") },
-		"panic": func() error { panic("boom") },
-	} {
-		noted := make(chan tablehttp.Outcome, 2)
-		res := streamed(t, exporter(1), time.Minute, func(_ context.Context, yield func(row) bool) error {
-			yield(row{name: "Asha"})
-			return fail()
-		}, func(_ context.Context, o tablehttp.Outcome) { noted <- o })
+	for rows, ok := range map[int]bool{1: true, tablehttp.MaxExportRows + 1: false} {
+		var out bytes.Buffer
+		var asked int
+		_, err := tablehttp.WriteFile(t.Context(), &out, tablehttp.FormatCSV, func(_ context.Context, limit int) (string, int, error) {
+			asked = limit
+			return "a,b", rows, nil
+		}, func(_ context.Context, w io.Writer, data string) (int, error) {
+			_, err := io.WriteString(w, data)
+			return 1, err
+		})
 
-		_, err := io.ReadAll(res.Body)
-		require.Error(t, err, name+": a cut file never ends cleanly")
-		o := <-noted
-		assert.True(t, o.Aborted, name)
-		assert.False(t, o.Refused, name)
-		assert.Empty(t, noted, name+": noted once")
+		assert.Equal(t, tablehttp.MaxExportRows+1, asked)
+		assert.Equal(t, ok, err == nil, rows)
+		assert.Equal(t, ok, out.String() == "a,b", rows)
 	}
 }
 
-func TestRun_BusyWhenEverySlotIsTaken(t *testing.T) {
+func TestDownload_SetsTheFileHeaders(t *testing.T) {
 	t.Parallel()
-	ex := exporter(2)
-	release := make(chan struct{})
-	blocked := func(context.Context, func(row) bool) error { <-release; return nil }
-	first := streamed(t, ex, time.Minute, blocked, discardNote)
-	second := streamed(t, ex, time.Minute, blocked, discardNote)
-
-	var n notes
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, exportTarget, nil)
-	tablehttp.Run(ex, rec, req, exportSpec(), count(0), walkOf(), 330, n.note)
+	name := exporter().FileName("leads", tablehttp.FormatCSV, 330)
+	tablehttp.Download(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", nil), name,
+		tablehttp.ContentType(tablehttp.FormatCSV), strings.NewReader("a"))
 
-	require.Equal(t, http.StatusTooManyRequests, rec.Code)
-	assert.Equal(t, "5", rec.Header().Get("Retry-After"))
-	assert.Equal(t, "export_busy", problem(t, rec.Body.Bytes())["error"])
-	require.Len(t, n, 1)
-	assert.True(t, n[0].Refused)
-
-	close(release)
-	for _, res := range []answer{first, second} {
-		_, err := io.ReadAll(res.Body)
-		require.NoError(t, err)
-	}
-}
-
-func TestRun_ExtendsTheWriteDeadline(t *testing.T) {
-	t.Parallel()
-	// the fixed business clock is in the past: the socket deadline must not come from it
-	ex := exporter(1)
-	res := streamed(t, ex, 200*time.Millisecond, func(ctx context.Context, yield func(row) bool) error {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-		yield(row{name: "late"})
-		return nil
-	}, discardNote)
-
-	body, err := io.ReadAll(res.Body)
-	require.NoError(t, err)
-	assert.Contains(t, string(body), "late")
-}
-
-// Rows added between the probe and the walk must not be dropped from a file that ends cleanly.
-func TestRun_AListThatGrewPastTheCapAbortsTheFile(t *testing.T) {
-	t.Parallel()
-	for format, rowCap := range map[string]int{"csv": tablehttp.MaxExportRows, "xlsx": tablehttp.MaxXLSXRows} {
-		var n notes
-		grown := func(_ context.Context, yield func(row) bool) error {
-			for range rowCap + 1 {
-				if !yield(row{}) {
-					break
-				}
-			}
-			return nil
-		}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x/export?format="+format, nil)
-		assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
-			tablehttp.Run(exporter(1), httptest.NewRecorder(), req, exportSpec(), count(rowCap), grown, 330, n.note)
-		}, format)
-		require.Len(t, n, 1, format)
-		assert.True(t, n[0].Aborted, format)
-		assert.Equal(t, rowCap, n[0].Rows, format)
-	}
+	assert.Equal(t, "a", rec.Body.String())
+	assert.Equal(t, "text/csv; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, `attachment; filename="leads-2026-12-01.csv"`, rec.Header().Get("Content-Disposition"), "the IST business day")
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 }

@@ -222,7 +222,11 @@ func run(ctx context.Context, stdout *os.File) error {
 
 	// Every module is wired in its own wire_<module>.go over the same host dependencies; each hands back
 	// its typed handlers and its periodic jobs, and registers its river workers on the one set.
-	modules, inventoryRescanEnqueuer, err := wireModules(newHostDeps(pool, hybridCache, logger, time.Now), workers, cfg.JWT.SigningKey)
+	deps := newHostDeps(pool, hybridCache, logger, time.Now)
+	if deps.ExportFiles, err = wireExportStore(cfg.ObjectStore); err != nil {
+		return err
+	}
+	modules, inventoryRescanEnqueuer, err := wireModules(deps, workers, cfg.JWT.SigningKey)
 	if err != nil {
 		return err
 	}
@@ -279,6 +283,7 @@ func run(ctx context.Context, stdout *os.File) error {
 		Pool:         pool,
 		Workers:      workers,
 		PeriodicJobs: periodics,
+		Queues:       exportQueues(),
 		Logger:       logger,
 	})
 	if err != nil {
@@ -294,6 +299,11 @@ func run(ctx context.Context, stdout *os.File) error {
 	adminSrv := obs.NewAdminServer(cfg.Listen.WorkerAdmin, health)
 
 	inventoryRescanEnqueuer.Bind(riverClient)
+	for _, m := range modules {
+		if m.bind != nil {
+			m.bind(riverClient)
+		}
+	}
 	return runWorkerServices(ctx, logger, outboxForwarder, router, riverClient, adminSrv)
 }
 

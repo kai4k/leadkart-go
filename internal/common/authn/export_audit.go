@@ -28,28 +28,26 @@ type ExportRecord struct {
 	// Params are the filters the file was asked with, as tablehttp.AuditParams keeps them: never a
 	// free-text search.
 	Params map[string]string
-	// Aborted is true for a file cut short after its headers left.
-	Aborted bool
 	// Route is the POST route that asked for a downloaded file.
 	Route string
 }
 
-// IsExportRoute reports whether the route registered as pattern is an export: a GET or POST whose
-// pattern ends /export, or the built file's download. Such a route is audited as an export (ADR 0092,
-// ADR 0094): [AuditWrites] records every request to it and an impersonation token is refused on it.
+// IsExportRoute reports whether the route registered as pattern is an export: a POST whose pattern ends
+// /export, or the built file's download. Such a route is audited as an export (ADR 0092, ADR 0094):
+// [AuditWrites] records every request to it and an impersonation token is refused on it.
 func IsExportRoute(pattern string) bool {
 	if pattern == exportFileRoute {
 		return true
 	}
 	method, path, _ := strings.Cut(pattern, " ")
-	return (method == http.MethodGet || method == http.MethodPost) && strings.HasSuffix(path, exportSuffix)
+	return method == http.MethodPost && strings.HasSuffix(path, exportSuffix)
 }
 
 // mayBeExport is the cheap test a read passes before it is wrapped for the audit: only the routed
-// pattern decides ([IsExportRoute]), and no export route serves a path without one of these shapes.
+// pattern decides ([IsExportRoute]), and the one read among the exports is the file download.
 func mayBeExport(r *http.Request) bool {
 	p := r.URL.Path
-	return strings.HasSuffix(p, exportSuffix) || strings.HasPrefix(p, exportsPrefix) && strings.HasSuffix(p, fileSuffix)
+	return r.Method != http.MethodPost && strings.HasPrefix(p, exportsPrefix) && strings.HasSuffix(p, fileSuffix)
 }
 
 // NoteExport tells the request's audit how its export ended; an export route's tablehttp.Note passes its
@@ -63,8 +61,8 @@ func NoteExport(ctx context.Context, rec ExportRecord) {
 	wa.export = &rec
 }
 
-// ExportCaller is the tablehttp.Caller of every export route: the tenant the request reads (the platform
-// tenant for a platform caller) and the member who asks, whose concurrent exports the exporter caps.
+// ExportCaller answers who asks an export: the tenant the request reads (the platform
+// tenant for a platform caller) and the member who asks.
 func ExportCaller(ctx context.Context) (tenantID tenancy.ID, memberID string, ok bool) {
 	claims, ok := ClaimsFromContext(ctx)
 	if !ok {
