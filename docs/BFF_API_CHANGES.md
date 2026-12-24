@@ -2397,6 +2397,7 @@ All additive. Needs `scheme.enabled` on in the company policy.
 | `POST .../{id}/approve`, `/reject` `{reason}`, `/cancel` | 200 request; 403 `own_request`; 409 `request_not_pending`, `insufficient_stock`, `insufficient_quarantined` | Approve and reject need `inventory.stock.approve`; cancel is the requester's |
 | New permission `inventory.stock.approve` | Accounts Manager and administrators | Add its label in the role editor |
 
+## 5mm. Physical stock count (branch feat/pbi-22-stock-count; PBI-22)
 
 
 ## 5ll. Coded lost reason and reopen (branch `feat/pbi-26-lost-reopen`; PBI-26)
@@ -2417,3 +2418,11 @@ All new. Readers hold any `people.attendance.*` permission or `people.configure`
 | `GET /people/holidays?year&page_size` | 200 `{items:[{id, on_date, name, kind, active, deactivation_reason?}], has_more}` | No `year` means the current business year. |
 | `POST /people/holidays` `{on_date, name, kind: public\|optional}` | 201 `{id}`; 409 `holiday_date_taken` | Create form. |
 | `PATCH /people/holidays/{holidayId}` `{name}`, `POST .../deactivate` `{reason}`, `POST .../reactivate` | 204; 404 `holiday_not_found` | Never deleted; a deactivated day frees its date. |
+
+| What | Status / code | What the BFF must do |
+|---|---|---|
+| `POST /v1/inventory/stock-counts` | 201 `{id}`; 409 `count_in_progress`; 422 `validation_failed` | Gate `inventory.stock.manage`; one count at a time |
+| `GET /v1/inventory/stock-counts?state=` and `GET .../{id}` | 200; only the single read has `lines` | Gate `inventory.stock.read`, `manage` or `approve`; `moved` = stock changed since counting |
+| `PUT .../{id}/lines` `{lines:[{batch_id, counted}]}` | 200 count; 409 `count_wrong_state` | 1 to 500 lines per call; `counted` is required |
+| `POST .../{id}/submissions`, `/cancel` | 200 count | `inventory.stock.manage` |
+| `POST .../{id}/reject` `{reason}`, `/approve` | 200 count; 403 `own_request`; 409 `count_wrong_state`, `insufficient_stock` | `inventory.stock.approve`; hide when `submitted_by_me`; a refused post moves nothing |
