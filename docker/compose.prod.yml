@@ -59,7 +59,7 @@ networks:
         - subnet: 10.77.0.0/24
           ip_range: 10.77.0.128/25
 
-# The edge and the web app log every request: cap what the host keeps.
+# Every long-running service: cap what the host keeps.
 x-logging: &logging
   driver: json-file
   options:
@@ -107,6 +107,7 @@ services:
         -c maintenance_work_mem=64MB
         -c random_page_cost=1.1
         -c log_min_duration_statement=500
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -138,6 +139,7 @@ services:
         --maxmemory 128mb
         --maxmemory-policy allkeys-lru
         --requirepass ${REDIS_PASSWORD}
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -177,6 +179,7 @@ services:
       - --chromium-allow-list=^file:///tmp/.*
       - --api-timeout=30s
     restart: unless-stopped
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -311,6 +314,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -366,6 +370,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    logging: *logging
     deploy:
       resources:
         limits:
