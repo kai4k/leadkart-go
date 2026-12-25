@@ -21,7 +21,9 @@ type WorkdayPolicyView struct {
 	FullDayMinMinutes int
 	WeeklyOffWeekdays []int
 	SaturdayOffWeeks  []int
-	UpdatedAt         time.Time
+	// LeaveYearStartMonth is 1 to 12.
+	LeaveYearStartMonth int
+	UpdatedAt           time.Time
 }
 
 // HolidayView is one holiday as read.
@@ -69,7 +71,7 @@ func (h GetWorkdayPolicyHandler) Handle(ctx context.Context, tenantID tenancy.ID
 	return WorkdayPolicyView{
 		Version: p.Version(), WorkStartMinute: s.WorkStartMinute, LateGraceMinutes: s.LateGraceMinutes,
 		HalfDayMinMinutes: s.HalfDayMinMinutes, FullDayMinMinutes: s.FullDayMinMinutes,
-		WeeklyOffWeekdays: days, SaturdayOffWeeks: append([]int{}, s.SaturdayOffWeeks...), UpdatedAt: p.UpdatedAt(),
+		WeeklyOffWeekdays: days, SaturdayOffWeeks: append([]int{}, s.SaturdayOffWeeks...), LeaveYearStartMonth: int(s.LeaveYearStartMonth), UpdatedAt: p.UpdatedAt(),
 	}, nil
 }
 

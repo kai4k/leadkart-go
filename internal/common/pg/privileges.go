@@ -47,6 +47,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900031_inventory_stock_counts_grants.sql",
 	"20261231900203_platform_tenant_customer_phones.sql",
 	"20261231900301_people_sign_ins_kept.sql",
+	"20261231900303_people_leave_entries_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -126,6 +127,11 @@ func TablePrivilegeExceptions() map[string][]string {
 		"people.sign_ins": {"SELECT", "INSERT"},
 		// An activity target is replaced, never deleted.
 		"analytics.activity_targets": {"SELECT", "INSERT", "UPDATE"},
+		"people.leave_entries":       {"SELECT", "INSERT"},
+		// no DELETE: types are deactivated, requests closed, accounts kept
+		"people.leave_types":    {"SELECT", "INSERT", "UPDATE"},
+		"people.leave_accounts": {"SELECT", "INSERT", "UPDATE"},
+		"people.leave_requests": {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).

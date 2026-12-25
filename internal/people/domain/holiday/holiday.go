@@ -164,3 +164,14 @@ type Repository interface {
 	// UpdateByID answers [ErrNotFound] and [ErrDateTaken].
 	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Holiday) (bool, error)) error
 }
+
+// PublicNames is the days off for everyone in hs, by date (YYYY-MM-DD).
+func PublicNames(hs []*Holiday) map[string]string {
+	out := map[string]string{}
+	for _, h := range hs {
+		if s := h.Snapshot(); s.Active && s.Kind == Public {
+			out[s.OnDate.Format(time.DateOnly)] = s.Name
+		}
+	}
+	return out
+}

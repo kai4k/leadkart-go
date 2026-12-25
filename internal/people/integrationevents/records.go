@@ -147,6 +147,13 @@ func (e AttendanceCorrectionRejectedV1) TenantID() uuid.UUID { return e.TenantID
 
 var (
 	_ TenantScoped = DayStartedV1{}
+	_ TenantScoped = LeaveTypeChangedV1{}
+	_ TenantScoped = LeaveRequestedV1{}
+	_ TenantScoped = LeaveApprovedV1{}
+	_ TenantScoped = LeaveRejectedV1{}
+	_ TenantScoped = LeaveCancelledV1{}
+	_ TenantScoped = LeaveAdjustedV1{}
+	_ TenantScoped = LeaveGrantedV1{}
 	_ TenantScoped = DayEndedV1{}
 	_ TenantScoped = WorkdayPolicyChangedV1{}
 	_ TenantScoped = HolidayChangedV1{}
@@ -161,4 +168,11 @@ var (
 	_ = register(AttendanceCorrectionRequestedV1{})
 	_ = register(AttendanceCorrectionApprovedV1{})
 	_ = register(AttendanceCorrectionRejectedV1{})
+	_ = register(LeaveTypeChangedV1{})
+	_ = register(LeaveRequestedV1{})
+	_ = register(LeaveApprovedV1{})
+	_ = register(LeaveRejectedV1{})
+	_ = register(LeaveCancelledV1{})
+	_ = register(LeaveAdjustedV1{})
+	_ = register(LeaveGrantedV1{})
 )

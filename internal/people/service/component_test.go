@@ -33,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/people/app/command"
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 	"github.com/leadkart/leadkart-go/internal/people/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/people/ports"
@@ -100,7 +101,7 @@ type call func(token, method, path, body string, want int) map[string]any
 
 // serve builds the module's application and serves its routes for one company: an owner, a rep, the
 // rep's manager and a peer.
-func serve(t *testing.T) (call, string, func(time.Time)) {
+func serve(t *testing.T) (call, string, func(time.Time), func()) {
 	t.Helper()
 	pool := sharedPG.Pool(t)
 	company, rep, manager := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -113,11 +114,17 @@ func serve(t *testing.T) (call, string, func(time.Time)) {
 		c.Subject = uuid.NewString()
 		return c
 	}
+	ranked := func(c *jwt.Claims, rank int) *jwt.Claims {
+		c.Rank = &rank
+		return c
+	}
 	verifier := tokens{
-		"owner":   claims(uuid.NewString(), p.Meta.TenantAdmin),
-		"rep":     claims(rep, p.People.Attendance.Record),
-		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage),
-		"peer":    claims(uuid.NewString(), p.People.Attendance.Record),
+		"owner":   ranked(claims(uuid.NewString(), p.Meta.TenantAdmin), 10),
+		"rep":     claims(rep, p.People.Attendance.Record, p.People.Leave.Apply),
+		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage, p.People.Leave.ReadTeam, p.People.Leave.Approve),
+		"clerk":   ranked(claims(uuid.NewString(), p.People.Configure), 50),
+		"auditor": claims(uuid.NewString(), p.People.Attendance.ReadAll),
+		"peer":    claims(uuid.NewString(), p.People.Attendance.Record, p.People.Leave.Apply),
 	}
 	application := service.NewApplication(pool, pg.NewTransactor(pool), service.Neighbours{
 		Team: reports{manager: {rep}},
@@ -138,6 +145,13 @@ func serve(t *testing.T) (call, string, func(time.Time)) {
 		}))
 	}
 
+	grant := func() {
+		t.Helper()
+		require.NoError(t, application.Commands.GrantLeave.Handle(t.Context(), command.GrantLeaveCommand{
+			TenantID: tenancy.ID(company), Members: map[string]time.Time{rep: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		}))
+	}
+
 	return func(token, method, path, body string, want int) map[string]any {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+"/api/v1/people/"+path, strings.NewReader(body))
@@ -155,12 +169,12 @@ func serve(t *testing.T) (call, string, func(time.Time)) {
 			require.NoError(t, json.Unmarshal(raw, &out))
 		}
 		return out
-	}, rep, signIn
+	}, rep, signIn, grant
 }
 
 func TestComponent_WorkdayRulesAndHolidays_AreChangedOnlyByWhoConfigures(t *testing.T) {
 	t.Parallel()
-	do, _, _ := serve(t)
+	do, _, _, _ := serve(t)
 
 	const rules = `{"expected_version":0,"late_grace_minutes":20}`
 	do("rep", http.MethodPatch, "workday-rules", rules, http.StatusForbidden)
@@ -182,7 +196,7 @@ func TestComponent_WorkdayRulesAndHolidays_AreChangedOnlyByWhoConfigures(t *test
 
 func TestComponent_AttendanceDay_IsReadByItsMemberAndThoseAboveThem(t *testing.T) {
 	t.Parallel()
-	do, rep, _ := serve(t)
+	do, rep, _, _ := serve(t)
 
 	refused := func(path, code string) {
 		t.Helper()
@@ -210,7 +224,7 @@ func TestComponent_AttendanceDay_IsReadByItsMemberAndThoseAboveThem(t *testing.T
 
 func TestComponent_Correction_IsDecidedByThoseAboveAndShowsInTheRegisters(t *testing.T) {
 	t.Parallel()
-	do, rep, signIn := serve(t)
+	do, rep, signIn, _ := serve(t)
 	signIn(time.Date(2026, 12, 31, 3, 55, 0, 0, time.UTC))
 
 	const ask = `{"business_date":"2026-12-31","started_at":"2026-12-31T04:00:00Z","ended_at":"2026-12-31T13:30:00Z","reason":"forgot"}`
@@ -243,4 +257,66 @@ func TestComponent_Correction_IsDecidedByThoseAboveAndShowsInTheRegisters(t *tes
 	require.Len(t, own, 1)
 	require.EqualValues(t, 1, own[0].(map[string]any)["present"])
 	require.Len(t, do("manager", http.MethodGet, "attendance-month-summaries?month=2026-12&sort=present:desc", "", http.StatusOK)["items"], 2)
+}
+
+func TestComponent_Leave_IsDecidedByThoseAboveAndShowsInTheRegister(t *testing.T) {
+	t.Parallel()
+	do, rep, _, _ := serve(t)
+
+	typeID := do("owner", http.MethodPost, "leave-types", `{"code":"CL","name":"Casual leave","paid":true,"yearly_quota_half_days":24}`, http.StatusCreated)["id"].(string)
+	ask := func(from, to string) string {
+		return fmt.Sprintf(`{"leave_type_id":%q,"from_date":%q,"to_date":%q,"reason":"home"}`, typeID, from, to)
+	}
+	require.Equal(t, ports.ErrCodeInsufficientBalance,
+		do("rep", http.MethodPost, "leave-requests", ask("2027-01-04", "2027-01-04"), http.StatusConflict)["error"])
+	do("owner", http.MethodPost, "leave-adjustments",
+		fmt.Sprintf(`{"membership_id":%q,"leave_type_id":%q,"year":2026,"half_days":4,"reason":"opening"}`, rep, typeID), http.StatusOK)
+
+	one := "leave-requests/" + do("rep", http.MethodPost, "leave-requests", ask("2027-01-04", "2027-01-05"), http.StatusCreated)["id"].(string)
+	require.Equal(t, ports.ErrCodeLeaveOverlaps,
+		do("rep", http.MethodPost, "leave-requests", ask("2027-01-05", "2027-01-05"), http.StatusConflict)["error"])
+	do("peer", http.MethodGet, one, "", http.StatusNotFound)
+	do("rep", http.MethodPost, one+"/approve", "", http.StatusForbidden)
+	do("peer", http.MethodPost, one+"/cancel", `{"reason":"x"}`, http.StatusNotFound)
+	require.Equal(t, "approved", do("manager", http.MethodPost, one+"/approve", "", http.StatusOK)["state"])
+
+	rows := do("manager", http.MethodGet, "attendance-registers?date=2027-01-04&q=asha", "", http.StatusOK)["items"].([]any)
+	require.Len(t, rows, 1)
+	require.Equal(t, "on_leave", rows[0].(map[string]any)["status"])
+	require.Equal(t, "CL", rows[0].(map[string]any)["leave_type_code"])
+
+	// Reading the register is not reading leave: the type stays hidden.
+	rows = do("auditor", http.MethodGet, "attendance-registers?date=2027-01-04&q=asha", "", http.StatusOK)["items"].([]any)
+	require.Equal(t, "on_leave", rows[0].(map[string]any)["status"])
+	require.Empty(t, rows[0].(map[string]any)["leave_type_code"])
+	month := do("auditor", http.MethodGet, "attendance-month-summaries?month=2027-01&q=asha", "", http.StatusOK)
+	require.NotContains(t, fmt.Sprint(month), "CL")
+
+	// Nobody moves a balance of a member they are not above.
+	adjust := fmt.Sprintf(`{"membership_id":%q,"leave_type_id":%q,"year":2026,"half_days":2,"reason":"x"}`, rep, typeID)
+	require.Equal(t, "forbidden", do("clerk", http.MethodPost, "leave-adjustments", adjust, http.StatusForbidden)["error"])
+}
+
+func TestComponent_Leave_CarriedDaysLeaveTheirYear(t *testing.T) {
+	t.Parallel()
+	do, rep, _, grant := serve(t)
+
+	typeID := do("owner", http.MethodPost, "leave-types", `{"code":"CL","name":"Casual leave","paid":true,"yearly_quota_half_days":0,"carry_forward_max_half_days":10}`, http.StatusCreated)["id"].(string)
+	do("owner", http.MethodPost, "leave-adjustments",
+		fmt.Sprintf(`{"membership_id":%q,"leave_type_id":%q,"year":2025,"half_days":8,"reason":"opening"}`, rep, typeID), http.StatusOK)
+	do("rep", http.MethodPost, "leave-requests",
+		fmt.Sprintf(`{"leave_type_id":%q,"from_date":"2026-03-02","to_date":"2026-03-02","reason":"home"}`, typeID), http.StatusCreated)
+
+	balance := func(year int) map[string]any {
+		t.Helper()
+		out := do("owner", http.MethodGet, fmt.Sprintf("leave-balances?member=%s&year=%d", rep, year), "", http.StatusOK)
+		return out["balances"].([]any)[0].(map[string]any)
+	}
+	for range 2 {
+		grant()
+		// 8 given, 2 held by the pending request: 6 move, and only once.
+		require.EqualValues(t, 6, balance(2025)["carried_out_half_days"])
+		require.EqualValues(t, 2, balance(2025)["available_half_days"])
+		require.EqualValues(t, 6, balance(2026)["carried_half_days"])
+	}
 }

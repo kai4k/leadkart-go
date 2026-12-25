@@ -1908,6 +1908,65 @@ type PeopleHoliday struct {
 	DeactivationReason string
 }
 
+// no-author: the lock row of one member's leave year
+type PeopleLeaveAccount struct {
+	ID           uuid.UUID
+	TenantID     uuid.UUID
+	MembershipID uuid.UUID
+	LeaveYear    int32
+}
+
+// no-author: an adjustment names who made it; grants are the job's
+type PeopleLeaveEntry struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	AccountID      uuid.UUID
+	LeaveTypeID    uuid.UUID
+	Kind           string
+	HalfDays       int32
+	Reason         string
+	ByMembershipID *uuid.UUID
+	At             pgtype.Timestamptz
+}
+
+// no-author: the row names who asked, decided and cancelled
+type PeopleLeaveRequest struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	AccountID      uuid.UUID
+	MembershipID   uuid.UUID
+	LeaveTypeID    uuid.UUID
+	FromDate       pgtype.Date
+	ToDate         pgtype.Date
+	FromHalf       string
+	ToHalf         string
+	HalfDays       int32
+	Reason         string
+	State          string
+	AppliedAt      pgtype.Timestamptz
+	ManagerAtApply *uuid.UUID
+	DecidedBy      *uuid.UUID
+	DecidedAt      pgtype.Timestamptz
+	DecisionReason string
+	CancelledBy    *uuid.UUID
+	CancelledAt    pgtype.Timestamptz
+	CancelReason   string
+}
+
+// no-author: company settings; the audit trail names who changed them
+type PeopleLeaveType struct {
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	Code                    string
+	Name                    string
+	Paid                    bool
+	Unlimited               bool
+	YearlyQuotaHalfDays     int32
+	CarryForwardMaxHalfDays int32
+	HalfDayAllowed          bool
+	Active                  bool
+}
+
 // no-author: written from a session event, never changed
 type PeopleSignIn struct {
 	SessionID    uuid.UUID
@@ -1918,15 +1977,16 @@ type PeopleSignIn struct {
 
 // no-author: company setting; the audit log carries who changed it
 type PeopleWorkdayPolicy struct {
-	TenantID          uuid.UUID
-	Version           int64
-	WorkStartMinute   int32
-	LateGraceMinutes  int32
-	HalfDayMinMinutes int32
-	FullDayMinMinutes int32
-	WeeklyOffWeekdays []int16
-	SaturdayOffWeeks  []int16
-	UpdatedAt         pgtype.Timestamptz
+	TenantID            uuid.UUID
+	Version             int64
+	WorkStartMinute     int32
+	LateGraceMinutes    int32
+	HalfDayMinMinutes   int32
+	FullDayMinMinutes   int32
+	WeeklyOffWeekdays   []int16
+	SaturdayOffWeeks    []int16
+	UpdatedAt           pgtype.Timestamptz
+	LeaveYearStartMonth int16
 }
 
 type PgStatActivity struct {

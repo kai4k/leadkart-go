@@ -100,7 +100,8 @@ func (r *PolicyRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, 
 			TenantID: pgconv.PgUUID(tid), WorkStartMinute: int32(d.WorkStartMinute), LateGraceMinutes: int32(d.LateGraceMinutes), //nolint:gosec // bounded by the aggregate
 			HalfDayMinMinutes: int32(d.HalfDayMinMinutes), FullDayMinMinutes: int32(d.FullDayMinMinutes), //nolint:gosec // bounded by the aggregate
 			WeeklyOffWeekdays: toInt16s(d.WeeklyOffWeekdays), SaturdayOffWeeks: toInt16s(d.SaturdayOffWeeks),
-			UpdatedAt: pgconv.PgRequiredTimestamp(time.Unix(0, 0)),
+			LeaveYearStartMonth: int16(d.LeaveYearStartMonth), //nolint:gosec // bounded by the aggregate
+			UpdatedAt:           pgconv.PgRequiredTimestamp(time.Unix(0, 0)),
 		}); err != nil {
 			return fmt.Errorf("people repo: create workday policy: %w", err)
 		}
@@ -119,7 +120,8 @@ func (r *PolicyRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, 
 			WorkStartMinute: int32(s.WorkStartMinute), LateGraceMinutes: int32(s.LateGraceMinutes), //nolint:gosec // bounded by the aggregate
 			HalfDayMinMinutes: int32(s.HalfDayMinMinutes), FullDayMinMinutes: int32(s.FullDayMinMinutes), //nolint:gosec // bounded by the aggregate
 			WeeklyOffWeekdays: toInt16s(s.WeeklyOffWeekdays), SaturdayOffWeeks: toInt16s(s.SaturdayOffWeeks),
-			UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+			LeaveYearStartMonth: int16(s.LeaveYearStartMonth), //nolint:gosec // bounded by the aggregate
+			UpdatedAt:           pgconv.PgRequiredTimestamp(p.UpdatedAt()),
 		}); err != nil {
 			return fmt.Errorf("people repo: update workday policy: %w", err)
 		}
@@ -132,6 +134,7 @@ func toPolicy(tenantID tenancy.ID, row db.PeopleWorkdayPolicy) *workdaypolicy.Po
 		WorkStartMinute: int(row.WorkStartMinute), LateGraceMinutes: int(row.LateGraceMinutes),
 		HalfDayMinMinutes: int(row.HalfDayMinMinutes), FullDayMinMinutes: int(row.FullDayMinMinutes),
 		WeeklyOffWeekdays: fromInt16s[time.Weekday](row.WeeklyOffWeekdays), SaturdayOffWeeks: fromInt16s[int](row.SaturdayOffWeeks),
+		LeaveYearStartMonth: time.Month(row.LeaveYearStartMonth),
 	}, pgconv.TimeFromPg(row.UpdatedAt))
 }
 
@@ -241,4 +244,20 @@ func toHoliday(row db.PeopleHoliday) *holiday.Holiday {
 		OnDate: pgconv.TimeFromPgDate(row.OnDate), Name: row.Name, Kind: holiday.Kind(row.Kind),
 		Active: row.Active, DeactivationReason: row.DeactivationReason,
 	})
+}
+
+// TenantsGrantingLeave answers the companies with a type the yearly job grants.
+func (r *LeaveTypeRepository) TenantsGrantingLeave(ctx context.Context) ([]tenancy.ID, error) {
+	var out []tenancy.ID
+	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListTenantsGrantingLeave(ctx)
+		if err != nil {
+			return fmt.Errorf("people repo: tenants granting leave: %w", err)
+		}
+		for _, id := range rows {
+			out = append(out, tenancy.ID(uuidString(id)))
+		}
+		return nil
+	})
+	return out, err
 }

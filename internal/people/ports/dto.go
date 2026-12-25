@@ -6,14 +6,16 @@ import "time"
 // WorkdayPolicyDto is the company's workday rules; version is what the next change names in
 // expected_version. Minutes are minutes of the business day.
 type WorkdayPolicyDto struct {
-	Version           int64     `json:"version"`
-	WorkStartMinute   int       `json:"work_start_minute"`
-	LateGraceMinutes  int       `json:"late_grace_minutes"`
-	HalfDayMinMinutes int       `json:"half_day_min_minutes"`
-	FullDayMinMinutes int       `json:"full_day_min_minutes"`
-	WeeklyOffWeekdays []int     `json:"weekly_off_weekdays"`
-	SaturdayOffWeeks  []int     `json:"saturday_off_weeks"`
-	UpdatedAt         time.Time `json:"updated_at,omitzero"`
+	Version           int64 `json:"version"`
+	WorkStartMinute   int   `json:"work_start_minute"`
+	LateGraceMinutes  int   `json:"late_grace_minutes"`
+	HalfDayMinMinutes int   `json:"half_day_min_minutes"`
+	FullDayMinMinutes int   `json:"full_day_min_minutes"`
+	WeeklyOffWeekdays []int `json:"weekly_off_weekdays"`
+	SaturdayOffWeeks  []int `json:"saturday_off_weeks"`
+	// LeaveYearStartMonth is 1 to 12.
+	LeaveYearStartMonth int       `json:"leave_year_start_month"`
+	UpdatedAt           time.Time `json:"updated_at,omitzero"`
 }
 
 // PatchWorkdayPolicyRequest changes only the settings sent. Weekdays are 0 (Sunday) to 6.
@@ -25,6 +27,8 @@ type PatchWorkdayPolicyRequest struct {
 	FullDayMinMinutes *int   `json:"full_day_min_minutes"`
 	WeeklyOffWeekdays *[]int `json:"weekly_off_weekdays"`
 	SaturdayOffWeeks  *[]int `json:"saturday_off_weeks"`
+
+	LeaveYearStartMonth *int `json:"leave_year_start_month"`
 }
 
 // HolidayDto is one day of the holiday calendar. An inactive day is kept with its reason.
@@ -211,6 +215,7 @@ type DayRegisterRowDto struct {
 	LateMinutes   int               `json:"late_minutes"`
 	WorkedMinutes int               `json:"worked_minutes"`
 	FirstSignInAt *time.Time        `json:"first_sign_in_at,omitzero"`
+	LeaveTypeCode string            `json:"leave_type_code,omitempty"`
 }
 
 // DayRegisterSummaryDto counts members by status.
@@ -232,6 +237,8 @@ type MonthDayDto struct {
 	Date        string `json:"date"`
 	Status      string `json:"status"`
 	LateMinutes int    `json:"late_minutes,omitempty"`
+	// LeaveTypeCode is set on a leave day.
+	LeaveTypeCode string `json:"leave_type_code,omitempty"`
 }
 
 // MonthTotalsDto counts days; present includes late ones.
