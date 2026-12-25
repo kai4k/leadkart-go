@@ -1,0 +1,20 @@
+paths:
+  /api/v1/things:
+    get:
+      parameters:
+        - { name: status, in: query }
+        - { name: cursor, in: query }
+  /api/v1/things/export:
+    post:
+      parameters:
+        - { name: format, in: query }
+  /api/v1/others:
+    get:
+      parameters:
+        - { name: q, in: query }
+        - { name: page_size, in: query }
+  /api/v1/others/export:
+    post:
+      parameters:
+        - { name: q, in: query }
+        - { name: format, in: query }

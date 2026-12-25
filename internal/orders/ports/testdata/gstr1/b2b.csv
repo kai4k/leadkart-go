@@ -1,0 +1,3 @@
+GSTIN/UIN of Recipient,Receiver Name,Invoice Number,Invoice date,Invoice Value,Place Of Supply,Reverse Charge,Applicable % of Tax Rate,Invoice Type,E-Commerce GSTIN,Rate,Taxable Value,Cess Amount
+27AAPFU0939F1ZV,Acme Chemists,INV-1,05-Nov-2026,2170.01,27-Maharashtra,N,,Regular B2B,,12,1000.00,0.00
+27AAPFU0939F1ZV,Acme Chemists,INV-1,05-Nov-2026,2170.01,27-Maharashtra,N,,Regular B2B,,5,1000.00,0.00

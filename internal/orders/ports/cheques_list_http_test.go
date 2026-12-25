@@ -23,6 +23,11 @@ import (
 // capturingCheques records the filter the cheque register was read with.
 type capturingCheques struct{ got *query.ChequeFilter }
 
+// CountCheques satisfies the reader; no test here counts.
+func (capturingCheques) CountCheques(context.Context, tenancy.ID, query.ChequeFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (c capturingCheques) ListCheques(_ context.Context, _ tenancy.ID, f query.ChequeFilter, _ pagination.Cursor, _ int) ([]*cheque.Cheque, error) {
 	*c.got = f
 	return nil, nil

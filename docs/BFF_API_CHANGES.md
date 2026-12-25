@@ -2509,3 +2509,83 @@ One new route, nothing else changes. It takes the list's own query (no `cursor` 
 | `POST /orders/invoices/export` | `orders.invoices.read` and `orders.invoices.export` | Offer Export on Invoices to those who hold both; send the list's filters. |
 
 Refusals are those of 5hh. The file has no seller GSTIN: the list does not carry it.
+
+## 5pp. Sales register (branch `feat/gst-sales-reports`)
+
+Two new routes on the report envelope. Query: `from`, `to` (dates, at most 366 days), and optionally `customer_id`, `seller_id`, `kind=invoice|credit_note`, `place_of_supply`, `registered=true|false`. The day book is `from = to`.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `GET /orders/reports/sales-registers` | `reports.sales.view` | Draw the report; a row's `ref` opens its order. Credit and cancellation notes are negative. |
+| `POST /orders/reports/sales-registers/export` | `reports.sales.view` and `reports.sales.export` | `format=csv|xlsx`, `202 {id}`, downloaded as in 5cb. |
+
+Refusals: `invalid_period` 400, `invalid_filter` 400, `member_not_found` 404 (a seller outside the caller's scope), `period_too_long` 422, `report_too_large` 422 (over 5,000 rows: narrow the period or export), `export_too_large` 422, `tenant_scope_not_supported` 403.
+
+## 5qq. GSTR-1 on screen (branch `feat/gst-sales-reports`)
+
+One new route on the report envelope. Query: `from`, `to` (a calendar month or quarter) and `section` = `summary` (default), `b2b`, `b2cl`, `b2cs`, `cdnr`, `cdnur`, `nil`, `hsn-b2b`, `hsn-b2c`, `docs`.
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `GET /orders/reports/gstr-1-returns` | `reports.gst.view` | One tab per section; columns come from the response. Rows have no `ref`. |
+
+Refusals: `invalid_period` 400, `invalid_filter` 400, `invalid_return_period` 422, `report_too_large` 422 (over 5,000 rows in a section, or 100,000 source lines), `gstin_mismatch` 409 (the message names both), `company_not_gst_registered` 409, `tenant_scope_not_supported` 403.
+
+## 5rr. GSTR-1 files (branch `feat/gst-sales-reports`)
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `POST /orders/reports/gstr-1-returns/export?from&to&format=json\|csv\|xlsx[&section]` | `reports.gst.view` + `reports.gst.export` | Offer JSON and XLSX for the whole return; CSV per section tab (not the summary). Same export job flow as the other files. Hide all three from an impersonation session. |
+
+File names: `gstr1-<fp>.json`, `gstr1-<fp>-<section>.csv` (the nil section is `exemp`), `gstr1-<fp>.xlsx`.
+Refusals: `invalid_period` / `invalid_filter` / `invalid_format` 400 (CSV without a section), `invalid_return_period` 422, `export_too_large` 422, `gstin_mismatch` / `company_not_gst_registered` 409.
+
+## 5ss. GSTR-3B outward (branch `feat/gst-sales-reports`)
+
+| Route | Gate | What the BFF must do |
+|---|---|---|
+| `GET /orders/reports/gstr-3b-returns?from&to[&section=3.1\|3.2]` | `reports.gst.view` | A report table per section (3.1 when absent). Rows (b), (d), (e) are zero. Money in paise. |
+| `POST /orders/reports/gstr-3b-returns/export?from&to&format=csv\|xlsx[&section]` | `reports.gst.view` + `reports.gst.export` | CSV per table (`section` required); XLSX holds both. Same export job flow. Hide from an impersonation session. |
+
+File names: `gstr3b-<fp>-<section>.csv`, `gstr3b-<fp>.xlsx`. Refusals are those of 5rr.
+
+## 5tt. Purchase register and ITC summary (branch `feat/gst-purchase-reports`)
+
+- `GET /api/v1/purchase/reports/purchase-registers` (`reports.purchase.view`) and `POST …/export` (`+ reports.purchase.export`).
+  Query `from`, `to`, `supplier_id`, `kind` (`bill|debit_note`), `itc` (`eligible|ineligible`), `rate_bps`. Report envelope;
+  a row's `ref` is `bill` or `debit_note`. Debit note money is negative; `tcs` is on a bill's first row and is not ITC.
+- `GET /api/v1/purchase/reports/itc-summaries` (`reports.gst.view`) and `POST …/export` (`+ reports.gst.export`). Query `from`, `to`.
+  One row per month with a document; the reversed columns are positive.
+- Both refuse an operator scope. `422 report_too_large` over 5,000 register rows on screen; the file takes the whole period.
+
+## 5uu. Purchase lines register, Rule 65 (branch `feat/gst-purchase-reports`)
+
+- `GET /api/v1/purchase/reports/purchase-lines?from&to[&supplier_id][&item_kind=product|material]` (`reports.purchase.view`): the report envelope, one row per line of a live bill. Columns: `date`, `supplier`, `drug_licence`, `invoice_number`, `item`, `hsn`, `batch`, `mfg`, `expiry`, `qty`, `free_qty`, `rate`, `taxable`, `tax`. A row's ref is its bill. Same period and row caps as the purchase register.
+- `POST /api/v1/purchase/reports/purchase-lines/export?...&format=csv|xlsx` (`+reports.purchase.export`): 202, the export job (ADR 0094).
+- A line billed in parts shows its receipt line's free quantity on each bill.
+
+## 5vv. Quotations, cheques, deposit slips, receipts and follow-ups export (branch `feat/gst-purchase-reports`)
+
+New: `POST /api/v1/orders/{quotations,cheques,deposit-slips,receipts}/export` and
+`POST /api/v1/crm/reminders/export`, `?format=csv|xlsx`, `202 {id}` (ADR 0094). Each takes its list's own query
+parameters except `cursor` and `page_size`. Permissions: the list's read plus `orders.quotations.export`
+(quotations), `orders.payments.export` (cheques, receipts; deposit slips with `orders.cheques.reconcile`),
+`crm.leads.export` (follow-ups). Web: add the export action to these five lists.
+
+## 5ww. Every purchase list exports (branch `feat/gst-purchase-reports`)
+
+**Additive.** `POST /api/v1/purchase/{suppliers,orders,goods-receipts,bills,debit-notes,payments,materials,job-work-challans}/export?format=csv|xlsx`
+answers `202 {id}` (ADR 0094: poll `GET /api/v1/exports/{id}`, then `/file`). Each takes its list's query parameters
+except `cursor` and `page_size`, with the same errors. Permissions: the list's read plus `purchase.suppliers.export`,
+`purchase.orders.export` (orders, goods receipts), `purchase.bills.export` (bills, debit notes),
+`purchase.payments.export`, `purchase.materials.export` or `purchase.jobwork.export`. The files have no Total row,
+because these lists keep cancelled rows. The typed `q` is audited only as given or not.
+
+## 5xx. Reports v0 and list export, the whole set (branch `feat/gst-purchase-reports`)
+
+No new routes beyond 5uu, 5vv and 5ww. There are 28 `POST …/export` routes, all answering `202 {id}` with the file at
+`GET /api/v1/exports/{id}/file` (ADR 0094): ITC-04; sales register, GSTR-1, GSTR-3B; purchase register, purchase lines,
+ITC summary; orders, receivables, customer accounts, invoices, quotations, cheques, deposit slips, receipts; leads,
+follow-ups; products, batches; payables, suppliers, purchase orders, goods receipts, bills, debit notes, supplier
+payments, materials, job-work challans. A list export takes its list's query parameters except `cursor` and `page_size`,
+plus `format`.

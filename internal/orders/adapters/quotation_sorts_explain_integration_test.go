@@ -60,6 +60,9 @@ func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
 	pgtest.Analyze(t, owner, "orders.quotations", "orders.approval_requests")
 	var tidText, big string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('qs1')::uuid::text, md5('qsbig1')::uuid::text`).Scan(&tidText, &big))
+	requireCountReadsIndex(t, "CountQuotationsCapped", tidText, map[string]any{
+		"state": "", "states": []string{}, "needs_approval": false, "restrict_leads": false, "lead_ids": []string{},
+	})
 	rows, err := owner.Query(ctx, `SELECT md5('qsc' || (1 + 58 * k))::uuid::text FROM generate_series(0, 4) k`)
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])

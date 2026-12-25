@@ -33,7 +33,7 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
 
 	var codeRoutes []routeKey
-	for _, p := range []string{codeRoutesPath, "import_http.go", "exports_http.go"} {
+	for _, p := range []string{codeRoutesPath, "import_http.go", "exports_http.go", "reports_http.go"} {
 		got, err := extractCodeRoutes(p)
 		if err != nil {
 			t.Fatalf("extract code routes from %s: %v", p, err)

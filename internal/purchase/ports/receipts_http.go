@@ -122,31 +122,40 @@ func (s server) getReceipt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.goodsReceiptsListRequest(w, r)
 	if !ok {
 		return
+	}
+	page, err := s.a.Queries.ListReceipts.Handle(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err, "list goods receipts")
+		return
+	}
+	writeOK(w, listOf(page, receiptRowDto(s.a.Now())))
+}
+
+// goodsReceiptsListRequest reads the list's filters and page; the list and its export share it.
+func (s server) goodsReceiptsListRequest(w http.ResponseWriter, r *http.Request) (query.ListReceiptsQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListReceiptsQuery{}, false
 	}
 	supplierID, ok := optionalID(w, r, "supplier_id")
 	if !ok {
-		return
+		return query.ListReceiptsQuery{}, false
 	}
 	dates, ok := dateRange(w, r, "date")
 	if !ok {
-		return
+		return query.ListReceiptsQuery{}, false
 	}
 	filter := query.ReceiptFilter{ToBill: r.URL.Query().Get("to_bill") == "true", Supplier: supplierID, Status: r.URL.Query().Get("status"), Dates: dates}
 	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
 		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tid), q)
 	})
 	if !ok {
-		return
+		return query.ListReceiptsQuery{}, false
 	}
-	page, err := s.a.Queries.ListReceipts.Handle(r.Context(), query.ListReceiptsQuery{TenantID: tid, Page: p, Filter: filter})
-	if err != nil {
-		s.fail(w, r, err, "list goods receipts")
-		return
-	}
-	writeOK(w, listOf(page, receiptRowDto(s.a.Now())))
+	return query.ListReceiptsQuery{TenantID: tid, Page: p, Filter: filter}, true
 }
 
 // retryReceipt is "Try again" of a pending receipt whose answer is late: the request goes to Inventory again, as it

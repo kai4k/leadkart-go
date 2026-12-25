@@ -155,17 +155,31 @@ func (s server) changeOrder(change command.POChange) http.HandlerFunc {
 }
 
 func (s server) listOrders(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.purchaseOrdersListRequest(w, r)
 	if !ok {
 		return
+	}
+	page, err := s.a.Queries.ListOrders.Handle(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err, "list purchase orders")
+		return
+	}
+	writeOK(w, listOf(page, orderRowDto))
+}
+
+// purchaseOrdersListRequest reads the list's filters and page; the list and its export share it.
+func (s server) purchaseOrdersListRequest(w http.ResponseWriter, r *http.Request) (query.ListOrdersQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListOrdersQuery{}, false
 	}
 	supplierID, ok := optionalID(w, r, "supplier_id")
 	if !ok {
-		return
+		return query.ListOrdersQuery{}, false
 	}
 	dates, ok := dateRange(w, r, "date")
 	if !ok {
-		return
+		return query.ListOrdersQuery{}, false
 	}
 	filter := query.OrderFilter{View: r.URL.Query().Get("view"), Supplier: supplierID, Dates: dates}
 	states, _ := filter.States() // an unknown view is refused by the handler
@@ -173,12 +187,7 @@ func (s server) listOrders(w http.ResponseWriter, r *http.Request) {
 		return query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, filter, q)
 	})
 	if !ok {
-		return
+		return query.ListOrdersQuery{}, false
 	}
-	page, err := s.a.Queries.ListOrders.Handle(r.Context(), query.ListOrdersQuery{TenantID: tid, Page: p, Filter: filter})
-	if err != nil {
-		s.fail(w, r, err, "list purchase orders")
-		return
-	}
-	writeOK(w, listOf(page, orderRowDto))
+	return query.ListOrdersQuery{TenantID: tid, Page: p, Filter: filter}, true
 }

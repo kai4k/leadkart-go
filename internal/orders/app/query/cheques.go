@@ -83,6 +83,8 @@ type OrderRef struct {
 type ChequeReader interface {
 	// ListCheques returns cheques in filter.Sort order after cursor, at most limit.
 	ListCheques(ctx context.Context, tenantID tenancy.ID, filter ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error)
+	// CountCheques counts the cheques the filter keeps, at most limit.
+	CountCheques(ctx context.Context, tenantID tenancy.ID, filter ChequeFilter, limit int) (int, error)
 	// OrderRefs names the given orders in one read (an unknown id is absent).
 	OrderRefs(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]OrderRef, error)
 }
@@ -227,6 +229,36 @@ func viewFilter(view string, today time.Time) (state string, dueBy, datedAfter *
 	return "", nil, nil
 }
 
+// filterOf is the list's filter on the business day today, with the view's range and the caller's lead scope applied.
+func (h ListChequesPageHandler) filterOf(ctx context.Context, q ListChequesPageQuery, today time.Time) (ChequeFilter, error) {
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads, MaxCustomerMatches)
+	if err != nil {
+		return ChequeFilter{}, err
+	}
+	state, dueBy, datedAfter := viewFilter(q.View, today)
+	dueBy, datedAfter = narrowDates(dueBy, datedAfter, q.Dated)
+	return ChequeFilter{
+		State: state, CustomerLeadID: q.CustomerLeadID, DueBy: dueBy, DatedAfter: datedAfter, RestrictToLeads: restricted, LeadIDs: leadIDs,
+		AmountMin: q.Amount.Min, AmountMax: q.Amount.Max, BankPrefix: q.Bank, NumberPrefix: q.Number, Sort: chequeSort(q.Sort, q.View),
+	}, nil
+}
+
+// Count counts the rows the list would show for q, at most limit (the export accept's cap).
+func (h ListChequesPageHandler) Count(ctx context.Context, q ListChequesPageQuery, limit int) (int, error) {
+	today, _, err := businessToday(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return 0, fmt.Errorf("orders count_cheques: %w", err)
+	}
+	f, err := h.filterOf(ctx, q, today)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_cheques: %w", err)
+	}
+	if f.RestrictToLeads && len(f.LeadIDs) == 0 {
+		return 0, nil
+	}
+	return h.rows.CountCheques(ctx, q.TenantID, f, limit)
+}
+
 // Handle reads one page (one row more than the page holds, for HasMore).
 func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQuery) (pagination.Page[ChequeView], error) {
 	if q.TenantID.IsZero() {
@@ -237,22 +269,18 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads, MaxCustomerMatches)
+	f, err := h.filterOf(ctx, q, today)
 	if err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}
+	restricted, leadIDs := f.RestrictToLeads, f.LeadIDs
 	if restricted && len(leadIDs) == 0 {
 		h.measure.record(ctx, "cheques", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[ChequeView]{Items: []ChequeView{}}, nil
 	}
-	state, dueBy, datedAfter := viewFilter(q.View, today)
-	dueBy, datedAfter = narrowDates(dueBy, datedAfter, q.Dated)
-	sort := chequeSort(q.Sort, q.View)
+	sort := f.Sort
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.rows.ListCheques(ctx, q.TenantID, ChequeFilter{
-		State: state, CustomerLeadID: q.CustomerLeadID, DueBy: dueBy, DatedAfter: datedAfter, RestrictToLeads: restricted, LeadIDs: leadIDs,
-		AmountMin: q.Amount.Min, AmountMax: q.Amount.Max, BankPrefix: q.Bank, NumberPrefix: q.Number, Sort: sort,
-	}, q.Cursor, size+1)
+	rows, err := h.rows.ListCheques(ctx, q.TenantID, f, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}

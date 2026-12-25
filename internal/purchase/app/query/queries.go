@@ -710,16 +710,9 @@ func NewListPaymentsHandler(r PaymentReader) ListPaymentsHandler { return ListPa
 
 // Handle returns one page, or [ErrSearchTooBroad] when the text names more suppliers than a list filters by.
 func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (pagination.Page[PaymentRow], error) {
-	f := q.Filter
-	if q.Q != "" {
-		ids, err := h.r.SupplierIDsByName(ctx, q.TenantID, q.Q, MaxSearchSuppliers+1)
-		if err != nil {
-			return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase search: %w", err)
-		}
-		if len(ids) > MaxSearchSuppliers {
-			return pagination.Page[PaymentRow]{}, ErrSearchTooBroad
-		}
-		f.Search = &PaymentSearch{NumberPrefix: strings.ToUpper(q.Q), ReferencePrefix: strings.ToLower(q.Q), SupplierIDs: ids}
+	f, err := h.searched(ctx, q)
+	if err != nil {
+		return pagination.Page[PaymentRow]{}, err
 	}
 	size := pagination.ClampPageSize(q.PageSize)
 	scan, err := h.r.ListPage(ctx, q.TenantID, f, q.Sort, q.Cursor, size+1)
@@ -1106,4 +1099,41 @@ func NewSummaryHandler(r SummaryReader) SummaryHandler { return SummaryHandler{r
 // Handle returns the summary at the company's business day.
 func (h SummaryHandler) Handle(ctx context.Context, q SummaryQuery) (Summary, error) {
 	return h.r.Summary(ctx, q.TenantID, q.Today, q.Today.AddDate(0, 0, SoonDays), SummaryRows, q.Sections)
+}
+
+// searched is the query's filter with its typed text resolved.
+func (h ListPaymentsHandler) searched(ctx context.Context, q ListPaymentsQuery) (PaymentFilter, error) {
+	f := q.Filter
+	if q.Q != "" {
+		ids, err := h.r.SupplierIDsByName(ctx, q.TenantID, q.Q, MaxSearchSuppliers+1)
+		if err != nil {
+			return f, fmt.Errorf("purchase search: %w", err)
+		}
+		if len(ids) > MaxSearchSuppliers {
+			return f, ErrSearchTooBroad
+		}
+		f.Search = &PaymentSearch{NumberPrefix: strings.ToUpper(q.Q), ReferencePrefix: strings.ToLower(q.Q), SupplierIDs: ids}
+	}
+	return f, nil
+}
+
+// Count is how many payments the list holds for q, counting no further than limit; it resumes past the list's scan budget.
+// shortcut: the rows are read to be counted; add a SQL count if a company's payments make exports slow to accept.
+func (h ListPaymentsHandler) Count(ctx context.Context, q ListPaymentsQuery, limit int) (int, error) {
+	f, err := h.searched(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	n, cursor := 0, q.Cursor
+	for {
+		scan, err := h.r.ListPage(ctx, q.TenantID, f, q.Sort, cursor, limit-n)
+		if err != nil {
+			return 0, fmt.Errorf("purchase count_payments: %w", err)
+		}
+		n += len(scan.Rows)
+		if scan.Resume == nil || n >= limit {
+			return n, nil
+		}
+		cursor = paymentCursor(q.Sort, *scan.Resume)
+	}
 }

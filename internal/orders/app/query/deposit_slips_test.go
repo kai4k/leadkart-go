@@ -17,6 +17,11 @@ import (
 
 type slipRows struct{ n int }
 
+// CountDepositSlips satisfies the reader; no test here counts.
+func (slipRows) CountDepositSlips(context.Context, tenancy.ID, query.DepositSlipFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (s slipRows) ListPage(_ context.Context, _ tenancy.ID, _ query.DepositSlipFilter, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	out := make([]query.DepositSlipView, 0, min(s.n, limit))
 	for range min(s.n, limit) {

@@ -111,39 +111,11 @@ func parseOrderFlags(w http.ResponseWriter, r *http.Request, log *slog.Logger) (
 
 func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		p, ok := parseSalesList(w, r, log, quotationsSpec, documentnumber.KindQuotation, pagination.BindTenant(quotationsSpec.Key, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
+		q, ok := quotationsListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		needsApproval, err := quotationsSpec.Flag(r.URL.Query(), "needs_approval")
-		if err != nil {
-			if !httpanswer.ListQueryProblem(w, err) {
-				internal(w, log, r, "list quotations: needs_approval", err)
-			}
-			return
-		}
-		scope, err := quotationScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list quotations: resolve scope", err)
-			return
-		}
-		page, err := a.Queries.ListQuotationsPage.Handle(r.Context(), query.ListQuotationsPageQuery{
-			TenantID: tenancy.ID(effTenant),
-			Cursor:   p.cursor,
-			PageSize: p.pageSize,
-			Scope:    scope,
-			Filter: query.QuotationListFilter{
-				Statuses: p.statuses, Sort: p.sort, CustomerLeadID: p.customerLeadID, Customer: p.customer,
-				AmountMin: p.amount.Min, AmountMax: p.amount.Max, NumberSeq: p.numberSeq, NeedsApproval: needsApproval,
-			},
-			Placed: query.PlacedDays{From: p.placed.From, To: p.placed.To},
-			Owners: p.owners,
-		})
+		page, err := a.Queries.ListQuotationsPage.Handle(r.Context(), q)
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 			return
@@ -152,12 +124,50 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list quotations", err)
 			return
 		}
-		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
+		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: q.Filter.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, quotationToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// quotationsListRequest reads the quotations list's parameters and the caller's lead scope; false when it has answered.
+func quotationsListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListQuotationsPageQuery, bool) {
+	var none query.ListQuotationsPageQuery
+	effTenant, ok := authn.EffectiveTenantID(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return none, false
+	}
+	p, ok := parseSalesList(w, r, log, quotationsSpec, documentnumber.KindQuotation, pagination.BindTenant(quotationsSpec.Key, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
+	if !ok {
+		return none, false
+	}
+	needsApproval, err := quotationsSpec.Flag(r.URL.Query(), "needs_approval")
+	if err != nil {
+		if !httpanswer.ListQueryProblem(w, err) {
+			internal(w, log, r, "list quotations: needs_approval", err)
+		}
+		return none, false
+	}
+	scope, err := quotationScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list quotations: resolve scope", err)
+		return none, false
+	}
+	return query.ListQuotationsPageQuery{
+		TenantID: tenancy.ID(effTenant),
+		Cursor:   p.cursor,
+		PageSize: p.pageSize,
+		Scope:    scope,
+		Filter: query.QuotationListFilter{
+			Statuses: p.statuses, Sort: p.sort, CustomerLeadID: p.customerLeadID, Customer: p.customer,
+			AmountMin: p.amount.Min, AmountMax: p.amount.Max, NumberSeq: p.numberSeq, NeedsApproval: needsApproval,
+		},
+		Placed: query.PlacedDays{From: p.placed.From, To: p.placed.To},
+		Owners: p.owners,
+	}, true
 }
 
 // parseCustomerFilters reads `customer_lead_id` (a canonical id) and `customer` (a name, 3 to 100 characters).

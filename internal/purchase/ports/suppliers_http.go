@@ -163,9 +163,23 @@ func (s server) switchSupplier(change command.SupplierChange) http.HandlerFunc {
 }
 
 func (s server) listSuppliers(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.suppliersListRequest(w, r)
 	if !ok {
 		return
+	}
+	page, err := s.a.Queries.ListSuppliers.Handle(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err, "list suppliers")
+		return
+	}
+	writeOK(w, listOf(page, supplierRowDto))
+}
+
+// suppliersListRequest reads the list's filters and page; the list and its export share it.
+func (s server) suppliersListRequest(w http.ResponseWriter, r *http.Request) (query.ListSuppliersQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListSuppliersQuery{}, false
 	}
 	q := r.URL.Query()
 	filter := query.SupplierFilter{Active: q.Get("active"), Kind: q.Get("kind"), Missing: strings.TrimSpace(q.Get("missing"))}
@@ -173,14 +187,9 @@ func (s server) listSuppliers(w http.ResponseWriter, r *http.Request) {
 		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseSuppliers, tid), text)
 	})
 	if !ok {
-		return
+		return query.ListSuppliersQuery{}, false
 	}
-	page, err := s.a.Queries.ListSuppliers.Handle(r.Context(), query.ListSuppliersQuery{TenantID: tid, Page: p, Filter: filter})
-	if err != nil {
-		s.fail(w, r, err, "list suppliers")
-		return
-	}
-	writeOK(w, listOf(page, supplierRowDto))
+	return query.ListSuppliersQuery{TenantID: tid, Page: p, Filter: filter}, true
 }
 
 func (s server) supplierOptions(w http.ResponseWriter, r *http.Request) {

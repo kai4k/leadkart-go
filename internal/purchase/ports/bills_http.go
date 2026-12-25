@@ -192,31 +192,40 @@ func (s server) cancelBill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) listBills(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.billsListRequest(w, r)
 	if !ok {
 		return
+	}
+	page, err := s.a.Queries.ListBills.Handle(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err, "list bills")
+		return
+	}
+	writeOK(w, listOf(page, billRowDto))
+}
+
+// billsListRequest reads the list's filters and page; the list and its export share it.
+func (s server) billsListRequest(w http.ResponseWriter, r *http.Request) (query.ListBillsQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListBillsQuery{}, false
 	}
 	supplierID, ok := optionalID(w, r, "supplier_id")
 	if !ok {
-		return
+		return query.ListBillsQuery{}, false
 	}
 	dates, ok := dateRange(w, r, "bill")
 	if !ok {
-		return
+		return query.ListBillsQuery{}, false
 	}
 	filter := query.BillFilter{Supplier: supplierID, Status: r.URL.Query().Get("status"), Dates: dates}
 	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
 		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tid), q)
 	})
 	if !ok {
-		return
+		return query.ListBillsQuery{}, false
 	}
-	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: filter.Supplier, Status: filter.Status, Dates: filter.Dates, Page: p})
-	if err != nil {
-		s.fail(w, r, err, "list bills")
-		return
-	}
-	writeOK(w, listOf(page, billRowDto))
+	return query.ListBillsQuery{TenantID: tid, Supplier: filter.Supplier, Status: filter.Status, Dates: filter.Dates, Page: p}, true
 }
 
 // today is the day the payables are aged at: the business day, or the date the caller passes as ?as_of=.

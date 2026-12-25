@@ -270,6 +270,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &RouteIndex{}
 	files := append([]tablehttp.Builder{exportfiles.ITC04(importing.Purchase.Queries.Itc04)},
 		ordersports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Orders, logger)...)
+	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(logger, time.Now), importing.Orders)...)
 	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)

@@ -144,13 +144,27 @@ func (s server) receiveJobWork(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) listChallans(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.jobWorkChallansListRequest(w, r)
 	if !ok {
 		return
 	}
+	page, err := s.a.Queries.ListChallans.Handle(r.Context(), q)
+	if err != nil {
+		s.fail(w, r, err, "list job-work challans")
+		return
+	}
+	writeOK(w, listOf(page, challanRowDto))
+}
+
+// jobWorkChallansListRequest reads the list's filters and page; the list and its export share it.
+func (s server) jobWorkChallansListRequest(w http.ResponseWriter, r *http.Request) (query.ListChallansQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListChallansQuery{}, false
+	}
 	worker, ok := optionalID(w, r, "job_worker_id")
 	if !ok {
-		return
+		return query.ListChallansQuery{}, false
 	}
 	list := query.ListChallansQuery{TenantID: tid, OpenOnly: r.URL.Query().Get("open") == "true", JobWorker: worker,
 		ReturnDue: r.URL.Query().Get("return_due"), Today: company.BusinessDay(s.a.Now())}
@@ -159,15 +173,10 @@ func (s server) listChallans(w http.ResponseWriter, r *http.Request) {
 		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseJobWork, tid), q)
 	})
 	if !ok {
-		return
+		return query.ListChallansQuery{}, false
 	}
 	list.Page = p
-	page, err := s.a.Queries.ListChallans.Handle(r.Context(), list)
-	if err != nil {
-		s.fail(w, r, err, "list job-work challans")
-		return
-	}
-	writeOK(w, listOf(page, challanRowDto))
+	return list, true
 }
 
 func (s server) jobWorkBalances(w http.ResponseWriter, r *http.Request) {

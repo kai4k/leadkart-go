@@ -1,0 +1,118 @@
+-- The registers and returns (ADR 0094 reports). Each source walks its (tenant_id, issued_at, id) index
+-- forward inside the period, resuming after (after_at, after_id); the filters are catch-all arms (planned custom).
+
+-- name: ListSalesRegisterInvoices :many
+SELECT i.id, i.order_id, i.number_display, i.issued_at, i.customer_lead_id, i.buyer_name, i.buyer_gstin,
+       i.place_of_supply, o.seller_membership_id, i.subtotal_paise, i.cgst_paise, i.sgst_paise, i.igst_paise,
+       i.round_off_paise, i.grand_total_paise
+FROM   orders.invoices i
+JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+WHERE  i.tenant_id = sqlc.arg('tenant_id')
+AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
+AND    (i.issued_at, i.id) > (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+AND    (sqlc.narg('place_of_supply')::text IS NULL OR i.place_of_supply = sqlc.narg('place_of_supply')::text)
+AND    (sqlc.narg('registered')::boolean IS NULL OR (i.buyer_gstin <> '') = sqlc.narg('registered')::boolean)
+ORDER  BY i.issued_at, i.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListSalesRegisterNotes :many
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, i.customer_lead_id, i.buyer_name, i.buyer_gstin,
+       i.place_of_supply, o.seller_membership_id, c.taxable_value_paise, c.cgst_paise, c.sgst_paise, c.igst_paise,
+       c.round_off_paise, c.amount_paise
+FROM   orders.credit_notes c
+JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
+AND    (c.issued_at, c.id) > (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+AND    (sqlc.narg('place_of_supply')::text IS NULL OR i.place_of_supply = sqlc.narg('place_of_supply')::text)
+AND    (sqlc.narg('registered')::boolean IS NULL OR (i.buyer_gstin <> '') = sqlc.narg('registered')::boolean)
+ORDER  BY c.issued_at, c.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: CountSalesRegisterCapped :one
+SELECT (SELECT count(*) FROM (
+            SELECT 1 FROM orders.invoices i
+            JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+            WHERE  sqlc.arg('with_invoices')::boolean AND i.tenant_id = sqlc.arg('tenant_id')
+            AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
+            AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+            AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+            AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+            AND    (sqlc.narg('place_of_supply')::text IS NULL OR i.place_of_supply = sqlc.narg('place_of_supply')::text)
+            AND    (sqlc.narg('registered')::boolean IS NULL OR (i.buyer_gstin <> '') = sqlc.narg('registered')::boolean)
+            LIMIT  sqlc.arg('row_cap')) invoices)
+     + (SELECT count(*) FROM (
+            SELECT 1 FROM orders.credit_notes c
+            JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+            JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+            WHERE  sqlc.arg('with_notes')::boolean AND c.tenant_id = sqlc.arg('tenant_id')
+            AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
+            AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+            AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+            AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+            AND    (sqlc.narg('place_of_supply')::text IS NULL OR i.place_of_supply = sqlc.narg('place_of_supply')::text)
+            AND    (sqlc.narg('registered')::boolean IS NULL OR (i.buyer_gstin <> '') = sqlc.narg('registered')::boolean)
+            LIMIT  sqlc.arg('row_cap')) notes) AS row_count;
+
+-- The GSTR-1 sources: the period's tax lines, note lines and document series, by the issued indexes.
+
+-- name: ListGSTInvoiceLines :many
+SELECT i.id, i.number_display, i.issued_at, i.buyer_gstin, i.buyer_name, i.place_of_supply, i.company_state_code,
+       i.grand_total_paise,
+       (l.tax->>'hsn_code')::text AS hsn, (l.tax->>'uqc')::text AS uqc, (l.tax->>'quantity')::bigint AS quantity,
+       (l.tax->>'gst_rate_bps')::bigint AS rate_bps, (l.tax->>'taxable_value_paise')::bigint AS taxable_paise,
+       (l.tax->>'cgst_paise')::bigint AS cgst_paise, (l.tax->>'sgst_paise')::bigint AS sgst_paise,
+       (l.tax->>'igst_paise')::bigint AS igst_paise
+FROM   orders.invoices i
+CROSS  JOIN LATERAL jsonb_array_elements(i.tax_lines) AS l(tax)
+WHERE  i.tenant_id = sqlc.arg('tenant_id')
+AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
+ORDER  BY i.issued_at, i.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListGSTNoteLines :many
+SELECT c.id, c.number_display, c.issued_at, c.amount_paise,
+       i.number_display AS original_number, i.issued_at AS invoice_issued_at, i.grand_total_paise,
+       i.buyer_gstin, i.buyer_name, i.place_of_supply, i.company_state_code,
+       (l.line->>'hsn_code')::text AS hsn, (l.line->>'gst_rate_bps')::bigint AS rate_bps,
+       (l.line->>'taxable_value_paise')::bigint AS taxable_paise, (l.line->>'cgst_paise')::bigint AS cgst_paise,
+       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise
+FROM   orders.credit_notes c
+JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(line)
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
+ORDER  BY c.issued_at, c.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListDocSeries :many
+SELECT number_kind, number_financial_year,
+       (array_agg(number_display ORDER BY number_seq))[1]::text AS first_number,
+       (array_agg(number_display ORDER BY number_seq DESC))[1]::text AS last_number,
+       count(*) AS total
+FROM (
+    SELECT i.number_kind, i.number_financial_year, i.number_seq, i.number_display
+    FROM   orders.invoices i
+    WHERE  i.tenant_id = sqlc.arg('tenant_id')
+    AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
+    UNION ALL
+    SELECT c.number_kind, c.number_financial_year, c.number_seq, c.number_display
+    FROM   orders.credit_notes c
+    WHERE  c.tenant_id = sqlc.arg('tenant_id')
+    AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
+) documents
+GROUP  BY number_kind, number_financial_year;
+
+-- name: ListGSTSellerGSTINs :many
+SELECT DISTINCT i.seller_gstin
+FROM   orders.invoices i
+WHERE  i.tenant_id = sqlc.arg('tenant_id')
+AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
+ORDER  BY i.seller_gstin;

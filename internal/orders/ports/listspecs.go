@@ -14,7 +14,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec, salesRegisterSpec}
 }
 
 // savedPaise is an amount a saved view may store: below every 10-digit mobile number (they start at 6),
@@ -230,4 +230,11 @@ var approvalsSpec = &listquery.ListSpec{
 		"created_from": listquery.Date(),
 		"created_to":   listquery.Date(),
 	},
+}
+
+// salesRegisterSpec is the sales register report: no list, so no route or sorts; it names the filters the
+// export's audit row keeps.
+var salesRegisterSpec = &listquery.ListSpec{
+	Key:     "reports.sales-register",
+	Filters: []string{"from", "to", "customer_id", "seller_id", "kind", "place_of_supply", "registered"},
 }

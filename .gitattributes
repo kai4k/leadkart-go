@@ -15,3 +15,6 @@ go.sum      text eol=lf
 *.yaml      text eol=lf
 *.sql       text eol=lf
 *.md        text eol=lf
+
+# Byte-compared golden files.
+internal/orders/ports/testdata/gstr1/* text eol=lf

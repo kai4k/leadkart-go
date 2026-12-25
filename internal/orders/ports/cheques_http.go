@@ -165,23 +165,11 @@ func mapChequeError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op
 
 func handleListCheques(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
+		q, ok := chequesListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		p, ok := parseChequeList(w, r, log, pagination.BindTenant(pagination.ListOrdersCheques, tid))
-		if !ok {
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list cheques: resolve scope", err)
-			return
-		}
-		page, err := a.Queries.ListCheques.Handle(r.Context(), query.ListChequesPageQuery{
-			TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize, View: p.view, CustomerLeadID: p.customerLeadID, Customer: p.customer, Scope: scope,
-			Sort: p.sort, Dated: p.dated, Amount: p.amount, Bank: p.bank, Number: p.number,
-		})
+		page, err := a.Queries.ListCheques.Handle(r.Context(), q)
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 			return
@@ -190,7 +178,7 @@ func handleListCheques(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list cheques", err)
 			return
 		}
-		out := ListChequesResponse{Items: make([]ChequeDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
+		out := ListChequesResponse{Items: make([]ChequeDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: q.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, chequeToDto(v))
 		}
@@ -478,4 +466,26 @@ func handleSettleCheque(log *slog.Logger, a app.Application) http.Handler {
 		}
 		return a.Commands.SettleCheque.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on, By: by})
 	})
+}
+
+// chequesListRequest reads the cheque register's parameters and the caller's lead scope; false when it has answered.
+func chequesListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListChequesPageQuery, bool) {
+	var none query.ListChequesPageQuery
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return none, false
+	}
+	p, ok := parseChequeList(w, r, log, pagination.BindTenant(pagination.ListOrdersCheques, tid))
+	if !ok {
+		return none, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list cheques: resolve scope", err)
+		return none, false
+	}
+	return query.ListChequesPageQuery{
+		TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize, View: p.view, CustomerLeadID: p.customerLeadID, Customer: p.customer, Scope: scope,
+		Sort: p.sort, Dated: p.dated, Amount: p.amount, Bank: p.bank, Number: p.number,
+	}, true
 }

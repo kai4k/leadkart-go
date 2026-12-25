@@ -42,6 +42,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
@@ -127,6 +128,84 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 	if led, _ := s.get(t, "/suppliers/"+supplier+"/ledger-entries")["items"].([]any); len(led) != 3 {
 		t.Fatalf("statement rows %v, want the bill, the payment and the debit note", led)
 	}
+	// The issued note is netted off the register.
+	rows := s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 2 {
+		t.Fatalf("register %v, want the bill and the note", rows)
+	}
+	wantCells(t, rows[1], map[string]any{"document": "Debit note", "taxable": -50000.0, "tax": -2500.0, "itc": -2500.0})
+}
+
+// The purchase register holds one row per rate, a purchase line carries its receipt's batch, and the pages of
+// one line walk every line once, as the export does.
+func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, 4)
+	supplier := s.supplier(t)
+	po := s.create(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: supplier, Lines: []purchaseports.POLineRequest{
+		{Kind: "product", ItemID: s.product, OrderedQty: 100, FreeQty: 10, RatePaise: 5000},
+	}})
+	s.call(t, http.MethodPost, "/orders/"+po+"/placements", nil, http.StatusOK, nil)
+	grn := s.create(t, "/goods-receipts", purchaseports.GoodsReceiptRequest{SupplierID: supplier, PurchaseOrderID: po, SupplierRef: "CH-1",
+		ReceivedOn: today(), Lines: []purchaseports.ReceiptLineRequest{{Kind: "product", ItemID: s.product, POLineNo: 1, BatchNumber: "LOT-1",
+			MfgDate: "2026-01-15", ExpiryDate: expiry.MonthEnd(day().Year()+2, 1).Format(time.DateOnly),
+			MRPPaise: 12000, ReceivedQty: 60, FreeQty: 6}}})
+	s.answer(t, inventoryevents.PurchasedStockReceivedV1{ReceiptID: uuid.MustParse(grn), TenantIDClaim: s.tenant,
+		OccurredAtUTC: time.Now().UTC(), Lines: []inventoryevents.ReceivedLine{{LineNo: 1, BatchID: uuid.New(), Created: true}}})
+	s.waitStatus(t, "/goods-receipts/"+grn, "received")
+
+	// 40 x 50.00 less 10% at 5%, freight at 18%, exempt insurance and TCS.
+	total, part := int64(203500), purchaseports.BillLineRequest{GRNID: grn, GRNLineNo: 1, Qty: 20, TradeDiscountBps: 1000}
+	bill := s.create(t, "/bills", purchaseports.BillRequest{SupplierID: supplier, InvoiceNo: "INV/1", BillDate: today(),
+		InvoiceTotalPaise: &total, TCSPaise: 200, Lines: []purchaseports.BillLineRequest{part, part},
+		Charges: []purchaseports.BillChargeRequest{{Kind: "freight", AmountPaise: 10000, GSTRateBps: ptr(1800)}, {Kind: "insurance", AmountPaise: 2500}}})
+
+	rows := s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 3 {
+		t.Fatalf("register %v, want one row per rate 0, 5, 18", rows)
+	}
+	wantCells(t, rows[0], map[string]any{"rate": "0%", "taxable": 2500.0, "tax": 0.0, "itc": 0.0, "tcs": 200.0})
+	wantCells(t, rows[1], map[string]any{"rate": "5%", "taxable": 180000.0, "igst": 9000.0, "itc": 9000.0, "tcs": 0.0})
+	wantCells(t, rows[2], map[string]any{"rate": "18%", "taxable": 10000.0, "igst": 1800.0, "itc": 1800.0, "tcs": 0.0})
+
+	lines := s.rows(t, "/reports/purchase-lines")
+	if len(lines) != 2 {
+		t.Fatalf("purchase lines %v, want two", lines)
+	}
+	wantCells(t, lines[0], map[string]any{"batch": "LOT-1", "mfg": "2026-01-15", "free_qty": 6.0})
+	if lines[0]["expiry"] == "" || lines[0]["supplier"] == "" {
+		t.Errorf("line lacks its expiry or supplier: %v", lines[0])
+	}
+	s.get(t, "/reports/itc-summaries?from="+today()+"&to="+today())
+
+	q := purchasequery.PurchaseLinesQuery{TenantID: tenancy.ID(s.tenant.String()),
+		Period: reportperiod.Period{From: day(), To: day()}, Limit: 500}
+	all, err := s.app.Queries.PurchaseLines.Handle(t.Context(), q)
+	if err != nil || len(all.Items) != 2 {
+		t.Fatalf("lines = %v %v", all.Items, err)
+	}
+	q.Limit = 1
+	for i, want := range all.Items {
+		page, err := s.app.Queries.PurchaseLines.Handle(t.Context(), q)
+		if err != nil || len(page.Items) != 1 || page.Items[0] != want || page.HasMore != (i == 0) {
+			t.Fatalf("page %d = %+v %v, want %+v", i, page, err, want)
+		}
+		q.After = purchasequery.PurchaseLinesAfter{At: want.At, ID: uuid.MustParse(want.BillID), Line: want.Line}
+	}
+
+	s.call(t, http.MethodPost, "/bills/"+bill+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong invoice"}, http.StatusOK, nil)
+	if rows = s.rows(t, "/reports/purchase-registers"); len(rows) != 0 {
+		t.Errorf("register %v, want none after the cancel", rows)
+	}
+
+	viewer, err := s.tokens.Verify(s.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noGST := *viewer
+	noGST.Permissions = []string{permission.IdentityPermissions.Reports.Purchase.View}
+	s.tokens["buyer"], s.token = noGST, "buyer"
+	s.call(t, http.MethodGet, "/reports/itc-summaries?from="+today()+"&to="+today(), nil, http.StatusForbidden, nil)
 }
 
 // Packing material sent for job work comes back or is consumed, and the period's ITC-04 file says so.
@@ -176,7 +255,8 @@ func TestComponent_ThePayablesFileHoldsWhatTheListShows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder := purchaseports.ExportBuilders(tablehttp.NewExporter(s.log, time.Now), s.app, s.log)[0]
+	builders := purchaseports.ExportBuilders(tablehttp.NewExporter(s.log, time.Now), s.app, s.log)
+	builder := builders[slices.IndexFunc(builders, func(b tablehttp.Builder) bool { return b.Name == "Payables" })]
 	var file strings.Builder
 	ctx := authn.ActingAs(tenancy.WithID(t.Context(), tenancy.ID(claims.TenantID)), claims)
 	if _, err := builder.Build(ctx, tablehttp.FormatCSV, url.Values{"supplier_id": {supplier}}, &file); err != nil {
@@ -273,6 +353,7 @@ func newStack(t *testing.T, conns int32) *stack {
 		tx: pg.NewTransactor(pool), tokens: tokens{}, log: slog.New(slog.DiscardHandler),
 	}
 	pu := permission.IdentityPermissions.Purchase
+	rp := permission.IdentityPermissions.Reports
 	rank := 0 // the top of the tree: the imports are admin tier only
 	s.tokens[s.token] = tokenclaims.Claims{
 		RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
@@ -281,6 +362,7 @@ func newStack(t *testing.T, conns int32) *stack {
 			pu.Suppliers.Read, pu.Suppliers.Manage, pu.Suppliers.Import, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage, pu.Receipts.Direct,
 			pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record, pu.Payments.Export, pu.Materials.Read, pu.Materials.Manage,
 			pu.JobWork.Read, pu.JobWork.Manage,
+			rp.Purchase.View, rp.Purchase.Export, rp.GST.View, rp.GST.Export,
 		},
 	}
 	neighbours := purchaseservice.Neighbours{
@@ -410,6 +492,25 @@ func (s *stack) get(t *testing.T, path string) map[string]any {
 	var out map[string]any
 	s.call(t, http.MethodGet, path, nil, http.StatusOK, &out)
 	return out
+}
+
+// rows reads today's report at path.
+func (s *stack) rows(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	var out struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	s.call(t, http.MethodGet, path+"?from="+today()+"&to="+today(), nil, http.StatusOK, &out)
+	return out.Rows
+}
+
+func wantCells(t *testing.T, row, want map[string]any) {
+	t.Helper()
+	for k, v := range want {
+		if row[k] != v {
+			t.Errorf("%s = %v, want %v in %v", k, row[k], v, row)
+		}
+	}
 }
 
 func (s *stack) supplier(t *testing.T) string {

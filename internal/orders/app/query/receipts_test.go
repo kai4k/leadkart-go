@@ -47,6 +47,11 @@ type rowsReader struct {
 	askedSort listquery.Sort
 }
 
+// CountReceipts satisfies the reader; no test here counts.
+func (*rowsReader) CountReceipts(context.Context, tenancy.ID, query.ReceiptFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenancy.ID, f query.ReceiptFilter, sort listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	r.asked, r.askedSort = &f, sort
 	return query.ReceiptScan{Rows: r.rows[:min(limit, len(r.rows))], Resume: r.resume}, nil

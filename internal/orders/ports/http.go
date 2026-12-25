@@ -149,6 +149,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
 
 	addExportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
+	addReportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
 
 	// the sales targets live beside the orders (api/v1/sales-targets)
 	AddTargetRoutes(mux, log, a, verifier, stampValidator)

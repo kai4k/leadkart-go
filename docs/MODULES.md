@@ -1,6 +1,6 @@
 # Modules
 
-> **Last updated:** 2026-12-17, from the code on `main` (`internal/*`, `migrations/`, sqlc models).
+> **Last updated:** 2026-12-24, from the code on `main` (`internal/*`, `migrations/`, sqlc models).
 > A map, not the authority: code, then `docs/adr/`, then this page. Update it when a module gains or loses an aggregate, a schema table or an event family.
 
 Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Postgres schema and its own `integrationevents` package. Modules never import each other's layers; they change each other only by integration events (outbox-first, at-least-once, idempotent handlers) and read each other only through query handlers bound in `internal/host/bridges` (ADR 0085). Work another module can refuse is a saga, never a shared transaction (ADR 0086). Every write is audited at the HTTP edge (ADR 0087). Business records are never deleted (ADR 0071).
@@ -93,6 +93,7 @@ The role-based dashboard: composes Today, money, approvals and company-completen
 - **Messaging:** Watermill CQRS event bus per transaction over the watermill-sql outbox and a Forwarder (ADR 0008, 0064, 0067); event schemas are pinned (ADR 0082); dead letters with replay.
 - **Background jobs:** river (ADR 0010); no job deletes business data or the audit trail.
 - **Audit:** `common.audit_log_entry`, written at the edge for every write, including platform staff and impersonation (ADR 0087).
+- **Reports and list exports (ADR 0094):** Orders serves the sales register, GSTR-1 and GSTR-3B (and ITC-04 is a Purchase return); Purchase serves the purchase register, the purchase lines register (Rule 65) and the ITC summary. Report screens are direct `GET`s; every file is `POST …/export`, built by a worker job and downloaded from `GET /api/v1/exports/{id}/file`. A list's file takes the list's own filters; who asked is audited (ADR 0092). `internal/host/export_audit_gate_test.go` lists all 28.
 - **Idempotency:** `X-Command-Id` replays per caller and route (`common.command_idempotency`).
 
 ## Doctrine references

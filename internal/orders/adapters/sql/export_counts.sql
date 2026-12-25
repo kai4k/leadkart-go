@@ -144,3 +144,69 @@ SELECT count(*) FROM (
     AND    (sqlc.narg('issued_from')::timestamptz IS NULL OR i.issued_at >= sqlc.narg('issued_from')::timestamptz)
     AND    (sqlc.narg('issued_to')::timestamptz   IS NULL OR i.issued_at < sqlc.narg('issued_to')::timestamptz)
     LIMIT  sqlc.arg('row_cap')) capped;
+
+-- name: CountQuotationsCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.quotations q
+    WHERE  q.tenant_id = sqlc.arg('tenant_id')
+    AND    (sqlc.arg('state')::text = '' OR q.state = sqlc.arg('state'))
+    AND    (cardinality(sqlc.arg('states')::text[]) = 0 OR q.state = ANY(sqlc.arg('states')::text[]))
+    AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR q.customer_lead_id = sqlc.narg('customer_lead_id'))
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR q.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR q.created_at >= sqlc.narg('placed_from'))
+    AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR q.created_at < sqlc.narg('placed_to'))
+    AND    (sqlc.narg('amount_min')::bigint IS NULL OR q.grand_total_paise >= sqlc.narg('amount_min')::bigint)
+    AND    (sqlc.narg('amount_max')::bigint IS NULL OR q.grand_total_paise <= sqlc.narg('amount_max')::bigint)
+    AND    (sqlc.narg('number_seq')::bigint IS NULL OR q.number_seq = sqlc.narg('number_seq')::bigint)
+    AND    (NOT sqlc.arg('needs_approval')::boolean OR EXISTS (SELECT 1 FROM orders.approval_requests a
+                WHERE a.tenant_id = q.tenant_id AND a.quotation_id = q.id AND a.state = 'pending'))
+    LIMIT  sqlc.arg('row_cap')) capped;
+
+-- name: CountChequesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.cheques
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
+    AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
+    AND    (sqlc.narg('due_by')::date IS NULL OR cheque_date <= sqlc.narg('due_by')::date)
+    AND    (sqlc.narg('dated_after')::date IS NULL OR cheque_date > sqlc.narg('dated_after')::date)
+    AND    (sqlc.narg('amount_min')::bigint IS NULL OR amount_paise >= sqlc.narg('amount_min')::bigint)
+    AND    (sqlc.narg('amount_max')::bigint IS NULL OR amount_paise <= sqlc.narg('amount_max')::bigint)
+    AND    (sqlc.arg('bank_prefix')::text = ''
+            OR (drawee_key COLLATE "C" >= sqlc.arg('bank_prefix')::text AND drawee_key COLLATE "C" < sqlc.arg('bank_prefix')::text || chr(1114111)))
+    AND    (sqlc.arg('number_prefix')::text = ''
+            OR (cheque_number COLLATE "C" >= sqlc.arg('number_prefix')::text AND cheque_number COLLATE "C" < sqlc.arg('number_prefix')::text || chr(1114111)))
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    LIMIT  sqlc.arg('row_cap')) capped;
+
+-- name: CountDepositSlipsCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.deposit_slips s
+    WHERE  s.tenant_id = sqlc.arg('tenant_id')
+    AND    (sqlc.narg('bank_account_ids')::uuid[] IS NULL OR s.bank_account_id = ANY(sqlc.narg('bank_account_ids')::uuid[]))
+    AND    (sqlc.narg('states')::text[] IS NULL OR s.state = ANY(sqlc.narg('states')::text[]))
+    AND    (sqlc.narg('created_from')::timestamptz IS NULL OR s.created_at >= sqlc.narg('created_from')::timestamptz)
+    AND    (sqlc.narg('created_to')::timestamptz IS NULL OR s.created_at < sqlc.narg('created_to')::timestamptz)
+    AND    (sqlc.narg('number_seq')::bigint IS NULL OR s.number_seq = sqlc.narg('number_seq')::bigint)
+    LIMIT  sqlc.arg('row_cap')) capped;
+
+-- name: CountReceiptsCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.receipts
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR status = ANY(sqlc.arg('statuses')::text[]))
+    AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR method = ANY(sqlc.arg('methods')::text[]))
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR COALESCE(customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]), false))
+    AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+    AND    (sqlc.narg('order_id')::uuid IS NULL OR order_id = sqlc.narg('order_id')::uuid)
+    AND    (sqlc.narg('received_from')::date IS NULL OR received_on >= sqlc.narg('received_from')::date)
+    AND    (sqlc.narg('received_to')::date IS NULL OR received_on <= sqlc.narg('received_to')::date)
+    AND    (NOT sqlc.arg('searching')::boolean
+            OR (number_key >= sqlc.arg('number_prefix')::text AND number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+            OR (reference <> '' AND reference_key >= sqlc.arg('reference_prefix')::text AND reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
+            OR COALESCE(customer_lead_id = ANY(sqlc.arg('search_lead_ids')::uuid[]), false))
+    LIMIT  sqlc.arg('row_cap')) capped;

@@ -87,6 +87,7 @@ type Neighbours struct {
 	InvoiceParties orderscommand.InvoicePartiesReader // Identity and CRM: the blocks an invoice freezes
 	BankAccounts   orderscommand.BankAccountReader    // Company settings
 	HeldRows       orderscommand.HeldRowReader        // the Import inbox
+	CompanyGSTIN   ordersquery.CompanyGSTINReader     // Identity: the GSTIN the returns are filed under
 }
 
 // NewApprovalReads is the discount and write-off request reads: the Orders routes and the Home's approvals
@@ -115,6 +116,8 @@ func NewLists(p Platform, n Neighbours) ordersapp.Application {
 				ordersquery.WithTeam(n.Team)),
 			ListInvoices: ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), n.Leads, customers, businessDay,
 				ordersquery.WithClock(now), measure),
+			SalesRegister: ordersquery.NewSalesRegisterHandler(ordersadapters.NewReportReader(pool, tx), n.Leads, n.MemberNames),
+			Gstr1:         ordersquery.NewGstr1Handler(ordersadapters.NewReportReader(pool, tx), n.CompanyGSTIN),
 		},
 	}
 }
@@ -284,6 +287,8 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			GetOrder: ordersquery.NewGetOrderHandler(orders, n.Leads, customers, overriders, ordersquery.WithClock(now),
 				ordersquery.WithGateFacts(ordersadapters.NewGateFacts(pool, tx))),
 			ListOrdersPage:           lists.Queries.ListOrdersPage,
+			SalesRegister:            lists.Queries.SalesRegister,
+			Gstr1:                    lists.Queries.Gstr1,
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithTeam(n.Team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, n.Leads, customers),
 			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, n.Leads),

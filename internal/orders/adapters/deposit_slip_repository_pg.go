@@ -239,21 +239,30 @@ func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenancy
 	})
 }
 
-// ListPage returns the filtered slips newest first after the cursor, each with its cheque count and total.
-func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenancy.ID, filter query.DepositSlipFilter, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+// depositSlipParams binds the filter of the slips list, which its export count shares.
+func depositSlipParams(tenantID tenancy.ID, filter query.DepositSlipFilter, limit int32) (db.ListDepositSlipsFilteredPageParams, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
-		return nil, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
+		return db.ListDepositSlipsFilteredPageParams{}, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
 	}
-	params := db.ListDepositSlipsFilteredPageParams{TenantID: pgconv.PgUUID(tid), RowLimit: int32(limit), //nolint:gosec // a page size
+	params := db.ListDepositSlipsFilteredPageParams{TenantID: pgconv.PgUUID(tid), RowLimit: limit,
 		States: filter.States, NumberSeq: filter.NumberSeq,
 		CreatedFrom: pgconv.PgTimestampPtr(filter.CreatedFrom), CreatedTo: pgconv.PgTimestampPtr(filter.CreatedTo)}
 	for _, raw := range filter.BankAccountIDs {
 		id, perr := uuid.Parse(raw)
 		if perr != nil {
-			return nil, fmt.Errorf("deposit slip repo: parse bank account id: %w", perr)
+			return db.ListDepositSlipsFilteredPageParams{}, fmt.Errorf("deposit slip repo: parse bank account id: %w", perr)
 		}
 		params.BankAccountIds = append(params.BankAccountIds, pgconv.PgUUID(id))
+	}
+	return params, nil
+}
+
+// ListPage returns the filtered slips newest first after the cursor, each with its cheque count and total.
+func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenancy.ID, filter query.DepositSlipFilter, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+	params, err := depositSlipParams(tenantID, filter, int32(limit)) //nolint:gosec // a page size
+	if err != nil {
+		return nil, err
 	}
 	if cursor.ID != "" {
 		cid, perr := uuid.Parse(cursor.ID)

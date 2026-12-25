@@ -50,6 +50,9 @@ func TestChequeSorts_ReadTheirIndex(t *testing.T) {
 	pgtest.Analyze(t, owner, "orders.cheques")
 	var tidText, big string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cs1')::uuid::text, md5('csbig1')::uuid::text`).Scan(&tidText, &big))
+	requireCountReadsIndex(t, "CountChequesCapped", tidText, map[string]any{
+		"state": "", "bank_prefix": "", "number_prefix": "", "restrict_leads": false, "lead_ids": []string{},
+	})
 	rows, err := owner.Query(ctx, `SELECT md5('csc' || (1 + 58 * k))::uuid::text FROM generate_series(0, 4) k`)
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])

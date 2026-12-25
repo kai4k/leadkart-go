@@ -43,6 +43,11 @@ type fakeQuotationReader struct {
 	gotF   query.QuotationListFilter
 }
 
+// CountQuotations satisfies the reader; no test here counts.
+func (*fakeQuotationReader) CountQuotations(context.Context, tenancy.ID, query.QuotationListFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (f *fakeQuotationReader) ListQuotations(_ context.Context, tid tenancy.ID, flt query.QuotationListFilter, _ pagination.Cursor, limit int) ([]query.QuotationView, error) {
 	f.gotTID, f.gotF, f.gotLim = tid, flt, limit
 	return f.rows, f.err

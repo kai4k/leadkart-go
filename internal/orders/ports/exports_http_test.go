@@ -133,9 +133,17 @@ func TestExportReceivables_WalksEveryPage(t *testing.T) {
 // A file built with the whole lead scope is refused at download once the requester loses that scope.
 func TestOrdersExports_DownloadRechecksTheLeadScope(t *testing.T) {
 	t.Parallel()
-	perms := permission.IdentityPermissions.Orders.Orders
+	orders := permission.IdentityPermissions.Orders.Orders
+	quotations := permission.IdentityPermissions.Orders.Quotations
 	log := slog.New(slog.DiscardHandler)
 	for _, b := range ExportBuilders(tablehttp.NewExporter(log, time.Now), exportTestApp(pagedReceivables{after: &[]string{}}), log) {
-		require.ElementsMatch(t, []string{perms.ReadAll, perms.ReadTeam}, b.IfHeld, b.Name)
+		switch b.Name {
+		case "Quotations":
+			require.ElementsMatch(t, []string{quotations.ReadAll, quotations.ReadTeam}, b.IfHeld, b.Name)
+		case "Deposit slips":
+			require.Empty(t, b.IfHeld, b.Name) // slips are not lead scoped
+		default:
+			require.ElementsMatch(t, []string{orders.ReadAll, orders.ReadTeam}, b.IfHeld, b.Name)
+		}
 	}
 }

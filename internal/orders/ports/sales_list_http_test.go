@@ -20,6 +20,11 @@ import (
 // capturingQuotations records the filter the quotation list was read with.
 type capturingQuotations struct{ got *query.QuotationListFilter }
 
+// CountQuotations satisfies the reader; no test here counts.
+func (capturingQuotations) CountQuotations(context.Context, tenancy.ID, query.QuotationListFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (c capturingQuotations) ListQuotations(_ context.Context, _ tenancy.ID, f query.QuotationListFilter, _ pagination.Cursor, _ int) ([]query.QuotationView, error) {
 	*c.got = f
 	return nil, nil

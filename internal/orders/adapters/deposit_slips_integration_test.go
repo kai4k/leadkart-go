@@ -167,6 +167,7 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 		"tenant_id": tid.String(), "has_cursor": true, "cursor_created_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "cursor_id": uuid.NewString(), "row_limit": 51,
 	})
 	requireSlipWalk(t, "unfiltered", tid, st, true, args)
+	requireCountReadsIndex(t, "CountDepositSlipsCapped", tid.String(), map[string]any{})
 }
 
 // The filtered slip page (ADR 0089) walks the same index, every filter only thinning the walk, for a company

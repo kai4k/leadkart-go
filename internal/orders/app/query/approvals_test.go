@@ -218,6 +218,11 @@ func TestApprovalList_AskedDays(t *testing.T) {
 
 type twoCheques struct{ fakeChequeReader }
 
+// CountCheques satisfies the reader; no test here counts.
+func (*twoCheques) CountCheques(context.Context, tenancy.ID, query.ChequeFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (*twoCheques) ListCheques(_ context.Context, tid tenancy.ID, _ query.ChequeFilter, _ pagination.Cursor, _ int) ([]*cheque.Cheque, error) {
 	at := time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)
 	mk := func(back time.Duration) *cheque.Cheque {

@@ -118,3 +118,6 @@ func keepable(v string) bool {
 	_, err := time.Parse(time.DateOnly, v)
 	return err == nil
 }
+
+// Now is the composition root's clock, which stamps a report as it does a file.
+func (e *Exporter) Now() time.Time { return e.now() }
