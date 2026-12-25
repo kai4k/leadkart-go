@@ -38,11 +38,11 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	t.Parallel()
 	tid, id, lead, by, order := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
 	plain := receipt.Recorded{ReceiptID: receipt.ID(id), TenantID: tenancy.ID(tid), Number: "RCT-0007", CustomerLeadID: lead,
-		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: memberid.ID(by)}, At: creditAt}
+		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: memberid.ID(by)}, At: creditAt, ReceivedOn: creditAt}
 	got, err := integrationevents.FromDomainEvent(plain)
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.ReceiptRecordedV2{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, Number: "RCT-0007", CustomerLeadID: lead,
-		AmountPaise: 10000, OnAccountPaise: 4000, RecordedByMembershipID: by, OccurredAtUTC: creditAt}, got)
+		AmountPaise: 10000, OnAccountPaise: 4000, RecordedByMembershipID: by, OccurredAtUTC: creditAt, ReceivedOn: creditAt.Format(time.DateOnly)}, got)
 	require.Equal(t, "orders.receipt_recorded.v2", got.Topic())
 	keys := wireKeys(t, got)
 	require.NotContains(t, keys, "order_id")

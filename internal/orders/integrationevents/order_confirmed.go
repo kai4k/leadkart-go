@@ -37,6 +37,8 @@ type OrderConfirmedV1 struct {
 	// back to quotation voids it if it has not run yet. Optional on the released topic (ADR 0082); Inventory refuses a
 	// confirm without one.
 	ReservationRequestID string `json:"reservation_request_id,omitzero"`
+	// SellerMembershipID is the member the booking counts for.
+	SellerMembershipID string `json:"seller_membership_id,omitzero"`
 }
 
 // TopicOrderConfirmedV1 is the canonical wire alias.

@@ -304,6 +304,7 @@ func buildOrderConfirmed(o *order.Order, actor memberid.ID, now time.Time) (inte
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),
 		ReservationRequestID:    o.ReservationRequestID(),
+		SellerMembershipID:      o.SellerMembershipID().String(),
 	}, nil
 }
 

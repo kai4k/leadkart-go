@@ -31,6 +31,8 @@ type ReceiptRecordedV2 struct {
 	// there is no RecordedByMembershipID (exactly one of the two).
 	RecordedByOperatorPersonID string    `json:"recorded_by_operator_person_id,omitzero"`
 	OccurredAtUTC              time.Time `json:"occurred_at_utc"`
+	// ReceivedOn is the date (YYYY-MM-DD) the money was received, which can be before the recording.
+	ReceivedOn string `json:"received_on,omitzero"`
 }
 
 // TopicReceiptRecordedV2 is the canonical wire alias.

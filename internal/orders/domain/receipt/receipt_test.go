@@ -75,7 +75,8 @@ func TestReceipt_NewKeepsTheRestOnAccount(t *testing.T) {
 	require.False(t, r.IsCancelled())
 	evs := r.PullEvents()
 	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0007", CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: in.By}, At: now}}, evs)
+		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: in.By}, At: now,
+		ReceivedOn: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)}}, evs)
 	require.Empty(t, r.PullEvents(), "drained")
 
 	for name, mutate := range map[string]func(*receipt.NewInput){
@@ -398,7 +399,8 @@ func TestReceipt_NewTransfer(t *testing.T) {
 	require.EqualValues(t, 5000, r.OnAccountPaise())
 	require.Equal(t, "RCT-0012", r.Number())
 	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0012", CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: creditapplication.Author{MembershipID: in.By}, At: now}}, r.PullEvents())
+		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: creditapplication.Author{MembershipID: in.By}, At: now,
+		ReceivedOn: r.ReceivedOn()}}, r.PullEvents())
 
 	for name, mutate := range map[string]func(*receipt.TransferInput){
 		"no source order": func(in *receipt.TransferInput) { in.FromOrderID = "" },

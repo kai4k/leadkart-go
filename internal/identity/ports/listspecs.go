@@ -52,7 +52,7 @@ var activitySpec = &listquery.ListSpec{
 	URLValues: map[string]listquery.Param{
 		"from":               listquery.Instant(),
 		"to":                 listquery.Instant(),
-		activityModuleFilter: listquery.Enum("companysettings", "crm", "dispatch", "documents", "exports", "identity", "imports", "inventory", "notifications", "orders", "people", "platform", "purchase", "tasks"),
+		activityModuleFilter: listquery.Enum("analytics", "companysettings", "crm", "dispatch", "documents", "exports", "identity", "imports", "inventory", "notifications", "orders", "people", "platform", "purchase", "tasks"),
 	},
 }
 

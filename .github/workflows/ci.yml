@@ -220,6 +220,7 @@ jobs:
           - { name: exports,        pkg: ./internal/exports/... }
           - { name: home,           pkg: ./internal/home/... }
           - { name: host,           pkg: ./internal/host/... }
+          - { name: analytics,      pkg: ./internal/analytics/... }
           - { name: cmd-bootstrap,  pkg: ./cmd/bootstrap/... }
           - { name: cmd-mfa-keys,   pkg: ./cmd/mfa-keys/... }
           - { name: cmd-mfa-reset,  pkg: ./cmd/mfa-reset/... }

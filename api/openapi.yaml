@@ -188,6 +188,8 @@ servers:
     description: Local dev
 
 tags:
+  - name: analytics
+    description: Rep activity counts and their targets.
   - name: auth
     description: Login, refresh, logout, password + email change flows
   - name: capabilities
@@ -1915,7 +1917,7 @@ paths:
           description: "Keep the events of these modules (repeated). A write's module is its route's, an event's its action prefix."
           schema:
             type: array
-            items: { type: string, enum: [companysettings, crm, dispatch, documents, exports, identity, imports, inventory, notifications, orders, people, platform, purchase, tasks] }
+            items: { type: string, enum: [analytics, companysettings, crm, dispatch, documents, exports, identity, imports, inventory, notifications, orders, people, platform, purchase, tasks] }
           style: form
           explode: true
         - name: record_id
@@ -17644,6 +17646,68 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/analytics/activity-targets:
+    get:
+      tags: [analytics]
+      summary: The activity-target grid of one month or quarter
+      description: |
+        Members in reporting-forest preorder with their monthly targets and what they achieved, both
+        keyed by metric (`calls`, `connected_calls`, `new_customers`, `collections_paise`,
+        `quotations`, `orders`); a metric with no value is absent. `reports.performance.view` sees the
+        caller only, `view_team` also everyone under them, `tenant.admin` the company. A quarter
+        (`YYYY-Qn`, Indian financial year) sums its three months and cannot be saved.
+      x-required-permissions: [reports.performance.view, reports.performance.view_team]
+      parameters:
+        - { name: period, in: query, required: true, description: 'YYYY-MM or YYYY-Qn.', schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The grid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivityTargetsResponse' }
+        '400': { description: "`invalid_period`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/analytics/activity-targets/{periodId}:
+    put:
+      tags: [analytics]
+      summary: Save a month's activity targets (the grid, all or nothing)
+      description: |
+        Up to 500 members for one month in one transaction. A metric with a value is set, `null`
+        clears it, a metric not named stays. `version` is the row's version when read (0 for none); a
+        plan identical to the stored one changes nothing. Never the caller; otherwise the members
+        under them in the reporting tree, or for `tenant.admin` every member they strictly outrank.
+        Answers `200` with the grid of the month, or `204` when the caller may not read it.
+      x-required-permissions: [analytics.activity_targets.manage]
+      parameters:
+        - { name: periodId, in: path, required: true, description: 'The month, YYYY-MM.', schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetActivityTargetsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The grid of that month
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivityTargetsResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_period`, `invalid_membership_id`, `invalid_body`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`self_modification_forbidden`, or the tenant scope is read-only", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`member_not_found` (the body names the `membership_id`); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict` (the body names the `membership_id` and `current_version`); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_target_plan` (unknown metric, negative value, a member twice), `too_many_plans`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -18500,8 +18564,8 @@ components:
         current_version:
           type: integer
           format: int64
-          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`) and `409 target_version_conflict` (the stored version of the sales-target plan named by `membership_id`). Absent everywhere else.'
-        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves: the member whose plan is at fault.' }
+          description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`) and `409 target_version_conflict` (the stored version of the sales-target plan named by `membership_id`) and `409 version_conflict` of `PUT /analytics/activity-targets/{periodId}` (the stored version of the plan named by `membership_id`). Absent everywhere else.'
+        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves, and `404 member_not_found` and `409 version_conflict` of `PUT /analytics/activity-targets/{periodId}`: the member whose plan is at fault.' }
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
@@ -24005,6 +24069,41 @@ components:
         lines: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/SetSalesTargetLine' }, description: 'Replaces the product lines; omitted keeps them.' }
         expected_version: { type: integer, minimum: 0 }
 
+    ActivityTargetsResponse:
+      type: object
+      required: [period, months, members]
+      properties:
+        period: { type: string }
+        months: { type: array, items: { type: string } }
+        members: { type: array, items: { $ref: '#/components/schemas/ActivityTargetsMember' } }
+    ActivityTargetsMember:
+      type: object
+      required: [membership_id, name, reports_to, depth, can_set, version, targets, achieved]
+      properties:
+        membership_id: { type: string, format: uuid }
+        name: { type: string }
+        reports_to: { type: string, description: 'Empty at the top of the tree.' }
+        depth: { type: integer }
+        can_set: { type: boolean }
+        version: { type: integer }
+        targets: { type: object, additionalProperties: { type: integer, format: int64 } }
+        achieved: { type: object, additionalProperties: { type: integer, format: int64 } }
+    SetActivityTargetsRequest:
+      type: object
+      additionalProperties: false
+      required: [plans]
+      properties:
+        plans:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [membership_id, version, targets]
+            properties:
+              membership_id: { type: string, format: uuid }
+              version: { type: integer, minimum: 0 }
+              targets: { type: object, additionalProperties: { type: [integer, 'null'], format: int64, minimum: 0 } }
     SetSalesTargetsRequest:
       type: object
       required: [plans]

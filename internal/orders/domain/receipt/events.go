@@ -32,6 +32,8 @@ type Recorded struct {
 	// author. Empty for a receipt that is not for an order.
 	Actor memberid.ID
 	At    time.Time
+	// ReceivedOn is the calendar date the money was received.
+	ReceivedOn time.Time
 }
 
 func (Recorded) isReceiptEvent() {}

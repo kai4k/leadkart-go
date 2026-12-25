@@ -5,6 +5,8 @@ package host
 
 import (
 	"context"
+	analyticsapp "github.com/leadkart/leadkart-go/internal/analytics/app"
+	analyticsports "github.com/leadkart/leadkart-go/internal/analytics/ports"
 	"log/slog"
 	"net/http"
 	"time"
@@ -122,6 +124,9 @@ func NewServer(
 	if cfg.purchase != nil {
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter, asks)
 	}
+	if cfg.analytics != nil {
+		analyticsports.AddRoutes(mux, log, *cfg.analytics, verifier, validator)
+	}
 	if cfg.people != nil {
 		peopleports.AddRoutes(mux, log, *cfg.people, verifier, validator)
 	}
@@ -183,6 +188,7 @@ type serverConfig struct {
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
 	people      *peopleapp.Application
+	analytics   *analyticsapp.Application
 	documents   *documentsapp.Application
 	exports     *exportsapp.Application
 	bulkBudget  bulkimporthttp.Limiter
@@ -223,6 +229,11 @@ func WithExports(a exportsapp.Application) ServerOption {
 // test servers that build the tree without it stay as they are.
 func WithImports(a importsapp.Application) ServerOption {
 	return func(c *serverConfig) { c.imports = &a }
+}
+
+// WithAnalytics serves the analytics module (activity targets). An option, like Purchase.
+func WithAnalytics(a analyticsapp.Application) ServerOption {
+	return func(c *serverConfig) { c.analytics = &a }
 }
 
 // WithPeople serves the people module (workday rules and holidays). An option, like Purchase.

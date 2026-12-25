@@ -42,6 +42,8 @@ var tenantOwningSchemas = map[string]bool{
 	"companysettings": true,
 	// people (roadmap P-1): workday rules and holidays, tenant-scoped, RLS + FORCE.
 	"people": true,
+	// analytics (PBI-32): activity facts and targets, tenant-scoped, RLS + FORCE.
+	"analytics": true,
 	// imports (ADR 0080): the import log and its chunk ledger, both tenant-scoped, RLS + FORCE.
 	"imports":   true,
 	"documents": true,
