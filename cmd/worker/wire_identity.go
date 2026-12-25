@@ -1,21 +1,25 @@
 // wire_identity.go — the worker side of the Identity module: the subscribers that keep sessions and
-// security stamps honest, the hand-over results, and the phantom failed-login purge.
+// security stamps honest, the hand-over results, the phantom failed-login purge and the daily retention
+// purge.
 package main
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/jobs"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identityjobs "github.com/leadkart/leadkart-go/internal/identity/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
 )
 
-// wireIdentity wires Identity's subscribers and its purge job. signingKey is the server secret the
+// wireIdentity wires Identity's subscribers and its purge jobs. signingKey is the server secret the
 // phantom lockout repository is built with (the purge never touches a key; it deletes by age);
 // results is the hand-over results subscriber the hand-over wiring built.
 func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, results *subscribers.HandoverResults) (moduleWiring, error) {
@@ -34,6 +38,14 @@ func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, resu
 		AlsoPurging(deviceCounts).AlsoPurging(deviceCounts.TrustPurger())); err != nil {
 		return moduleWiring{}, fmt.Errorf("register login phantom purge worker: %w", err)
 	}
+	// Inbox dedup rows and dead sessions' tokens are technical copies (not business data, ADR 0071):
+	// without this they grow for ever.
+	if err := river.AddWorkerSafely(workers, jobs.NewRetentionPurgeWorker(logger, time.Now,
+		func(ctx context.Context, now time.Time) (int, error) { return messaging.PurgeInbox(ctx, pool, now) },
+		subWiring.Families.PurgeDeadTokens,
+	)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register retention purge worker: %w", err)
+	}
 	return moduleWiring{
 		handlers: handlers,
 		periodics: []*river.PeriodicJob{
@@ -44,6 +56,7 @@ func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, resu
 				},
 				&river.PeriodicJobOpts{RunOnStart: false},
 			),
+			jobs.RetentionPurgePeriodicJob(),
 		},
 	}, nil
 }

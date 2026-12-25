@@ -81,8 +81,8 @@ func (f Fact) Validate() error {
 type Store interface {
 	// AddMany inserts the facts; one already stored is left as it is.
 	AddMany(ctx context.Context, tenantID tenancy.ID, facts []Fact) error
-	// ListByWindow returns every fact, of any date, that shares a ref or party id with a fact in [from, to):
-	// the whole history the fold needs to count that window.
+	// ListByWindow returns the facts in [from, to), and the facts of any date sharing a ref or party id
+	// with them that [Tally] looks up: all it needs to count that window.
 	ListByWindow(ctx context.Context, tenantID tenancy.ID, from, to time.Time) ([]Fact, error)
 	// CountOpenOverdue counts each member's follow-ups that are neither done nor cancelled and were due
 	// before asOf; a member with none is absent.

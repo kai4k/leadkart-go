@@ -10,6 +10,7 @@
 #   2. Copy this file, caddy/ and postgres/ to /opt/leadkart/
 #   2b. Point PUBLIC_HOST's DNS A record at the host; ports 80 and 443 open (Caddy gets the certificate).
 #   3. docker compose -f compose.prod.yml --env-file /etc/leadkart/.env up -d
+#   4. After each later deploy, remove old images: docs/deploy/production-checklist.md item 15.
 #
 # Startup order (orchestrated by depends_on + healthcheck conditions):
 #   postgres → redis → migrate (applies migrations as owner, exits)
@@ -341,6 +342,8 @@ services:
       LEADKART_JWT__SIGNING_KEY: "${JWT_SIGNING_KEY}"
       LEADKART_REFRESH__ABSOLUTE_TTL: "336h"
       LEADKART_ENV: "production"
+      # Under the 512M limit, so the collector works harder before the kernel kills the worker.
+      GOMEMLIMIT: "${WORKER_GOMEMLIMIT:-450MiB}"
       # REQUIRED in production (config.Validate, ADR 0091): the S3 bucket of the documents, in an
       # Indian region, with Object Lock in compliance mode for 8 years (checked at start-up).
       LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:?set to the S3 host, e.g. s3.ap-south-1.amazonaws.com}"
