@@ -282,6 +282,6 @@ func invoiceIssued(inv *invoice.Invoice, o *order.Order) (integrationevents.Invo
 		TenantIDClaim: tid, InvoiceID: inv.ID().String(), OrderID: o.ID().String(),
 		CustomerLeadID: o.CustomerLeadID().String(), Number: inv.Number().String(), GrandTotalPaise: inv.GrandTotalPaise(),
 		IssuedAtUTC: inv.IssuedAt().UTC(), IssuedByMembershipID: issuer.MembershipID.String(), IssuedByOperatorPersonID: issuer.OperatorPersonID,
-		EwayValuePaise: inv.EwayValuePaise(),
+		EwayValuePaise: inv.EwayValuePaise(), TaxablePaise: inv.SubtotalPaise(),
 	}, nil
 }

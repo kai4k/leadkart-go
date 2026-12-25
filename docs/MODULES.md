@@ -22,6 +22,7 @@ Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Post
 | Imports | `imports` | importlog, inbox | 1 | — |
 | Documents | `documents` | — | — | — |
 | People | `people` | workdaypolicy, holiday | 4 | — |
+| Analytics | `analytics` | activitytarget (and the insert-only `facts` projection) | — (consumer only) | — |
 | Home | — (reads only) | — | — | — |
 
 Shared building blocks live in `internal/common/` (commerce policy registry, `expiry` business day, GST tax, money, pagination, outbox and messaging, Transactor and RLS, VOs such as GSTIN, PAN, drug licence, postal address). `shared.product_category_gst_defaults` is the one shared reference table.
@@ -33,6 +34,10 @@ Companies (tenants: Pending, Active, Suspended), people, memberships (Active, In
 ## People (`internal/people`, ADR 0095)
 
 The company's working days: workday rules (start time, late grace, half and full day, weekly offs; one row per company, defaults until saved) and the holiday calendar. Holidays are deactivated, never deleted. Tables: `workday_policy`, `holidays`.
+
+## Analytics (`internal/analytics`, ADR 0096)
+
+Rep activity per member per day (PBI-32), built from other modules' integration events only, and monthly activity targets set in a grid. Tables: `facts`, `activity_targets`.
 
 ## Company settings (`internal/companysettings`, ADR 0070)
 

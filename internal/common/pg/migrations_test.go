@@ -404,7 +404,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 	// The Go side (pg.TablePrivilegeExceptions / SchemaTablePrivileges, read by
 	// the start-up check) must say the same.
 	dml := []string{"SELECT", "INSERT", "UPDATE", "DELETE"}
-	wantSchemaPrivs := map[string][]string{"shared": {"SELECT"}}
+	wantSchemaPrivs := map[string][]string{"shared": {"SELECT"}, "analytics": {"SELECT", "INSERT"}}
 	wantTableExceptions := map[string][]string{
 		"common.audit_log_entry":           {"SELECT", "INSERT"},
 		"common.admin_impersonation_audit": {"SELECT", "INSERT"},
@@ -442,6 +442,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"people.workday_policies":           {"SELECT", "INSERT", "UPDATE"},
 		"people.attendance_days":            {"SELECT", "INSERT", "UPDATE"},
 		"people.holidays":                   {"SELECT", "INSERT", "UPDATE"},
+		"analytics.activity_targets":        {"SELECT", "INSERT", "UPDATE"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)
 		"orders.opening_receivables": {"SELECT", "INSERT", "UPDATE"},
@@ -837,7 +838,8 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	// both start-up repair messages and the production checklist name.
 	for _, name := range append([]string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
 		"20261130060002_purchase_grants.sql", "20261207020003_imports_grants.sql",
-		"20261231700002_exports_grants.sql", "20261231900012_people_grants.sql"}, pg.PrivilegeRevokingMigrations()...) {
+		"20261231700002_exports_grants.sql", "20261231900012_people_grants.sql",
+		"20261231900201_analytics_grants.sql"}, pg.PrivilegeRevokingMigrations()...) {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)

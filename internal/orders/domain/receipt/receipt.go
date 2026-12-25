@@ -272,7 +272,7 @@ func base(id ID, tid tenancy.ID, seq int64, customer string, amount int64, recei
 
 func (r *Receipt) recordedEvent(actor memberid.ID) Recorded {
 	return Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
-		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, Actor: actor, At: r.createdAt}
+		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, Actor: actor, At: r.createdAt, ReceivedOn: r.receivedOn}
 }
 
 // HoldEarmark moves a pending receipt to held (the order accepted it as its token) and reports whether it moved;

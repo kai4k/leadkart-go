@@ -291,6 +291,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 			WithPurchase(importing.Purchase),
 			WithImports(importing.Imports),
 			WithPeople(WirePeople(deps)),
+			WithAnalytics(WireAnalytics(deps)),
 			documents,
 			exports,
 			WithBulkImports(wiring.BulkImport))),

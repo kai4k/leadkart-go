@@ -120,6 +120,11 @@ func NewTargetPeople(tx *pg.Transactor) TargetPeople {
 	}
 }
 
+// NewActivityMembers binds the activity targets' members to Identity's people.
+func NewActivityMembers(tx *pg.Transactor) ActivityMembers {
+	return ActivityMembers{People: identityquery.NewTargetPeopleHandler(identityadapters.NewMemberRolesPG(tx.Pool(), tx))}
+}
+
 // NewTargetProducts binds the sales targets' products to Inventory's names.
 func NewTargetProducts(tx *pg.Transactor) TargetProducts {
 	return TargetProducts{Query: inventoryquery.NewProductNamesHandler(inventoryadapters.NewProductFactsReader(tx.Pool(), tx))}

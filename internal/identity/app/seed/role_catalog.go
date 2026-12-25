@@ -152,7 +152,10 @@ func DefaultRoleCatalog() []RoleSpec {
 	ordersTeamScope := []string{p.Orders.Quotations.ReadTeam, p.Orders.Orders.ReadTeam}
 	// Team Lead, Sales Manager and Senior Manager set the monthly sales targets of the members
 	// under them (never their own); Owner and the administrators hold it through tenant.admin.
-	targetsSet := []string{p.Orders.Targets.Manage}
+	targetsSet := []string{p.Orders.Targets.Manage, p.Analytics.ActivityTargets.Manage}
+	// every rep reads their own activity; whoever leads a team also reads the team's
+	activityOwn := []string{p.Reports.Performance.View}
+	activityTeam := []string{p.Reports.Performance.View, p.Reports.Performance.ViewTeam}
 	// accountsRead: the accounts function sees every order, payment and invoice (V2).
 	accountsRead := []string{
 		p.Orders.Orders.Read, p.Orders.Orders.ReadAll,
@@ -253,13 +256,13 @@ func DefaultRoleCatalog() []RoleSpec {
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
 				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discountApprover, purchaseView, marketplaceRead,
-				reportsSalesFull, exportsSalesChain),
+				reportsSalesFull, exportsSalesChain, activityTeam),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discountApprover, marketplaceRead,
-				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage}),
+				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage}, activityTeam),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
@@ -295,7 +298,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			// a team lead also sells, and manages at least what its reports can (ADR 0076 section 3.2)
 			Name:           role.SystemRoles.Tenant.TeamLead,
 			HierarchyLevel: role.HierarchyLevelTeamLead,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discountApprover, reportsSalesView),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discountApprover, reportsSalesView, activityTeam),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.OfficeExecutive,
@@ -305,7 +308,7 @@ func DefaultRoleCatalog() []RoleSpec {
 		{
 			Name:           role.SystemRoles.Tenant.SalesExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
-			Permissions:    slices.Concat(tasksMember, ordersExec, crmExec, reportsSalesView),
+			Permissions:    slices.Concat(tasksMember, ordersExec, crmExec, reportsSalesView, activityOwn),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.PurchaseExecutive,

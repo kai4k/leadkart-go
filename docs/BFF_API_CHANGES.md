@@ -2,6 +2,13 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Activity targets (PBI-32)
+
+- New: `GET /api/v1/analytics/activity-targets?period=YYYY-MM|YYYY-Qn` (`reports.performance.view` or `view_team`): `{period, months, members[{membership_id, name, reports_to, depth, can_set, version, targets, achieved}]}`. A quarter is the Indian financial year (Q1 is April to June) and read-only (`version` 0, `can_set` false).
+- New: `PUT /api/v1/analytics/activity-targets/{periodId}` (`analytics.activity_targets.manage`), body `{plans:[{membership_id, version, targets:{metric: int|null}}]}`, at most 500 plans: 200 with the grid (204 if the caller cannot read it).
+- Metrics: `calls`, `connected_calls`, `new_customers`, `collections_paise`, `quotations`, `orders`.
+- Codes: `invalid_period`, `invalid_membership_id`, `invalid_body` (400), `self_modification_forbidden` (403), `member_not_found` (404), `version_conflict` (409, with `current_version`), `invalid_target_plan`, `too_many_plans` (422).
+
 ## People attendance (PBI-29)
 
 - New: `GET /api/v1/people/attendance-days/me`, `POST /api/v1/people/attendance-day-starts` and `.../attendance-day-ends` (`{note?}`, both answer the today read, not 201/204), `GET .../attendance-days` (cursor list, `date:desc` default) and `GET .../attendance-days/{dayId}`.

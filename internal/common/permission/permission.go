@@ -356,7 +356,19 @@ type homeDataCompletenessPermissions struct{ View string }
 type reportsGroupPermissions struct{ View, Export string }
 
 // reportsPermissions are the report families. GST answers the whole company.
-type reportsPermissions struct{ Sales, GST, Purchase reportsGroupPermissions }
+type reportsPermissions struct {
+	Sales, GST, Purchase reportsGroupPermissions
+	Performance          performanceReportsPermissions
+}
+
+// performanceReportsPermissions: View reads the caller's own activity and targets, ViewTeam also
+// those of everyone under them in the reporting tree.
+type performanceReportsPermissions struct{ View, ViewTeam string }
+
+// analyticsPermissions: Manage sets the monthly activity targets of the members under the caller.
+type analyticsPermissions struct{ ActivityTargets activityTargetsPermissions }
+
+type activityTargetsPermissions struct{ Manage string }
 
 // homePermissions groups the Home's own reads (the summary needs none: each widget carries its app's).
 type homePermissions struct {
@@ -434,6 +446,9 @@ var IdentityPermissions = struct {
 
 	// Reports: who reads and who takes out each report family (ADR 0092).
 	Reports reportsPermissions
+
+	// Analytics: rep activity and its targets.
+	Analytics analyticsPermissions
 
 	// The Home: what the company's data misses (workbook importer Task 12).
 	Home homePermissions
@@ -640,10 +655,13 @@ var IdentityPermissions = struct {
 	},
 
 	Reports: reportsPermissions{
-		Sales:    reportsGroupPermissions{View: "reports.sales.view", Export: "reports.sales.export"},
-		GST:      reportsGroupPermissions{View: "reports.gst.view", Export: "reports.gst.export"},
-		Purchase: reportsGroupPermissions{View: "reports.purchase.view", Export: "reports.purchase.export"},
+		Sales:       reportsGroupPermissions{View: "reports.sales.view", Export: "reports.sales.export"},
+		GST:         reportsGroupPermissions{View: "reports.gst.view", Export: "reports.gst.export"},
+		Purchase:    reportsGroupPermissions{View: "reports.purchase.view", Export: "reports.purchase.export"},
+		Performance: performanceReportsPermissions{View: "reports.performance.view", ViewTeam: "reports.performance.view_team"},
 	},
+
+	Analytics: analyticsPermissions{ActivityTargets: activityTargetsPermissions{Manage: "analytics.activity_targets.manage"}},
 
 	People: peoplePermissions{
 		Attendance: peopleAttendancePermissions{
@@ -741,6 +759,7 @@ func allNames() []string {
 		// Reports and list export (ADR 0092).
 		p.Reports.Sales.View, p.Reports.Sales.Export, p.Reports.GST.View, p.Reports.GST.Export,
 		p.Reports.Purchase.View, p.Reports.Purchase.Export,
+		p.Reports.Performance.View, p.Reports.Performance.ViewTeam, p.Analytics.ActivityTargets.Manage,
 		p.Orders.Quotations.Export, p.Orders.Orders.Export, p.Orders.Payments.Export, p.Orders.Invoices.Export,
 		p.Purchase.Suppliers.Export, p.Purchase.Orders.Export, p.Purchase.Bills.Export, p.Purchase.Payments.Export,
 		p.Purchase.Materials.Export, p.Purchase.JobWork.Export,

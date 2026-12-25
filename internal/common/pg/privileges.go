@@ -57,7 +57,7 @@ func PrivilegeRevokingMigrations() []string { return slices.Clone(privilegeRevok
 // own init migration carries the grants, see that migration's header).
 func ApplicationSchemas() []string {
 	return []string{"app", "common", "identity", "platform", "crm", "inventory",
-		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports", "documents", "exports", "people"}
+		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports", "documents", "exports", "people", "analytics"}
 }
 
 // DefaultTablePrivileges are what the application holds on a table unless the
@@ -68,7 +68,8 @@ func DefaultTablePrivileges() []string { return []string{"SELECT", "INSERT", "UP
 // default, whatever tables they hold now or later (the migration sets default
 // privileges for the schema). `shared` is reference data, read-only for tenants.
 func SchemaTablePrivileges() map[string][]string {
-	return map[string][]string{"shared": {"SELECT"}}
+	// analytics facts are an insert-only projection (PBI-32).
+	return map[string][]string{"shared": {"SELECT"}, "analytics": {"SELECT", "INSERT"}}
 }
 
 // TablePrivilegeExceptions lists single tables that get FEWER privileges than
@@ -118,6 +119,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"people.workday_policies": {"SELECT", "INSERT", "UPDATE"},
 		"people.holidays":         {"SELECT", "INSERT", "UPDATE"},
 		"people.attendance_days":  {"SELECT", "INSERT", "UPDATE"},
+		// An activity target is replaced, never deleted.
+		"analytics.activity_targets": {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).
@@ -376,7 +379,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 	if found {
 		return fmt.Errorf("pg: database role %q lacks %s: the grants migration (20260606000001_application_role_grants) did not reach this role "+
 			"(it is a no-op when the role does not exist yet, goose records it as applied and will not run it again, and `migrate up` re-applies only River's grants). "+
-			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql, 20261230010002_documents_grants.sql, 20261231700002_exports_grants.sql, 20261231900012_people_grants.sql) "+
+			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql, 20261230010002_documents_grants.sql, 20261231700002_exports_grants.sql, 20261231900012_people_grants.sql, 20261231900201_analytics_grants.sql) "+
 			"and of the later migrations that take privileges away again ("+strings.Join(privilegeRevokingMigrations, ", ")+") by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)

@@ -8,6 +8,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AnalyticsActivityTarget struct {
+	TenantID              pgtype.UUID
+	MembershipID          pgtype.UUID
+	Period                string
+	Targets               []byte
+	Version               int32
+	CreatedByMembershipID pgtype.UUID
+	UpdatedByMembershipID pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
+// no-author: event-fed projection (w4 design §6), no human author
+type AnalyticsFact struct {
+	TenantID   pgtype.UUID
+	Kind       string
+	Key        string
+	At         pgtype.Timestamptz
+	MemberID   pgtype.UUID
+	RefID      pgtype.UUID
+	PartyID    pgtype.UUID
+	Amount     int64
+	Detail     string
+	RecordedAt pgtype.Timestamptz
+}
+
 // Per-request operator impersonation activity. Indexed on operator + target tenant for forensic queries. Append-only and kept forever (ADR 0071).
 type CommonAdminImpersonationAudit struct {
 	ID             pgtype.UUID

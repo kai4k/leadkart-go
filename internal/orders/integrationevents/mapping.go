@@ -3,6 +3,7 @@ package integrationevents
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -45,10 +46,19 @@ func FromDomainEvent(d any) (Event, error) {
 		return nil, nil //nolint:nilnil // intentional suppression — enriched events (OrderConfirmedV1/OrderPackedV1) emitted directly by the command
 
 	// ----- Quotation --------------------------------------------------------
-	// Quotation lifecycle is intra-module (no cross-module consumer yet) — the
-	// Order side reads the approved quotation directly at Order creation.
-	case quotation.CreatedEvent, quotation.RevisedEvent,
-		quotation.ApprovedEvent, quotation.RejectedEvent:
+	// Only the making of a quotation leaves the module; the Order side reads the approved
+	// quotation directly at Order creation.
+	case quotation.CreatedEvent:
+		tid, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		return QuotationCreatedV1{
+			QuotationID: e.QuotationID.String(), TenantIDClaim: tid, CustomerLeadID: e.CustomerLeadID.String(),
+			CreatedByMembershipID: e.CreatedByMembershipID.String(), CreatedAtUTC: e.CreatedAt.UTC(),
+		}, nil
+
+	case quotation.RevisedEvent, quotation.ApprovedEvent, quotation.RejectedEvent:
 		return nil, nil //nolint:nilnil // intentional suppression — quotation lifecycle is intra-module
 
 	// ----- Target plan -------------------------------------------------------
@@ -262,7 +272,8 @@ func receiptRecorded(e receipt.Recorded) (Event, error) {
 	}
 	return ReceiptRecordedV2{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), Number: e.Number, CustomerLeadID: e.CustomerLeadID,
 		AmountPaise: e.AmountPaise, OnAccountPaise: e.OnAccountPaise, OrderID: e.OrderID, FromOrderID: e.FromOrderID,
-		ByMembershipID: e.Actor.String(), RecordedByMembershipID: e.By.MembershipID.String(), RecordedByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC()}, nil
+		ByMembershipID: e.Actor.String(), RecordedByMembershipID: e.By.MembershipID.String(), RecordedByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC(),
+		ReceivedOn: e.ReceivedOn.Format(time.DateOnly)}, nil
 }
 
 // receiptCancelled maps a cancel. by_membership_id is the actor the order's step moves the order with (required: a

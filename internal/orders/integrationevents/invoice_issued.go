@@ -23,6 +23,8 @@ type InvoiceIssuedV1 struct {
 	IssuedByMembershipID     string    `json:"issued_by_membership_id,omitzero"`
 	IssuedByOperatorPersonID string    `json:"issued_by_operator_person_id,omitzero"`
 	EwayValuePaise           int64     `json:"eway_value_paise,omitzero"`
+	// TaxablePaise is the value before tax.
+	TaxablePaise int64 `json:"taxable_paise,omitzero"`
 }
 
 // TopicInvoiceIssuedV1 is the canonical wire alias.

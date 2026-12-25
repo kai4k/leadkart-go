@@ -1738,6 +1738,7 @@ orders.invoice_issued.v1 issued_by_membership_id string optional
 orders.invoice_issued.v1 issued_by_operator_person_id string optional
 orders.invoice_issued.v1 number string required
 orders.invoice_issued.v1 order_id string required
+orders.invoice_issued.v1 taxable_paise integer optional
 orders.invoice_issued.v1 tenant_id string required
 orders.invoice_overdue.v1 $ object required
 orders.invoice_overdue.v1 bill_date string optional
@@ -1846,6 +1847,7 @@ orders.order_confirmed.v1 items[].sku string required
 orders.order_confirmed.v1 items[].unit_sale_paise integer required
 orders.order_confirmed.v1 order_id string required
 orders.order_confirmed.v1 reservation_request_id string optional
+orders.order_confirmed.v1 seller_membership_id string optional
 orders.order_confirmed.v1 tenant_id string required
 orders.order_dispatch_refused.v1 $ object required
 orders.order_dispatch_refused.v1 attempt_id string required
@@ -1935,6 +1937,12 @@ orders.order_token_refused.v1 reason string required
 orders.order_token_refused.v1 receipt_id string required
 orders.order_token_refused.v1 refused_at_utc string required
 orders.order_token_refused.v1 tenant_id string required
+orders.quotation_created.v1 $ object required
+orders.quotation_created.v1 created_at_utc string required
+orders.quotation_created.v1 created_by_membership_id string required
+orders.quotation_created.v1 customer_lead_id string required
+orders.quotation_created.v1 quotation_id string required
+orders.quotation_created.v1 tenant_id string required
 orders.receipt_cancelled.v1 $ object required
 orders.receipt_cancelled.v1 by_membership_id string required
 orders.receipt_cancelled.v1 cancelled_by_membership_id string optional
@@ -1963,6 +1971,7 @@ orders.receipt_recorded.v2 occurred_at_utc string required
 orders.receipt_recorded.v2 on_account_paise integer required
 orders.receipt_recorded.v2 order_id string optional
 orders.receipt_recorded.v2 receipt_id string required
+orders.receipt_recorded.v2 received_on string optional
 orders.receipt_recorded.v2 recorded_by_membership_id string optional
 orders.receipt_recorded.v2 recorded_by_operator_person_id string optional
 orders.receipt_recorded.v2 tenant_id string required
