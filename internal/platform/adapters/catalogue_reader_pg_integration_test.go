@@ -95,6 +95,16 @@ func TestCatalogueReader_TierAndDiscountRuleWrites(t *testing.T) {
 	ctx := t.Context()
 	by := unverifiedcontact.MembershipID(uuid.NewString())
 
+	seeded, err := reader.ListTiers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range seeded {
+		if want := map[string]int64{"standard": 5000, "priority": 7500, "premium": 10000}[v.Code]; v.BasePricePaisa != want {
+			t.Errorf("seeded %s price = %d, want %d", v.Code, v.BasePricePaisa, want)
+		}
+	}
+
 	if err := reader.SetTier(ctx, platformlead.TierStandard, 5, 45000, by, nowUTC()); err != nil {
 		t.Fatal(err)
 	}
