@@ -45,6 +45,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900007_orders_schemes.sql",
 	"20261231900009_inventory_stock_change_requests_grants.sql",
 	"20261231900031_inventory_stock_counts_grants.sql",
+	"20261231900044_platform_tenant_customer_phones.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -186,6 +187,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"crm.lead_purchase_links": {"SELECT", "INSERT"},
 		// A bulk contact upload is its import log and its one approval: never deleted (marketplace 11).
 		"platform.contact_uploads": {"SELECT", "INSERT", "UPDATE"},
+		// A company's customer phone is corrected in place by CRM lead, never deleted (PBI-19).
+		"platform.tenant_customer_phones": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 
