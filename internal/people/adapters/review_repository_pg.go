@@ -138,7 +138,7 @@ func (r *ReviewRepository) List(ctx context.Context, in query.ListReviewsQuery) 
 				after = pgconv.PgDate(in.Cursor.SortValue)
 			}
 			return r.q.WithTx(tx).ListPerformanceReviews(ctx, db.ListPerformanceReviewsParams{
-				TenantID: pgconv.PgUUID(tid), Members: memberFilter(in.Members), SharedOnly: in.SharedOnly, State: state, Month: month,
+				TenantID: pgconv.PgUUID(tid), Members: memberFilter(in.Members), Viewer: optionalUUID(in.Viewer), State: state, Month: month,
 				AfterMonth: after, AfterID: optionalUUID(in.Cursor.ID), PageSize: limit,
 			})
 		},

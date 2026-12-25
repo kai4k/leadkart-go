@@ -2717,3 +2717,9 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
   `worked_minutes`, `late`, `report_state?`, `report_mode`.
 - New `widgets.today` kinds, each with `subject.items` = how many are waiting: `leave_requests_to_decide`,
   `attendance_corrections_to_decide`, `daily_reports_to_review`, `tasks_to_review`.
+
+## 5zze. Task series and review write rules (PBI-31)
+
+- `PATCH tasks/series/{id}` and `.../pause|resume`: 403 `forbidden` unless the caller created the series, or holds reassign reach over an assignee other than themselves.
+- A task approve or return by whoever submitted it is 403 `self_decision`; reassigning an `in_review` task puts it back to `in_progress`.
+- Performance reviews: a draft is visible only to its reviewer (list, one review; the board keeps `state: draft` without `review_id`/`rating`); edit and share by anyone else are 403 `not_reviewer`.

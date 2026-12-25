@@ -655,6 +655,10 @@ func (w *WorkItem) ReassignInBatchAs(newAssigneeID, reassignedByID, actOperatorI
 		return nil // idempotent
 	}
 	previous := w.assignedToMembershipID
+	// a submission belongs to whoever made it; the new holder starts over
+	if w.state == StateInReview {
+		w.state = StateInProgress
+	}
 	w.assignedToMembershipID = newAssigneeID
 	// The reassigner becomes the assigner (review G4 scope I-2): the previous holder, who may also
 	// have been the assigner of a self-assigned task, loses "assigned by me" with the task, while

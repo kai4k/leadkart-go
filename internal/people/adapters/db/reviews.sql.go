@@ -137,7 +137,7 @@ SELECT id, tenant_id, membership_id, period_month, reviewer_membership_id, ratin
 FROM people.performance_reviews
 WHERE tenant_id = $1
   AND ($2::uuid[] IS NULL OR membership_id = ANY ($2::uuid[]))
-  AND (NOT $3::boolean OR state <> 'draft')
+  AND (state <> 'draft' OR reviewer_membership_id = $3::uuid)
   AND ($4::text IS NULL OR state = $4::text)
   AND ($5::date IS NULL OR period_month = $5::date)
   AND ($6::date IS NULL
@@ -149,7 +149,7 @@ LIMIT $8
 type ListPerformanceReviewsParams struct {
 	TenantID   pgtype.UUID
 	Members    []pgtype.UUID
-	SharedOnly bool
+	Viewer     pgtype.UUID
 	State      *string
 	Month      pgtype.Date
 	AfterMonth pgtype.Date
@@ -161,7 +161,7 @@ func (q *Queries) ListPerformanceReviews(ctx context.Context, arg ListPerformanc
 	rows, err := q.db.Query(ctx, listPerformanceReviews,
 		arg.TenantID,
 		arg.Members,
-		arg.SharedOnly,
+		arg.Viewer,
 		arg.State,
 		arg.Month,
 		arg.AfterMonth,

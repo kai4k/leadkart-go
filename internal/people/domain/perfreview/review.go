@@ -40,6 +40,7 @@ var (
 	ErrAcknowledged   = errors.New("performance review: an acknowledged review does not change")
 	ErrPeriodInFuture = errors.New("performance review: the month has not begun")
 	ErrSelfDecision   = errors.New("performance review: nobody reviews themselves")
+	ErrNotReviewer    = errors.New("performance review: only its reviewer changes a review")
 )
 
 // FieldError is a value the review refuses.
@@ -73,6 +74,9 @@ type Snapshot struct {
 	UpdatedAt      time.Time
 }
 
+// HiddenFrom says that viewer may not read the review at all: a draft is its reviewer's alone.
+func (s Snapshot) HiddenFrom(viewer string) bool { return s.State == Draft && s.Reviewer != viewer }
+
 // Review is the aggregate.
 type Review struct {
 	s      Snapshot
@@ -105,6 +109,17 @@ func (r *Review) PullEvents() []any {
 	e := r.events
 	r.events = nil
 	return e
+}
+
+// WritableBy refuses everyone but the reviewer, so the review is never misattributed.
+func (r *Review) WritableBy(actor string) error {
+	switch {
+	case r.s.HiddenFrom(actor):
+		return ErrNotFound
+	case r.s.Reviewer != actor:
+		return ErrNotReviewer
+	}
+	return nil
 }
 
 // Edit replaces the content; a shared review is marked amended.

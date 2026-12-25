@@ -79,3 +79,18 @@ func TestValidateReminder_RefusesLeadWorkAndOtherTypes(t *testing.T) {
 	require.ErrorIs(t, workitem.ValidateReminder(15, workitem.TypeManual, newID(t)), workitem.ErrRemindNotAllowed)
 	require.ErrorIs(t, workitem.ValidateReminder(15, workitem.TypeFollowUp, ""), workitem.ErrRemindNotAllowed)
 }
+
+func TestWorkItem_ASubmitterNeverDecidesTheirOwnSubmission(t *testing.T) {
+	t.Parallel()
+	w, assignee, reviewer := reviewed(t)
+	require.NoError(t, w.Submit(assignee, "", fixedNow))
+	require.NoError(t, w.Reassign(newID(t), reviewer, "cover", fixedNow))
+	require.Equal(t, workitem.StateInProgress, w.State())
+
+	// a row left in review by a reassignment made before that rule
+	legacy := workitem.UnmarshalFromDB(workitem.Snapshot{
+		State: workitem.StateInReview, AssignedToMembershipID: newID(t),
+		Reviews: []workitem.Review{{Decision: workitem.DecisionSubmitted, ActorID: assignee}},
+	})
+	require.ErrorIs(t, legacy.Approve(assignee, "", fixedNow), workitem.ErrSelfDecision)
+}

@@ -97,6 +97,7 @@ const (
 	ErrCodeCorrectionPending       = "correction_pending"
 	ErrCodeCorrectionNotPending    = "correction_not_pending"
 	ErrCodeSelfDecision            = "self_decision"
+	ErrCodeNotReviewer             = "not_reviewer"
 	ErrCodeOutsideCorrectionWindow = "outside_correction_window"
 	ErrCodeTooManyMembers          = "too_many_members"
 )

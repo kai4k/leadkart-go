@@ -33,3 +33,21 @@ func TestReviewLifecycle(t *testing.T) {
 		t.Fatalf("snapshot %+v", s)
 	}
 }
+
+func TestReviewBelongsToItsReviewer(t *testing.T) {
+	t.Parallel()
+	draft := UnmarshalFromDB(Snapshot{Member: "m", Reviewer: "boss", State: Draft})
+	shared := UnmarshalFromDB(Snapshot{Member: "m", Reviewer: "boss", State: Shared})
+	for _, tc := range []struct{ got, want error }{
+		{draft.WritableBy("boss"), nil},
+		{draft.WritableBy("other"), ErrNotFound},
+		{shared.WritableBy("other"), ErrNotReviewer},
+	} {
+		if !errors.Is(tc.got, tc.want) {
+			t.Fatalf("got %v, want %v", tc.got, tc.want)
+		}
+	}
+	if !draft.Snapshot().HiddenFrom("other") || draft.Snapshot().HiddenFrom("boss") || shared.Snapshot().HiddenFrom("other") {
+		t.Fatal("only a draft is hidden, and not from its reviewer")
+	}
+}

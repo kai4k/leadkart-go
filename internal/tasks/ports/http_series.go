@@ -90,6 +90,7 @@ func seriesProblem(w http.ResponseWriter, log *slog.Logger, r *http.Request, err
 		{taskseries.ErrInvalidRecurrence, http.StatusUnprocessableEntity, errCodeInvalidRecurrence},
 		{taskseries.ErrInvalid, http.StatusUnprocessableEntity, errCodeInvalidBody},
 		{command.ErrInvalidAssignee, http.StatusUnprocessableEntity, errCodeAssigneeInactive},
+		{command.ErrNotSeriesManager, http.StatusForbidden, errCodeForbidden},
 	} {
 		if errors.Is(err, m.err) {
 			detail := err.Error()
@@ -102,6 +103,14 @@ func seriesProblem(w http.ResponseWriter, log *slog.Logger, r *http.Request, err
 	}
 	log.ErrorContext(r.Context(), "tasks: "+op, "err", err)
 	httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+}
+
+func seriesWriter(ctx context.Context, c seriesCaller) command.SeriesWriter {
+	w := command.SeriesWriter{Actor: c.member}
+	if authn.Satisfies(ctx, permission.IdentityPermissions.Tasks.WorkItems.Reassign) {
+		w.MayReassign = c.scope.Allows
+	}
+	return w
 }
 
 // writeSeriesResult answers a series write as writeWorkItemResult does (ADR 0074).
@@ -379,7 +388,9 @@ func handleChangeSeries(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, errAssigneeOutOfReach)
 			return
 		}
-		err := a.Commands.ChangeSeries.Handle(r.Context(), command.ChangeSeriesCommand{TenantID: c.tenantID, SeriesID: id, Edit: edit})
+		err := a.Commands.ChangeSeries.Handle(r.Context(), command.ChangeSeriesCommand{
+			TenantID: c.tenantID, SeriesID: id, Writer: seriesWriter(r.Context(), c), Edit: edit,
+		})
 		writeSeriesResult(w, log, r, a, c, id, "change series", err)
 	})
 }
@@ -396,7 +407,7 @@ func handleSetSeriesActive(log *slog.Logger, a app.Application, active bool) htt
 			return
 		}
 		err := a.Commands.SetSeriesActive.Handle(r.Context(), command.SetSeriesActiveCommand{
-			TenantID: c.tenantID, SeriesID: id, Actor: c.member, Active: active,
+			TenantID: c.tenantID, SeriesID: id, Writer: seriesWriter(r.Context(), c), Active: active,
 		})
 		writeSeriesResult(w, log, r, a, c, id, "set series active", err)
 	})

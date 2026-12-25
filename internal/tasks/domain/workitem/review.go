@@ -121,7 +121,7 @@ func (w *WorkItem) decidable(actorID string) error {
 	if w.state != StateInReview {
 		return ErrNotInReview
 	}
-	if actorID == w.assignedToMembershipID {
+	if actorID == w.assignedToMembershipID || actorID == w.submitter() {
 		return ErrSelfDecision
 	}
 	return nil
@@ -143,4 +143,14 @@ func (w *WorkItem) reviewInput(actorID, comment string, now time.Time) (string, 
 
 func (w *WorkItem) addReview(d Decision, actorID, comment string, now time.Time) {
 	w.reviews = append(w.reviews, Review{Decision: d, ActorID: actorID, Comment: comment, At: now.UTC()})
+}
+
+// submitter is who last submitted the work, so a reassignment never lets them decide it.
+func (w *WorkItem) submitter() string {
+	for i := len(w.reviews) - 1; i >= 0; i-- {
+		if w.reviews[i].Decision == DecisionSubmitted {
+			return w.reviews[i].ActorID
+		}
+	}
+	return ""
 }

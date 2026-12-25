@@ -24,3 +24,6 @@ var ErrForbiddenReassign = errors.New("tasks: reassign target outside actor's su
 // ErrInvalidAssignee surfaces when the assignee target membership is
 // not active in the tenant (or doesn't exist).
 var ErrInvalidAssignee = errors.New("tasks: assignee membership not active in tenant")
+
+// ErrNotSeriesManager means the caller is neither the creator of the series nor a manager of its assignee.
+var ErrNotSeriesManager = errors.New("tasks: only the series creator or the assignee's manager may change it")
