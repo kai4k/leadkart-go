@@ -44,7 +44,6 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/ThreeDotsLabs/watermill/components/forwarder"
 	"github.com/redis/go-redis/v9"
-	"github.com/redis/go-redis/v9/maintnotifications"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/riverqueue/river"
@@ -69,7 +68,7 @@ const (
 	otelShutdownTimeout = 10 * time.Second
 	// redisPingTimeout caps the boot-time Redis reachability check.
 	redisPingTimeout = 5 * time.Second
-	// hybridCacheL1MaxItems sizes ristretto's MaxCost (entry budget).
+	// hybridCacheL1MaxItems is the expected L1 entry count.
 	hybridCacheL1MaxItems = 10_000
 	// shutdownTimeout caps how long the worker waits for in-flight
 	// subscriber handlers to drain on SIGTERM.
@@ -171,16 +170,7 @@ func run(ctx context.Context, stdout *os.File) error {
 		return err
 	}
 
-	// See cmd/api/main.go for the MaintNotificationsConfig rationale —
-	// opt-out of the Redis Enterprise / ElastiCache CLIENT MAINT_NOTIFICATIONS
-	// protocol we do not deploy against (go-redis 9.19's "auto" default
-	// otherwise spawns a CircuitBreakerManager cleanup goroutine).
-	redisCli := redis.NewClient(&redis.Options{
-		Addr:                     cfg.Redis.Addr,
-		Password:                 cfg.Redis.Password,
-		DB:                       cfg.Redis.DB,
-		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
-	})
+	redisCli := redis.NewClient(cache.RedisOptions(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB))
 	defer func() { _ = redisCli.Close() }()
 	pingCtx, pingCancel := context.WithTimeout(ctx, redisPingTimeout)
 	if err := redisCli.Ping(pingCtx).Err(); err != nil {

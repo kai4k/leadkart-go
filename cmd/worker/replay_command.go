@@ -11,7 +11,6 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/redis/go-redis/v9"
-	"github.com/redis/go-redis/v9/maintnotifications"
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
@@ -60,10 +59,7 @@ func runReplay(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("pgxpool: %w", err)
 	}
 	defer pool.Close()
-	redisCli := redis.NewClient(&redis.Options{
-		Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB,
-		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
-	})
+	redisCli := redis.NewClient(cache.RedisOptions(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB))
 	defer func() { _ = redisCli.Close() }()
 	hybridCache, err := cache.New(cache.Config{L1MaxItems: hybridCacheL1MaxItems, L2: redisCli, Logger: logger})
 	if err != nil {

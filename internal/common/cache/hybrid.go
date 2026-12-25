@@ -26,6 +26,7 @@ import (
 
 	ristretto "github.com/dgraph-io/ristretto/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -46,8 +47,8 @@ type HybridCache struct {
 
 // Config configures [New].
 type Config struct {
-	// L1MaxItems sets ristretto's MaxCost (entry count budget).
-	// NumCounters defaults to 10× this per ristretto docs.
+	// L1MaxItems is the expected entry count; it sizes ristretto's
+	// NumCounters (10×). The size limit is bytes: l1MaxBytes.
 	L1MaxItems int64
 
 	// L2 is the Redis client (go-redis/v9). MUST be non-nil; HybridCache
@@ -64,8 +65,9 @@ type Config struct {
 
 // New constructs a HybridCache.
 //
-// L1 ristretto sizing per the README: NumCounters = 10 × MaxCost,
-// MaxCost = L1MaxItems, BufferItems = 64.
+// L1 ristretto sizing per the README: NumCounters = 10 × expected
+// entries, MaxCost = l1MaxBytes (entries cost their encoded length),
+// BufferItems = 64.
 func New(cfg Config) (*HybridCache, error) {
 	if cfg.L2 == nil {
 		return nil, errors.New("cache: L2 (redis client) required")
@@ -81,7 +83,7 @@ func New(cfg Config) (*HybridCache, error) {
 	}
 	l1, err := ristretto.NewCache(&ristretto.Config[string, []byte]{
 		NumCounters: cfg.L1MaxItems * 10,
-		MaxCost:     cfg.L1MaxItems,
+		MaxCost:     l1MaxBytes,
 		BufferItems: 64,
 	})
 	if err != nil {
@@ -94,6 +96,28 @@ func New(cfg Config) (*HybridCache, error) {
 		Codec:  cfg.Codec,
 		Logger: cfg.Logger,
 	}, nil
+}
+
+const l1MaxBytes = 16 << 20
+
+// RedisOptions is the client configuration every process uses. Redis is
+// a cache here, so a slow or unreachable one must cost a request
+// milliseconds, not go-redis's default seconds of timeouts and retries.
+func RedisOptions(addr, password string, db int) *redis.Options {
+	return &redis.Options{
+		Addr:                  addr,
+		Password:              password,
+		DB:                    db,
+		DialTimeout:           300 * time.Millisecond,
+		ReadTimeout:           200 * time.Millisecond,
+		WriteTimeout:          200 * time.Millisecond,
+		MaxRetries:            1,
+		DialerRetries:         1,
+		ContextTimeoutEnabled: true,
+		// Opts out of CLIENT MAINT_NOTIFICATIONS (Redis Enterprise only);
+		// the default spawns a goroutine goleak flags.
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+	}
 }
 
 // Close releases resources. Safe to call on nil receiver.
@@ -129,7 +153,7 @@ type TTL struct {
 //   - Microsoft HybridCache typical pattern: 1 min L1 / 10 min L2.
 //   - Auth0 / Okta session refresh: 30 sec for security-bearing.
 //   - Stripe / Datadog dashboard caching: 5 min L2 with jitter.
-//   - JWT-bound capabilities: 15 min L2 (stamp rotation invalidates).
+//   - Capabilities: 1 min L2 (not every edit rotates the stamp).
 //   - Search results: 5 min L2 with jitter (canonical Loki/Stripe).
 const (
 	defaultTTLL1 = 1 * time.Minute
@@ -140,11 +164,11 @@ const (
 	// when the explicit invalidation cascade has a transient blip.
 	securityStampTTL = 30 * time.Second
 
-	// Capabilities profile — bound to (membership, security_stamp);
-	// stamp rotation is the invalidation mechanism, so TTL is a
-	// memory bound, not a freshness boundary.
-	capabilitiesTTLL1 = 2 * time.Minute
-	capabilitiesTTLL2 = 15 * time.Minute
+	// Capabilities profile — keyed on (membership, security_stamp), but
+	// a profile or role rename rotates no stamp and nothing invalidates
+	// the key, so the TTL is how long such an edit stays stale.
+	capabilitiesTTLL1 = 5 * time.Second
+	capabilitiesTTLL2 = 1 * time.Minute
 
 	// Search-results profile — typing-burst tolerant; cross-replica
 	// stampede mitigated by jitter.
@@ -180,12 +204,11 @@ func SecurityStampTTL() TTL { return TTL{L1: securityStampTTL, L2: securityStamp
 
 // CapabilitiesTTL is the per-(membership, security_stamp) cache
 // profile for /v1/auth/me/capabilities profile enrichment. Per
-// ADR 0042 — longer L2 (15min) because the security_stamp IS the
-// invalidation mechanism; TTL is a memory bound, not a correctness
-// one.
+// ADR 0042. Stamp rotation changes the key; edits that rotate no stamp
+// show once the TTL lapses.
 //
 // No jitter — cache key is per-membership (low cross-replica
-// collision rate); invalidation is event-driven via stamp rotation.
+// collision rate).
 func CapabilitiesTTL() TTL { return TTL{L1: capabilitiesTTLL1, L2: capabilitiesTTLL2} }
 
 // SearchResultsTTL is the cache profile for paginated search result

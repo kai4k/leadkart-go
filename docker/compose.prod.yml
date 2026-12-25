@@ -115,10 +115,8 @@ services:
           cpus: "1.0"
 
   # ---- Redis 7 --------------------------------------------------------------
-  # AUTH-protected + AOF persistence + LRU eviction at 128MB. allkeys-lru is
-  # the canonical SaaS-cache eviction policy when you also use Redis as a
-  # session/blacklist store (Microsoft Learn HybridCache + StackExchange.Redis
-  # docs converge on this).
+  # AUTH-protected + AOF persistence + LRU eviction at 128MB. Redis is a cache
+  # (plus short-lived claim keys) with a TTL on every key; it holds no sessions.
   redis:
     image: redis:7-alpine
     container_name: leadkart-redis

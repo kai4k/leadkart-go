@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -167,6 +168,12 @@ type CachedSearchHandler struct {
 	facade *cache.Facade[searchCacheKey, SearchView]
 }
 
+// partialSearchError carries a timed-out result past the facade, which
+// caches nothing on an error.
+type partialSearchError struct{ view SearchView }
+
+func (partialSearchError) Error() string { return "search: partial result" }
+
 // searchCacheKey scopes the cache key to the request shape that
 // affects results.
 type searchCacheKey struct {
@@ -193,16 +200,21 @@ func NewCachedSearchHandler(inner SearchHandler, hc *cache.HybridCache) CachedSe
 			if k.IncludeTenants {
 				tenants = "1"
 			}
-			return fmt.Sprintf("leadkart:search:q=%s:p=%s:t=%s:l=%d",
-				strings.ToLower(k.Q), persons, tenants, k.PerCategoryLimit)
+			// Hashed: the query is personal data and keys reach logs.
+			return fmt.Sprintf("leadkart:search:q=%x:p=%s:t=%s:l=%d",
+				sha256.Sum256([]byte(k.Q)), persons, tenants, k.PerCategoryLimit)
 		},
 		func(ctx context.Context, k searchCacheKey) (SearchView, error) {
-			return inner.Handle(ctx, SearchQuery{
+			view, err := inner.Handle(ctx, SearchQuery{
 				Q:                k.Q,
 				PerCategoryLimit: k.PerCategoryLimit,
 				IncludePersons:   k.IncludePersons,
 				IncludeTenants:   k.IncludeTenants,
 			})
+			if err == nil && view.HasPartial {
+				return view, partialSearchError{view}
+			}
+			return view, err
 		},
 		cache.WithTTL(cache.SearchResultsTTL()),
 	)
@@ -225,10 +237,15 @@ func (h CachedSearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchV
 	if limit > searchMaxCategoryLimit {
 		limit = searchMaxCategoryLimit
 	}
-	return h.facade.Get(ctx, searchCacheKey{
+	view, err := h.facade.Get(ctx, searchCacheKey{
 		Q:                strings.ToLower(q.Q),
 		IncludePersons:   q.IncludePersons,
 		IncludeTenants:   q.IncludeTenants,
 		PerCategoryLimit: limit,
 	})
+	var partial partialSearchError
+	if errors.As(err, &partial) {
+		return partial.view, nil
+	}
+	return view, err
 }
