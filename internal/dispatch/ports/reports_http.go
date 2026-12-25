@@ -118,11 +118,14 @@ func registerColumns(int) []tablehttp.Column[query.DispatchRegisterRow] {
 func registerReport(log *slog.Logger, a app.Application, exporter *tablehttp.Exporter) tablehttp.Report[query.DispatchRegisterRow, query.DispatchRegisterQuery] {
 	type row = query.DispatchRegisterRow
 	p := permission.IdentityPermissions.Reports.Dispatch
+	scope := permission.IdentityPermissions.Orders.Orders
 	return tablehttp.Report[row, query.DispatchRegisterQuery]{
 		ListExport: tablehttp.ListExport[row, query.DispatchRegisterQuery]{
 			Route: registerExportRoute, Name: "Dispatch register", Stem: "dispatch-registers",
 			Permissions: []string{p.Export, p.View, permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read},
-			Spec:        registerSpec, Columns: registerColumns, TextParams: []string{"carrier"},
+			// cut to the orders lead scope, so a file built wider is not served after it shrinks
+			IfHeld: []string{scope.ReadAll, scope.ReadTeam},
+			Spec:   registerSpec, Columns: registerColumns, TextParams: []string{"carrier"},
 			Note: func(ctx context.Context, o tablehttp.Outcome) {
 				authn.NoteExport(ctx, authn.ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: o.Params})
 			},

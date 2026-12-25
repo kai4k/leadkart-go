@@ -166,10 +166,13 @@ func callsByHourColumns(int) []tablehttp.Column[query.CallHourRow] {
 // crmExport is the part of a CRM report's export that is the same for all of them.
 func crmExport[T, Q any](a app.Application, route, name, stem string, spec *listquery.ListSpec, columns func(int) []tablehttp.Column[T], request func(http.ResponseWriter, *http.Request) (Q, bool)) tablehttp.ListExport[T, Q] { // arch-test:bare-any-generic — any report row and query.
 	p := permission.IdentityPermissions.Reports.CRM
+	leads := permission.IdentityPermissions.Crm.Leads
 	return tablehttp.ListExport[T, Q]{
 		Route: route, Name: name, Stem: stem,
-		Permissions: []string{p.Export, p.View, permission.IdentityPermissions.Crm.Leads.Read},
-		Spec:        spec, Columns: columns, Request: request,
+		Permissions: []string{p.Export, p.View, leads.Read},
+		// every CRM report is cut to the lead scope, so a file built wider is not served after it shrinks
+		IfHeld: []string{leads.ReadAll, leads.ReadTeam, leads.ReadUnassigned},
+		Spec:   spec, Columns: columns, Request: request,
 		Note: func(ctx context.Context, o tablehttp.Outcome) {
 			authn.NoteExport(ctx, authn.ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: o.Params})
 		},
