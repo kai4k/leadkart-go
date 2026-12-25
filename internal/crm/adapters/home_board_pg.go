@@ -41,7 +41,7 @@ func (h *HomeFacts) TeamOverdue(ctx context.Context, tenantID tenancy.ID, s home
 	err = h.board(ctx, tenantID, "team overdue", func(ctx context.Context, q *db.Queries, tenant pgtype.UUID) error {
 		got, err := q.HomeTeamOverdue(ctx, db.HomeTeamOverdueParams{
 			TenantID: tenant, Now: pgconv.PgTimestamp(now),
-			OwnerRestricted: s.Restricted, OwnerMembers: members, OwnerPool: s.Pool, RowLimit: int32(rows),
+			OwnerRestricted: s.Restricted, OwnerMembers: members, OwnerPool: s.Pool, RowLimit: int32(rows), //nolint:gosec // a widget row count, a constant
 		})
 		for _, r := range got {
 			out.Total = r.Total
@@ -74,7 +74,7 @@ func (h *HomeFacts) HotNotCalled(ctx context.Context, tenantID tenancy.ID, s hom
 	err = h.board(ctx, tenantID, "hot not called", func(ctx context.Context, q *db.Queries, tenant pgtype.UUID) error {
 		got, err := q.HomeHotNotCalled(ctx, db.HomeHotNotCalledParams{
 			TenantID: tenant, Before: pgconv.PgTimestamp(before),
-			OwnerRestricted: s.Restricted, OwnerMembers: members, OwnerPool: s.Pool, RowLimit: int32(rows),
+			OwnerRestricted: s.Restricted, OwnerMembers: members, OwnerPool: s.Pool, RowLimit: int32(rows), //nolint:gosec // a widget row count, a constant
 		})
 		for _, r := range got {
 			out.Count = r.Total
@@ -95,7 +95,7 @@ func (h *HomeFacts) LeadLoad(ctx context.Context, tenantID tenancy.ID, s homefac
 		return out, fmt.Errorf("crm home: lead load: members: %w", err)
 	}
 	err = h.board(ctx, tenantID, "lead load", func(ctx context.Context, q *db.Queries, tenant pgtype.UUID) error {
-		got, err := q.HomeLeadLoad(ctx, db.HomeLeadLoadParams{TenantID: tenant, OwnerRestricted: s.Restricted, OwnerMembers: members, RowLimit: int32(rows)})
+		got, err := q.HomeLeadLoad(ctx, db.HomeLeadLoadParams{TenantID: tenant, OwnerRestricted: s.Restricted, OwnerMembers: members, RowLimit: int32(rows)}) //nolint:gosec // a widget row count, a constant
 		for _, r := range got {
 			out.Total = r.Total
 			out.Rows = append(out.Rows, homefacts.AssigneeCount{MembershipID: pgconv.UUIDFromPg(r.Member).String(), Count: r.N})
