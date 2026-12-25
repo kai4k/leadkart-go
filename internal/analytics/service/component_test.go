@@ -122,6 +122,7 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 		"manager": claims(manager, p.Reports.Performance.ViewTeam, p.Analytics.ActivityTargets.Manage),
 		"rep":     claims(rep.String(), p.Reports.Performance.View),
 		"peer":    claims(peer, p.Reports.Leaderboard.View),
+		"bare":    claims(rep.String()), // holds no reports permission
 	}
 	application := service.NewApplication(pool, tx, service.Neighbours{
 		Team: reports{manager: {rep.String()}},
@@ -278,6 +279,15 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	get("manager", "scorecards?"+jan+"&root="+peer, http.StatusNotFound)
 	require.Equal(t, []string{"Ravi"}, ids(get("rep", "reports/rep-activities?"+jan, http.StatusOK)["rows"], "member"))
 	require.Empty(t, get("rep", "reports/lead-source-rois?"+jan+"&member="+manager, http.StatusForbidden)["rows"])
+
+	// a person reads their own figures with no permission at all, and still nobody else's
+	require.Equal(t, []string{rep.String()}, memberIDs(do("bare", http.MethodGet, "?period=2027-01", "", http.StatusOK)))
+	require.Equal(t, []string{rep.String()}, ids(get("bare", "scorecards?"+jan, http.StatusOK)["nodes"], "membership_id"))
+	get("bare", "scorecards/"+rep.String()+"?"+jan, http.StatusOK)
+	get("bare", "scorecards/"+manager+"?"+jan, http.StatusNotFound)
+	require.Equal(t, []string{"Ravi"}, ids(get("bare", "reports/rep-activities?"+jan, http.StatusOK)["rows"], "member"))
+	get("bare", "reports/follow-up-compliances?"+jan, http.StatusOK)
+	require.EqualValues(t, 1, get("bare", "leaderboards?metric=calls&"+jan, http.StatusOK)["me"].(map[string]any)["rank"])
 
 	// the company board names people only to leaderboard.view; others see their own place
 	ranked := get("peer", "leaderboards?metric=calls&"+jan, http.StatusOK)
