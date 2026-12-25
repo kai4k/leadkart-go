@@ -20243,6 +20243,16 @@ components:
         absent: { type: integer }
         leave_days: { type: number }
         worked_minutes: { type: integer }
+    MonthTotalsDto:
+      type: object
+      required: [present, late, half_days, absent, leave_days, worked_minutes]
+      properties:
+        present: { type: integer }
+        late: { type: integer }
+        half_days: { type: integer }
+        absent: { type: integer }
+        leave_days: { type: number }
+        worked_minutes: { type: integer }
     MonthSummaryDto:
       type: object
       required: [present, late, half_days, absent, leave_days, worked_minutes, holidays, weekly_offs]
