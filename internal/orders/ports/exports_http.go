@@ -249,6 +249,13 @@ func ExportBuilders(exporter *tablehttp.Exporter, a app.Application, log *slog.L
 		depositSlipsExport(log, a).Builder(exporter),
 		receiptsExport(log, a).Builder(exporter),
 		salesRegisterReport(log, a).Builder(exporter),
+		salesLinesReport(log, a).Builder(exporter),
+		salesBatchesReport(log, a).Builder(exporter),
+		scheduledDrugSalesReport(log, a).Builder(exporter),
+		collectionsReport(log, a).Builder(exporter),
+		ageingReport(log, a).Builder(exporter),
+		approvalsReport(log, a).Builder(exporter),
+		chequeBouncesReport(log, a).Builder(exporter),
 	}
 }
 
@@ -268,6 +275,9 @@ func exportRefusal(err error) error {
 		return &tablehttp.Refusal{Status: http.StatusBadRequest, Code: errCodeCustomerQueryTooBroad, Message: "that name matches too many customers: type more of it"}
 	case errors.Is(err, query.ErrInvalidMissingFilter):
 		return &tablehttp.Refusal{Status: http.StatusBadRequest, Code: errCodeInvalidMissingFilter, Message: "missing must be bill_number"}
+	case errors.Is(err, query.ErrReportTooLarge):
+		return &tablehttp.Refusal{Status: http.StatusUnprocessableEntity, Code: tablehttp.CodeReportTooLarge,
+			Message: "too many rows for one report; ask for a shorter period", MaxRows: reportperiod.MaxReportRows}
 	case errors.Is(err, query.ErrSellerOutOfReach):
 		return &tablehttp.Refusal{Status: http.StatusNotFound, Code: errCodeMemberNotFound, Message: "no such member among the sellers you can see"}
 	}

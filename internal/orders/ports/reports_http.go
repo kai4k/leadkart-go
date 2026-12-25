@@ -200,4 +200,5 @@ func addReportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 		authn.RejectTenantScope(gstView(gstExport(handleGstr3bExport(log, a, exporter, requests)))))
 	mux.Handle("POST /api/v1/orders/reports/sales-registers/export",
 		authn.RejectTenantScope(salesView(salesExport(salesRegisterReport(log, a).ExportHandler(exporter, requests)))))
+	addStandardReportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
 }

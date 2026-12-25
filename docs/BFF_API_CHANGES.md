@@ -2,6 +2,13 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Sales and money reports (PBI-34)
+
+- New, on report contract v1 (below), each with `POST .../export`: `GET /api/v1/orders/reports/sales-lines`, `sales-batches`, `scheduled-drug-sales` (Rule 65), `collections`, `receivable-ageings`, `discounts-write-offs`, `cheque-bounces`.
+- Permissions: `reports.sales.view` plus `orders.invoices.read` (first three) or `orders.payments.read` (the rest); export adds `reports.sales.export`.
+- Query: `from`, `to`, `customer_id`, `seller_id` (not applied by `receivable-ageings`), `sort`, `group`, `compare`.
+- Sales movers is not a route: use `sales-lines?group=product&compare=previous_year`.
+
 ## Report contract v1 (PBI-33)
 
 - Reports: `GET /api/v1/orders/reports/sales-registers`, `GET /api/v1/purchase/reports/purchase-registers`, `GET /api/v1/purchase/reports/purchase-lines`. Same permissions and member scope as before.

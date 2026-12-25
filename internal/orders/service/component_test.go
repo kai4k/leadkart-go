@@ -46,6 +46,7 @@ import (
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -131,6 +132,26 @@ func TestComponent_QuotationBecomesADeliveredAndPaidOrder(t *testing.T) {
 	if rows := report("sales-registers", "?from="+today()+"&to="+today()); len(rows) != 1 || rows[0]["document"] != "Invoice" {
 		t.Fatalf("sales register %v, want the invoice", rows)
 	}
+	// The reports tie to the same totals: lines to the register, collections to the receipt.
+	period := "?from=" + today() + "&to=" + today()
+	register, lines := report("sales-registers", period)[0], report("sales-lines", period)
+	var lineTotal float64
+	for _, l := range lines {
+		lineTotal += l["total"].(float64)
+	}
+	if want := register["total"].(float64) - register["round_off"].(float64); len(lines) == 0 || lineTotal != want {
+		t.Errorf("sales lines %v total %v, want the register's %v", lines, lineTotal, want)
+	}
+	if rows := report("collections", period); len(rows) != 1 || rows[0]["amount"] != rows[0]["applied"] {
+		t.Errorf("collections %v, want the one applied receipt", rows)
+	}
+	for _, path := range []string{"receivable-ageings", "cheque-bounces", "discounts-write-offs"} {
+		if rows := report(path, period); len(rows) != 0 {
+			t.Errorf("%s: %v, want none", path, rows)
+		}
+	}
+	report("sales-batches", period)
+	report("scheduled-drug-sales", period)
 	day, err := time.Parse(time.DateOnly, today())
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +213,8 @@ func newStack(t *testing.T) *stack {
 	s := &stack{pool: pool, tx: tx, tenant: uuid.Must(uuid.NewV7()), lead: uuid.NewString(), product: uuid.NewString(), tokens: tokens{}}
 	platform := ordersservice.Platform{Pool: pool, Tx: tx, Log: log}
 	neighbours := ordersservice.Neighbours{
-		Team: fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
+		ProductFacts: noProductFacts{},
+		Team:         fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
 		Leads: fakeLeads{}, Customers: fakeLeads{}, Prices: fakeCatalog{},
 		Stock: fakeStock{}, HeldGaps: fakeStock{}, SupplyStates: fakeParties{}, InvoiceParties: fakeParties{},
 		CustomerKeys: unasked{}, BatchProducts: unasked{}, TargetProducts: unasked{}, BankAccounts: unasked{}, HeldRows: unasked{},
@@ -539,4 +561,10 @@ type freshStamps struct{}
 
 func (freshStamps) IsFresh(context.Context, string, string, string) (stampFresh, sessionCurrent bool, err error) {
 	return true, true, nil
+}
+
+type noProductFacts struct{}
+
+func (noProductFacts) ProductFacts(context.Context, tenancy.ID, []string) (map[string]ordersquery.ProductFact, error) {
+	return nil, nil
 }

@@ -169,6 +169,8 @@ type Queries struct {
 	GetCustomerCredits     query.GetCustomerCreditsHandler
 	// SalesRegister is the issued invoices and credit notes of a period (W1 reports).
 	SalesRegister query.SalesRegisterHandler
+	// StandardReports is the sales and money reports (PBI-34).
+	StandardReports query.StandardReports
 	// Gstr1 is the company's outward return of a month or a quarter.
 	Gstr1 query.Gstr1Handler
 	// GetCustomerStatement is what a customer owes and why over a range (PBI-15).
