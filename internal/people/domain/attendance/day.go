@@ -79,10 +79,9 @@ func NewDay(id ID, tenantID tenancy.ID, member string, businessDate, at time.Tim
 	if utf8.RuneCountInString(note) > maxNote {
 		return nil, ErrNote
 	}
-	minute := int(at.Sub(expiry.DayStart(businessDate, offsetMinutes)) / time.Minute)
 	d := &Day{s: Snapshot{
 		ID: id, TenantID: tenantID, Member: member, BusinessDate: businessDate, StartedAt: at.UTC(), StartNote: note,
-		LateMinutes: max(0, minute-rules.WorkStartMinute-rules.LateGraceMinutes),
+		LateMinutes: lateMinutes(at, businessDate, rules, offsetMinutes),
 	}}
 	d.events = append(d.events, Started{
 		TenantID: tenantID, ID: id, Member: member, BusinessDate: businessDate, StartedAt: d.s.StartedAt, Late: d.s.LateMinutes > 0,
@@ -131,4 +130,33 @@ type Repository interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Day, error)
 	GetByMemberDate(ctx context.Context, tenantID tenancy.ID, member string, date time.Time) (*Day, error)
 	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Day) (bool, error)) error
+}
+
+// Correct sets the day's times from an approved correction; a zero time keeps the stored one. The day must
+// have a start and, when it has an end, end after it.
+func (d *Day) Correct(start, end time.Time, rules workdaypolicy.Settings, offsetMinutes int) error {
+	if start.IsZero() {
+		start = d.s.StartedAt
+	}
+	if end.IsZero() {
+		end = d.s.EndedAt
+	}
+	switch {
+	case start.IsZero():
+		return ErrNotStarted
+	case !end.IsZero() && !end.After(start):
+		return ErrEndBeforeStart
+	}
+	d.s.StartedAt, d.s.EndedAt, d.s.WorkedMinutes = start.UTC(), time.Time{}, 0
+	d.s.LateMinutes = lateMinutes(start, d.s.BusinessDate, rules, offsetMinutes)
+	if !end.IsZero() {
+		d.s.EndedAt = end.UTC()
+		d.s.WorkedMinutes = int(end.Sub(start) / time.Minute)
+	}
+	return nil
+}
+
+func lateMinutes(at, businessDate time.Time, rules workdaypolicy.Settings, offsetMinutes int) int {
+	minute := int(at.Sub(expiry.DayStart(businessDate, offsetMinutes)) / time.Minute)
+	return max(0, minute-rules.WorkStartMinute-rules.LateGraceMinutes)
 }

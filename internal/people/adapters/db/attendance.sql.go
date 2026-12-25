@@ -133,6 +133,49 @@ func (q *Queries) InsertAttendanceDay(ctx context.Context, arg InsertAttendanceD
 	return err
 }
 
+const listAttendanceDaysBetween = `-- name: ListAttendanceDaysBetween :many
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days
+WHERE tenant_id = $1 AND business_date BETWEEN $2 AND $3
+`
+
+type ListAttendanceDaysBetweenParams struct {
+	TenantID pgtype.UUID
+	FromDate pgtype.Date
+	ToDate   pgtype.Date
+}
+
+func (q *Queries) ListAttendanceDaysBetween(ctx context.Context, arg ListAttendanceDaysBetweenParams) ([]PeopleAttendanceDay, error) {
+	rows, err := q.db.Query(ctx, listAttendanceDaysBetween, arg.TenantID, arg.FromDate, arg.ToDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PeopleAttendanceDay
+	for rows.Next() {
+		var i PeopleAttendanceDay
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.MembershipID,
+			&i.BusinessDate,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.LateMinutes,
+			&i.WorkedMinutes,
+			&i.StartNote,
+			&i.EndNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAttendanceDaysNewestFirst = `-- name: ListAttendanceDaysNewestFirst :many
 SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
 FROM people.attendance_days
@@ -249,11 +292,13 @@ func (q *Queries) ListAttendanceDaysOldestFirst(ctx context.Context, arg ListAtt
 
 const updateAttendanceDay = `-- name: UpdateAttendanceDay :exec
 UPDATE people.attendance_days
-SET ended_at = $1, worked_minutes = $2, end_note = $3
-WHERE tenant_id = $4 AND id = $5
+SET started_at = $1, late_minutes = $2, ended_at = $3, worked_minutes = $4, end_note = $5
+WHERE tenant_id = $6 AND id = $7
 `
 
 type UpdateAttendanceDayParams struct {
+	StartedAt     pgtype.Timestamptz
+	LateMinutes   int32
 	EndedAt       pgtype.Timestamptz
 	WorkedMinutes int32
 	EndNote       string
@@ -263,6 +308,8 @@ type UpdateAttendanceDayParams struct {
 
 func (q *Queries) UpdateAttendanceDay(ctx context.Context, arg UpdateAttendanceDayParams) error {
 	_, err := q.db.Exec(ctx, updateAttendanceDay,
+		arg.StartedAt,
+		arg.LateMinutes,
 		arg.EndedAt,
 		arg.WorkedMinutes,
 		arg.EndNote,

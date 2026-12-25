@@ -1865,6 +1865,24 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
+// no-author: the row names who asked and who decided
+type PeopleAttendanceCorrection struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	MembershipID     uuid.UUID
+	BusinessDate     pgtype.Date
+	StartAt          pgtype.Timestamptz
+	EndAt            pgtype.Timestamptz
+	Reason           string
+	State            string
+	RequestedBy      uuid.UUID
+	RequestedAt      pgtype.Timestamptz
+	ManagerAtRequest *uuid.UUID
+	DecidedBy        *uuid.UUID
+	DecidedAt        pgtype.Timestamptz
+	DecisionReason   string
+}
+
 // no-author: the member recording their own day is membership_id
 type PeopleAttendanceDay struct {
 	ID            uuid.UUID
@@ -1888,6 +1906,14 @@ type PeopleHoliday struct {
 	Kind               string
 	Active             bool
 	DeactivationReason string
+}
+
+// no-author: written from a session event, never changed
+type PeopleSignIn struct {
+	SessionID    uuid.UUID
+	TenantID     uuid.UUID
+	MembershipID uuid.UUID
+	SignedInAt   pgtype.Timestamptz
 }
 
 // no-author: company setting; the audit log carries who changed it

@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/people/app/command"
 	"github.com/leadkart/leadkart-go/internal/people/app/query"
+	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 )
 
 // TeamReader walks the reporting tree.
@@ -33,6 +34,12 @@ type Commands struct {
 
 	StartDay command.StartDayHandler
 	EndDay   command.EndDayHandler
+
+	RequestCorrection command.RequestCorrectionHandler
+	ApproveCorrection command.ApproveCorrectionHandler
+	RejectCorrection  command.RejectCorrectionHandler
+	CancelCorrection  command.CancelCorrectionHandler
+	RecordSignIn      command.RecordSignInHandler
 }
 
 // Queries aggregates the query handlers.
@@ -44,4 +51,11 @@ type Queries struct {
 	Today            query.TodayHandler
 	ListDays         query.ListDaysHandler
 	GetDay           query.GetDayHandler
+	GetCorrection    query.GetCorrectionHandler
+	ListCorrections  query.ListCorrectionsHandler
+	SignIns          query.SignInsHandler
+	DayRegister      query.DayRegisterHandler
+	MonthRegister    query.MonthRegisterHandler
+	// Staff answers who a member is and their rank, for the manager's reach and names.
+	Staff attendance.Directory
 }

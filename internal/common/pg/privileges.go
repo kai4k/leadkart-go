@@ -46,6 +46,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900009_inventory_stock_change_requests_grants.sql",
 	"20261231900031_inventory_stock_counts_grants.sql",
 	"20261231900203_platform_tenant_customer_phones.sql",
+	"20261231900301_people_sign_ins_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -117,9 +118,12 @@ func TablePrivilegeExceptions() map[string][]string {
 		// What a company prints on its documents is replaced, never deleted.
 		"companysettings.document_settings": {"SELECT", "INSERT", "UPDATE"},
 		// Workday rules are changed and a holiday deactivated, never deleted (roadmap P-1).
-		"people.workday_policies": {"SELECT", "INSERT", "UPDATE"},
-		"people.holidays":         {"SELECT", "INSERT", "UPDATE"},
-		"people.attendance_days":  {"SELECT", "INSERT", "UPDATE"},
+		"people.workday_policies":       {"SELECT", "INSERT", "UPDATE"},
+		"people.holidays":               {"SELECT", "INSERT", "UPDATE"},
+		"people.attendance_days":        {"SELECT", "INSERT", "UPDATE"},
+		"people.attendance_corrections": {"SELECT", "INSERT", "UPDATE"},
+		// The sign-in log is written once from a session event and never changed (PBI-29).
+		"people.sign_ins": {"SELECT", "INSERT"},
 		// An activity target is replaced, never deleted.
 		"analytics.activity_targets": {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted

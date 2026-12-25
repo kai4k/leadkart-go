@@ -3,10 +3,13 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 )
 
 // ListSpecs are the module's list routes.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{daysSpec} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{daysSpec, correctionsSpec, signInsSpec, registerSpec, registerMonthSpec}
+}
 
 var daysSpec = &listquery.ListSpec{
 	Key:   pagination.ListPeopleAttendanceDays,
@@ -21,4 +24,75 @@ var daysSpec = &listquery.ListSpec{
 		"date_from": listquery.Date(),
 		"date_to":   listquery.Date(),
 	},
+}
+
+var correctionsSpec = &listquery.ListSpec{
+	Key:   pagination.ListPeopleAttendanceCorrections,
+	Route: "GET /api/v1/people/attendance-corrections",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "requested", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "date", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"box", "state", "member", "date_from", "date_to"},
+	URLValues: map[string]listquery.Param{
+		"box":       listquery.Enum("mine", "all", "to_decide"),
+		"state":     listquery.Enum("pending", "approved", "rejected", "cancelled"),
+		"member":    listquery.ID(),
+		"date_from": listquery.Date(),
+		"date_to":   listquery.Date(),
+	},
+}
+
+var signInsSpec = &listquery.ListSpec{
+	Key:     pagination.ListPeopleSignIns,
+	Route:   "GET /api/v1/people/sign-ins",
+	Sorts:   []listquery.SortOption{{Sort: listquery.Sort{Key: "at", Dir: listquery.Desc}, Kind: pagination.ValueTime}},
+	Filters: []string{"member", "date_from", "date_to"},
+	URLValues: map[string]listquery.Param{
+		"member":    listquery.ID(),
+		"date_from": listquery.Date(),
+		"date_to":   listquery.Date(),
+	},
+}
+
+var registerSpec = &listquery.ListSpec{
+	Key:   pagination.ListPeopleAttendanceRegister,
+	Route: "GET /api/v1/people/attendance-registers",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}, Kind: pagination.ValueText},
+		{Sort: listquery.Sort{Key: "started", Dir: listquery.Asc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "worked", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "status", Dir: listquery.Asc}, Kind: pagination.ValueNum},
+	},
+	Filters: []string{"date", "status", "department", "designation", "manager", "q"},
+	URLValues: map[string]listquery.Param{
+		"date":    listquery.Date(),
+		"status":  listquery.Enum(statusValues()...),
+		"manager": listquery.ID(),
+	},
+}
+
+var registerMonthSpec = &listquery.ListSpec{
+	Key:   pagination.ListPeopleAttendanceMonth,
+	Route: "GET /api/v1/people/attendance-month-summaries",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}, Kind: pagination.ValueText},
+		{Sort: listquery.Sort{Key: "present", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "late", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "absent", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "leave", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+	},
+	Filters: []string{"month", "box", "department", "designation", "manager", "q"},
+	URLValues: map[string]listquery.Param{
+		"box":     listquery.Enum("mine", "all"),
+		"manager": listquery.ID(),
+	},
+}
+
+func statusValues() []string {
+	out := make([]string, 0, len(attendance.Statuses()))
+	for _, s := range attendance.Statuses() {
+		out = append(out, string(s))
+	}
+	return out
 }

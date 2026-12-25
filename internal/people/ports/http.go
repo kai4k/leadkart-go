@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/app/command"
 	"github.com/leadkart/leadkart-go/internal/people/app/query"
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
+	"github.com/leadkart/leadkart-go/internal/people/domain/correction"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
 	"github.com/leadkart/leadkart-go/internal/people/domain/workdaypolicy"
 )
@@ -40,6 +41,20 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/people/attendance-day-ends", record(handleEndDay(log, a)))
 	mux.Handle("GET /api/v1/people/attendance-days", read(handleListDays(log, a)))
 	mux.Handle("GET /api/v1/people/attendance-days/{dayId}", read(handleGetDay(log, a)))
+
+	team := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.ReadTeam, p.Attendance.ReadAll)
+	month := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.Record, p.Attendance.ReadTeam, p.Attendance.ReadAll)
+	file := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.Record, p.Attendance.Manage, p.Attendance.ManageAll)
+	decide := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.Manage, p.Attendance.ManageAll)
+	mux.Handle("POST /api/v1/people/attendance-corrections", file(handleRequestCorrection(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-corrections", read(handleListCorrections(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-corrections/{correctionId}", read(handleGetCorrection(log, a)))
+	mux.Handle("POST /api/v1/people/attendance-corrections/{correctionId}/approve", decide(handleApproveCorrection(log, a)))
+	mux.Handle("POST /api/v1/people/attendance-corrections/{correctionId}/reject", decide(handleRejectCorrection(log, a)))
+	mux.Handle("POST /api/v1/people/attendance-corrections/{correctionId}/cancel", record(handleCancelCorrection(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-registers", team(handleDayRegister(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-month-summaries", month(handleMonthRegister(log, a)))
+	mux.Handle("GET /api/v1/people/sign-ins", read(handleListSignIns(log, a)))
 
 	mux.Handle("GET /api/v1/people/workday-rules", read(handleGetPolicy(log, a)))
 	mux.Handle("PATCH /api/v1/people/workday-rules", configure(handlePatchPolicy(log, a)))
@@ -258,8 +273,42 @@ func answerError(w http.ResponseWriter, r *http.Request, log *slog.Logger, what 
 		writeFieldError(w, "kind", "invalid")
 	case errors.Is(err, holiday.ErrReason):
 		writeFieldError(w, "reason", "invalid")
+	case errors.Is(err, attendance.ErrEndBeforeStart):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeEndBeforeStart, "the day would end before it starts")
+	case errors.Is(err, query.ErrTooManyMembers):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeTooManyMembers, "narrow the filters")
 	default:
+		if answerCorrectionError(w, err) {
+			return
+		}
 		log.ErrorContext(r.Context(), what+" failed", "err", err)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
+}
+
+// answerCorrectionError writes a correction refusal and reports whether err was one.
+func answerCorrectionError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, correction.ErrNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeCorrectionNotFound, "correction not found")
+	case errors.Is(err, correction.ErrPending):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeCorrectionPending, "a correction of this day is already waiting")
+	case errors.Is(err, correction.ErrNotPending):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeCorrectionNotPending, "the correction is already decided")
+	case errors.Is(err, correction.ErrSelfDecision):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSelfDecision, "nobody decides their own correction")
+	case errors.Is(err, correction.ErrOutsideWindow):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeOutsideCorrectionWindow, "only the last 31 days can be corrected")
+	case errors.Is(err, correction.ErrNoTimes):
+		writeFieldError(w, "started_at", "required")
+	case errors.Is(err, correction.ErrStartTime):
+		writeFieldError(w, "started_at", "invalid")
+	case errors.Is(err, correction.ErrEndTime):
+		writeFieldError(w, "ended_at", "invalid")
+	case errors.Is(err, correction.ErrReason):
+		writeFieldError(w, "reason", "invalid")
+	default:
+		return false
+	}
+	return true
 }
