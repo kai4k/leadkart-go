@@ -433,7 +433,7 @@ func (brokenCatalog) CatalogPrices(context.Context, tenancy.ID, []string) (map[s
 // The rig's line was quoted with no schedule: the product as it is now decides, and one that cannot be read refuses.
 func TestConfirmOrder_JudgesTheLicenceOnTheProductAsItIsNow(t *testing.T) {
 	t.Parallel()
-	h1 := quotationtest.NewFakeCatalog()
+	h1, x := quotationtest.NewFakeCatalog(), quotationtest.NewFakeCatalog()
 	unknown := quotationtest.NewFakeCatalog()
 	unknown.Strict = true
 	for name, c := range map[string]struct {
@@ -441,6 +441,7 @@ func TestConfirmOrder_JudgesTheLicenceOnTheProductAsItIsNow(t *testing.T) {
 		want     error
 	}{
 		"reclassified to H1": {h1, customerlicence.ErrMissing},
+		"reclassified to X":  {x, customerlicence.ErrMissing},
 		"not in the master":  {unknown, customerlicence.ErrMissing},
 		"unreadable":         {brokenCatalog{}, nil},
 		"unscheduled":        {quotationtest.NewFakeCatalog(), nil},
@@ -450,6 +451,8 @@ func TestConfirmOrder_JudgesTheLicenceOnTheProductAsItIsNow(t *testing.T) {
 		p := quotationtest.DefaultPrice(id)
 		p.Schedule = drugschedule.ScheduleH1
 		h1.Prices[id] = p
+		p.Schedule = drugschedule.ScheduleX
+		x.Prices[id] = p
 		h := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
 			liveTokens{}, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now, uuid.NewString).
 			WithLicenceGate(unlicensed{}, quotationtest.Policy{}, c.products)

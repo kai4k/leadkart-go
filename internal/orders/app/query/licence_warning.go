@@ -29,7 +29,7 @@ type licenceWarner struct {
 	now      func() time.Time
 }
 
-// WithLicenceWarning makes the single quotation read warn when it carries Schedule H/H1 goods the
+// WithLicenceWarning makes the single quotation read warn when it carries Schedule H, H1 or X goods the
 // customer's licences do not cover. It warns only; the order confirm is what refuses.
 func WithLicenceWarning(licences LicenceReader, policy PolicyReader, products ProductReader, now func() time.Time) Option {
 	return func(s *settings) {

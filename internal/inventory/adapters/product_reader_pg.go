@@ -29,7 +29,7 @@ import (
 // rows together with their stock totals (a lateral aggregate over the
 // product's batches), so a page of N products costs one query, not N+1.
 // Tenant-scoped via TxScopeTenant: every read opens its tx with
-// WithinTxPgxTenant and the explicit tenantID (ADR 0062), so RLS filters both
+// WithinTxPgxTenant (ProductPrices joins its caller's, when there is one) and the explicit tenantID (ADR 0062), so RLS filters both
 // tables to the caller's tenant.
 type ProductReader struct {
 	tx *pg.Transactor
@@ -61,7 +61,8 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenancy.ID, 
 		pids = append(pids, p)
 	}
 	var out []query.ProductPrice
-	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	// Joins: an order confirm and a quotation write ask while holding locks on their own connection.
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductPrices(ctx, db.ListProductPricesParams{TenantID: tid, Ids: pids, MinSellable: pgconv.PgDate(minSellable)})
 		if qerr != nil {
 			return fmt.Errorf("product reader: prices: %w", qerr)

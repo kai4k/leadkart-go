@@ -103,14 +103,14 @@ func (d DrugSchedule) ScheduleClassByID(id string) (ScheduleClass, bool) {
 	return ScheduleClass{}, false
 }
 
-// PrescriptionSchedule is the prescription schedule (H or H1) a class stands for, or "" for any other. The
+// PrescriptionSchedule is the prescription schedule (H, H1 or X) a class stands for, or "" for any other. The
 // shipped classes are known by id, so a rename keeps them; a company's own class is known by its label.
 func PrescriptionSchedule(c ScheduleClass) drugschedule.Schedule {
 	for _, d := range defaultData().DrugScheduleClasses {
 		for _, s := range []struct {
 			label    string
 			schedule drugschedule.Schedule
-		}{{"Schedule H", drugschedule.ScheduleH}, {"Schedule H1", drugschedule.ScheduleH1}} {
+		}{{"Schedule H", drugschedule.ScheduleH}, {"Schedule H1", drugschedule.ScheduleH1}, {"Schedule X", drugschedule.ScheduleX}} {
 			if d.Label == s.label && (c.ID == d.ID || SameScheduleLabel(c.Label, s.label)) {
 				return s.schedule
 			}
