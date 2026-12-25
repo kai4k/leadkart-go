@@ -17,7 +17,7 @@ Go rebuild of LeadKart (.NET 10 modular monolith). Multi-tenant SaaS, Indian PCD
 
 1. Modules never import each other's `domain/app/ports/adapters`. They change each other only through integration events, and read each other only through query handlers bound in `internal/host/bridges` (ADR 0085). There are no cross-module transactions; work that another module can refuse is a saga (ADR 0086).
 2. Each module owns its Postgres schema. No cross-schema joins.
-3. `cmd/api/main.go` = thin host (Mat Ryer 2024 NewServer): parses config, calls `internal/host`. Zero business logic. Wiring lives in `internal/host`; module HTTP+DB tests live in `internal/<module>/ports` (harness `internal/host/hosttest`); cross-module journeys are Playwright specs in leadkart-web, not here.
+3. `cmd/api/main.go` = thin host (Mat Ryer 2024 NewServer): parses config, calls `internal/host`. Zero business logic. Wiring lives in `internal/host`; module database tests live in `adapters/` (SQL behaviour) and `service/` (component tests with fake neighbours), and `ports/` tests use no database (ADR 0062); cross-module journeys are Playwright specs in leadkart-web, not here.
 
 Pattern: Modular Monolith + Hexagonal (TDL Wild Workouts) + DDD aggregates + outbox-first messaging + state-based persistence (no event sourcing).
 

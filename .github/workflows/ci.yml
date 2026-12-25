@@ -187,8 +187,8 @@ jobs:
   # shard's binaries share one migrated template rather than each booting its
   # own container and replaying the migrations (see internal/common/pgtest).
   #
-  # Each module's HTTP+DB tests live in its ports package, so a module's
-  # shard covers them. A shard that nears the timeout can be dealt across
+  # Each module's database tests live in its adapters and service packages,
+  # so a module's shard covers them. A shard that nears the timeout can be dealt across
   # runners with `slice` / `slices` (scripts/testshard builds each runner's
   # -run pattern from `go test -list`); do not raise the timeout.
   #
