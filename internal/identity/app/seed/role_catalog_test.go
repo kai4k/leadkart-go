@@ -121,6 +121,10 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		p.Orders.Orders.Export, p.Orders.Payments.Export}
 	salesView := []string{p.Reports.Sales.View}
 	purchaseReports := []string{p.Reports.Purchase.View, p.Reports.Purchase.Export}
+	stockReports := []string{p.Reports.Stock.View, p.Reports.Stock.Export}
+	dispatchReports := []string{p.Reports.Dispatch.View, p.Reports.Dispatch.Export}
+	crmView := []string{p.Reports.CRM.View}
+	crmReports := []string{p.Reports.CRM.View, p.Reports.CRM.Export}
 	gstReports := []string{p.Reports.GST.View, p.Reports.GST.Export}
 	accountsManagerReports := slices.Concat(gstReports, purchaseReports, []string{p.Reports.Sales.View, p.Reports.Sales.Export,
 		p.Orders.Orders.Export, p.Orders.Invoices.Export, p.Orders.Payments.Export, p.Inventory.Stock.Export,
@@ -139,28 +143,28 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead, salesReports, activityTeam),
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead, salesReports, activityTeam, dispatchReports, crmReports),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
-		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead, salesReports, []string{p.Orders.Schemes.Manage}, activityTeam),
-		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec, salesView, activityOwn),
+		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead, salesReports, []string{p.Orders.Schemes.Manage}, activityTeam, crmReports),
+		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec, salesView, activityOwn, crmView),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage},
 			[]string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve},
-			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}, purchaseAccounts, purchaseChecker, []string{p.Inventory.Stock.Approve}, accountsManagerReports),
+			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}, purchaseAccounts, purchaseChecker, []string{p.Inventory.Stock.Approve}, accountsManagerReports, stockReports),
 		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, []string{p.Orders.WriteOffs.Manage, p.Orders.Cheques.Reconcile},
 			purchaseAccounts, salesView, gstReports, purchaseReports),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(
 			[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},
-			tasksTeam, directory, approver, purchaseFull, purchaseManagerExports),
+			tasksTeam, directory, approver, purchaseFull, purchaseManagerExports, stockReports),
 		role.SystemRoles.Tenant.PurchaseExecutive: slices.Concat(tasksMember, invRead, purchaseExec),
 		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksTeam, dispatchOps, directory, approver,
 			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown,
-			[]string{p.Orders.Orders.Export, p.Inventory.Stock.Export}),
+			[]string{p.Orders.Orders.Export, p.Inventory.Stock.Export}, stockReports, dispatchReports),
 		// the dispatch team packs and ships every order of the company, and books goods in at the godown
 		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
-		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts, salesView, activityTeam),
+		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts, salesView, activityTeam, crmView),
 	}
 	// Every tenant role additionally carries the self-service notification
 	// inbox bundle, and every non-owner role may request elevation. The
@@ -448,6 +452,12 @@ func TestDefaultRoleCatalog_ReportAndExportGrants(t *testing.T) {
 		p.Reports.GST.Export:        {r.AccountsManager, r.AccountsExecutive},
 		p.Reports.Purchase.View:     {r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
 		p.Reports.Purchase.Export:   {r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
+		p.Reports.Stock.View:        {r.AccountsManager, r.PurchaseManager, r.DispatchManager},
+		p.Reports.Stock.Export:      {r.AccountsManager, r.PurchaseManager, r.DispatchManager},
+		p.Reports.Dispatch.View:     {r.SeniorManager, r.DispatchManager},
+		p.Reports.Dispatch.Export:   {r.SeniorManager, r.DispatchManager},
+		p.Reports.CRM.View:          {r.SeniorManager, r.SalesManager, r.TeamLead, r.SalesExecutive},
+		p.Reports.CRM.Export:        salesChain,
 		p.Crm.Leads.Export:          salesChain,
 		p.Orders.Quotations.Export:  salesChain,
 		p.Orders.Orders.Export:      {r.SeniorManager, r.SalesManager, r.AccountsManager, r.DispatchManager},

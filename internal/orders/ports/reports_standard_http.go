@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"net/http"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
-	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -23,9 +21,8 @@ import (
 )
 
 const (
-	reportsPath    = "/api/v1/orders/reports/"
-	orderRefKind   = "order"
-	everyReportRow = math.MaxInt32
+	reportsPath  = "/api/v1/orders/reports/"
+	orderRefKind = "order"
 )
 
 // standardRequest is the filters and scope every PBI-34 report takes.
@@ -89,24 +86,11 @@ func standardReport[T any](log *slog.Logger, a app.Application, spec *listquery.
 	return tablehttp.Report[T, standardRequest]{
 		ListExport: listExport(a, tablehttp.ListExport[T, standardRequest]{
 			Route: "POST " + reportsPath + d.Path + "/export", Name: d.Name, Stem: d.Path,
-			Permissions: []string{p.Export, p.View, d.Read}, Spec: spec, Totals: true, Columns: d.Columns,
+			Permissions: []string{p.Export, p.View, d.Read}, Spec: spec, Columns: d.Columns,
 			Request: func(w http.ResponseWriter, r *http.Request) (standardRequest, bool) {
 				return standardReportRequest(w, r, log, a)
 			},
-			Count: func(ctx context.Context, q standardRequest, limit int) (int, error) {
-				rows, err := d.Load(ctx, q.StandardReportQuery, limit)
-				return min(len(rows), limit), err
-			},
-			// shortcut: the file is read as one page, add a keyset when a report outgrows memory
-			Page: func(ctx context.Context, q standardRequest) ([]T, string, error) {
-				rows, err := d.Load(ctx, q.StandardReportQuery, everyReportRow)
-				return rows, "", err
-			},
 		}),
-		Rows: func(ctx context.Context, q standardRequest) ([]T, error) {
-			// one row past the cap, so a period that does not fit is refused
-			return d.Load(ctx, q.StandardReportQuery, reportperiod.MaxReportRows+1)
-		},
 		Ref: d.Ref,
 		Fail: func(w http.ResponseWriter, r *http.Request, err error) {
 			var refusal *tablehttp.Refusal
@@ -117,7 +101,9 @@ func standardReport[T any](log *slog.Logger, a app.Application, spec *listquery.
 			internal(w, log, r, d.Name, err)
 		},
 		Dimensions: d.Dimensions,
-	}
+	}.Whole(func(ctx context.Context, q standardRequest, limit int) ([]T, error) {
+		return d.Load(ctx, q.StandardReportQuery, limit)
+	})
 }
 
 func orderRef(orderID string) *tablehttp.Ref {

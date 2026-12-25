@@ -128,6 +128,9 @@ func TestExportAudit_TheExportsArePinned(t *testing.T) {
 		"purchase/reports/purchase-registers",
 		"purchase/reports/purchase-lines",
 		"purchase/reports/itc-summaries",
+		"inventory/reports/stock-summaries",
+		"inventory/reports/stock-positions",
+		"inventory/reports/near-expiries",
 	} {
 		want = append(want, http.MethodPost+" /api/v1/"+list+"/export")
 	}
