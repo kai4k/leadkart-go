@@ -77,11 +77,18 @@ const (
 	ErrCodeHolidayDateTaken = "holiday_date_taken"
 	ErrCodeHolidayNotFound  = "holiday_not_found"
 
-	ErrCodeMembershipRequired = "membership_required"
-	ErrCodeDayAlreadyStarted  = "day_already_started"
-	ErrCodeDayNotStarted      = "day_not_started"
-	ErrCodeDayAlreadyEnded    = "day_already_ended"
-	ErrCodeDayNotFound        = "attendance_day_not_found"
+	ErrCodeMembershipRequired      = "membership_required"
+	ErrCodeDayAlreadyStarted       = "day_already_started"
+	ErrCodeDayNotStarted           = "day_not_started"
+	ErrCodeDayAlreadyEnded         = "day_already_ended"
+	ErrCodeDayNotFound             = "attendance_day_not_found"
+	ErrCodeEndBeforeStart          = "end_before_start"
+	ErrCodeCorrectionNotFound      = "correction_not_found"
+	ErrCodeCorrectionPending       = "correction_pending"
+	ErrCodeCorrectionNotPending    = "correction_not_pending"
+	ErrCodeSelfDecision            = "self_decision"
+	ErrCodeOutsideCorrectionWindow = "outside_correction_window"
+	ErrCodeTooManyMembers          = "too_many_members"
 )
 
 // DayNoteRequest starts or ends the caller's day.
@@ -122,4 +129,140 @@ type ListAttendanceDaysResponse struct {
 	Items      []AttendanceDayDto `json:"items"`
 	HasMore    bool               `json:"has_more"`
 	NextCursor string             `json:"next_cursor,omitempty"`
+}
+
+// CreatedCorrectionResponse names the new correction.
+type CreatedCorrectionResponse struct {
+	ID string `json:"id"`
+}
+
+// RequestCorrectionRequest asks for one day's times; no membership_id means the caller's own day.
+type RequestCorrectionRequest struct {
+	MembershipID string     `json:"membership_id"`
+	BusinessDate string     `json:"business_date"`
+	StartedAt    *time.Time `json:"started_at"`
+	EndedAt      *time.Time `json:"ended_at"`
+	Reason       string     `json:"reason"`
+}
+
+// RejectCorrectionRequest carries why.
+type RejectCorrectionRequest struct {
+	Reason string `json:"reason"`
+}
+
+// CorrectionDto is one correction.
+type CorrectionDto struct {
+	ID                  string     `json:"id"`
+	MembershipID        string     `json:"membership_id"`
+	MemberName          string     `json:"member_name"`
+	BusinessDate        string     `json:"business_date"`
+	StartedAt           *time.Time `json:"started_at,omitzero"`
+	EndedAt             *time.Time `json:"ended_at,omitzero"`
+	Reason              string     `json:"reason"`
+	State               string     `json:"state"`
+	RequestedBy         string     `json:"requested_by"`
+	RequestedAt         time.Time  `json:"requested_at"`
+	ManagerMembershipID string     `json:"manager_membership_id,omitempty"`
+	DecidedBy           string     `json:"decided_by,omitempty"`
+	DecidedAt           *time.Time `json:"decided_at,omitzero"`
+	DecisionReason      string     `json:"decision_reason,omitempty"`
+}
+
+// ListCorrectionsResponse is one page of corrections.
+type ListCorrectionsResponse struct {
+	Items      []CorrectionDto `json:"items"`
+	HasMore    bool            `json:"has_more"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+}
+
+// SignInDto is one sign-in.
+type SignInDto struct {
+	SignedInAt time.Time `json:"signed_in_at"`
+}
+
+// ListSignInsResponse is one page of sign-ins.
+type ListSignInsResponse struct {
+	Items      []SignInDto `json:"items"`
+	HasMore    bool        `json:"has_more"`
+	NextCursor string      `json:"next_cursor,omitempty"`
+}
+
+// AttendanceDayDetailDto is one day with that date's corrections and sign-ins.
+type AttendanceDayDetailDto struct {
+	AttendanceDayDto
+	Corrections []CorrectionDto `json:"corrections"`
+	SignIns     []SignInDto     `json:"sign_ins"`
+}
+
+// RegisterMemberDto names a row's member.
+type RegisterMemberDto struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Designation string `json:"designation"`
+	Department  string `json:"department"`
+}
+
+// DayRegisterRowDto is one member on the date.
+type DayRegisterRowDto struct {
+	Member        RegisterMemberDto `json:"member"`
+	Status        string            `json:"status"`
+	StartedAt     *time.Time        `json:"started_at,omitzero"`
+	EndedAt       *time.Time        `json:"ended_at,omitzero"`
+	LateMinutes   int               `json:"late_minutes"`
+	WorkedMinutes int               `json:"worked_minutes"`
+	FirstSignInAt *time.Time        `json:"first_sign_in_at,omitzero"`
+}
+
+// DayRegisterSummaryDto counts members by status.
+type DayRegisterSummaryDto struct {
+	ByStatus map[string]int `json:"by_status"`
+}
+
+// DayRegisterResponse is one page of a date's register.
+type DayRegisterResponse struct {
+	BusinessDate string                `json:"business_date"`
+	Items        []DayRegisterRowDto   `json:"items"`
+	HasMore      bool                  `json:"has_more"`
+	NextCursor   string                `json:"next_cursor,omitempty"`
+	Summary      DayRegisterSummaryDto `json:"summary"`
+}
+
+// MonthDayDto is one cell; status is empty for a working day still ahead.
+type MonthDayDto struct {
+	Date        string `json:"date"`
+	Status      string `json:"status"`
+	LateMinutes int    `json:"late_minutes,omitempty"`
+}
+
+// MonthTotalsDto counts days; present includes late ones.
+type MonthTotalsDto struct {
+	Present       int     `json:"present"`
+	Late          int     `json:"late"`
+	HalfDays      int     `json:"half_days"`
+	Absent        int     `json:"absent"`
+	LeaveDays     float64 `json:"leave_days"`
+	WorkedMinutes int     `json:"worked_minutes"`
+}
+
+// MonthRowDto is one member's month.
+type MonthRowDto struct {
+	Member RegisterMemberDto `json:"member"`
+	Days   []MonthDayDto     `json:"days"`
+	MonthTotalsDto
+}
+
+// MonthSummaryDto totals the members the filters keep, and the month's days off.
+type MonthSummaryDto struct {
+	MonthTotalsDto
+	Holidays   int `json:"holidays"`
+	WeeklyOffs int `json:"weekly_offs"`
+}
+
+// MonthRegisterResponse is one page of a month's register.
+type MonthRegisterResponse struct {
+	Month      string          `json:"month"`
+	Items      []MonthRowDto   `json:"items"`
+	HasMore    bool            `json:"has_more"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+	Summary    MonthSummaryDto `json:"summary"`
 }

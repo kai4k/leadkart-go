@@ -14548,13 +14548,13 @@ paths:
   /api/v1/people/attendance-days/{dayId}:
     get:
       tags: [people]
-      summary: One day
+      summary: One day, with that date's corrections and sign-ins
       description: Own, or in the caller's team or company read scope; otherwise `404 attendance_day_not_found`.
       parameters:
         - { name: dayId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
-        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AttendanceDayDto' } } } }
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AttendanceDayDetailDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -14665,6 +14665,225 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/attendance-corrections:
+    get:
+      tags: [people]
+      summary: Corrections (cursor-paginated)
+      x-list-key: people.attendance_corrections
+      description: |
+        `box`: `mine` (default) is the caller's own, `all` is the caller's read scope, `to_decide` is the
+        pending ones the caller may decide. `date_from`/`date_to` bound the business date.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['requested:desc', 'date:desc']
+            default: 'requested:desc'
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, all, to_decide] } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [pending, approved, rejected, cancelled] } }
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListCorrectionsResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [people]
+      summary: Ask for, or mark, one day's times
+      description: |
+        No `membership_id` means the caller's own day (`people.attendance.record`); another member needs
+        `manage` or `manage_all` over them, else `404 attendance_day_not_found`. At least one time; only the
+        last 31 days (`422 outside_correction_window`); one pending per member and date (`409 correction_pending`).
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RequestCorrectionRequest' } } }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedCorrectionResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'outside_correction_window' }
+  /api/v1/people/attendance-corrections/{correctionId}:
+    get:
+      tags: [people]
+      summary: One correction
+      parameters:
+        - { name: correctionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CorrectionDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/attendance-corrections/{correctionId}/approve:
+    post:
+      tags: [people]
+      summary: Approve a pending correction and apply it to the day
+      parameters:
+        - { name: correctionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CorrectionDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'end_before_start' }
+  /api/v1/people/attendance-corrections/{correctionId}/reject:
+    post:
+      tags: [people]
+      summary: Reject a pending correction
+      parameters:
+        - { name: correctionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RejectCorrectionRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CorrectionDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/attendance-corrections/{correctionId}/cancel:
+    post:
+      tags: [people]
+      summary: Cancel one the caller asked for
+      parameters:
+        - { name: correctionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CorrectionDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/attendance-registers:
+    get:
+      tags: [people]
+      summary: A date's register
+      x-list-key: people.attendance_register
+      description: |
+        The members the caller's read scope covers. `date` defaults to the business date; `q` is a name prefix.
+        `summary.by_status` counts before the `status` filter. `422 too_many_members` above 5000.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['name:asc', 'started:asc', 'worked:desc', 'status:asc']
+            default: 'name:asc'
+        - { name: date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [present, late, half_day, absent, on_leave, half_day_leave, holiday, weekly_off, working, not_started, not_ended, not_joined, left] } }
+        - { name: department, in: query, required: false, schema: { type: string } }
+        - { name: designation, in: query, required: false, schema: { type: string } }
+        - { name: manager, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DayRegisterResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'too_many_members' }
+  /api/v1/people/attendance-month-summaries:
+    get:
+      tags: [people]
+      summary: A month's register
+      x-list-key: people.attendance_register_month
+      description: |
+        `box=mine` (or a caller with no read scope) answers the caller's own row and takes no `manager` or `q`.
+        `month` is `YYYY-MM`, up to the current month.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['name:asc', 'present:desc', 'late:desc', 'absent:desc', 'leave:desc']
+            default: 'name:asc'
+        - { name: month, in: query, required: false, schema: { type: string } }
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, all] } }
+        - { name: department, in: query, required: false, schema: { type: string } }
+        - { name: designation, in: query, required: false, schema: { type: string } }
+        - { name: manager, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MonthRegisterResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'too_many_members' }
+  /api/v1/people/sign-ins:
+    get:
+      tags: [people]
+      summary: One member's sign-ins (cursor-paginated)
+      x-list-key: people.sign_ins
+      description: |
+        `member` defaults to the caller; another member needs a read scope over them.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['at:desc']
+            default: 'at:desc'
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListSignInsResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   # ----- Purchase (purchase-design.md, owner answers 2026-11-30) --------------------------------------
@@ -18305,6 +18524,143 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/AttendanceDayDto' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
+    CreatedCorrectionResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    RequestCorrectionRequest:
+      type: object
+      required: [business_date, reason]
+      properties:
+        membership_id: { type: string, format: uuid }
+        business_date: { type: string, format: date }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        reason: { type: string }
+    RejectCorrectionRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string }
+    CorrectionDto:
+      type: object
+      required: [id, membership_id, member_name, business_date, reason, state, requested_by, requested_at]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: string, format: uuid }
+        member_name: { type: string }
+        business_date: { type: string, format: date }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        reason: { type: string }
+        state: { type: string, enum: [pending, approved, rejected, cancelled] }
+        requested_by: { type: string, format: uuid }
+        requested_at: { type: string, format: date-time }
+        manager_membership_id: { type: string, format: uuid }
+        decided_by: { type: string, format: uuid }
+        decided_at: { type: string, format: date-time }
+        decision_reason: { type: string }
+    ListCorrectionsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CorrectionDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    SignInDto:
+      type: object
+      required: [signed_in_at]
+      properties:
+        signed_in_at: { type: string, format: date-time }
+    ListSignInsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SignInDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    AttendanceDayDetailDto:
+      allOf:
+        - { $ref: '#/components/schemas/AttendanceDayDto' }
+        - type: object
+          required: [corrections, sign_ins]
+          properties:
+            corrections: { type: array, items: { $ref: '#/components/schemas/CorrectionDto' } }
+            sign_ins: { type: array, items: { $ref: '#/components/schemas/SignInDto' } }
+    RegisterMemberDto:
+      type: object
+      required: [id, name, designation, department]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        designation: { type: string }
+        department: { type: string }
+    DayRegisterRowDto:
+      type: object
+      required: [member, status, late_minutes, worked_minutes]
+      properties:
+        member: { $ref: '#/components/schemas/RegisterMemberDto' }
+        status: { type: string, enum: [present, late, half_day, absent, on_leave, half_day_leave, holiday, weekly_off, working, not_started, not_ended, not_joined, left] }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        late_minutes: { type: integer }
+        worked_minutes: { type: integer }
+        first_sign_in_at: { type: string, format: date-time }
+    DayRegisterSummaryDto:
+      type: object
+      required: [by_status]
+      properties:
+        by_status: { type: object, additionalProperties: { type: integer } }
+    DayRegisterResponse:
+      type: object
+      required: [business_date, items, has_more, summary]
+      properties:
+        business_date: { type: string, format: date }
+        items: { type: array, items: { $ref: '#/components/schemas/DayRegisterRowDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+        summary: { $ref: '#/components/schemas/DayRegisterSummaryDto' }
+    MonthDayDto:
+      type: object
+      required: [date, status]
+      properties:
+        date: { type: string, format: date }
+        status: { type: string }
+        late_minutes: { type: integer }
+    MonthRowDto:
+      type: object
+      required: [member, days, present, late, half_days, absent, leave_days, worked_minutes]
+      properties:
+        member: { $ref: '#/components/schemas/RegisterMemberDto' }
+        days: { type: array, items: { $ref: '#/components/schemas/MonthDayDto' } }
+        present: { type: integer }
+        late: { type: integer }
+        half_days: { type: integer }
+        absent: { type: integer }
+        leave_days: { type: number }
+        worked_minutes: { type: integer }
+    MonthSummaryDto:
+      type: object
+      required: [present, late, half_days, absent, leave_days, worked_minutes, holidays, weekly_offs]
+      properties:
+        present: { type: integer }
+        late: { type: integer }
+        half_days: { type: integer }
+        absent: { type: integer }
+        leave_days: { type: number }
+        worked_minutes: { type: integer }
+        holidays: { type: integer }
+        weekly_offs: { type: integer }
+    MonthRegisterResponse:
+      type: object
+      required: [month, items, has_more, summary]
+      properties:
+        month: { type: string }
+        items: { type: array, items: { $ref: '#/components/schemas/MonthRowDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+        summary: { $ref: '#/components/schemas/MonthSummaryDto' }
     ListHolidaysResponse:
       type: object
       required: [items, has_more]

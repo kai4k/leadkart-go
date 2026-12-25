@@ -15,12 +15,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/app/command"
 	"github.com/leadkart/leadkart-go/internal/people/app/query"
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
+	"github.com/leadkart/leadkart-go/internal/people/domain/correction"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
 )
 
 // Neighbours is what People reads of other modules.
 type Neighbours struct {
-	Team app.TeamReader
+	Team      app.TeamReader
+	Directory attendance.Directory
 
 	Now func() time.Time
 }
@@ -35,6 +37,14 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 	// the market's civil time, until a company clock exists
 	offset := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
 
+	corrections := adapters.NewCorrectionRepository(pool, tx)
+	signIns := adapters.NewSignInRepository(pool, tx)
+	correcting := command.Corrections{
+		Repo: corrections, Days: days, Policies: policies, Staff: n.Directory, Tx: tx, Now: n.Now,
+		NewID:    func() correction.ID { return correction.ID(ids.NewV7().String()) },
+		NewDayID: newDayID, Offset: offset,
+	}
+
 	return app.Application{
 		Commands: app.Commands{
 			ChangeWorkdayPolicy: command.NewChangeWorkdayPolicyHandler(policies, n.Now),
@@ -44,6 +54,11 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			ReactivateHoliday:   command.NewReactivateHolidayHandler(holidays, n.Now),
 			StartDay:            command.NewStartDayHandler(days, policies, n.Now, newDayID, offset),
 			EndDay:              command.NewEndDayHandler(days, n.Now, offset),
+			RequestCorrection:   command.NewRequestCorrectionHandler(correcting),
+			ApproveCorrection:   command.NewApproveCorrectionHandler(correcting),
+			RejectCorrection:    command.NewRejectCorrectionHandler(corrections, n.Now),
+			CancelCorrection:    command.NewCancelCorrectionHandler(corrections, n.Now),
+			RecordSignIn:        command.NewRecordSignInHandler(signIns),
 		},
 		Queries: app.Queries{
 			GetWorkdayPolicy: query.NewGetWorkdayPolicyHandler(policies),
@@ -52,6 +67,12 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			Today:            query.NewTodayHandler(days, policies, holidays, n.Now, offset),
 			ListDays:         query.NewListDaysHandler(days),
 			GetDay:           query.NewGetDayHandler(days),
+			GetCorrection:    query.NewGetCorrectionHandler(corrections),
+			ListCorrections:  query.NewListCorrectionsHandler(corrections),
+			SignIns:          query.NewSignInsHandler(signIns),
+			DayRegister:      query.NewDayRegisterHandler(days, policies, holidays, n.Directory, signIns, n.Now, offset),
+			MonthRegister:    query.NewMonthRegisterHandler(days, policies, holidays, n.Directory, n.Now, offset),
+			Staff:            n.Directory,
 		},
 	}
 }

@@ -13,6 +13,10 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 
 - New: `GET /api/v1/people/attendance-days/me`, `POST /api/v1/people/attendance-day-starts` and `.../attendance-day-ends` (`{note?}`, both answer the today read, not 201/204), `GET .../attendance-days` (cursor list, `date:desc` default) and `GET .../attendance-days/{dayId}`.
 - Codes: `day_already_started`, `day_not_started`, `day_already_ended` (409), `attendance_day_not_found` (404), `membership_required` (403).
+- Changed: `GET .../attendance-days/{dayId}` adds `corrections` and `sign_ins` arrays.
+- New: `GET|POST /api/v1/people/attendance-corrections` (`{membership_id?, business_date, started_at?, ended_at?, reason}` -> `201 {id}`), `GET .../{correctionId}`, `POST .../{correctionId}/approve|reject|cancel` (reject `{reason}`; all answer the correction). List: `box=mine|all|to_decide`, `state`, `member`, `date_from`, `date_to`, sort `requested:desc|date:desc`. Codes: `correction_not_found` (404), `correction_pending`, `correction_not_pending` (409), `self_decision` (403), `outside_correction_window`, `end_before_start` (422).
+- New: `GET /api/v1/people/attendance-registers` (`date`, `status`, `department`, `designation`, `manager`, `q`) and `.../attendance-month-summaries` (`month=YYYY-MM`, `box=mine|all`), cursor lists with a `summary`; `too_many_members` (422).
+- New: `GET /api/v1/people/sign-ins` (`member`, `date_from`, `date_to`), newest first.
 
 ## 1. Contract-wide rules
 

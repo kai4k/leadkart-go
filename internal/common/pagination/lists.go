@@ -83,7 +83,11 @@ const (
 	ListPurchaseCreditApps    = "purchase.credit_applications"
 	ListPurchasePayments      = "purchase.supplier_payments"
 	// people
-	ListPeopleAttendanceDays = "people.attendance_days"
+	ListPeopleAttendanceDays        = "people.attendance_days"
+	ListPeopleAttendanceCorrections = "people.attendance_corrections"
+	ListPeopleSignIns               = "people.sign_ins"
+	ListPeopleAttendanceRegister    = "people.attendance_register"
+	ListPeopleAttendanceMonth       = "people.attendance_register_month"
 	// platform
 	ListPlatformUnverifiedContacts = "platform.unverified_contacts"
 )

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
+	"github.com/leadkart/leadkart-go/internal/people/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/people/ports"
 	"github.com/leadkart/leadkart-go/internal/people/service"
 )
@@ -78,11 +81,26 @@ func (r reports) Subtree(_ context.Context, _ tenancy.ID, root string) ([]hierar
 	return nodes, nil
 }
 
+// directory is the company's members: everyone here since long ago.
+type directory []attendance.Member
+
+func (d directory) Members(context.Context, tenancy.ID) ([]attendance.Member, error) { return d, nil }
+
+func (d directory) Ranks(_ context.Context, _ tenancy.ID, ids []string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, m := range d {
+		if slices.Contains(ids, m.ID) {
+			out[m.ID] = 50
+		}
+	}
+	return out, nil
+}
+
 type call func(token, method, path, body string, want int) map[string]any
 
 // serve builds the module's application and serves its routes for one company: an owner, a rep, the
 // rep's manager and a peer.
-func serve(t *testing.T) (call, string) {
+func serve(t *testing.T) (call, string, func(time.Time)) {
 	t.Helper()
 	pool := sharedPG.Pool(t)
 	company, rep, manager := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -98,17 +116,27 @@ func serve(t *testing.T) (call, string) {
 	verifier := tokens{
 		"owner":   claims(uuid.NewString(), p.Meta.TenantAdmin),
 		"rep":     claims(rep, p.People.Attendance.Record),
-		"manager": claims(manager, p.People.Attendance.ReadTeam),
+		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage),
 		"peer":    claims(uuid.NewString(), p.People.Attendance.Record),
 	}
 	application := service.NewApplication(pool, pg.NewTransactor(pool), service.Neighbours{
 		Team: reports{manager: {rep}},
-		Now:  func() time.Time { return time.Date(2027, 1, 4, 5, 0, 0, 0, time.UTC) },
+		Directory: directory{
+			{ID: rep, Name: "Asha Rep", JoinedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: manager, Name: "Manoj Manager", JoinedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		},
+		Now: func() time.Time { return time.Date(2027, 1, 4, 5, 0, 0, 0, time.UTC) },
 	})
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), application, verifier, freshStamps{})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	signIn := func(at time.Time) {
+		t.Helper()
+		require.NoError(t, application.Commands.RecordSignIn.Handle(t.Context(), signin.SignIn{
+			SessionID: uuid.NewString(), TenantID: tenancy.ID(company), Member: rep, At: at,
+		}))
+	}
 
 	return func(token, method, path, body string, want int) map[string]any {
 		t.Helper()
@@ -127,12 +155,12 @@ func serve(t *testing.T) (call, string) {
 			require.NoError(t, json.Unmarshal(raw, &out))
 		}
 		return out
-	}, rep
+	}, rep, signIn
 }
 
 func TestComponent_WorkdayRulesAndHolidays_AreChangedOnlyByWhoConfigures(t *testing.T) {
 	t.Parallel()
-	do, _ := serve(t)
+	do, _, _ := serve(t)
 
 	const rules = `{"expected_version":0,"late_grace_minutes":20}`
 	do("rep", http.MethodPatch, "workday-rules", rules, http.StatusForbidden)
@@ -154,7 +182,7 @@ func TestComponent_WorkdayRulesAndHolidays_AreChangedOnlyByWhoConfigures(t *test
 
 func TestComponent_AttendanceDay_IsReadByItsMemberAndThoseAboveThem(t *testing.T) {
 	t.Parallel()
-	do, rep := serve(t)
+	do, rep, _ := serve(t)
 
 	refused := func(path, code string) {
 		t.Helper()
@@ -178,4 +206,41 @@ func TestComponent_AttendanceDay_IsReadByItsMemberAndThoseAboveThem(t *testing.T
 
 	require.Equal(t, "ended", do("rep", http.MethodPost, "attendance-day-ends", `{}`, http.StatusOK)["state"])
 	refused("attendance-day-ends", ports.ErrCodeDayAlreadyEnded)
+}
+
+func TestComponent_Correction_IsDecidedByThoseAboveAndShowsInTheRegisters(t *testing.T) {
+	t.Parallel()
+	do, rep, signIn := serve(t)
+	signIn(time.Date(2026, 12, 31, 3, 55, 0, 0, time.UTC))
+
+	const ask = `{"business_date":"2026-12-31","started_at":"2026-12-31T04:00:00Z","ended_at":"2026-12-31T13:30:00Z","reason":"forgot"}`
+	one := "attendance-corrections/" + do("rep", http.MethodPost, "attendance-corrections", ask, http.StatusCreated)["id"].(string)
+	require.Equal(t, ports.ErrCodeCorrectionPending, do("rep", http.MethodPost, "attendance-corrections", ask, http.StatusConflict)["error"])
+	do("peer", http.MethodGet, one, "", http.StatusNotFound)
+	do("rep", http.MethodPost, one+"/approve", "", http.StatusForbidden)
+	for _, sort := range []string{"requested:desc", "date:desc"} {
+		require.Len(t, do("manager", http.MethodGet, "attendance-corrections?box=to_decide&sort="+sort, "", http.StatusOK)["items"], 1)
+	}
+	require.Equal(t, "approved", do("manager", http.MethodPost, one+"/approve", "", http.StatusOK)["state"])
+	require.Equal(t, ports.ErrCodeCorrectionNotPending, do("manager", http.MethodPost, one+"/approve", "", http.StatusConflict)["error"])
+
+	days := do("rep", http.MethodGet, "attendance-days", "", http.StatusOK)["items"].([]any)
+	require.Len(t, days, 1)
+	day := do("rep", http.MethodGet, "attendance-days/"+days[0].(map[string]any)["id"].(string), "", http.StatusOK)
+	require.Len(t, day["corrections"], 1)
+	require.Len(t, day["sign_ins"], 1)
+	require.Len(t, do("manager", http.MethodGet, "sign-ins?member="+rep, "", http.StatusOK)["items"], 1)
+	do("peer", http.MethodGet, "sign-ins?member="+rep, "", http.StatusNotFound)
+
+	register := do("manager", http.MethodGet, "attendance-registers?date=2026-12-31", "", http.StatusOK)
+	require.Len(t, register["items"], 2)
+	row := do("manager", http.MethodGet, "attendance-registers?date=2026-12-31&status=present&q=ash", "", http.StatusOK)["items"].([]any)
+	require.Len(t, row, 1)
+	require.NotEmpty(t, row[0].(map[string]any)["first_sign_in_at"])
+	do("rep", http.MethodGet, "attendance-registers", "", http.StatusForbidden)
+
+	own := do("rep", http.MethodGet, "attendance-month-summaries?month=2026-12", "", http.StatusOK)["items"].([]any)
+	require.Len(t, own, 1)
+	require.EqualValues(t, 1, own[0].(map[string]any)["present"])
+	require.Len(t, do("manager", http.MethodGet, "attendance-month-summaries?month=2026-12&sort=present:desc", "", http.StatusOK)["items"], 2)
 }

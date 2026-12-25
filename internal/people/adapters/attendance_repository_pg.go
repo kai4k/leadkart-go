@@ -127,6 +127,7 @@ func (r *AttendanceRepository) UpdateByID(ctx context.Context, tenantID tenancy.
 		s := d.Snapshot()
 		if err := q.UpdateAttendanceDay(ctx, db.UpdateAttendanceDayParams{
 			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(did),
+			StartedAt: pgconv.PgRequiredTimestamp(s.StartedAt), LateMinutes: int32(s.LateMinutes), //nolint:gosec // minutes of a day
 			EndedAt: pgconv.PgTimestamp(s.EndedAt), WorkedMinutes: int32(s.WorkedMinutes), EndNote: s.EndNote, //nolint:gosec // minutes of a day
 		}); err != nil {
 			return fmt.Errorf("people repo: update day: %w", err)
@@ -172,6 +173,24 @@ func (r *AttendanceRepository) ListByMember(ctx context.Context, in query.ListDa
 			}
 			return pagination.Cursor{Key: sort, SortValue: s.BusinessDate, ID: string(s.ID)}
 		})
+}
+
+// ListBetween satisfies [query.RangeLister].
+func (r *AttendanceRepository) ListBetween(ctx context.Context, tenantID tenancy.ID, from, to time.Time) ([]*attendance.Day, error) {
+	var out []*attendance.Day
+	err := r.runInTx(ctx, tenantID, func(ctx context.Context, _ pgx.Tx, q *db.Queries, tid uuid.UUID) error {
+		rows, err := q.ListAttendanceDaysBetween(ctx, db.ListAttendanceDaysBetweenParams{
+			TenantID: pgconv.PgUUID(tid), FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to),
+		})
+		if err != nil {
+			return fmt.Errorf("people repo: list days: %w", err)
+		}
+		for _, row := range rows {
+			out = append(out, toDay(row))
+		}
+		return nil
+	})
+	return out, err
 }
 
 func toDay(row db.PeopleAttendanceDay) *attendance.Day {

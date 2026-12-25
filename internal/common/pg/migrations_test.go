@@ -443,6 +443,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"people.attendance_days":            {"SELECT", "INSERT", "UPDATE"},
 		"people.holidays":                   {"SELECT", "INSERT", "UPDATE"},
 		"analytics.activity_targets":        {"SELECT", "INSERT", "UPDATE"},
+		// Corrections are decided, never deleted; the sign-in log is append-only (PBI-29).
+		"people.attendance_corrections": {"SELECT", "INSERT", "UPDATE"},
+		"people.sign_ins":               {"SELECT", "INSERT"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)
 		"orders.opening_receivables": {"SELECT", "INSERT", "UPDATE"},

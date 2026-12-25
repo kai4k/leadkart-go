@@ -71,3 +71,54 @@ func TestAttendanceDayList_UsesTheMemberDateIndex(t *testing.T) {
 		require.Contains(t, plan, "uq_attendance_days_member_date", "%s:\n%s", name, plan)
 	}
 }
+
+// The company-wide correction pages and one member's sign-ins each walk their own index.
+func TestCorrectionAndSignInLists_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+
+	tid, member := uuid.NewString(), uuid.NewString()
+	_, err = owner.Exec(ctx, `INSERT INTO people.attendance_corrections
+		(id, tenant_id, membership_id, business_date, start_at, reason, state, requested_by, requested_at)
+		SELECT gen_random_uuid(), $1::uuid, md5((g % 100)::text)::uuid, DATE '2020-01-01' + g / 100, now(), 'r', 'approved',
+		       md5('r')::uuid, TIMESTAMPTZ '2020-01-01' + g * INTERVAL '1 minute'
+		FROM generate_series(1, 20000) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO people.sign_ins (session_id, tenant_id, membership_id, signed_in_at)
+		SELECT gen_random_uuid(), $1::uuid, CASE WHEN g % 100 = 0 THEN $2::uuid ELSE md5((g % 100)::text)::uuid END,
+		       TIMESTAMPTZ '2020-01-01' + g * INTERVAL '1 minute'
+		FROM generate_series(1, 20000) g`, tid, member)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE people.attendance_corrections, people.sign_ins`)
+	require.NoError(t, err)
+
+	var id pgtype.UUID
+	require.NoError(t, id.Scan(member))
+	at := func(y int) pgtype.Timestamptz {
+		return pgtype.Timestamptz{Time: time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true}
+	}
+	corrections := map[string]any{"tenant_id": tid, "page_size": 51}
+	for _, c := range []struct {
+		file, name, index string
+		args              map[string]any
+	}{
+		{"sql/corrections.sql", "ListAttendanceCorrectionsByRequested", "idx_attendance_corrections_requested", corrections},
+		{"sql/corrections.sql", "ListAttendanceCorrectionsByDate", "idx_attendance_corrections_date", corrections},
+		{"sql/sign_ins.sql", "ListSignIns", "idx_sign_ins_member", map[string]any{
+			"tenant_id": tid, "membership_id": id, "from_at": at(2000), "until_at": at(2100), "page_size": 51,
+		}},
+	} {
+		st := pgtest.ShippedStatement(t, c.file, c.name)
+		args := st.Args(t, nil, c.args)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid))
+		plan, err := st.Plan(ctx, tx, args...)
+		require.NoError(t, tx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Contains(t, plan, c.index, "%s:\n%s", c.name, plan)
+	}
+}

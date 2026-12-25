@@ -19,7 +19,7 @@ WHERE tenant_id = @tenant_id AND membership_id = @membership_id AND business_dat
 
 -- name: UpdateAttendanceDay :exec
 UPDATE people.attendance_days
-SET ended_at = sqlc.narg('ended_at'), worked_minutes = @worked_minutes, end_note = @end_note
+SET started_at = @started_at, late_minutes = @late_minutes, ended_at = sqlc.narg('ended_at'), worked_minutes = @worked_minutes, end_note = @end_note
 WHERE tenant_id = @tenant_id AND id = @id;
 
 -- name: ListAttendanceDaysNewestFirst :many
@@ -39,3 +39,8 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND membership_id = sqlc.arg('membership
   AND (sqlc.narg('after')::date IS NULL OR business_date > sqlc.narg('after')::date)
 ORDER BY business_date
 LIMIT sqlc.arg('page_size');
+
+-- name: ListAttendanceDaysBetween :many
+SELECT id, tenant_id, membership_id, business_date, started_at, ended_at, late_minutes, worked_minutes, start_note, end_note
+FROM people.attendance_days
+WHERE tenant_id = @tenant_id AND business_date BETWEEN @from_date AND @to_date;

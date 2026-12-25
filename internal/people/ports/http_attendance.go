@@ -198,6 +198,11 @@ func handleGetDay(log *slog.Logger, a app.Application) http.Handler {
 		if !reaches(w, r, log, a, v.Member) {
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, dayDto(v))
+		dto, err := dayDetail(r.Context(), a, tid, v)
+		if err != nil {
+			answerError(w, r, log, "get day", err)
+			return
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
