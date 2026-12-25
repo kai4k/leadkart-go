@@ -27,7 +27,7 @@ func addReportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 	submit := authn.RequirePermission(verifier, stampValidator, p.Submit)
 	review := authn.RequirePermission(verifier, stampValidator, p.Review)
-	mux.Handle("GET /api/v1/people/daily-reports/today", submit(handleReportToday(log, a)))
+	mux.Handle("GET /api/v1/people/daily-reports/today", authn.RejectTenantScope(signedIn(handleReportToday(log, a))))
 	mux.Handle("GET /api/v1/people/daily-reports", authn.RejectTenantScope(signedIn(handleListReports(log, a))))
 	mux.Handle("GET /api/v1/people/daily-reports/{dailyReportId}", authn.RejectTenantScope(signedIn(handleGetReport(log, a))))
 	mux.Handle("POST /api/v1/people/daily-reports", submit(handleCreateReport(log, a)))

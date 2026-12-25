@@ -28,18 +28,19 @@ import (
 //	POST /api/v1/notifications/{notificationId}/read    mark one read
 //	POST /api/v1/notifications/{notificationId}/dismiss dismiss one
 //
-// Per-handler permission gates: read = notifications.inbox.read; the
+// Per-handler permission gates: reading your own inbox needs none; the
 // state-change actions = notifications.inbox.manage. Recipient scoping (you see
 // only YOUR inbox) is enforced in the query, not by permission.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
-	read := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Notifications.Inbox.Read)
+	// The caller's own inbox needs no permission. These routes ignore X-Tenant-Id (scope_policy.go).
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 	manage := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Notifications.Inbox.Manage)
 
-	mux.Handle("GET /api/v1/notifications", read(handleListInbox(log, a)))
-	mux.Handle("GET /api/v1/notifications/unread-count", read(handleUnreadCount(log, a)))
+	mux.Handle("GET /api/v1/notifications", signedIn(handleListInbox(log, a)))
+	mux.Handle("GET /api/v1/notifications/unread-count", signedIn(handleUnreadCount(log, a)))
 	mux.Handle("POST /api/v1/notifications/read-all", manage(handleMarkAllRead(log, a)))
 	mux.Handle("POST /api/v1/notifications/{notificationId}/read", manage(handleMarkRead(log, a)))
 	mux.Handle("POST /api/v1/notifications/{notificationId}/dismiss", manage(handleDismiss(log, a)))

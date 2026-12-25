@@ -25,8 +25,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/domain/workdaypolicy"
 )
 
-// AddRoutes registers the people routes. Anyone who records or reads attendance reads the workday
-// rules and holidays; only people.configure changes them.
+// AddRoutes registers the people routes. A member reads their own attendance and leave with no
+// permission. Anyone who records or reads attendance reads the workday rules and holidays; only
+// people.configure changes them.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -37,25 +38,27 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	configure := authn.RequirePermission(verifier, stampValidator, p.Configure)
 
 	record := authn.RequirePermission(verifier, stampValidator, p.Attendance.Record)
-	mux.Handle("GET /api/v1/people/attendance-days/me", read(handleToday(log, a)))
+	// Own attendance needs no permission; the handlers narrow everyone else's by scope.
+	// Outside an operator scope: an ungated read may not honour X-Tenant-Id.
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
+	mux.Handle("GET /api/v1/people/attendance-days/me", authn.RejectTenantScope(signedIn(handleToday(log, a))))
 	mux.Handle("POST /api/v1/people/attendance-day-starts", record(handleStartDay(log, a)))
 	mux.Handle("POST /api/v1/people/attendance-day-ends", record(handleEndDay(log, a)))
-	mux.Handle("GET /api/v1/people/attendance-days", read(handleListDays(log, a)))
-	mux.Handle("GET /api/v1/people/attendance-days/{dayId}", read(handleGetDay(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-days", authn.RejectTenantScope(signedIn(handleListDays(log, a))))
+	mux.Handle("GET /api/v1/people/attendance-days/{dayId}", authn.RejectTenantScope(signedIn(handleGetDay(log, a))))
 
 	team := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.ReadTeam, p.Attendance.ReadAll)
-	month := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.Record, p.Attendance.ReadTeam, p.Attendance.ReadAll)
 	file := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.Record, p.Attendance.Manage, p.Attendance.ManageAll)
 	decide := authn.RequireAnyPermission(verifier, stampValidator, p.Attendance.Manage, p.Attendance.ManageAll)
 	mux.Handle("POST /api/v1/people/attendance-corrections", file(handleRequestCorrection(log, a)))
-	mux.Handle("GET /api/v1/people/attendance-corrections", read(handleListCorrections(log, a)))
-	mux.Handle("GET /api/v1/people/attendance-corrections/{correctionId}", read(handleGetCorrection(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-corrections", authn.RejectTenantScope(signedIn(handleListCorrections(log, a))))
+	mux.Handle("GET /api/v1/people/attendance-corrections/{correctionId}", authn.RejectTenantScope(signedIn(handleGetCorrection(log, a))))
 	mux.Handle("POST /api/v1/people/attendance-corrections/{correctionId}/approve", decide(handleApproveCorrection(log, a)))
 	mux.Handle("POST /api/v1/people/attendance-corrections/{correctionId}/reject", decide(handleRejectCorrection(log, a)))
 	mux.Handle("POST /api/v1/people/attendance-corrections/{correctionId}/cancel", record(handleCancelCorrection(log, a)))
 	mux.Handle("GET /api/v1/people/attendance-registers", team(handleDayRegister(log, a)))
-	mux.Handle("GET /api/v1/people/attendance-month-summaries", month(handleMonthRegister(log, a)))
-	mux.Handle("GET /api/v1/people/sign-ins", read(handleListSignIns(log, a)))
+	mux.Handle("GET /api/v1/people/attendance-month-summaries", authn.RejectTenantScope(signedIn(handleMonthRegister(log, a))))
+	mux.Handle("GET /api/v1/people/sign-ins", authn.RejectTenantScope(signedIn(handleListSignIns(log, a))))
 
 	addLeaveRoutes(mux, log, a, verifier, stampValidator)
 	addReportRoutes(mux, log, a, verifier, stampValidator)
@@ -80,8 +83,11 @@ func addLeaveRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ver
 	cancel := authn.RequireAnyPermission(verifier, stampValidator, p.Leave.Apply, p.Leave.Approve, p.Leave.ApproveAll)
 	decide := authn.RequireAnyPermission(verifier, stampValidator, p.Leave.Approve, p.Leave.ApproveAll)
 	team := authn.RequireAnyPermission(verifier, stampValidator, p.Leave.ReadTeam, p.Leave.ReadAll)
+	// Own leave needs no permission (the leave types name it); the handlers narrow everyone else's by
+	// scope. Outside an operator scope: an ungated read may not honour X-Tenant-Id.
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 
-	mux.Handle("GET /api/v1/people/leave-types", read(handleListLeaveTypes(log, a)))
+	mux.Handle("GET /api/v1/people/leave-types", authn.RejectTenantScope(signedIn(handleListLeaveTypes(log, a))))
 	mux.Handle("POST /api/v1/people/leave-types", configure(handleCreateLeaveType(log, a)))
 	mux.Handle("PATCH /api/v1/people/leave-types/{leaveTypeId}", configure(handlePatchLeaveType(log, a)))
 	mux.Handle("POST /api/v1/people/leave-types/{leaveTypeId}/deactivate", configure(handleDeactivateLeaveType(log, a)))
@@ -89,12 +95,12 @@ func addLeaveRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ver
 
 	mux.Handle("GET /api/v1/people/leave-previews", read(handlePreviewLeave(log, a)))
 	mux.Handle("POST /api/v1/people/leave-requests", apply(handleApplyLeave(log, a)))
-	mux.Handle("GET /api/v1/people/leave-requests", read(handleListLeaveRequests(log, a)))
-	mux.Handle("GET /api/v1/people/leave-requests/{requestId}", read(handleGetLeaveRequest(log, a)))
+	mux.Handle("GET /api/v1/people/leave-requests", authn.RejectTenantScope(signedIn(handleListLeaveRequests(log, a))))
+	mux.Handle("GET /api/v1/people/leave-requests/{requestId}", authn.RejectTenantScope(signedIn(handleGetLeaveRequest(log, a))))
 	mux.Handle("POST /api/v1/people/leave-requests/{requestId}/approve", decide(handleApproveLeave(log, a)))
 	mux.Handle("POST /api/v1/people/leave-requests/{requestId}/reject", decide(handleRejectLeave(log, a)))
 	mux.Handle("POST /api/v1/people/leave-requests/{requestId}/cancel", cancel(handleCancelLeave(log, a)))
-	mux.Handle("GET /api/v1/people/leave-balances", read(handleLeaveBalances(log, a)))
+	mux.Handle("GET /api/v1/people/leave-balances", authn.RejectTenantScope(signedIn(handleLeaveBalances(log, a))))
 	mux.Handle("POST /api/v1/people/leave-adjustments", configure(handleAdjustLeave(log, a)))
 	mux.Handle("GET /api/v1/people/leave-balance-registers", team(handleBalanceRegister(log, a)))
 }

@@ -58,20 +58,23 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	read := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Tasks.WorkItems.Read)
 	manage := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Tasks.WorkItems.Manage)
 	reassign := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Tasks.WorkItems.Reassign)
+	// Own tasks need no permission; the handlers narrow everyone else's by scope.
+	// Outside an operator scope: an ungated read may not honour X-Tenant-Id.
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 
 	mux.Handle("POST /api/v1/tasks/series", manage(handleCreateSeries(log, a)))
-	mux.Handle("GET /api/v1/tasks/series", read(handleListSeries(log, a)))
-	mux.Handle("GET /api/v1/tasks/series/{seriesId}", read(handleGetSeries(log, a)))
+	mux.Handle("GET /api/v1/tasks/series", authn.RejectTenantScope(signedIn(handleListSeries(log, a))))
+	mux.Handle("GET /api/v1/tasks/series/{seriesId}", authn.RejectTenantScope(signedIn(handleGetSeries(log, a))))
 	mux.Handle("PATCH /api/v1/tasks/series/{seriesId}", manage(handleChangeSeries(log, a)))
 	mux.Handle("POST /api/v1/tasks/series/{seriesId}/pause", manage(handleSetSeriesActive(log, a, false)))
 	mux.Handle("POST /api/v1/tasks/series/{seriesId}/resume", manage(handleSetSeriesActive(log, a, true)))
 	mux.Handle("POST /api/v1/tasks/work-items", manage(handleCreateWorkItem(log, a)))
-	mux.Handle("GET /api/v1/tasks/work-items", read(handleListWorkItems(log, a)))
-	mux.Handle("GET /api/v1/tasks/work-items/dashboard", read(handleDashboard(log, a)))
+	mux.Handle("GET /api/v1/tasks/work-items", authn.RejectTenantScope(signedIn(handleListWorkItems(log, a))))
+	mux.Handle("GET /api/v1/tasks/work-items/dashboard", authn.RejectTenantScope(signedIn(handleDashboard(log, a))))
 	mux.Handle("GET /api/v1/tasks/work-items/handover-summary", read(handleHandoverSummary(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/bulk-reassign", reassign(handleBulkReassignWorkItems(log, a)))
-	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}", read(handleGetWorkItem(log, a)))
-	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}/assignments", read(handleListWorkItemAssignments(log, a)))
+	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}", authn.RejectTenantScope(signedIn(handleGetWorkItem(log, a))))
+	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}/assignments", authn.RejectTenantScope(signedIn(handleListWorkItemAssignments(log, a))))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/start", manage(handleStartWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/complete", manage(handleCompleteWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/cancel", manage(handleCancelWorkItem(log, a)))
@@ -81,7 +84,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		read(handleReviewDecision(log, a, "approve work item", a.Commands.ApproveWorkItem)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/return",
 		read(handleReviewDecision(log, a, "return work item", a.Commands.ReturnWorkItem)))
-	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}/reviews", read(handleGetWorkItemReviews(log, a)))
+	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}/reviews", authn.RejectTenantScope(signedIn(handleGetWorkItemReviews(log, a))))
 }
 
 // ----- Handlers -------------------------------------------------------------

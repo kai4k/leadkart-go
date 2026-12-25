@@ -102,15 +102,16 @@ type world struct {
 	pool             *pgxpool.Pool
 	url              string
 	tid              uuid.UUID
-	owner, rep, gone string
+	owner, rep, bare string
+	gone             string
 	handlers         []cqrs.EventHandler
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{pool: sharedPG.Pool(t), tid: uuid.New(), owner: uuid.NewString(), rep: uuid.NewString(), gone: uuid.NewString()}
+	w := &world{pool: sharedPG.Pool(t), tid: uuid.New(), owner: uuid.NewString(), rep: uuid.NewString(), bare: uuid.NewString(), gone: uuid.NewString()}
 	tx := pg.NewTransactor(w.pool)
-	members := company{w.owner: true, w.rep: true}
+	members := company{w.owner: true, w.rep: true, w.bare: true}
 	n := service.Neighbours{Members: members, Team: members, Perms: members, Offsets: indiaOffset{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	p := permission.IdentityPermissions.Tasks.WorkItems
@@ -122,6 +123,9 @@ func newWorld(t *testing.T) *world {
 		RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
 		TenantID:         w.tid.String(), TenantSlug: "acme", MembershipID: w.rep, SecurityStamp: "stamp", FamilyID: "f",
 		Permissions: []string{p.Read, p.Manage},
+	}, "bare": {
+		RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
+		TenantID:         w.tid.String(), TenantSlug: "acme", MembershipID: w.bare, SecurityStamp: "stamp", FamilyID: "f",
 	}}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, log, service.NewApplication(w.pool, tx, n, time.Now), tokens, freshStamps{})
@@ -273,6 +277,27 @@ func TestTasks_SeriesCreatePauseResumeAndOccurrenceReplays(t *testing.T) {
 	raised := w.tasks(t, "open=true")
 	require.Len(t, raised, 1)
 	require.Equal(t, id, raised[0]["series_id"])
+}
+
+func TestTasks_OwnRecords_AreReadWithNoPermission(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	own, others := w.create(t, w.bare), w.create(t, w.rep)
+	series := w.callAs(t, "owner", http.MethodPost, "/series", `{"title":"Count stock","type":"manual","assigned_to_membership_id":"`+w.rep+
+		`","recurrence":{"kind":"daily"},"due_minute":600,"starts_on":"2020-01-01"}`, http.StatusCreated)["series_id"].(string)
+
+	items := w.callAs(t, "bare", http.MethodGet, "/work-items", "", http.StatusOK)["items"].([]any)
+	require.Len(t, items, 1)
+	require.Equal(t, own, items[0].(map[string]any)["id"])
+	require.Empty(t, w.callAs(t, "bare", http.MethodGet, "/work-items?box=to_review", "", http.StatusOK)["items"])
+	w.callAs(t, "bare", http.MethodGet, "/work-items/"+own, "", http.StatusOK)
+	w.callAs(t, "bare", http.MethodGet, "/work-items/"+own+"/assignments", "", http.StatusOK)
+	w.callAs(t, "bare", http.MethodGet, "/work-items/dashboard", "", http.StatusOK)
+	require.Empty(t, w.callAs(t, "bare", http.MethodGet, "/series", "", http.StatusOK)["items"])
+	for _, path := range []string{"/work-items/" + others, "/work-items/" + others + "/assignments", "/series/" + series} {
+		w.callAs(t, "bare", http.MethodGet, path, "", http.StatusNotFound)
+	}
+	w.callAs(t, "bare", http.MethodPost, "/work-items/"+own+"/start", "", http.StatusForbidden)
 }
 
 // indiaOffset is the business-day bridge's default.

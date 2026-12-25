@@ -118,6 +118,7 @@ func TestNotifications_AnEventReachesItsRecipientsInbox(t *testing.T) {
 		"admin":  claims(company, admin, inbox.Read, inbox.Manage),
 		"peer":   claims(company, peer, inbox.Read, inbox.Manage),
 		"reader": claims(company, admin, inbox.Read),
+		"bare":   claims(company, admin),
 		"other":  claims(other, admin, inbox.Read, inbox.Manage),
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -191,6 +192,9 @@ func TestNotifications_AnEventReachesItsRecipientsInbox(t *testing.T) {
 	require.Empty(t, items("other"))
 	id, _ := got[0].(map[string]any)["id"].(string)
 
+	require.Len(t, items("bare"), 1)
+	require.EqualValues(t, 1, do("bare", http.MethodGet, "/unread-count", http.StatusOK)["unread_count"])
+	do("bare", http.MethodPost, "/"+id+"/read", http.StatusForbidden)
 	do("reader", http.MethodPost, "/"+id+"/read", http.StatusForbidden)
 	do("peer", http.MethodPost, "/"+id+"/read", http.StatusNotFound)
 	do("other", http.MethodPost, "/"+id+"/dismiss", http.StatusNotFound)
