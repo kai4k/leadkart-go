@@ -50,6 +50,7 @@ const (
 	ListCrmClosedReminders     = "crm.closed_reminders"
 	// tasks
 	ListTasksWorkItems   = "tasks.work_items"
+	ListTasksSeries      = "tasks.series"
 	ListTasksAssignments = "tasks.assignments"
 	// dispatch
 	ListDispatchConsignmentNotes = "dispatch.consignment_notes"
@@ -90,6 +91,10 @@ const (
 	ListPeopleAttendanceMonth       = "people.attendance_register_month"
 	ListPeopleLeaveRequests         = "people.leave_requests"
 	ListPeopleLeaveBalances         = "people.leave_balances"
+	ListPeopleDailyReports          = "people.daily_reports"
+	ListPeopleReviews               = "people.reviews"
+	ListPeopleReviewBoard           = "people.review_board"
+	ListPeopleTeamToday             = "people.team_today"
 	// platform
 	ListPlatformUnverifiedContacts = "platform.unverified_contacts"
 )

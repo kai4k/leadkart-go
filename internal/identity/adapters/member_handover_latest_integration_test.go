@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
-// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:no-synctest — a real Postgres can't be virtualised by synctest.
 // arch-test:serial — the plan gate seeds rows in the table later gates read statistics of.
 //
 // SQL-CONTRACT COVERAGE (ADR 0077): the member list's "Work waiting" flag reads the latest handover of a

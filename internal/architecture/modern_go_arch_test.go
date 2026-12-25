@@ -110,9 +110,7 @@ func checkNoLogPackage(t *testing.T, root, ext string) []finding {
 // Enforces: CLAUDE.md "Banned" list + ADR 0004 (sqlc/pgx) + ADR 0013
 // (log/slog). Parses go.mod and rejects DIRECT require statements for
 // any dependency on the banned list. Indirect transitives are
-// tolerated — they ride in via legitimate direct deps (e.g.
-// `sirupsen/logrus` is pulled in transitively by testcontainers-go
-// but no LeadKart code imports it directly).
+// tolerated — they ride in via legitimate direct deps.
 //
 // Detection: scan go.mod for direct require entries (not indirect).
 func TestArch_NoBannedDeps(t *testing.T) {
@@ -129,7 +127,7 @@ func checkNoBannedDeps(t *testing.T, root, _ string) []finding {
 		"bob.io":                       "bob is banned per ADR 0004",
 		"github.com/gorilla/websocket": "gorilla/websocket is banned per ADR 0016 (coder/websocket is the canon)",
 		"go.uber.org/zap":              "zap is banned per ADR 0013 (log/slog stdlib only)",
-		"github.com/sirupsen/logrus":   "logrus is banned per ADR 0013 — DIRECT imports forbidden (indirect via testcontainers-go is tolerated)",
+		"github.com/sirupsen/logrus":   "logrus is banned per ADR 0013 — DIRECT imports forbidden",
 		"github.com/Masterminds/sprig": "sprig is banned (templating bloat)",
 	}
 

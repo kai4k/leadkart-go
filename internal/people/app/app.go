@@ -51,6 +51,18 @@ type Commands struct {
 	CancelLeave         command.CancelLeaveHandler
 	AdjustLeave         command.AdjustLeaveHandler
 	GrantLeave          command.GrantLeaveHandler
+
+	CreateReport     command.CreateReportHandler
+	EditReport       command.EditReportHandler
+	SubmitReport     command.SubmitReportHandler
+	ApproveReport    command.ApproveReportHandler
+	ReturnReport     command.ReturnReportHandler
+	RemindReportsDue command.RemindReportsDueHandler
+
+	CreateReview      command.CreateReviewHandler
+	EditReview        command.EditReviewHandler
+	ShareReview       command.ShareReviewHandler
+	AcknowledgeReview command.AcknowledgeReviewHandler
 }
 
 // Queries aggregates the query handlers.
@@ -74,6 +86,9 @@ type Queries struct {
 	LeaveBalances    query.LeaveBalancesHandler
 	LeavePreview     query.LeavePreviewHandler
 	BalanceRegister  query.BalanceRegisterHandler
+	Reports          query.Reports
+	Reviews          query.Reviews
+	TeamToday        query.TeamTodayHandler
 	// Staff answers who a member is and their rank, for the manager's reach and names.
 	Staff attendance.Directory
 }

@@ -23,7 +23,8 @@ type specOp struct {
 
 // exportsWithoutAList are the export operations that are not a list's file.
 var exportsWithoutAList = map[string]string{
-	"/api/v1/purchase/job-work-returns/export": "ITC-04 is a return picked by table and period, not the rows of a list screen",
+	"/api/v1/purchase/job-work-returns/export":             "ITC-04 is a return picked by table and period, not the rows of a list screen",
+	"/api/v1/users/{userId}/documents/{documentId}/export": "one stored employee document, not the rows of a list screen",
 }
 
 // A list's file holds what the list's screen shows, so its export takes the list's filters, and a format.

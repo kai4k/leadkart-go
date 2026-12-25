@@ -13,7 +13,7 @@ NEVER claim green or commit without reading the actual exit code of a fresh run.
    - `gofmt -l <changed>` must be empty.
    - `go build ./... ; echo BUILD=$?` and `go build -tags=integration ./... ; echo BUILDINT=$?` → both 0.
    - `go clean -testcache; go test -run "^Test(Arch|Meta)_" ./internal/architecture/... ; echo ARCH=$?` → 0.
-   - For behavior changes: full integration `go test -shuffle=on -tags=integration -timeout=15m -p 1 ./... ; echo EXIT=$?` → 0 (Docker testcontainers).
+   - For behavior changes: full integration `go test -shuffle=on -tags=integration -timeout=15m -p 1 ./... ; echo EXIT=$?` → 0 (after `task testdb:up`; no test starts a container).
 3. ONLY after reading every marker = pass → commit. The verify run and the commit are SEPARATE steps, never the same tool batch.
 
 ## Rules

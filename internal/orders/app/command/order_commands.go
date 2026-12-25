@@ -68,6 +68,7 @@ type ConfirmOrderHandler struct {
 	newRequestID func() string
 	standing     CustomerStandingReader
 	policy       PolicyReader
+	products     CatalogReader
 }
 
 // HeldTokenReader answers the money an order holds as its token: the sum of its held token receipts (the token saga).
@@ -169,15 +170,22 @@ func (h ConfirmOrderHandler) judge(ctx context.Context, cmd ConfirmOrderCommand,
 }
 
 // WithLicenceGate makes a confirm refuse a prescription-schedule line for a customer without a usable drug licence.
-func (h ConfirmOrderHandler) WithLicenceGate(standing CustomerStandingReader, policy PolicyReader) ConfirmOrderHandler {
-	h.standing, h.policy = standing, policy
+// products answers each line's schedule as it is now: it may have changed, or been unrecorded, at quoting.
+func (h ConfirmOrderHandler) WithLicenceGate(standing CustomerStandingReader, policy PolicyReader, products CatalogReader) ConfirmOrderHandler {
+	h.standing, h.policy, h.products = standing, policy, products
 	return h
 }
 
 func (h ConfirmOrderHandler) checkLicences(ctx context.Context, tenantID tenancy.ID, o *order.Order, now time.Time) error {
-	if h.standing == nil || !slices.ContainsFunc(o.ConfirmedItems(), func(it quotation.LineItem) bool {
-		return customerlicence.Required(it.Schedule)
-	}) {
+	if h.standing == nil {
+		return nil
+	}
+	items := o.ConfirmedItems()
+	current, err := h.products.CatalogPrices(ctx, tenantID, productIDs(items))
+	if err != nil {
+		return fmt.Errorf("read product schedules: %w", err)
+	}
+	if !customerlicence.RequiredFor(items, current) {
 		return nil
 	}
 	p, err := h.policy.ReadPolicy(ctx, tenantID)
@@ -189,6 +197,15 @@ func (h ConfirmOrderHandler) checkLicences(ctx context.Context, tenantID tenancy
 		return fmt.Errorf("read customer licences: %w", err)
 	}
 	return customerlicence.Check(licences, expiry.BusinessDay(now, p.Policy.Expiry.BusinessDayUTCOffsetMinutes))
+}
+
+func productIDs(items []quotation.LineItem) []string {
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ProductID
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // creditGate resolves the order's credit terms, judges the customer's credit and records the terms

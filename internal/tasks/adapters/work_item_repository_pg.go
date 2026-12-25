@@ -161,6 +161,9 @@ func (r *WorkItemRepository) ListPage(
 	cursor pagination.Cursor,
 	pageSize int,
 ) (pagination.Page[*workitem.WorkItem], error) {
+	if filter.ToReview {
+		return r.listReviewQueue(ctx, tenantID, filter, cursor, pagination.ClampPageSize(pageSize))
+	}
 	if filter.Order != "" {
 		return r.listSorted(ctx, tenantID, filter, cursor, pagination.ClampPageSize(pageSize))
 	}
@@ -361,8 +364,8 @@ func (r *WorkItemRepository) CountOpenByState(ctx context.Context, tenantID tena
 			switch workitem.State(row.State) {
 			case workitem.StatePending:
 				out.Pending = int(row.N)
-			case workitem.StateInProgress:
-				out.InProgress = int(row.N)
+			case workitem.StateInProgress, workitem.StateInReview: // work in review is still the member's
+				out.InProgress += int(row.N)
 			case workitem.StateOverdue:
 				out.Overdue = int(row.N)
 			}
@@ -428,6 +431,10 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 		return fmt.Errorf("tasks repo: parse tenant id %q: %w", w.TenantID(), err)
 	}
 	src := w.Source()
+	reviews, err := reviewsToJSON(w.Reviews())
+	if err != nil {
+		return fmt.Errorf("tasks repo: encode reviews: %w", err)
+	}
 	err = q.InsertWorkItem(ctx, db.InsertWorkItemParams{
 		ID:                     pgconv.PgUUID(lid),
 		TenantID:               pgconv.PgUUID(tid),
@@ -449,10 +456,17 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 		LeadID:                 pgUUIDOpt(w.LeadID()),
 		CreatedAt:              pgconv.PgRequiredTimestamp(w.CreatedAt()),
 		CreatedByMembershipID:  pgUUIDOpt(w.CreatedByMembershipID()),
+		ReviewRequired:         w.ReviewRequired(),
+		ReviewerMembershipID:   pgUUIDOpt(w.ReviewerID()),
+		Reviews:                reviews,
+		RemindBeforeMinutes:    int32(w.RemindBeforeMinutes()), //nolint:gosec // at most 1440
+		RemindedAt:             pgconv.PgTimestamp(w.RemindedAt()),
+		SeriesID:               pgUUIDOpt(w.SeriesID()),
+		SeriesOccurrenceDate:   pgconv.PgDate(w.OccurrenceDate()),
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_tasks_source_open" {
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "uq_tasks_source_open" || pgErr.ConstraintName == "uq_tasks_series_occurrence") {
 			return workitem.ErrAlreadyExistsForSource
 		}
 		return fmt.Errorf("tasks repo: insert: %w", err)
@@ -465,6 +479,10 @@ func insertWorkItemRow(ctx context.Context, q *db.Queries, w *workitem.WorkItem)
 // write, so exactly one row is affected; anything else is a defect, never a conflict to report.
 func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkItem) error {
 	tid, lid, err := parseTenantAndID(w.TenantID(), w.ID())
+	if err != nil {
+		return err
+	}
+	reviews, err := reviewsToJSON(w.Reviews())
 	if err != nil {
 		return err
 	}
@@ -481,6 +499,8 @@ func persistWorkItemState(ctx context.Context, q *db.Queries, w *workitem.WorkIt
 		CompletedAt:            pgconv.PgTimestamp(w.CompletedAt()),
 		CancelledAt:            pgconv.PgTimestamp(w.CancelledAt()),
 		CancellationReason:     w.CancellationReason(),
+		Reviews:                reviews,
+		RemindedAt:             pgconv.PgTimestamp(w.RemindedAt()),
 	})
 	if err != nil {
 		return fmt.Errorf("tasks repo: update: %w", err)

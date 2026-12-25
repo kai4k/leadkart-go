@@ -35,6 +35,8 @@ const (
 	// StateOverdue — due_at passed without completion; the overdue
 	// scanner flips pending/in_progress rows here every 15 minutes.
 	StateOverdue State = "overdue"
+	// StateInReview — submitted by the assignee, waiting for the reviewer. Open, never marked overdue.
+	StateInReview State = "in_review"
 	// StateCancelled — task explicitly dropped before completion
 	// (terminal). Cancellation_reason is required.
 	StateCancelled State = "cancelled"
@@ -47,15 +49,15 @@ func (s State) String() string { return string(s) }
 func (s State) IsTerminal() bool { return s == StateCompleted || s == StateCancelled }
 
 // IsOpen reports whether the work item is countable as "open work"
-// for dashboards (pending, in_progress, or overdue).
+// for dashboards (pending, in_progress, overdue or in_review).
 func (s State) IsOpen() bool {
-	return s == StatePending || s == StateInProgress || s == StateOverdue
+	return s == StatePending || s == StateInProgress || s == StateOverdue || s == StateInReview
 }
 
 // IsValid reports whether s is a known catalogue entry.
 func (s State) IsValid() bool {
 	switch s {
-	case StatePending, StateInProgress, StateCompleted, StateOverdue, StateCancelled:
+	case StatePending, StateInProgress, StateCompleted, StateOverdue, StateInReview, StateCancelled:
 		return true
 	}
 	return false

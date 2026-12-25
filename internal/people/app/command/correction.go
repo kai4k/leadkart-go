@@ -60,7 +60,7 @@ func (h RequestCorrectionHandler) Handle(ctx context.Context, cmd RequestCorrect
 	if cmd.Actor != cmd.Member {
 		return draft.ID, h.mark(ctx, draft, cmd.Actor)
 	}
-	manager, err := h.managerOf(ctx, cmd.TenantID, cmd.Member)
+	manager, err := managerOf(ctx, h.c.Staff, cmd.TenantID, cmd.Member)
 	if err != nil {
 		return "", fmt.Errorf("request correction: %w", err)
 	}
@@ -95,8 +95,9 @@ func (h RequestCorrectionHandler) mark(ctx context.Context, draft correction.Dra
 	return nil
 }
 
-func (h RequestCorrectionHandler) managerOf(ctx context.Context, tenantID tenancy.ID, member string) (string, error) {
-	members, err := h.c.Staff.Members(ctx, tenantID)
+// managerOf is who the member reports to, empty when nobody.
+func managerOf(ctx context.Context, staff attendance.Directory, tenantID tenancy.ID, member string) (string, error) {
+	members, err := staff.Members(ctx, tenantID)
 	if err != nil {
 		return "", fmt.Errorf("members: %w", err)
 	}

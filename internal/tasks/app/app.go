@@ -29,6 +29,13 @@ type Commands struct {
 	BulkReassign         command.BulkReassignWorkItemsHandler
 	MarkOverdue          command.MarkOverdueHandler
 	AutoCompleteBySource command.AutoCompleteBySourceHandler
+	SubmitWorkItem       command.SubmitWorkItemHandler
+	ApproveWorkItem      command.ApproveWorkItemHandler
+	ReturnWorkItem       command.ReturnWorkItemHandler
+	MarkReminded         command.MarkRemindedHandler
+	CreateSeries         command.CreateSeriesHandler
+	ChangeSeries         command.ChangeSeriesHandler
+	SetSeriesActive      command.SetSeriesActiveHandler
 }
 
 // Queries aggregates all Tasks query handlers.
@@ -38,6 +45,14 @@ type Queries struct {
 	Dashboard     query.DashboardHandler
 	// HandoverSummary answers what one member holds, for the leaver's handover (ADR 0076).
 	HandoverSummary query.HandoverSummaryHandler
+	// CountToReview and CountsByAssignee feed the dashboards of other modules.
+	CountToReview    query.CountToReviewHandler
+	CountsByAssignee query.CountsByAssigneeHandler
+	// ListReviews answers a task's review history.
+	ListReviews query.ListReviewsHandler
+	// Series answers the recurring tasks.
+	GetSeries  query.GetSeriesHandler
+	ListSeries query.ListSeriesHandler
 	// ListAssignments answers a task's reassignment history (ADR 0076 A1).
 	ListAssignments query.ListAssignmentsHandler
 }

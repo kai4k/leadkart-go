@@ -23,11 +23,12 @@ const (
 	assignees  = `(cardinality(sqlc.arg(assignees)::uuid[]) = 0 OR s.assigned_to_membership_id = ANY(sqlc.arg(assignees)::uuid[]))`
 	scope      = `(NOT sqlc.arg(restricted)::boolean OR s.assigned_to_membership_id = ANY(sqlc.arg(scope_members)::uuid[])
                  OR s.assigned_by_membership_id = sqlc.narg(also_by)::uuid)`
-	batch   = `(sqlc.narg(batch_id)::uuid IS NULL OR s.batch_id = sqlc.narg(batch_id)::uuid)`
-	skip    = `NOT (s.assigned_to_membership_id = ANY(sqlc.arg(skip_members)::uuid[]))`
-	fromDue = `coalesce(sqlc.narg(from_at)::timestamptz, '-infinity'::timestamptz)`
-	toDue   = `coalesce(sqlc.narg(to_at)::timestamptz, 'infinity'::timestamptz)`
-	inRange = `s.due_at >= ` + fromDue + ` AND s.due_at < ` + toDue
+	batch    = `(sqlc.narg(batch_id)::uuid IS NULL OR s.batch_id = sqlc.narg(batch_id)::uuid)`
+	reviewer = `(sqlc.narg(reviewer)::uuid IS NULL OR s.reviewer_membership_id = sqlc.narg(reviewer)::uuid)`
+	skip     = `NOT (s.assigned_to_membership_id = ANY(sqlc.arg(skip_members)::uuid[]))`
+	fromDue  = `coalesce(sqlc.narg(from_at)::timestamptz, '-infinity'::timestamptz)`
+	toDue    = `coalesce(sqlc.narg(to_at)::timestamptz, 'infinity'::timestamptz)`
+	inRange  = `s.due_at >= ` + fromDue + ` AND s.due_at < ` + toDue
 
 	tenantSeek = `tenant_id = sqlc.arg(walk_tenant)::uuid AND NOT is_deleted`
 )
@@ -37,6 +38,7 @@ var columns = []string{
 	"id", "tenant_id", "type", "priority", "priority_rank", "state", "title", "description", "assigned_to_membership_id",
 	"assigned_by_membership_id", "due_at", "completed_at", "cancelled_at", "cancellation_reason", "batch_id",
 	"source_module", "source_entity_type", "source_entity_id", "lead_id", "created_at", "created_by_membership_id",
+	"review_required", "reviewer_membership_id", "reviews", "remind_before_minutes", "reminded_at", "series_id", "series_occurrence_date",
 }
 
 func walks() listsqlgen.WalkSet {
@@ -52,7 +54,7 @@ func walks() listsqlgen.WalkSet {
 	}
 	set := listsqlgen.WalkSet{Table: "tasks.work_items", Columns: columns}
 	for _, a := range arms {
-		residuals := []string{states, types, priorities, assignees, scope, batch, skip, inRange}
+		residuals := []string{states, types, priorities, assignees, scope, batch, reviewer, skip, inRange}
 		set.Statements = append(set.Statements,
 			listsqlgen.WalkStatement{
 				Name: "Walk" + a.name + "WorkItemsByDue", Doc: "Tasks of " + a.doc + ", earliest due first.",

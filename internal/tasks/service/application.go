@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/taskseries"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -22,9 +23,13 @@ type Neighbours struct {
 	Team    command.TeamReader
 	// Perms is asked only by the leaver's handover.
 	Perms command.TaskWorkAuthorizer
+	// Offsets decides a company's business day for recurring tasks.
+	Offsets command.CompanyOffsetReader
 }
 
 func newWorkItemID() workitem.ID { return workitem.ID(ids.NewV7().String()) }
+
+func newSeriesID() taskseries.ID { return taskseries.ID(ids.NewV7().String()) }
 
 func newBatchID() string { return ids.NewV7().String() }
 
@@ -32,6 +37,8 @@ func newBatchID() string { return ids.NewV7().String() }
 func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, now func() time.Time) app.Application {
 	repo := adapters.NewWorkItemRepository(pool, tx)
 	reassign := command.NewReassignWorkItemHandler(repo, n.Members, now)
+	seriesRepo := adapters.NewTaskSeriesRepository(pool, tx)
+	series := command.SeriesDeps{Repo: seriesRepo, Members: n.Members, Offsets: n.Offsets, Now: now}
 	return app.Application{
 		Team: n.Team,
 		Commands: app.Commands{
@@ -43,13 +50,25 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, now fun
 			BulkReassign:         command.NewBulkReassignWorkItemsHandler(reassign, repo, newBatchID),
 			MarkOverdue:          command.NewMarkOverdueHandler(repo, now),
 			AutoCompleteBySource: command.NewAutoCompleteBySourceHandler(repo, now),
+			SubmitWorkItem:       command.NewSubmitWorkItemHandler(repo, now),
+			ApproveWorkItem:      command.NewApproveWorkItemHandler(repo, now),
+			ReturnWorkItem:       command.NewReturnWorkItemHandler(repo, now),
+			MarkReminded:         command.NewMarkRemindedHandler(repo, now),
+			CreateSeries:         command.NewCreateSeriesHandler(series, newSeriesID),
+			ChangeSeries:         command.NewChangeSeriesHandler(series),
+			SetSeriesActive:      command.NewSetSeriesActiveHandler(series),
 		},
 		Queries: app.Queries{
-			GetWorkItem:     query.NewGetWorkItemHandler(repo),
-			ListWorkItems:   query.NewListWorkItemsHandler(repo),
-			Dashboard:       query.NewDashboardHandler(repo, now),
-			HandoverSummary: query.NewHandoverSummaryHandler(repo),
-			ListAssignments: query.NewListAssignmentsHandler(adapters.NewAssignmentHistoryPG(pool, tx)),
+			ListReviews:      query.NewListReviewsHandler(repo),
+			GetWorkItem:      query.NewGetWorkItemHandler(repo),
+			ListWorkItems:    query.NewListWorkItemsHandler(repo),
+			Dashboard:        query.NewDashboardHandler(repo, now),
+			HandoverSummary:  query.NewHandoverSummaryHandler(repo),
+			CountToReview:    query.NewCountToReviewHandler(repo),
+			CountsByAssignee: query.NewCountsByAssigneeHandler(repo),
+			GetSeries:        query.NewGetSeriesHandler(seriesRepo),
+			ListSeries:       query.NewListSeriesHandler(seriesRepo),
+			ListAssignments:  query.NewListAssignmentsHandler(adapters.NewAssignmentHistoryPG(pool, tx)),
 		},
 	}
 }

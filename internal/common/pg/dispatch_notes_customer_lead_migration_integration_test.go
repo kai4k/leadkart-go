@@ -22,7 +22,7 @@ const notesCustomerLeadMigration = 20261127200003
 // lead is refused, one with a lead is accepted, and Down then Up is clean.
 func TestMigration_DispatchNotesCustomerLead(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

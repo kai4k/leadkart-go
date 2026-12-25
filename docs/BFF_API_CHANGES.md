@@ -2634,5 +2634,99 @@ plus `format`.
 - New: `GET /api/v1/crm/leads/{leadId}/duplicates` and `GET /api/v1/crm/lead-duplicates?phone=&gstin=&name=&city=` (before saving): `{items:[{id, contact_name, phone_e164?, city?, gstin?, stage, assignee_membership_id?, reasons}], hidden_matches}`. `hidden_matches` counts matches outside the caller's scope.
 - New: `POST /api/v1/crm/leads/{leadId}/merge` `{loser_id}` (the path lead survives): 409 `lead_merged`, `merge_loser_converted`, `too_many_merged`. A merged lead has stage `merged` and `merged_into_id`, leaves the lists, search and counts, and its history reads on the survivor.
 - New: `POST /api/v1/crm/leads/{leadId}/undo-convert` (within 7 days): 409 `lead_not_converted`, `conversion_too_old`, `conversion_undo_pending`. Orders answers asynchronously: poll the lead's `conversion_undo` and `conversion_undo_failed_reason`.
-- Orders: a quotation with Schedule H/H1 goods carries `licence_warning` (`none|expired|expiring_soon|unknown_expiry|missing`). Order confirm: 422 `licence_missing`, `licence_expired`. Quotation create: 409 `customer_not_active` for a closed company.
+- Orders: a quotation with Schedule H, H1 or X goods carries `licence_warning` (`none|expired|expiring_soon|unknown_expiry|missing`). Order confirm: 422 `licence_missing`, `licence_expired`. Quotation create: 409 `customer_not_active` for a closed company.
 
+## 5yy. Employee documents (PBI-31)
+
+**Additive.** Upload with `POST /api/v1/files/employee-documents` (multipart `file`: PDF, PNG or JPEG, 5 MB; answers
+`201 {id}`), then attach it.
+
+- `GET /api/v1/users/{userId}/documents?archived=` answers `{items, has_more}` (newest 200).
+- `POST /api/v1/users/{userId}/documents` `{file_id, kind, title}` answers `201 {id}`. `kind`: `id_proof`,
+  `address_proof`, `pan`, `offer_letter`, `other`. At most 50 active.
+- `POST /api/v1/users/{userId}/documents/{documentId}/archivals` `{reason}` answers the document. No delete.
+- `POST /api/v1/users/{userId}/documents/{documentId}/export` answers the file as an attachment (audited).
+- Read and download: the member themself or `identity.users.employment.manage`; write: that permission.
+- Errors: `user_not_found`, `document_not_found`, `file_not_found` 404; `file_already_attached` 409;
+  `too_many_documents`, `validation_failed` 422 (`errors.file_id = ["wrong_purpose"]`).
+- The generic upload refuses this purpose (`errors.purpose = ["use_employee_document_upload"]`), and the files routes
+  answer `404 file_not_found` for these files.
+
+## 5zza. Tasks: review, reminders and recurring tasks (PBI-31)
+
+**Additive, with one new value to handle.** Work item `state` can now be `in_review`. It counts as open
+(`open=true` includes it) and is never marked overdue.
+
+**Work item fields.** Reads add `review_required`, `reviewer_membership_id`, `remind_before_minutes`, `series_id`.
+`POST /api/v1/tasks/work-items` also accepts `review_required`, `reviewer_membership_id`, `remind_before_minutes`.
+
+**Review.**
+- The reviewer is `reviewer_membership_id`, else the caller, or the assignee's manager for a task given to oneself;
+  none is `422 reviewer_required`.
+- `POST /api/v1/tasks/work-items/{id}/submit` `{note?}`: `tasks.work_items.manage`, assignee only.
+- `POST …/{id}/approve` `{comment?}` and `POST …/{id}/return` `{comment}` (1 to 1000): `tasks.work_items.read`, and the
+  caller must be the reviewer or hold `tasks.work_items.reassign` over the assignee. Approve completes the item; return
+  puts it back to `in_progress`.
+- `GET …/{id}/reviews` answers `{items: [{decision, by_membership_id, comment?, at}]}`, oldest first.
+- `GET /api/v1/tasks/work-items?box=to_review` is the caller's review queue: sort `due:asc` only
+  (`400 sort_not_offered`). `reviewer=` filters by reviewer. The reviewer can read the item.
+- Errors: `review_required` 409 (complete on a reviewed item), `review_not_required` 409, `not_in_review` 409,
+  `not_assignee` 403, `not_reviewer` 403, `self_decision` 403, `reviewer_required` 422.
+
+**Reminder.** `remind_before_minutes` is 0 (none), 15, 60 or 1440, only for `manual` or `custom` items with no lead:
+`422 invalid_remind_before`, `422 remind_not_allowed`. A scan every 5 minutes publishes `tasks.work_item_due_soon.v1`.
+
+**Recurring tasks.**
+- `POST /api/v1/tasks/series` answers `201 {series_id}`; `GET|PATCH /api/v1/tasks/series/{seriesId}`;
+  `POST …/{seriesId}/pause` and `…/resume`. Writes need `tasks.work_items.manage`, reads `tasks.work_items.read`.
+  An assignee other than the caller must be in the caller's reach. PATCH changes only the fields sent.
+- Body: `title`, `description`, `type` (`manual` or `custom`), `priority`, `assigned_to_membership_id`,
+  `review_required`, `reviewer_membership_id`, `recurrence` `{kind: daily|weekly|monthly, weekdays: [0..6, 0 = Sunday],
+  month_day: 1..31}`, `due_minute` (0 to 1439), `starts_on`, `ends_on` (`YYYY-MM-DD`; `""` is no end). A month day
+  past the month's end means its last day.
+- Reads add `series_id`, `next_on`, `active`, `created_by_membership_id`, `created_at`, `paused_at`,
+  `paused_by_membership_id`.
+- `GET /api/v1/tasks/series?active=&assignee=&sort=next:asc|title:asc` answers `{items, has_more, next_cursor, sort}`:
+  series whose assignee is in the caller's reach, or that the caller made.
+- Errors: `series_not_found` 404; `invalid_type`, `no_weekdays`, `invalid_month_day`, `invalid_recurrence`,
+  `end_before_start`, `invalid_body`, `assignee_not_eligible`, `assignee_inactive` 422.
+- A scan every 15 minutes raises each due occurrence as a work item, once per series and day.
+
+**Events.** New: `tasks.work_item_submitted.v1`, `work_item_returned.v1`, `work_item_due_soon.v1`,
+`task_series_created.v1`, `task_series_paused.v1`, `task_series_resumed.v1`, `task_series_occurred.v1`.
+`tasks.work_item_completed.v1` adds `credited_membership_id` and `reviewed_by_membership_id` (set on approval only).
+
+## 5zzb. People: daily reports, monthly reviews, team today (PBI-31)
+
+All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
+
+- `GET daily-reports/today`; `GET|POST daily-reports`; `GET|PATCH daily-reports/{dailyReportId}`;
+  `POST .../submit|approve|return`.
+- `GET|POST reviews`; `GET reviews/board`; `GET|PATCH reviews/{reviewId}`; `POST .../share|acknowledge`.
+- `GET month-summary?member=&month=`; `GET team-today`.
+- Errors: `report_exists`, `report_not_editable`, `report_not_submitted`, `report_date_out_of_range`, `reports_off`,
+  `review_exists`, `review_acknowledged` 409; `period_in_future` 422; `daily_report_not_found`, `review_not_found`,
+  `member_not_found` 404; `self_decision` 403; `counts_unavailable` 503.
+
+## 5zzc. Notifications for People and task reviews (PBI-31)
+
+- New categories: `leave_request`, `leave_decided`, `attendance_correction`, `attendance_correction_decided`,
+  `daily_report_due`, `daily_report_returned`, `performance_review_shared`, `work_item_review`,
+  `work_item_returned`, `work_item_due_soon`.
+- New target kinds: `leave_request`, `attendance_correction`, `daily_report`, `performance_review` (each with `id`)
+  and `my_day` (no `id`). Task notices use the existing `work_item`.
+
+## 5zzd. Home "Your day" (PBI-31)
+
+`GET /api/v1/home/summary`:
+
+- New widget `widgets.workday` on every Home for `people.attendance.record`: `state`, `started_at?`, `ended_at?`,
+  `worked_minutes`, `late`, `report_state?`, `report_mode`.
+- New `widgets.today` kinds, each with `subject.items` = how many are waiting: `leave_requests_to_decide`,
+  `attendance_corrections_to_decide`, `daily_reports_to_review`, `tasks_to_review`.
+
+## 5zze. Task series and review write rules (PBI-31)
+
+- `PATCH tasks/series/{id}` and `.../pause|resume`: 403 `forbidden` unless the caller created the series, or holds reassign reach over an assignee other than themselves.
+- A task approve or return by whoever submitted it is 403 `self_decision`; reassigning an `in_review` task puts it back to `in_progress`.
+- Performance reviews: a draft is visible only to its reviewer (list, one review; the board keeps `state: draft` without `review_id`/`rating`); edit and share by anyone else are 403 `not_reviewer`.

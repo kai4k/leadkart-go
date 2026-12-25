@@ -4,7 +4,7 @@
 // adapter.
 //
 // Per ADR 0006 (multi-tenancy via Postgres RLS + SET LOCAL) and ADR 0019
-// (testing with testcontainers).
+// (testing).
 //
 // # Tenant binding contract
 //

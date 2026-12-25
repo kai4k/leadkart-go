@@ -23,7 +23,7 @@ import (
 // cannot see a missing recording). Review G2i S1.
 func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 	t.Parallel()
-	pool, err := pgxpool.New(t.Context(), startPostgres(t))
+	pool, err := pgxpool.New(t.Context(), emptyDatabase(t))
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 		}, pg.ErrJoinUnscopedTx},
 	}
 	for _, tc := range tests {
-		// arch-test:serial — the subtests share one pool and one container.
+		// arch-test:serial — the subtests share one pool and one database.
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.run(t); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
@@ -83,7 +83,7 @@ func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 // the same connection plans as the server does by default.
 func TestJoinTxPgxTenantCustomPlans_BindsTheTenantAndCustomPlansForTheTransactionOnly(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(startPostgres(t))
+	cfg, err := pgxpool.ParseConfig(emptyDatabase(t))
 	if err != nil {
 		t.Fatalf("pool config: %v", err)
 	}

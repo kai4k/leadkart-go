@@ -25,7 +25,7 @@ const beforeInactiveNotDeleted = 20261125000004
 // rows alone. ADR 0073.
 func TestMigration_InactiveNotDeletedKeepsDeletedDuplicates(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

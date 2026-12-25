@@ -14,7 +14,7 @@
 // Required environment (see internal/common/config/AppConfig):
 //
 //	LEADKART_POSTGRES__DSN        postgres DSN (leadkart_app role)
-//	LEADKART_REDIS__ADDR          redis "host:port" (HybridCache L2 + sessions)
+//	LEADKART_REDIS__ADDR          redis "host:port" (HybridCache L2)
 //	LEADKART_JWT__KEY_ID          kid header value (e.g. "k1")
 //	LEADKART_JWT__SIGNING_KEY     ≥32-byte HS256 secret
 //	LEADKART_LISTEN__API          listen address (default ":8080")
@@ -46,7 +46,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/redis/go-redis/v9/maintnotifications"
 	"golang.org/x/sync/errgroup"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -96,9 +95,7 @@ const (
 	// Distinct from request-time deadlines: a slow PING at boot is a
 	// fail-fast crash, not a tail-latency concern.
 	redisPingTimeout = 5 * time.Second
-	// hybridCacheL1MaxItems sizes ristretto's MaxCost (entry budget).
-	// 10k SecurityStamp entries occupy ~1MB on a 36-char value; well
-	// under the 256MB-per-pod default container limit.
+	// hybridCacheL1MaxItems is the expected L1 entry count.
 	hybridCacheL1MaxItems = 10_000
 
 	// IP rate-limit defaults — per-source-IP token bucket on the
@@ -182,24 +179,9 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
-	// Redis client is the single broker for the HybridCache L2 layer
-	// (SecurityStamp + future per-resource facades) AND will host the
-	// JWT blacklist + impersonation session store + idempotency inbox
-	// in v0.3+. Singleton per ADR 0015 + audit-checklist.md §12b
-	// "Redis singleton rule" — never per-request, defeats pooling.
-	// MaintNotificationsConfig.Mode=Disabled opts out of go-redis 9.19's
-	// CLIENT MAINT_NOTIFICATIONS feature (a Redis Enterprise / ElastiCache
-	// upgrade-coordination protocol we do not deploy against). The default
-	// "auto" mode unconditionally spawns a CircuitBreakerManager goroutine
-	// that goleak flags + that we have no use for. Per Redis docs §
-	// "Client maintenance notifications" — opt-out for non-Enterprise
-	// deployments is the canonical posture.
-	redisCli := redis.NewClient(&redis.Options{
-		Addr:                     cfg.Redis.Addr,
-		Password:                 cfg.Redis.Password,
-		DB:                       cfg.Redis.DB,
-		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
-	})
+	// One Redis client per process (ADR 0015): the HybridCache L2 and the
+	// short-lived claim keys. Redis holds no sessions; those are in Postgres.
+	redisCli := redis.NewClient(cache.RedisOptions(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB))
 	defer func() { _ = redisCli.Close() }()
 	pingCtx, pingCancel := context.WithTimeout(ctx, redisPingTimeout)
 	if err := redisCli.Ping(pingCtx).Err(); err != nil {
@@ -274,7 +256,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
-	documents, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
+	documents, employeeDocuments, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
 	if err != nil {
 		return err
 	}
@@ -293,6 +275,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 			WithPeople(WirePeople(deps)),
 			WithAnalytics(WireAnalytics(deps)),
 			documents,
+			employeeDocuments,
 			exports,
 			WithBulkImports(wiring.BulkImport))),
 		"leadkart-api"))
@@ -397,10 +380,13 @@ func BuildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		PersonLimitedRoutes: TokenLimitedRoutes,
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
 		IdempotencyOversize: answerOversized(documentsports.AnswerOversized, bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(BulkRoutes()))),
-		RouteBodyLimits:     map[string]int64{documentsports.UploadRoute: documentsports.UploadBodyLimit},
-		ReplayFields:        ReplayFields(),
-		MemberKey:           authn.MemberKey(verifier),
-		RefusalAudit:        refusals,
+		RouteBodyLimits: map[string]int64{
+			documentsports.UploadRoute:         documentsports.UploadBodyLimit,
+			documentsports.EmployeeUploadRoute: documentsports.EmployeeUploadBodyLimit,
+		},
+		ReplayFields: ReplayFields(),
+		MemberKey:    authn.MemberKey(verifier),
+		RefusalAudit: refusals,
 	})), nil
 }
 

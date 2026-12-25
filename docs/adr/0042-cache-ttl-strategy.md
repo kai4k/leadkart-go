@@ -40,7 +40,7 @@ Non-goals:
 |---|---|---|---|---|
 | `DefaultTTL()` | **1 min** | **5 min** | ±10% | Generic reference data, lookups, configuration values |
 | `SecurityStampTTL()` | 30 sec | 30 sec | none | Security-bearing freshness gate — sub-30s invalidation on rotation |
-| `CapabilitiesTTL()` *(new)* | **2 min** | **15 min** | none | Membership-bound resolved capabilities (permissions + roles + profile). Stamp rotation invalidates implicitly. |
+| `CapabilitiesTTL()` *(new)* | **5 sec** | **1 min** | none | Membership-bound resolved capabilities (permissions + roles + profile). |
 | `SearchResultsTTL()` *(new)* | **30 sec** | **5 min** | **±10%** | Search result lists keyed by query-hash. Jitter prevents stampede. |
 | `DashboardTTL()` *(new)* | **1 min** | **5 min** | **±10%** | Operator dashboard counts, stats, deltas. Slightly stale ok; jitter mandatory. |
 
@@ -56,16 +56,13 @@ Auth0 / Okta session-validation refresh window. Sub-30s lets revocation propagat
 
 Single-tier (`WithOmitL1` per the SecurityStampCache caller) — the L1-race-with-invalidation window matters more than the sub-µs L1 hit latency for security-sensitive freshness.
 
-#### `CapabilitiesTTL` — 2 min L1 / 15 min L2 (NEW)
+#### `CapabilitiesTTL` — 5 sec L1 / 1 min L2
 
-`GET /v1/auth/me/capabilities` returns the resolved permission/role/profile bundle for a (membership, security_stamp) tuple. The security_stamp IS the invalidation mechanism — when a role or permission changes, the stamp rotates and the cache key changes (so the new value is naturally fetched). TTL is just a memory bound, not a correctness boundary.
+`GET /v1/auth/me/capabilities` returns the resolved permission/role/profile bundle for a (membership, security_stamp) tuple. A role or permission grant rotates the stamp, so the key changes and the new value is fetched.
 
-Longer L2 (15min) is fine because:
-- Cache key includes the security_stamp → stamp rotation invalidates implicitly
-- 24h JWT TTL means the same (membership, stamp) tuple is queried up to 24h before refresh forces a new stamp anyway
-- Memory-bound only — eviction is cost-driven, not correctness-driven
+A profile edit and a role rename rotate no stamp and nothing invalidates the key, so the TTL is how long such an edit stays stale. It was 15 min; users saw old names for that long after saving.
 
-No jitter — the cache key is per-membership (low collision rate across replicas); invalidation is event-driven (stamp rotation), not time-driven.
+No jitter — the cache key is per-membership (low collision rate across replicas).
 
 #### `SearchResultsTTL` — 30 sec L1 / 5 min L2 (NEW)
 

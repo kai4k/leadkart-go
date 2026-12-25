@@ -59,7 +59,7 @@ networks:
         - subnet: 10.77.0.0/24
           ip_range: 10.77.0.128/25
 
-# The edge and the web app log every request: cap what the host keeps.
+# Every long-running service: cap what the host keeps.
 x-logging: &logging
   driver: json-file
   options:
@@ -107,6 +107,7 @@ services:
         -c maintenance_work_mem=64MB
         -c random_page_cost=1.1
         -c log_min_duration_statement=500
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -114,10 +115,8 @@ services:
           cpus: "1.0"
 
   # ---- Redis 7 --------------------------------------------------------------
-  # AUTH-protected + AOF persistence + LRU eviction at 128MB. allkeys-lru is
-  # the canonical SaaS-cache eviction policy when you also use Redis as a
-  # session/blacklist store (Microsoft Learn HybridCache + StackExchange.Redis
-  # docs converge on this).
+  # AUTH-protected + AOF persistence + LRU eviction at 128MB. Redis is a cache
+  # (plus short-lived claim keys) with a TTL on every key; it holds no sessions.
   redis:
     image: redis:7-alpine
     container_name: leadkart-redis
@@ -138,6 +137,7 @@ services:
         --maxmemory 128mb
         --maxmemory-policy allkeys-lru
         --requirepass ${REDIS_PASSWORD}
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -177,6 +177,7 @@ services:
       - --chromium-allow-list=^file:///tmp/.*
       - --api-timeout=30s
     restart: unless-stopped
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -311,6 +312,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    logging: *logging
     deploy:
       resources:
         limits:
@@ -366,6 +368,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    logging: *logging
     deploy:
       resources:
         limits:

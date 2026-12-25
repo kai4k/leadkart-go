@@ -1,7 +1,7 @@
 // test_discipline_arch_test.go — Principle TD: Unit + Integration test discipline.
 //
 // Companion catalog to testing_arch_test.go (Principle J, ADR 0019 stack
-// choices). Where J pins the LIBRARIES (testify, go-cmp, testcontainers,
+// choices). Where J pins the LIBRARIES (testify, go-cmp,
 // goleak), TD pins the PATTERNS — how tests use those libraries.
 //
 // Cited Go-canon (NOT generic SRE):
@@ -15,7 +15,7 @@
 //   - testify README — require vs assert distinction
 //   - go-cmp package godoc — cmp.Diff over reflect.DeepEqual
 //   - Uber goleak README — per-pkg TestMain wiring
-//   - Brandur Leach "Crunchy Bridge testing infra" — testcontainers reuse
+//   - Brandur Leach "Crunchy Bridge testing infra" — database reuse
 //   - Khorikov *Unit Testing* §8 — hidden inputs (time, randomness, network)
 //
 // Tests in this file (TD1-TD25):
@@ -555,7 +555,7 @@ func checkNoOsChdirInTests(t *testing.T, root, ext string) []finding {
 //
 // Allow-list:
 //   - TestArch_ files (architecture suite itself measures time)
-//   - integration tests (some need wall-clock for testcontainers / DB
+//   - integration tests (some need wall-clock for DB
 //     startup timing); they're flagged for review via TD15 instead
 //   - inline `// arch-test:wall-clock` annotation
 func TestArch_NoTimeNowInTests(t *testing.T) {
@@ -797,7 +797,7 @@ func checkNoOutboundHTTPInUnitTests(t *testing.T, root, ext string) []finding {
 //
 // Unit tests (build tag NOT `integration`) must not import `pgx` /
 // `pgxpool` / `pgtype`. Real-DB usage belongs in integration tests
-// where testcontainers + goleak set the safety net.
+// where real databases + goleak set the safety net.
 //
 // Allow-list:
 //   - internal/common/pg/ — the canonical pgx home; tests cover the
@@ -1091,7 +1091,7 @@ func checkNoTestRetryLoops(t *testing.T, root, ext string) []finding {
 //
 // Every `*_integration_test.go` Test* function must wrap its work in
 // a `context.WithTimeout(...)` (typically off `t.Context()`) so a
-// hung testcontainers boot / stuck DB query fails the test fast +
+// hung database setup / stuck DB query fails the test fast +
 // reports a real timeout rather than CI's 10-min wallclock-cap kill.
 //
 // Heuristic: file is integration-tagged AND contains at least one

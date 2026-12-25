@@ -29,7 +29,7 @@ const (
 // its Down and Up run again on the same database.
 func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

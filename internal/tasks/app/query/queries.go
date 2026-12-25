@@ -43,6 +43,10 @@ type WorkItemView struct {
 	SourceEntityID         string
 	CreatedAt              time.Time
 	CreatedByMembershipID  string
+	ReviewRequired         bool
+	ReviewerMembershipID   string
+	RemindBeforeMinutes    int
+	SeriesID               string
 }
 
 // newWorkItemView projects a WorkItem aggregate into its read model.
@@ -69,6 +73,10 @@ func newWorkItemView(w *workitem.WorkItem) WorkItemView {
 		SourceEntityID:         src.EntityID,
 		CreatedAt:              w.CreatedAt(),
 		CreatedByMembershipID:  w.CreatedByMembershipID(),
+		ReviewRequired:         w.ReviewRequired(),
+		ReviewerMembershipID:   w.ReviewerID(),
+		RemindBeforeMinutes:    w.RemindBeforeMinutes(),
+		SeriesID:               w.SeriesID(),
 	}
 }
 

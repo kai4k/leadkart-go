@@ -22,7 +22,7 @@ const beforeMarketplaceW2Migrations = 20261229010000
 // they hold nothing, and refuses (rolling forward instead) once a purchase link exists, as the uploads' does (ADR 0071).
 func TestMigration_MarketplaceW2DownGuards(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -31,7 +31,6 @@ func TestMigration_MarketplaceW2DownGuards(t *testing.T) {
 	if err := pg.EnsureGooseDialect(); err != nil {
 		t.Fatalf("dialect: %v", err)
 	}
-	createAppRole(t, db)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	dir := migrationsDir(t)
@@ -88,7 +87,7 @@ func TestMigration_MarketplaceW2DownGuards(t *testing.T) {
 // contact agreed to); the column stays.
 func TestMigration_VerificationConsentDownRefusesWhileAnAnswerIsKept(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -97,7 +96,6 @@ func TestMigration_VerificationConsentDownRefusesWhileAnAnswerIsKept(t *testing.
 	if err := pg.EnsureGooseDialect(); err != nil {
 		t.Fatalf("dialect: %v", err)
 	}
-	createAppRole(t, db)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	dir := migrationsDir(t)

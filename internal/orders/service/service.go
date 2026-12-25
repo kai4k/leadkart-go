@@ -153,7 +153,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 	newChequeID := func() cheque.ID { return cheque.ID(ids.NewV7().String()) }
 	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	customerStanding := ordersadapters.NewCustomerStandingRepository(pool, tx)
-	licenceWarning := ordersquery.WithLicenceWarning(customerStanding, policyReplica, now)
+	licenceWarning := ordersquery.WithLicenceWarning(customerStanding, policyReplica, n.Prices, now)
 	customerAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
 	depositSlips := ordersadapters.NewDepositSlipRepository(pool, tx)
 	standardTerms := orderscommand.NewStandardTerms(customerAccounts, policyReplica)
@@ -227,7 +227,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 				newWriteOffID, newApprovalID),
 			DecideApproval:              decideApproval,
 			BulkApprove:                 orderscommand.NewBulkApproveHandler(decideApproval),
-			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }).WithLicenceGate(customerStanding, policyReplica),
+			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }).WithLicenceGate(customerStanding, policyReplica, n.Prices),
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, n.Stock, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
 			AttachConsignment:           orderscommand.NewAttachConsignmentHandler(orders),

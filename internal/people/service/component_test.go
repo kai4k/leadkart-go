@@ -34,13 +34,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/people/app/command"
+	"github.com/leadkart/leadkart-go/internal/people/app/query"
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
+	"github.com/leadkart/leadkart-go/internal/people/domain/dailyreport"
 	"github.com/leadkart/leadkart-go/internal/people/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/people/ports"
 	"github.com/leadkart/leadkart-go/internal/people/service"
 )
 
-var sharedPG *pgtest.Container //nolint:gochecknoglobals // testcontainers pattern, one per test binary
+var sharedPG *pgtest.Container //nolint:gochecknoglobals // one per test binary
 
 func TestMain(m *testing.M) {
 	for _, s := range ports.ListSpecs() {
@@ -119,12 +121,13 @@ func serve(t *testing.T) (call, string, func(time.Time), func()) {
 		return c
 	}
 	verifier := tokens{
-		"owner":   ranked(claims(uuid.NewString(), p.Meta.TenantAdmin), 10),
-		"rep":     claims(rep, p.People.Attendance.Record, p.People.Leave.Apply),
-		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage, p.People.Leave.ReadTeam, p.People.Leave.Approve),
+		"owner": ranked(claims(uuid.NewString(), p.Meta.TenantAdmin), 10),
+		"rep":   claims(rep, p.People.Attendance.Record, p.People.Leave.Apply, p.People.Reports.Submit),
+		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage, p.People.Leave.ReadTeam, p.People.Leave.Approve,
+			p.People.Reports.Submit, p.People.Reports.ReadTeam, p.People.Reports.Review, p.People.Reviews.ReadTeam, p.People.Reviews.Write),
 		"clerk":   ranked(claims(uuid.NewString(), p.People.Configure), 50),
 		"auditor": claims(uuid.NewString(), p.People.Attendance.ReadAll),
-		"peer":    claims(uuid.NewString(), p.People.Attendance.Record, p.People.Leave.Apply),
+		"peer":    claims(uuid.NewString(), p.People.Attendance.Record, p.People.Leave.Apply, p.People.Reports.Submit),
 	}
 	application := service.NewApplication(pool, pg.NewTransactor(pool), service.Neighbours{
 		Team: reports{manager: {rep}},
@@ -132,7 +135,9 @@ func serve(t *testing.T) (call, string, func(time.Time), func()) {
 			{ID: rep, Name: "Asha Rep", JoinedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 			{ID: manager, Name: "Manoj Manager", JoinedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 		},
-		Now: func() time.Time { return time.Date(2027, 1, 4, 5, 0, 0, 0, time.UTC) },
+		Counts: noCounts{},
+		Tasks:  noTasks{},
+		Now:    func() time.Time { return time.Date(2027, 1, 4, 5, 0, 0, 0, time.UTC) },
 	})
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), application, verifier, freshStamps{})
@@ -320,3 +325,21 @@ func TestComponent_Leave_CarriedDaysLeaveTheirYear(t *testing.T) {
 		require.EqualValues(t, 6, balance(2026)["carried_half_days"])
 	}
 }
+
+type noCounts struct{}
+
+func (noCounts) Range(_ context.Context, _ tenancy.ID, members []string, _, _, _ time.Time) (map[string]dailyreport.Counts, error) {
+	out := make(map[string]dailyreport.Counts, len(members))
+	for _, m := range members {
+		out[m] = dailyreport.Counts{Calls: 3}
+	}
+	return out, nil
+}
+
+type noTasks struct{}
+
+func (noTasks) ByAssignee(context.Context, tenancy.ID, []string) (map[string]query.TaskCount, error) {
+	return map[string]query.TaskCount{}, nil
+}
+
+func (noTasks) ToReview(context.Context, tenancy.ID, string) (int64, error) { return 0, nil }

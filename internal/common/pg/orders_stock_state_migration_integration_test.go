@@ -1,7 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every call uses a context bounded in openingMigrationDB against a per-test container whose
-// startup is bounded in startPostgres.
+// arch-test:no-timeout-needed — every call uses a context bounded in openingMigrationDB against a database of its own on the
+// permanent test server.
 // arch-test:raw-sql-reason — goose schema-migration test: the constraints under test are only reachable by writing the
 // rows the aggregate would never write.
 package pg_test

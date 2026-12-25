@@ -51,7 +51,7 @@ TDL ports/adapters (NOT Cockburn). Interfaces live with their consumer (domain o
 | Real-time | coder/websocket + SSE | 0016 |
 | Config | koanf | 0017 |
 | Wiring | manual NewServer — NO DI container | 0018 |
-| Testing | stdlib testing + go-cmp + testify/require + testcontainers-go + goleak | 0019, 0062 |
+| Testing | stdlib testing + go-cmp + testify/require + goleak; no test starts a container (`task testdb:up`) | 0019, 0062 |
 | Validation | DDD ctor (domain) + go-playground/validator (HTTP DTO) | 0022 |
 | Deploy | Chainguard distroless + cosign + Syft + Trivy | 0024 |
 | Frontend | SvelteKit BFF (adapter-node, HttpOnly cookies) wraps pure-bearer Go API | 0043 |

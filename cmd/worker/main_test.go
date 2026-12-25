@@ -30,7 +30,7 @@ func TestWiring_TheDeadLetterReplayJobIsRegisteredAndScheduled(t *testing.T) {
 		}
 		return true
 	})
-	for _, want := range []string{"NewDeadLetterReplayWorker", "DeadLetterReplayPeriodicJob"} {
+	for _, want := range []string{"NewDeadLetterReplayWorker", "DeadLetterReplayPeriodicJob", "NewIdempotencyPurgeWorker", "IdempotencyPurgePeriodicJob"} {
 		if calls[want] != 1 {
 			t.Errorf("cmd/worker calls jobs.%s %d times, want once", want, calls[want])
 		}

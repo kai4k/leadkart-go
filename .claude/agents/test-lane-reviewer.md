@@ -49,8 +49,8 @@ to leave.
    `integration` suffix opens a connection. Anything needing Postgres is
    tagged `integration` and runs against the ONE shared test Postgres
    (`docker/compose.testdb.yml`, container `lk-testdb`, `127.0.0.1:5433`),
-   not a per-test container. A new `pgtest.Container` call is a finding —
-   21 files still carry that legacy shape and the count must fall, never rise.
+   never a container a test starts. No test starts any container (Postgres,
+   MinIO, Gotenberg or other): use the services of `docker/compose.testdb.yml`.
 
 5. **HTTP means few real flows.** `TestHTTP_*` proves a user-visible journey
    end to end. A test named HTTP that pokes one handler, or that exists to
@@ -80,7 +80,7 @@ to leave.
 
 ```
 cmd/api/crm_handover_integration_test.go:49  rule 1  seedCrmLead hand-writes INSERT INTO crm.leads and the literal opens a backtick on one line, INSERT on the next, so the gate never saw it.  Drive the crm command handler; if the fixture is genuinely the subject, add the map entry, the exact count, and the reason line.
-internal/identity/adapters/import_reads_integration_test.go:31  rule 5  opens pgtest.Container per test.  Use the shared lk-testdb Postgres.
+internal/identity/adapters/import_reads_integration_test.go:31  rule 4  starts its own container.  Use the shared lk-testdb Postgres.
 ```
 
 End with one line: `lane: <path> — N findings, worst is <rule>`, or

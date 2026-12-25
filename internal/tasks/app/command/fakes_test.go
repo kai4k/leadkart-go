@@ -21,12 +21,17 @@ func mayAssign(ids ...string) func(string) bool {
 // fakeMemberships is the in-test MembershipReader. Active is the set
 // of memberships that pass the existence probe.
 type fakeMemberships struct {
-	Active map[string]struct{}
+	Active   map[string]struct{}
+	Managers map[string]string
 }
 
 func (f *fakeMemberships) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, membershipID string) (bool, error) {
 	_, ok := f.Active[membershipID]
 	return ok, nil
+}
+
+func (f *fakeMemberships) ManagerOf(_ context.Context, _ tenancy.ID, membershipID string) (string, error) {
+	return f.Managers[membershipID], nil
 }
 
 func newFakeMemberships(ids ...string) *fakeMemberships {

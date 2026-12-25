@@ -811,7 +811,7 @@ func TestRepHome_TargetsToSet_FromDay25_IsOrdersCountForTheCallersReach(t *testi
 		targets := &fakeTargets{toSet: 1}
 		h := query.NewSummaryHandler(query.Deps{
 			Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: &fakeAssigned{}, Dispatch: &fakeDispatch{},
-			Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: targets,
+			Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: targets, People: &fakePeople{}, Tasks: &fakePeople{},
 			Now: func() time.Time { return time.Date(2026, 11, day, 5, 0, 0, 0, time.UTC) },
 		})
 		q := query.Query{
@@ -858,4 +858,65 @@ func daysOf(from, n int, paise int64) []homefacts.DayIndexAmount {
 		out = append(out, homefacts.DayIndexAmount{Day: from + i, Paise: paise})
 	}
 	return out
+}
+
+type fakePeople struct {
+	day       homefacts.Workday
+	decisions homefacts.PeopleDecisions
+	toReview  int64
+}
+
+func (f *fakePeople) Workday(context.Context, tenancy.ID, string) (homefacts.Workday, error) {
+	return f.day, nil
+}
+
+func (f *fakePeople) PendingDecisions(context.Context, tenancy.ID) (homefacts.PeopleDecisions, error) {
+	return f.decisions, nil
+}
+
+func (f *fakePeople) ToReview(context.Context, tenancy.ID, string) (int64, error) {
+	return f.toReview, nil
+}
+
+var allHomeKinds = []query.Kind{query.KindOwner, query.KindOffice, query.KindRep, query.KindAccounts}
+
+func TestSummary_WorkdayWidgetForEveryRecorder(t *testing.T) {
+	t.Parallel()
+	people := &fakePeople{day: homefacts.Workday{
+		State: "working", StartedAt: time.Date(2026, 12, 15, 4, 0, 0, 0, time.UTC), Late: true, ReportMode: "required",
+	}}
+	for _, kind := range allHomeKinds {
+		w := askWith(t, deps{p: people}, kind, "people.attendance.record").Widgets.Workday
+		require.NotNil(t, w, kind)
+		require.Equal(t, "working", w.State)
+		require.Equal(t, "2026-12-15T09:30:00+05:30", w.StartedAt)
+		require.Empty(t, w.EndedAt)
+		require.True(t, w.Late)
+		require.Equal(t, "required", w.ReportMode)
+	}
+}
+
+func TestSummary_TodayListsPeopleDecisionsOnlyWhenNonZero(t *testing.T) {
+	t.Parallel()
+	perms := []string{"people.leave.approve_all", "people.attendance.manage", "people.reports.review", "tasks.work_items.read"}
+	people := &fakePeople{decisions: homefacts.PeopleDecisions{Leave: 2, Reports: 1}, toReview: 3}
+	for _, kind := range allHomeKinds {
+		got := askWith(t, deps{p: people}, kind, perms...).Widgets.Today
+		require.NotNil(t, got, kind)
+		counts := map[string]int64{}
+		for _, row := range got.Items {
+			counts[row.Kind] = *row.Subject.Items
+		}
+		require.Equal(t, map[string]int64{
+			"leave_requests_to_decide": 2, "daily_reports_to_review": 1, "tasks_to_review": 3,
+		}, counts, kind)
+	}
+}
+
+func TestSummary_NoPeoplePermissionNoWidget(t *testing.T) {
+	t.Parallel()
+	people := &fakePeople{decisions: homefacts.PeopleDecisions{Leave: 2, Corrections: 1, Reports: 1}, toReview: 3}
+	s := askWith(t, deps{p: people}, query.KindRep, "crm.leads.read")
+	require.Nil(t, s.Widgets.Workday)
+	require.Empty(t, s.Widgets.Today.Items)
 }

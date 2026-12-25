@@ -660,3 +660,11 @@ const (
 	// ErrCodeViewNameTaken: the caller already has a live view of the list by that name.
 	ErrCodeViewNameTaken = "view_name_taken"
 )
+
+// Employee documents.
+const (
+	ErrCodeDocumentNotFound    = "document_not_found"
+	ErrCodeFileNotFound        = "file_not_found"
+	ErrCodeFileAlreadyAttached = "file_already_attached"
+	ErrCodeTooManyDocuments    = "too_many_documents"
+)

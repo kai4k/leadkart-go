@@ -24,7 +24,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const peopleCodeRoutesPath = "http.go"
+const peopleCodeRoutesGlob = "http*.go"
 const peopleSpecPath = "../../../api/openapi.yaml"
 
 // peopleOwnedPrefix is the URL namespace THIS module owns. Per
@@ -46,9 +46,20 @@ func (r peopleRouteKey) String() string { return r.method + " " + r.path }
 func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
 
-	codeRoutes, err := extractPeopleCodeRoutes(peopleCodeRoutesPath)
+	files, err := filepath.Glob(peopleCodeRoutesGlob)
 	if err != nil {
-		t.Fatalf("extract code routes: %v", err)
+		t.Fatalf("list route files: %v", err)
+	}
+	var codeRoutes []peopleRouteKey
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		found, err := extractPeopleCodeRoutes(file)
+		if err != nil {
+			t.Fatalf("extract code routes: %v", err)
+		}
+		codeRoutes = append(codeRoutes, found...)
 	}
 	specRoutes, err := extractPeopleSpecRoutes(peopleSpecPath)
 	if err != nil {

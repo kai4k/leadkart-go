@@ -43,12 +43,8 @@ on:
         description: 'Per-job timeout. Keep tight to surface hangs fast.'
         type: number
         default: 15
-      needs-docker:
-        description: 'Pre-pull postgres:17-alpine for testcontainers-based jobs.'
-        type: boolean
-        default: false
       needs-postgres:
-        description: 'Start the permanent test server (docker/compose.testdb.yml) and point LK_TEST_DATABASE_URL at it.'
+        description: 'Start the permanent test services (docker/compose.testdb.yml) and point LK_TEST_DATABASE_URL at it.'
         type: boolean
         default: false
       coverage-path:
@@ -102,19 +98,14 @@ jobs:
 
       - uses: ./.github/actions/go-setup
 
-      # testcontainers-based jobs benefit from pre-pulling the image
-      # in parallel with go-setup's module-download step.
-      - name: Pre-pull postgres:17-alpine
-        if: inputs.needs-docker
-        run: docker pull postgres:17-alpine
-
       # The same server `task testdb:up` starts locally, flags and all (fsync
       # off, autovacuum off, max_connections=1000 — the harness's own contract
       # on a permanent server, and the reason this is not a `services:` block,
       # which cannot pass postgres arguments). Every test binary in the job then
-      # copies one migrated template instead of booting a container of its own
-      # and replaying all 320 migrations. --wait blocks on the healthcheck.
-      - name: Start the permanent test server
+      # copies one migrated template instead of replaying every migration. The
+      # same file starts the object store and the PDF renderer: no test starts a
+      # container of its own. --wait blocks on the healthchecks.
+      - name: Start the permanent test services
         if: inputs.needs-postgres
         run: docker compose -f docker/compose.testdb.yml up -d --wait
 

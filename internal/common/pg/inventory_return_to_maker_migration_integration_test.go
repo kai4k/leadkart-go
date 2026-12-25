@@ -21,7 +21,7 @@ const returnToMakerMigration = 20261124000004
 // still run (review L3) and it must not delete a ledger row (ADR 0071). Up again is clean.
 func TestMigration_ReturnToMakerDownWorksOnData(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

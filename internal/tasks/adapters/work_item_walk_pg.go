@@ -128,7 +128,7 @@ func walkBase(tenantID tenancy.ID, f workitem.ListFilter, cursor pagination.Curs
 
 	states := stringsOf(f.States, f.State)
 	if f.OpenOnly {
-		open := []string{workitem.StatePending.String(), workitem.StateInProgress.String(), workitem.StateOverdue.String()}
+		open := []string{workitem.StatePending.String(), workitem.StateInProgress.String(), workitem.StateInReview.String(), workitem.StateOverdue.String()}
 		if len(states) > 0 {
 			open = slices.DeleteFunc(open, func(s string) bool { return !slices.Contains(states, s) })
 		}
@@ -154,6 +154,7 @@ func walkBase(tenantID tenancy.ID, f workitem.ListFilter, cursor pagination.Curs
 	a.ScopeMembers = uuidArray(f.SelfFilter)
 	a.AlsoBy = pgUUIDOpt(f.AlsoAssignedBy)
 	a.BatchID = pgUUIDOpt(f.BatchID)
+	a.Reviewer = pgUUIDOpt(f.Reviewer)
 	a.SkipMembers = []pgtype.UUID{}
 
 	// DueAfter is exclusive and the walk's lower bound inclusive: an instant is stored to the microsecond.
@@ -184,12 +185,17 @@ func walkBase(tenantID tenancy.ID, f workitem.ListFilter, cursor pagination.Curs
 	return a, false, err
 }
 
+// mayDropRows is whether a residual filter may drop a row of a walk.
+func mayDropRows(f workitem.ListFilter, base walkArgs) bool {
+	return len(base.States)+len(base.Types)+len(base.Priorities) > 0 || base.BatchID.Valid || base.Reviewer.Valid ||
+		(f.Order != orderByDue && (base.FromAt.Valid || base.ToAt.Valid))
+}
+
 // planWalks picks the walks of the request and the budget each one gets.
 func planWalks(f workitem.ListFilter, base walkArgs, limit int) ([]walkCall, int, error) {
 	// A residual that may drop a row makes the walk step past it: without saying so it would stop early
 	// and look finished. The scope and the assignee set never drop a row of a member's own walk.
-	filtered := len(base.States)+len(base.Types)+len(base.Priorities) > 0 || base.BatchID.Valid ||
-		(f.Order != orderByDue && (base.FromAt.Valid || base.ToAt.Valid))
+	filtered := mayDropRows(f, base)
 	narrowed := filtered || base.Restricted || len(base.Assignees) > 0
 	if f.LeadID != "" {
 		c, err := newWalk(base, armLead, f.LeadID, narrowed, limit)
@@ -449,6 +455,8 @@ func hitToWorkItem(h walkHit) (*workitem.WorkItem, error) {
 		CompletedAt: h.CompletedAt, CancelledAt: h.CancelledAt, CancellationReason: h.CancellationReason, BatchID: h.BatchID,
 		SourceModule: h.SourceModule, SourceEntityType: h.SourceEntityType, SourceEntityID: h.SourceEntityID, LeadID: h.LeadID,
 		CreatedAt: h.CreatedAt, CreatedByMembershipID: h.CreatedByMembershipID,
+		ReviewRequired: h.ReviewRequired, ReviewerMembershipID: h.ReviewerMembershipID, Reviews: h.Reviews,
+		RemindBeforeMinutes: h.RemindBeforeMinutes, RemindedAt: h.RemindedAt, SeriesID: h.SeriesID, SeriesOccurrenceDate: h.SeriesOccurrenceDate,
 	})
 }
 

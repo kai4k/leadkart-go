@@ -30,7 +30,7 @@ For the wave-by-wave delivery history (Phase 1.5 + Waves 1–9), see [`CLAUDE.md
 | Real-time | coder/websocket + SSE | ADR 0016 |
 | Configuration | koanf | ADR 0017 |
 | Wiring | Manual `NewServer` constructor (Mat Ryer 2024) | ADR 0018 |
-| Testing | stdlib `testing` + go-cmp + testify/require + testcontainers-go + goleak | ADR 0019 |
+| Testing | stdlib `testing` + go-cmp + testify/require + goleak | ADR 0019 |
 | Linting | golangci-lint v2 strict | ADR 0020 |
 | Vuln scan | govulncheck | ADR 0021 |
 | Validation | DDD constructors (domain) + go-playground/validator (HTTP DTO) | ADR 0022 |

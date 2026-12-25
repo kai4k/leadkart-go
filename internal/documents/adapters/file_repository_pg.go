@@ -1,4 +1,4 @@
-// file_repository_pg.go — the uploaded letterhead images (migration 20261230010001).
+// file_repository_pg.go — the uploaded files (migrations 20261230010001, 20261231900505).
 
 package adapters
 
@@ -69,6 +69,23 @@ func optionalUUID(s string) (uuid.UUID, error) {
 	return id, nil
 }
 
+// side is a pixel count as its column, NULL for a PDF.
+func side(px int) *int32 {
+	if px == 0 {
+		return nil
+	}
+	v := int32(px) //nolint:gosec // bounded by file.EmployeeMaxSide
+	return &v
+}
+
+// pixels is the column as a pixel count, 0 for NULL.
+func pixels(v *int32) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
+}
+
 // Add stores a new file's record.
 func (r *FileRepository) Add(ctx context.Context, f *file.File) error {
 	tid, fid, err := fileKey(f.TenantID(), f.ID())
@@ -85,8 +102,8 @@ func (r *FileRepository) Add(ctx context.Context, f *file.File) error {
 	}
 	return r.runInTx(ctx, f.TenantID(), func(ctx context.Context, q *db.Queries) error {
 		err := q.InsertFile(ctx, db.InsertFileParams{
-			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(fid), Purpose: string(f.Purpose()), ContentType: file.ContentType,
-			SizeBytes: f.SizeBytes(), Width: int32(f.Width()), Height: int32(f.Height()), //nolint:gosec // bounded by file.MaxSide
+			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(fid), Purpose: string(f.Purpose()), ContentType: f.ContentType(),
+			SizeBytes: f.SizeBytes(), Width: side(f.Width()), Height: side(f.Height()),
 			Sha256: f.SHA256(), ObjectKey: f.ObjectKey(), OriginalName: f.OriginalName(),
 			CreatedByMembershipID: pgconv.PgUUIDOrNull(member), CreatedByOperatorPersonID: pgconv.PgUUIDOrNull(operator),
 			CreatedAt: pgconv.PgRequiredTimestamp(f.CreatedAt()),
@@ -129,7 +146,8 @@ func rowToFile(row db.DocumentsFile) *file.File {
 	}
 	return file.UnmarshalFromDB(file.Stored{
 		ID: file.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		Purpose: file.Purpose(row.Purpose), SizeBytes: row.SizeBytes, Width: int(row.Width), Height: int(row.Height),
+		Purpose: file.Purpose(row.Purpose), ContentType: row.ContentType, SizeBytes: row.SizeBytes,
+		Width: pixels(row.Width), Height: pixels(row.Height),
 		SHA256: row.Sha256, OriginalName: row.OriginalName, Author: author, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
 	})
 }

@@ -25,6 +25,7 @@ type Counts struct {
 	CreditedPaise    int64
 	CollectionsPaise int64
 	NewCustomers     int64
+	TasksCompleted   int64
 }
 
 // Merge adds o into c.
@@ -44,6 +45,7 @@ func (c *Counts) Merge(o Counts) {
 	c.CreditedPaise += o.CreditedPaise
 	c.CollectionsPaise += o.CollectionsPaise
 	c.NewCustomers += o.NewCustomers
+	c.TasksCompleted += o.TasksCompleted
 }
 
 // Day is a member's counts for one business day.
@@ -252,6 +254,8 @@ func (t *tallier) count(f Fact) {
 		t.touch(f)
 	case KindConverted:
 		t.add(f.MemberID, f.At, Counts{Conversions: 1})
+	case KindTaskDone:
+		t.add(f.MemberID, f.At, Counts{TasksCompleted: 1})
 	case KindQuotation:
 		t.add(f.MemberID, f.At, Counts{Quotations: 1})
 	case KindOrderBooked:

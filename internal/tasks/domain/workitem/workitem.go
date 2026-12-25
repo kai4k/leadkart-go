@@ -115,6 +115,15 @@ type WorkItem struct {
 	createdAt             time.Time
 	createdByMembershipID string
 
+	reviewRequired      bool
+	reviewerID          string
+	reviews             []Review
+	remindBeforeMinutes int
+	remindedAt          time.Time
+	// seriesID and occurrenceDate name the recurring series that raised the task, "" and zero otherwise.
+	seriesID       string
+	occurrenceDate time.Time
+
 	events []Event
 }
 
@@ -133,6 +142,11 @@ type NewParams struct {
 	DueAt                  time.Time
 	BatchID                string // optional bulk-assignment correlation
 	LeadID                 string // optional CRM lead the task is about (ADR 0076 W7)
+	ReviewRequired         bool
+	ReviewerID             string // required with ReviewRequired; never the assignee
+	RemindBeforeMinutes    int    // 0, 15, 60 or 1440
+	SeriesID               string // the recurring series raising the task, with OccurrenceDate
+	OccurrenceDate         time.Time
 	Now                    time.Time
 }
 
@@ -198,6 +212,23 @@ func NewAutoCreated(p AutoCreateParams) (*WorkItem, error) {
 	}, p.Source)
 }
 
+// newReviewer is the reviewer of a new item: none unless review is required, never the assignee.
+func newReviewer(p NewParams) (string, error) {
+	if !p.ReviewRequired {
+		return "", nil
+	}
+	if p.ReviewerID == "" {
+		return "", ErrReviewerRequired
+	}
+	if err := validateUUIDString("reviewer membership id", p.ReviewerID); err != nil {
+		return "", err
+	}
+	if p.ReviewerID == p.AssignedToMembershipID {
+		return "", ErrSelfDecision
+	}
+	return p.ReviewerID, nil
+}
+
 func newCommon(p NewParams, src Source) (*WorkItem, error) {
 	if err := validateUUIDString("id", p.ID.String()); err != nil {
 		return nil, err
@@ -248,7 +279,22 @@ func newCommon(p NewParams, src Source) (*WorkItem, error) {
 	if err := src.validate(); err != nil {
 		return nil, err
 	}
+	if err := ValidateReminder(p.RemindBeforeMinutes, p.Type, p.LeadID); err != nil {
+		return nil, err
+	}
+	reviewerID, err := newReviewer(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateOptionalUUID("series id", p.SeriesID); err != nil {
+		return nil, err
+	}
 	w := &WorkItem{
+		reviewRequired:         p.ReviewRequired,
+		reviewerID:             reviewerID,
+		remindBeforeMinutes:    p.RemindBeforeMinutes,
+		seriesID:               p.SeriesID,
+		occurrenceDate:         p.OccurrenceDate,
 		id:                     p.ID,
 		tenantID:               p.TenantID,
 		itype:                  p.Type,
@@ -307,6 +353,13 @@ type Snapshot struct {
 	LeadID                 string
 	CreatedAt              time.Time
 	CreatedByMembershipID  string
+	ReviewRequired         bool
+	ReviewerID             string
+	Reviews                []Review
+	RemindBeforeMinutes    int
+	RemindedAt             time.Time
+	SeriesID               string
+	OccurrenceDate         time.Time
 }
 
 // UnmarshalFromDB re-hydrates a WorkItem from persistence. Used ONLY
@@ -332,6 +385,13 @@ func UnmarshalFromDB(s Snapshot) *WorkItem {
 		leadID:                 s.LeadID,
 		createdAt:              s.CreatedAt,
 		createdByMembershipID:  s.CreatedByMembershipID,
+		reviewRequired:         s.ReviewRequired,
+		reviewerID:             s.ReviewerID,
+		reviews:                s.Reviews,
+		remindBeforeMinutes:    s.RemindBeforeMinutes,
+		remindedAt:             s.RemindedAt,
+		seriesID:               s.SeriesID,
+		occurrenceDate:         s.OccurrenceDate,
 	}
 }
 
@@ -396,6 +456,12 @@ func (w *WorkItem) CreatedAt() time.Time { return w.createdAt }
 // CreatedByMembershipID returns the actor who created the task.
 func (w *WorkItem) CreatedByMembershipID() string { return w.createdByMembershipID }
 
+// SeriesID returns the recurring series that raised the task, "" for none.
+func (w *WorkItem) SeriesID() string { return w.seriesID }
+
+// OccurrenceDate returns the series day the task stands for, zero for none.
+func (w *WorkItem) OccurrenceDate() time.Time { return w.occurrenceDate }
+
 // ----- State transitions ----------------------------------------------------
 
 // Start flips the work item from pending → in_progress. Idempotent
@@ -417,6 +483,9 @@ func (w *WorkItem) Start(actorID string, now time.Time) error {
 	}
 	if w.state.IsTerminal() {
 		return fmt.Errorf("%w: cannot start a %s task", ErrConflict, w.state)
+	}
+	if w.state == StateInReview {
+		return fmt.Errorf("%w: cannot start a task in review", ErrConflict)
 	}
 	if w.state == StateOverdue {
 		return fmt.Errorf("%w: cannot start an overdue task; complete or cancel it instead", ErrConflict)
@@ -446,6 +515,9 @@ func (w *WorkItem) Complete(actorID string, now time.Time) error {
 	}
 	if w.state == StateCancelled {
 		return fmt.Errorf("%w: cannot complete a cancelled task", ErrConflict)
+	}
+	if w.reviewRequired {
+		return ErrReviewRequired
 	}
 	w.state = StateCompleted
 	w.completedAt = now.UTC()
@@ -508,8 +580,8 @@ func (w *WorkItem) MarkOverdue(now time.Time) error {
 	if now.IsZero() {
 		return fmt.Errorf("%w: now required", ErrInvalid)
 	}
-	if w.state == StateOverdue {
-		return nil
+	if w.state == StateOverdue || w.state == StateInReview {
+		return nil // work waiting on its reviewer is never late
 	}
 	if w.state.IsTerminal() {
 		return nil // scanner shouldn't see terminal rows, but tolerate replays
@@ -583,6 +655,10 @@ func (w *WorkItem) ReassignInBatchAs(newAssigneeID, reassignedByID, actOperatorI
 		return nil // idempotent
 	}
 	previous := w.assignedToMembershipID
+	// a submission belongs to whoever made it; the new holder starts over
+	if w.state == StateInReview {
+		w.state = StateInProgress
+	}
 	w.assignedToMembershipID = newAssigneeID
 	// The reassigner becomes the assigner (review G4 scope I-2): the previous holder, who may also
 	// have been the assigner of a self-assigned task, loses "assigned by me" with the task, while

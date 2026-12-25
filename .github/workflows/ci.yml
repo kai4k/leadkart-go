@@ -181,7 +181,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # integration — matrix-sharded by module, each shard on its own runner.
-  # Each shard pre-pulls postgres:17-alpine + invokes
+  # Each shard invokes
   # `task ci:test:int:shard` with SHARD + PKG env vars, against the permanent
   # test server `_go-test.yml` starts from docker/compose.testdb.yml: the
   # shard's binaries share one migrated template rather than each booting its
@@ -236,7 +236,6 @@ jobs:
       env-slice: ${{ matrix.slice }}
       env-slices: ${{ matrix.slices }}
       race: ${{ github.event_name == 'push' && '-race' || '' }}
-      needs-docker: true
       needs-postgres: true
 
   # ---------------------------------------------------------------------------

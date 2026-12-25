@@ -50,15 +50,20 @@ func newFilesRig(shared *filetest.FakeRepository, store archive, tenant string, 
 
 func (r filesRig) upload(t *testing.T, raw []byte) *httptest.ResponseRecorder {
 	t.Helper()
+	return r.post(t, "/api/v1/files", "letterhead_logo", raw)
+}
+
+func (r filesRig) post(t *testing.T, path, purpose string, raw []byte) *httptest.ResponseRecorder {
+	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	require.NoError(t, form.WriteField("purpose", "letterhead_logo"))
+	require.NoError(t, form.WriteField("purpose", purpose))
 	part, err := form.CreateFormFile("file", "logo.png")
 	require.NoError(t, err)
 	_, err = part.Write(raw)
 	require.NoError(t, err)
 	require.NoError(t, form.Close())
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/files", &body)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, &body)
 	req.Header.Set("Authorization", "Bearer x")
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	rec := httptest.NewRecorder()
@@ -123,4 +128,30 @@ func TestFiles_ReadingSettingsShowsAPictureButDoesNotUpload(t *testing.T) {
 	reader.mux.ServeHTTP(content, req)
 	require.Equal(t, http.StatusOK, content.Code, content.Body.String())
 	require.Equal(t, "image/png", content.Header().Get("Content-Type"))
+}
+
+func TestFiles_AnEmployeeDocumentHasItsOwnUploadAndIsNotServed(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	rig := newFilesRig(filetest.NewFakeRepository(), archive{objects: map[string][]byte{}}, uuid.NewString(),
+		p.CompanySettings.Manage, p.Users.Employment.Manage)
+	pdf := []byte("%PDF-1.7\n%%EOF")
+
+	refused := rig.post(t, "/api/v1/files", "employee_document", pdf)
+	require.Equal(t, http.StatusUnprocessableEntity, refused.Code, refused.Body.String())
+	require.Contains(t, refused.Body.String(), `"purpose":["use_employee_document_upload"]`)
+
+	created := rig.post(t, "/api/v1/files/employee-documents", "", pdf)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var id ports.CreatedDto
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &id))
+
+	for _, path := range []string{"/api/v1/files/" + id.ID, "/api/v1/files/" + id.ID + "/contents"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer x")
+		rec := httptest.NewRecorder()
+		rig.mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusNotFound, rec.Code, path)
+		require.Contains(t, rec.Body.String(), ports.ErrCodeFileNotFound)
+	}
 }
