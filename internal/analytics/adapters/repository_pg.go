@@ -112,6 +112,30 @@ func (s *FactStore) ListByWindow(ctx context.Context, tenantID tenancy.ID, from,
 	return out, err
 }
 
+// CountOpenOverdue satisfies [activity.Store].
+func (s *FactStore) CountOpenOverdue(ctx context.Context, tenantID tenancy.ID, members []string, asOf time.Time) (map[string]int64, error) {
+	ids := make([]pgtype.UUID, 0, len(members))
+	for _, m := range members {
+		id, err := uuidOrNull("member id", m)
+		if err != nil {
+			return nil, fmt.Errorf("analytics facts: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	out := map[string]int64{}
+	err := s.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, tid pgtype.UUID) error {
+		rows, err := q.CountOpenOverdueReminders(ctx, db.CountOpenOverdueRemindersParams{TenantID: tid, MemberIds: ids, AsOf: pgconv.PgRequiredTimestamp(asOf)})
+		if err != nil {
+			return fmt.Errorf("analytics facts: open overdue: %w", err)
+		}
+		for _, r := range rows {
+			out[idText(r.MemberID)] = r.N
+		}
+		return nil
+	})
+	return out, err
+}
+
 // TargetRepository is the pg [activitytarget.Repository].
 type TargetRepository struct{ store }
 

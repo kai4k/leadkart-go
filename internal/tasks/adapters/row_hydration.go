@@ -1,9 +1,9 @@
 package adapters
 
 import (
+	"encoding/json"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgtype"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -11,99 +11,113 @@ import (
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
-// snapshotFromColumns builds a workitem.Snapshot from the shared
-// column set returned by every WorkItem SELECT. Every row converter
-// passes its own pgtype values; this helper centralises the enum
-// parsing + UUID/timestamp conversion.
-func snapshotFromColumns(
-	idCol, tenantIDCol, assignedToCol, assignedByCol, batchIDCol, leadIDCol, createdByCol pgtype.UUID,
-	dueAtCol, completedAtCol, cancelledAtCol, createdAtCol pgtype.Timestamptz,
-	typeCol, priorityCol, stateCol, title, description, cancellationReason, sourceModule string,
-	sourceEntityType, sourceEntityID *string,
-) (*workitem.WorkItem, error) {
-	itype, err := workitem.ParseType(typeCol)
-	if err != nil {
-		return nil, fmt.Errorf("tasks repo: stored type %q invalid: %w", typeCol, err)
+// workItemColumns is the column set every WorkItem SELECT answers; each statement's row type has the
+// same fields in the same order, so it converts to this one.
+type workItemColumns = db.GetWorkItemByIDRow
+
+// reviewRecord is one entry of the reviews column.
+type reviewRecord struct {
+	Decision workitem.Decision `json:"decision"`
+	ActorID  string            `json:"actor_id"`
+	Comment  string            `json:"comment,omitempty"`
+	At       time.Time         `json:"at"`
+}
+
+func reviewsFromJSON(raw []byte) ([]workitem.Review, error) {
+	var records []reviewRecord
+	if err := json.Unmarshal(raw, &records); err != nil {
+		return nil, fmt.Errorf("tasks repo: stored reviews invalid: %w", err)
 	}
-	priority, err := workitem.ParsePriority(priorityCol)
-	if err != nil {
-		return nil, fmt.Errorf("tasks repo: stored priority %q invalid: %w", priorityCol, err)
+	var out []workitem.Review
+	for _, r := range records {
+		out = append(out, workitem.Review(r))
 	}
-	state, err := workitem.ParseState(stateCol)
+	return out, nil
+}
+
+func reviewsToJSON(reviews []workitem.Review) ([]byte, error) {
+	records := make([]reviewRecord, len(reviews))
+	for i, r := range reviews {
+		records[i] = reviewRecord(r)
+	}
+	return json.Marshal(records)
+}
+
+func snapshotFromColumns(row workItemColumns) (*workitem.WorkItem, error) {
+	itype, err := workitem.ParseType(row.Type)
 	if err != nil {
-		return nil, fmt.Errorf("tasks repo: stored state %q invalid: %w", stateCol, err)
+		return nil, fmt.Errorf("tasks repo: stored type %q invalid: %w", row.Type, err)
+	}
+	priority, err := workitem.ParsePriority(row.Priority)
+	if err != nil {
+		return nil, fmt.Errorf("tasks repo: stored priority %q invalid: %w", row.Priority, err)
+	}
+	state, err := workitem.ParseState(row.State)
+	if err != nil {
+		return nil, fmt.Errorf("tasks repo: stored state %q invalid: %w", row.State, err)
 	}
 
 	src := workitem.Source{
-		Module:     sourceModule,
-		EntityType: strFromPgOpt(sourceEntityType),
-		EntityID:   strFromPgOpt(sourceEntityID),
+		Module:     row.SourceModule,
+		EntityType: strFromPgOpt(row.SourceEntityType),
+		EntityID:   strFromPgOpt(row.SourceEntityID),
+	}
+
+	reviews, err := reviewsFromJSON(row.Reviews)
+	if err != nil {
+		return nil, err
+	}
+	var occurrence time.Time
+	if row.SeriesOccurrenceDate.Valid {
+		occurrence = row.SeriesOccurrenceDate.Time
 	}
 
 	snap := workitem.Snapshot{
-		ID:                     workitem.ID(pgconv.UUIDFromPg(idCol).String()),
-		TenantID:               tenancy.ID(pgconv.UUIDFromPg(tenantIDCol).String()),
+		ID:                     workitem.ID(pgconv.UUIDFromPg(row.ID).String()),
+		TenantID:               tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		Type:                   itype,
 		Priority:               priority,
 		State:                  state,
-		Title:                  title,
-		Description:            description,
-		AssignedToMembershipID: uuidStringOrEmpty(assignedToCol),
-		AssignedByMembershipID: uuidStringOrEmpty(assignedByCol),
-		DueAt:                  pgconv.TimeFromPg(dueAtCol),
-		CompletedAt:            pgconv.TimeFromPg(completedAtCol),
-		CancelledAt:            pgconv.TimeFromPg(cancelledAtCol),
-		CancellationReason:     cancellationReason,
-		BatchID:                uuidStringOrEmpty(batchIDCol),
+		Title:                  row.Title,
+		Description:            row.Description,
+		AssignedToMembershipID: uuidStringOrEmpty(row.AssignedToMembershipID),
+		AssignedByMembershipID: uuidStringOrEmpty(row.AssignedByMembershipID),
+		DueAt:                  pgconv.TimeFromPg(row.DueAt),
+		CompletedAt:            pgconv.TimeFromPg(row.CompletedAt),
+		CancelledAt:            pgconv.TimeFromPg(row.CancelledAt),
+		CancellationReason:     row.CancellationReason,
+		BatchID:                uuidStringOrEmpty(row.BatchID),
 		Source:                 src,
-		LeadID:                 uuidStringOrEmpty(leadIDCol),
-		CreatedAt:              pgconv.TimeFromPg(createdAtCol),
-		CreatedByMembershipID:  uuidStringOrEmpty(createdByCol),
+		LeadID:                 uuidStringOrEmpty(row.LeadID),
+		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
+		CreatedByMembershipID:  uuidStringOrEmpty(row.CreatedByMembershipID),
+		ReviewRequired:         row.ReviewRequired,
+		ReviewerID:             uuidStringOrEmpty(row.ReviewerMembershipID),
+		Reviews:                reviews,
+		RemindBeforeMinutes:    int(row.RemindBeforeMinutes),
+		RemindedAt:             pgconv.TimeFromPg(row.RemindedAt),
+		SeriesID:               uuidStringOrEmpty(row.SeriesID),
+		OccurrenceDate:         occurrence,
 	}
 	return workitem.UnmarshalFromDB(snap), nil
 }
 
 func getByIDRowToWorkItem(row db.GetWorkItemByIDRow) (*workitem.WorkItem, error) {
-	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
-		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
-		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
-		row.SourceEntityType, row.SourceEntityID,
-	)
+	return snapshotFromColumns(workItemColumns(row))
 }
 
 func getByIDForUpdateRowToWorkItem(row db.GetWorkItemByIDForUpdateRow) (*workitem.WorkItem, error) {
-	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
-		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
-		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
-		row.SourceEntityType, row.SourceEntityID,
-	)
+	return snapshotFromColumns(workItemColumns(row))
 }
 
 func openBySourceRowToWorkItem(row db.GetOpenWorkItemBySourceRow) (*workitem.WorkItem, error) {
-	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
-		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
-		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
-		row.SourceEntityType, row.SourceEntityID,
-	)
+	return snapshotFromColumns(workItemColumns(row))
 }
 
 func listRowToWorkItem(row db.ListWorkItemsPageRow) (*workitem.WorkItem, error) {
-	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
-		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
-		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
-		row.SourceEntityType, row.SourceEntityID,
-	)
+	return snapshotFromColumns(workItemColumns(row))
 }
 
 func overdueCandidateRowToWorkItem(row db.ListOverdueCandidatesRow) (*workitem.WorkItem, error) {
-	return snapshotFromColumns(
-		row.ID, row.TenantID, row.AssignedToMembershipID, row.AssignedByMembershipID, row.BatchID, row.LeadID, row.CreatedByMembershipID,
-		row.DueAt, row.CompletedAt, row.CancelledAt, row.CreatedAt,
-		row.Type, row.Priority, row.State, row.Title, row.Description, row.CancellationReason, row.SourceModule,
-		row.SourceEntityType, row.SourceEntityID,
-	)
+	return snapshotFromColumns(workItemColumns(row))
 }

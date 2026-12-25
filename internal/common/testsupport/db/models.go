@@ -491,8 +491,8 @@ type DocumentsFile struct {
 	Purpose                   string
 	ContentType               string
 	SizeBytes                 int64
-	Width                     int32
-	Height                    int32
+	Width                     *int32
+	Height                    *int32
 	Sha256                    []byte
 	ObjectKey                 string
 	OriginalName              string
@@ -599,6 +599,24 @@ type IdentityEmailChangeRequest struct {
 	CancelCause           *string
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
+}
+
+type IdentityEmployeeDocument struct {
+	TenantID                   uuid.UUID
+	ID                         uuid.UUID
+	MembershipID               uuid.UUID
+	Kind                       string
+	Title                      string
+	FileID                     uuid.UUID
+	ContentType                string
+	SizeBytes                  int64
+	UploadedByMembershipID     *uuid.UUID
+	UploadedByOperatorPersonID *uuid.UUID
+	UploadedAt                 pgtype.Timestamptz
+	ArchivedByMembershipID     *uuid.UUID
+	ArchivedByOperatorPersonID *uuid.UUID
+	ArchivedAt                 pgtype.Timestamptz
+	ArchiveReason              *string
 }
 
 // A platform operator's impersonation session (ADR 0045, 0069 D2). Ended once (ended_at, end_reason), never deleted. Platform scope only.
@@ -1947,6 +1965,22 @@ type PeopleAttendanceDay struct {
 	EndNote       string
 }
 
+// no-author: written by its member (membership_id)
+type PeopleDailyReport struct {
+	ID           uuid.UUID
+	TenantID     uuid.UUID
+	MembershipID uuid.UUID
+	BusinessDate pgtype.Date
+	Notes        string
+	Plan         string
+	State        string
+	SubmittedAt  pgtype.Timestamptz
+	Snapshot     []byte
+	Reviews      []byte
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // no-author: company calendar; the audit log carries who changed it
 type PeopleHoliday struct {
 	ID                 uuid.UUID
@@ -2017,6 +2051,35 @@ type PeopleLeaveType struct {
 	Active                  bool
 }
 
+// no-author: written by its reviewer (reviewer_membership_id)
+type PeoplePerformanceReview struct {
+	ID                   uuid.UUID
+	TenantID             uuid.UUID
+	MembershipID         uuid.UUID
+	PeriodMonth          pgtype.Date
+	ReviewerMembershipID uuid.UUID
+	Rating               *int16
+	Strengths            string
+	Improvements         string
+	Goals                string
+	ManagerNote          string
+	State                string
+	SharedAt             pgtype.Timestamptz
+	AmendedAt            pgtype.Timestamptz
+	AcknowledgedAt       pgtype.Timestamptz
+	AckComment           string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+}
+
+// no-author: written by the reminder job
+type PeopleReportDueSent struct {
+	TenantID     uuid.UUID
+	MembershipID uuid.UUID
+	BusinessDate pgtype.Date
+	SentAt       pgtype.Timestamptz
+}
+
 // no-author: written from a session event, never changed
 type PeopleSignIn struct {
 	SessionID    uuid.UUID
@@ -2037,6 +2100,8 @@ type PeopleWorkdayPolicy struct {
 	SaturdayOffWeeks    []int16
 	UpdatedAt           pgtype.Timestamptz
 	LeaveYearStartMonth int16
+	ReportMode          string
+	ReportDueMinute     int32
 }
 
 type PgStatActivity struct {
@@ -2606,6 +2671,33 @@ type TasksLeadOwner struct {
 	AssignmentVersion int64
 }
 
+// Recurring task definitions; the series scan raises one work item per occurrence. Paused, never deleted.
+type TasksTaskSeries struct {
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	Title                 string
+	Description           string
+	Type                  string
+	Priority              string
+	AssigneeMembershipID  uuid.UUID
+	ReviewRequired        bool
+	ReviewerMembershipID  *uuid.UUID
+	Recurrence            string
+	Weekdays              []int16
+	MonthDay              int16
+	DueMinute             int32
+	StartsOn              pgtype.Date
+	EndsOn                pgtype.Date
+	NextOn                pgtype.Date
+	Active                bool
+	PausedAt              pgtype.Timestamptz
+	PausedBy              *uuid.UUID
+	CreatedByMembershipID uuid.UUID
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	TitleKey              *string
+}
+
 // WorkItem aggregate per BRD §6.8. State machine: pending → in_progress → completed | overdue | cancelled. Auto-creation idempotency via (source_entity_type, source_entity_id) partial unique index. Bulk assignment via batch_id.
 type TasksWorkItem struct {
 	ID                     uuid.UUID
@@ -2630,8 +2722,15 @@ type TasksWorkItem struct {
 	IsDeleted              bool
 	DeletedAt              pgtype.Timestamptz
 	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
-	LeadID       *uuid.UUID
-	PriorityRank int64
+	LeadID               *uuid.UUID
+	PriorityRank         int64
+	ReviewRequired       bool
+	ReviewerMembershipID *uuid.UUID
+	Reviews              []byte
+	RemindBeforeMinutes  int32
+	RemindedAt           pgtype.Timestamptz
+	SeriesID             *uuid.UUID
+	SeriesOccurrenceDate pgtype.Date
 }
 
 // ADR 0076 A1. Append-only: one row per reassignment of a task (previous, new, by, reason, batch, when). Never updated, never deleted.

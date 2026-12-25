@@ -32,3 +32,13 @@ type DashboardCounter interface {
 type OpenCounter interface {
 	CountOpenByState(ctx context.Context, tenantID tenancy.ID, assignee string) (workitem.OpenCounts, error)
 }
+
+// ReviewCounter counts what waits on a reviewer.
+type ReviewCounter interface {
+	CountToReview(ctx context.Context, tenantID tenancy.ID, reviewer string) (int64, error)
+}
+
+// AssigneeCounter counts the open work of a set of members.
+type AssigneeCounter interface {
+	CountsByAssignee(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]workitem.MemberCounts, error)
+}

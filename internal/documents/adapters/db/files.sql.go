@@ -63,8 +63,8 @@ type InsertFileParams struct {
 	Purpose                   string
 	ContentType               string
 	SizeBytes                 int64
-	Width                     int32
-	Height                    int32
+	Width                     *int32
+	Height                    *int32
 	Sha256                    []byte
 	ObjectKey                 string
 	OriginalName              string
@@ -73,7 +73,7 @@ type InsertFileParams struct {
 	CreatedAt                 pgtype.Timestamptz
 }
 
-// documents module — uploaded letterhead images (ADR 0091). A row is inserted once and never
+// documents module — uploaded files (ADR 0091). A row is inserted once and never
 // changed. Tenant scoping is enforced by RLS; every WHERE keys on tenant_id anyway.
 func (q *Queries) InsertFile(ctx context.Context, arg InsertFileParams) error {
 	_, err := q.db.Exec(ctx, insertFile,

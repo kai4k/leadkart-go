@@ -156,6 +156,10 @@ func (m *spyMemberships) ExistsCurrentInTenant(ctx context.Context, tid tenancy.
 	return m.inner.ExistsCurrentInTenant(ctx, tid, id)
 }
 
+func (m *spyMemberships) ManagerOf(ctx context.Context, tid tenancy.ID, id string) (string, error) {
+	return m.inner.ManagerOf(ctx, tid, id)
+}
+
 // Review G4 scope I-3 (and lifecycle I-1): the target of a reassignment is decided BEFORE the
 // update transaction opens, so no membership probe takes a second pool connection while the work
 // item's connection is held. The answer order (not found, then the target) holds.

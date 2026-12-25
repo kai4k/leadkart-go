@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
@@ -21,6 +22,8 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	peoplequery "github.com/leadkart/leadkart-go/internal/people/app/query"
+	peopleports "github.com/leadkart/leadkart-go/internal/people/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 )
 
@@ -38,6 +41,7 @@ func WireHome(deps Deps) homeWiring {
 		identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx))
 	approverQueue := identityquery.NewOldestDecidablePermissionRequestsHandler(tx,
 		identityadapters.NewPermissionRequestRepository(pool, tx), authorityReads, now)
+	people := WirePeople(deps)
 	return homeservice.NewApplication(homeservice.Neighbours{
 		Orders:    ordersadapters.NewHomeFacts(pool, tx),
 		Leads:     crmadapters.NewLeadDirectory(pool, tx),
@@ -53,6 +57,13 @@ func WireHome(deps Deps) homeWiring {
 		// Identity's members and CRM's lead owners)
 		Targets: bridges.NewHomeTargets(tx),
 		Team:    NewProductionHierarchyReader(tx),
+		People: bridges.HomePeople{
+			Today: people.Queries.Today, Reports: people.Queries.Reports,
+			Deciders: func(ctx context.Context, tid tenancy.ID) (peoplequery.Deciders, error) {
+				return peopleports.Deciders(ctx, people, tid)
+			},
+		},
+		Tasks: bridges.PeopleTaskCounts{Review: WireTasks(deps).Queries.CountToReview},
 
 		PermissionRequests: bridges.HomePermissionRequests{Queue: approverQueue},
 		OrderApprovals:     bridges.HomeOrderApprovals{Queue: ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps))},

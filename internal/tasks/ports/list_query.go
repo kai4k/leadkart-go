@@ -38,12 +38,18 @@ func parseListFilter(params url.Values) (workitem.ListFilter, error) {
 	if err := parseAssignees(params, &f); err != nil {
 		return workitem.ListFilter{}, err
 	}
-	if s := params.Get("lead_id"); s != "" {
-		canon, ok := authn.CanonicalID(s)
-		if !ok {
-			return workitem.ListFilter{}, valueError("lead_id must be a UUID")
-		}
-		f.LeadID = canon
+	switch box := params.Get("box"); box {
+	case "":
+	case boxToReview:
+		f.ToReview = true
+	default:
+		return workitem.ListFilter{}, valueError("box must be to_review")
+	}
+	if f.Reviewer, err = uuidParam(params, "reviewer"); err != nil {
+		return workitem.ListFilter{}, err
+	}
+	if f.LeadID, err = uuidParam(params, "lead_id"); err != nil {
+		return workitem.ListFilter{}, err
 	}
 	if s := strings.TrimSpace(params.Get("open")); s != "" {
 		open, err := strconv.ParseBool(s)
@@ -52,12 +58,8 @@ func parseListFilter(params url.Values) (workitem.ListFilter, error) {
 		}
 		f.OpenOnly = open
 	}
-	if s := params.Get("batch_id"); s != "" {
-		canon, ok := authn.CanonicalID(s)
-		if !ok {
-			return workitem.ListFilter{}, valueError("batch_id must be a UUID")
-		}
-		f.BatchID = canon
+	if f.BatchID, err = uuidParam(params, "batch_id"); err != nil {
+		return workitem.ListFilter{}, err
 	}
 	if s := strings.TrimSpace(params.Get("due_before")); s != "" {
 		t, err := time.Parse(time.RFC3339, s)
@@ -85,6 +87,19 @@ func parseListFilter(params url.Values) (workitem.ListFilter, error) {
 		f.DueTo = expiry.DayStart(days.To.AddDate(0, 0, 1), offset)
 	}
 	return f, nil
+}
+
+// uuidParam is the canonical form of an optional UUID parameter.
+func uuidParam(params url.Values, name string) (string, error) {
+	raw := params.Get(name)
+	if raw == "" {
+		return "", nil
+	}
+	id, ok := authn.CanonicalID(raw)
+	if !ok {
+		return "", valueError(name + " must be a UUID")
+	}
+	return id, nil
 }
 
 // parseAssignees reads `assignee`, in any form of a UUID authn.CanonicalID takes: one is the single filter, several the

@@ -68,6 +68,15 @@ const (
 	permLeadsRead     = "crm.leads.read"
 	permTargetsManage = "orders.targets.manage"
 
+	permAttendanceRecord    = "people.attendance.record"
+	permAttendanceManage    = "people.attendance.manage"
+	permAttendanceManageAll = "people.attendance.manage_all"
+	permLeaveApprove        = "people.leave.approve"
+	permLeaveApproveAll     = "people.leave.approve_all"
+	permReportsReview       = "people.reports.review"
+	permReportsReadAll      = "people.reports.read_all"
+	permTasksRead           = "tasks.work_items.read"
+
 	fanOut = 4
 )
 
@@ -120,6 +129,8 @@ type Deps struct {
 	Identity  IdentityReader
 	// Targets counts the members still without next month's target (the "targets to set" row).
 	Targets TargetCounter
+	People  PeopleFacts
+	Tasks   TaskReviewCounter
 	Now     func() time.Time
 }
 
@@ -134,12 +145,15 @@ type SummaryHandler struct {
 	inventory InventoryFacts
 	reminders ReminderReader
 	identity  IdentityReader
+	people    PeopleFacts
+	tasks     TaskReviewCounter
 	now       func() time.Time
 }
 
 // NewSummaryHandler wires the handler.
 func NewSummaryHandler(d Deps) SummaryHandler {
-	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil || d.Targets == nil {
+	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil || d.Targets == nil ||
+		d.People == nil || d.Tasks == nil {
 		panic("query: NewSummaryHandler needs its facts and the lead source")
 	}
 	if d.Now == nil {
@@ -147,7 +161,7 @@ func NewSummaryHandler(d Deps) SummaryHandler {
 	}
 	return SummaryHandler{
 		targets: d.Targets, orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
-		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, now: d.Now,
+		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, people: d.People, tasks: d.Tasks, now: d.Now,
 	}
 }
 
@@ -255,6 +269,9 @@ type gathered struct {
 	todayCounts []homefacts.StateCount
 	members     int64
 	cheques     homefacts.Cheques
+	workday     homefacts.Workday
+	decisions   homefacts.PeopleDecisions
+	toReview    int64
 	targetFacts
 }
 
@@ -357,6 +374,31 @@ func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group
 	}
 }
 
+// gatherPeople adds the People and Tasks facts to the fan-out.
+func (h SummaryHandler) gatherPeople(gctx context.Context, group *errgroup.Group, q Query, n needs, workday *homefacts.Workday, decisions *homefacts.PeopleDecisions, toReview *int64) {
+	if n.workday {
+		group.Go(func() error {
+			v, err := h.people.Workday(gctx, q.TenantID, q.MembershipID)
+			*workday = v
+			return wrap("workday", err)
+		})
+	}
+	if n.decisions {
+		group.Go(func() error {
+			v, err := h.people.PendingDecisions(gctx, q.TenantID)
+			*decisions = v
+			return wrap("people decisions", err)
+		})
+	}
+	if n.tasksToReview {
+		group.Go(func() error {
+			v, err := h.tasks.ToReview(gctx, q.TenantID, q.MembershipID)
+			*toReview = v
+			return wrap("tasks to review", err)
+		})
+	}
+}
+
 // gather runs every fact the wanted widgets need, concurrently and bounded. One goroutine
 // per fact, each writing its own variable; the answer is composed after Wait.
 func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRestriction, clk clock, n needs) (gathered, string, error) {
@@ -377,6 +419,9 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		todayCounts []homefacts.StateCount
 		members     int64
 		cheques     homefacts.Cheques
+		workday     homefacts.Workday
+		decisions   homefacts.PeopleDecisions
+		toReview    int64
 	)
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(fanOut)
@@ -490,6 +535,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 			return wrap("sales by seller", err)
 		})
 	}
+	h.gatherPeople(gctx, group, q, n, &workday, &decisions, &toReview)
 	targets := h.gatherTargets(gctx, group, q, r, clk, n)
 	if err := group.Wait(); err != nil {
 		return gathered{}, "", err
@@ -500,6 +546,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 		stateCounts: stateCounts, queues: queues, recent: recent, recv: recv, collected: collected, payments: payments,
 		topSales: topSales, dispatch: dispatch, stock: stock, agenda: agenda, approvals: approvals, sellers: teamRowsOf(sellers, t),
 		todayCounts: todayCounts, members: members, cheques: cheques,
+		workday: workday, decisions: decisions, toReview: toReview,
 	}, name, nil
 }
 

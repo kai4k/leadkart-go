@@ -56,7 +56,7 @@ SELECT c.member::uuid AS member_id,
         WHERE  w.tenant_id = $1::uuid
           AND  w.assigned_to_membership_id = c.member
           AND  NOT w.is_deleted
-          AND  w.state IN ('pending', 'in_progress', 'overdue'))::bigint AS open_tasks,
+          AND  w.state IN ('pending', 'in_progress', 'in_review', 'overdue'))::bigint AS open_tasks,
        (SELECT h.assigned_at
         FROM   tasks.work_item_assignment_history h
         WHERE  h.tenant_id = $1::uuid
@@ -110,7 +110,7 @@ LEFT   JOIN tasks.lead_owner o ON o.tenant_id = w.tenant_id AND o.lead_id = w.le
 WHERE  w.tenant_id = $1::uuid
   AND  w.assigned_to_membership_id = $2::uuid
   AND  NOT w.is_deleted
-  AND  w.state IN ('pending', 'in_progress', 'overdue')
+  AND  w.state IN ('pending', 'in_progress', 'in_review', 'overdue')
   AND  (w.lead_id IS NULL OR o.assignee_membership_id IS DISTINCT FROM ($2::uuid))
 `
 
@@ -136,7 +136,7 @@ JOIN   tasks.lead_owner o ON o.tenant_id = w.tenant_id AND o.lead_id = w.lead_id
 WHERE  w.tenant_id = $1::uuid
   AND  w.assigned_to_membership_id = $2::uuid
   AND  NOT w.is_deleted
-  AND  w.state IN ('pending', 'in_progress', 'overdue')
+  AND  w.state IN ('pending', 'in_progress', 'in_review', 'overdue')
   AND  o.assignee_membership_id <> $2::uuid
 ORDER  BY w.due_at, w.id
 LIMIT  $3::int

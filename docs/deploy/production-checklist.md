@@ -316,7 +316,10 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261231900203_platform_tenant_customer_phones.sql \
          migrations/20261231900301_people_sign_ins_kept.sql \
          migrations/20261231900303_people_leave_entries_kept.sql \
-         migrations/20261231900402_crm_lead_contacts_licences_kept.sql; do
+         migrations/20261231900402_crm_lead_contacts_licences_kept.sql \
+         migrations/20261231900501_people_daily_reports_kept.sql \
+         migrations/20261231900503_tasks_series.sql \
+         migrations/20261231900507_identity_employee_documents_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

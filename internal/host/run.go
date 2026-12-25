@@ -256,7 +256,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
-	documents, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
+	documents, employeeDocuments, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
 	if err != nil {
 		return err
 	}
@@ -275,6 +275,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 			WithPeople(WirePeople(deps)),
 			WithAnalytics(WireAnalytics(deps)),
 			documents,
+			employeeDocuments,
 			exports,
 			WithBulkImports(wiring.BulkImport))),
 		"leadkart-api"))
@@ -379,10 +380,13 @@ func BuildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		PersonLimitedRoutes: TokenLimitedRoutes,
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
 		IdempotencyOversize: answerOversized(documentsports.AnswerOversized, bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(BulkRoutes()))),
-		RouteBodyLimits:     map[string]int64{documentsports.UploadRoute: documentsports.UploadBodyLimit},
-		ReplayFields:        ReplayFields(),
-		MemberKey:           authn.MemberKey(verifier),
-		RefusalAudit:        refusals,
+		RouteBodyLimits: map[string]int64{
+			documentsports.UploadRoute:         documentsports.UploadBodyLimit,
+			documentsports.EmployeeUploadRoute: documentsports.EmployeeUploadBodyLimit,
+		},
+		ReplayFields: ReplayFields(),
+		MemberKey:    authn.MemberKey(verifier),
+		RefusalAudit: refusals,
 	})), nil
 }
 

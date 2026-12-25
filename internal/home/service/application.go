@@ -21,6 +21,8 @@ type Neighbours struct {
 	Identity  query.IdentityReader
 	Targets   query.TargetCounter
 	Team      query.TeamReader
+	People    query.PeopleFacts
+	Tasks     query.TaskReviewCounter
 
 	PermissionRequests query.PermissionRequestLister
 	OrderApprovals     query.OrderApprovalLister
@@ -56,7 +58,7 @@ func NewApplication(n Neighbours) Application {
 	return Application{
 		Summary: query.NewSummaryHandler(query.Deps{
 			Orders: n.Orders, Leads: n.Leads, Companies: n.Companies, Assigned: n.Assigned, Dispatch: n.Dispatch,
-			Inventory: n.Inventory, Reminders: n.Reminders, Identity: n.Identity, Targets: n.Targets, Now: n.Now,
+			Inventory: n.Inventory, Reminders: n.Reminders, Identity: n.Identity, Targets: n.Targets, People: n.People, Tasks: n.Tasks, Now: n.Now,
 		}),
 		Team:         n.Team,
 		Approvals:    query.NewApprovalQueueHandler(n.PermissionRequests, n.OrderApprovals, n.EmailChanges, n.Identity),

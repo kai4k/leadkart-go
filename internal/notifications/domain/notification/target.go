@@ -59,6 +59,12 @@ const (
 	TargetMarketplace = "marketplace"
 	// TargetExport is a file the recipient asked for; ID is the export's id (GET /exports/{id}).
 	TargetExport = "export"
+	// People records (PBI-31); TargetMyDay is the member's own day page.
+	TargetLeaveRequest         = "leave_request"
+	TargetAttendanceCorrection = "attendance_correction"
+	TargetDailyReport          = "daily_report"
+	TargetPerformanceReview    = "performance_review"
+	TargetMyDay                = "my_day"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -68,6 +74,7 @@ func TargetKinds() []string {
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
 		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace, TargetJobWorkChallan, TargetExport,
+		TargetLeaveRequest, TargetAttendanceCorrection, TargetDailyReport, TargetPerformanceReview, TargetMyDay,
 	}
 }
 
@@ -99,6 +106,10 @@ var recordKinds = map[string]string{
 	"opening_receivable_overdue":     TargetOpeningReceivable,
 	"purchase_opening_payable_due":   TargetOpeningPayable,
 	"export":                         TargetExport,
+	"leave_request":                  TargetLeaveRequest,
+	"attendance_correction":          TargetAttendanceCorrection,
+	"daily_report":                   TargetDailyReport,
+	"performance_review":             TargetPerformanceReview,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.
@@ -115,6 +126,7 @@ var pageKinds = map[string]string{
 	"mfa_reset":                      TargetAccount,
 	"mfa_recovery_code_used":         TargetAccount,
 	"marketplace_allowance":          TargetMarketplace,
+	"daily_report_due":               TargetMyDay,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the

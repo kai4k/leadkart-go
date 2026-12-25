@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/employeedocument"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
@@ -600,6 +601,24 @@ func FromDomainEvent(d any) (Event, error) {
 			RemovedByMembershipID: removedBy,
 			RemovalReason:         e.Reason,
 			OccurredAtUTC:         e.At.UTC(),
+		}, nil
+
+	case employeedocument.Added:
+		return EmployeeDocumentAddedV1{
+			DocumentID:    mustParseUUID(string(e.ID)),
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			MembershipID:  mustParseUUID(e.Member.String()),
+			Kind:          string(e.Kind),
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case employeedocument.Archived:
+		return EmployeeDocumentArchivedV1{
+			DocumentID:    mustParseUUID(string(e.ID)),
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			MembershipID:  mustParseUUID(e.Member.String()),
+			Kind:          string(e.Kind),
+			OccurredAtUTC: e.At.UTC(),
 		}, nil
 	}
 

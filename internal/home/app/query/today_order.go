@@ -44,6 +44,10 @@ var todayFlagTier = map[string]int{ //nolint:gochecknoglobals // a read-only tab
 
 // todayTier is the urgency tier of one row.
 func todayTier(r Row) int {
+	// A colleague waiting on a decision goes after the overdue money and before the stock rows.
+	if slices.Contains(peopleToday, r.Kind) {
+		return todayTierAtRisk
+	}
 	if r.Flag != nil {
 		if tier, ok := todayFlagTier[*r.Flag]; ok && tier != todayTierRest {
 			return tier

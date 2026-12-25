@@ -387,6 +387,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"common.audit_log_entry":           {"SELECT", "INSERT"},
 		"common.admin_impersonation_audit": {"SELECT", "INSERT"},
 		"companysettings.policy_history":   {"SELECT", "INSERT"},
+		"tasks.task_series":                {"SELECT", "INSERT", "UPDATE"},
 		"common.dead_letter_replay":        {"SELECT", "INSERT"},
 		"common.dead_letter":               {"SELECT", "INSERT"},
 		"identity.reporting_line_history":  {"SELECT", "INSERT"},
@@ -427,6 +428,10 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"people.leave_types":            {"SELECT", "INSERT", "UPDATE"},
 		"people.leave_accounts":         {"SELECT", "INSERT", "UPDATE"},
 		"people.leave_requests":         {"SELECT", "INSERT", "UPDATE"},
+		"identity.employee_documents":   {"SELECT", "INSERT", "UPDATE"},
+		"people.daily_reports":          {"SELECT", "INSERT", "UPDATE"},
+		"people.performance_reviews":    {"SELECT", "INSERT", "UPDATE"},
+		"people.report_due_sent":        {"SELECT", "INSERT"},
 		"people.sign_ins":               {"SELECT", "INSERT"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)

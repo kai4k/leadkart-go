@@ -14,6 +14,7 @@ package query
 
 // Widgets holds the widgets the caller may see for the kind; a nil one is absent.
 type Widgets struct {
+	Workday          *Workday          `json:"workday,omitzero"`
 	Campus           *Campus           `json:"campus,omitzero"`
 	Today            *Today            `json:"today,omitzero"`
 	PaymentsAge      *PaymentsAge      `json:"payments_age,omitzero"`
@@ -392,4 +393,15 @@ type PaymentReminder struct {
 	Due         string `json:"due"` // YYYY-MM-DD: issued plus the default terms
 	Days        int64  `json:"days"`
 	AmountPaise int64  `json:"amount_paise"`
+}
+
+// Workday is "Your day": the caller's attendance and daily report today (`people.attendance.record`).
+type Workday struct {
+	State         string `json:"state"`
+	StartedAt     string `json:"started_at,omitzero"`
+	EndedAt       string `json:"ended_at,omitzero"`
+	WorkedMinutes int    `json:"worked_minutes"`
+	Late          bool   `json:"late"`
+	ReportState   string `json:"report_state,omitzero"`
+	ReportMode    string `json:"report_mode"`
 }

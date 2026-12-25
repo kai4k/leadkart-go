@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/tasks/app"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/query"
@@ -56,7 +57,7 @@ func TestListWorkItems_EverySortServesEveryView(t *testing.T) {
 	w := newScopeWorld(t)
 	id := uuid.NewString()
 	views := []string{"", "assignee=" + id, "team=" + w.self, "lead_id=" + id, "batch_id=" + id, "open=true", "state=completed"}
-	for _, spec := range ListSpecs() {
+	for _, spec := range []*listquery.ListSpec{workItemsSpec} {
 		for _, s := range spec.Sorts {
 			for _, view := range views {
 				rec, f := listAsCompanyReader(t, w, "sort="+s.Sort.String()+"&"+view)

@@ -306,3 +306,16 @@ type MemberName struct {
 	PersonID string
 	Name     string
 }
+
+// Workday is the caller's attendance and daily report on the current business day.
+type Workday struct {
+	State              string // not_started, working or ended
+	StartedAt, EndedAt time.Time
+	WorkedMinutes      int
+	Late               bool
+	ReportState        string // "" while there is no report
+	ReportMode         string // off, optional or required
+}
+
+// PeopleDecisions is how much of People's work waits for the caller's decision.
+type PeopleDecisions struct{ Leave, Corrections, Reports int64 }

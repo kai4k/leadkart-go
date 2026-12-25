@@ -79,7 +79,7 @@ ANALYZE;
 
 -- name: SeedPerfApprovalPersons :exec
 INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
-SELECT md5('perf-req-p' || g)::uuid, 'perf-req-' || g || 'sqlc.arg(perf).test', 'Req', 'Uester' || g, now()
+SELECT md5('perf-req-p' || g)::uuid, 'perf-req-' || g || chr(64) || 'perf.test', 'Req', 'Uester' || g, now()
 FROM generate_series(1, sqlc.arg(requesters)::int) g;
 
 -- name: SeedPerfApprovalMemberships :exec

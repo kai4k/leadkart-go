@@ -54,7 +54,7 @@ func SeedPendingFollowUp(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 			AssignedToMembershipID: uid(t, "holder id", holder), AssignedByMembershipID: by,
 			DueAt:     pgconv.PgRequiredTimestamp(now.Add(24 * time.Hour)),
 			CreatedAt: pgconv.PgRequiredTimestamp(now), CreatedByMembershipID: by,
-			LeadID: lead,
+			LeadID: lead, Reviews: []byte("[]"),
 		})
 	})
 }

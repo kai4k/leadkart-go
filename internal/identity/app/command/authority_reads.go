@@ -52,3 +52,23 @@ func (a AuthorityReads) ManageableRequesters(ctx context.Context, tenantID tenan
 	}
 	return may, nil
 }
+
+// Reaches reports whether actor reaches member id of the company: their own record, or one they may
+// act on. A member the company lacks is not reached.
+func (a AuthorityReads) Reaches(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, id memberid.ID, now time.Time) (bool, error) {
+	loaded, err := a.facts.memberships.GetByIDs(ctx, tenantID, []memberid.ID{id})
+	if err != nil {
+		return false, fmt.Errorf("load member: %w", err)
+	}
+	if len(loaded) == 0 {
+		return false, nil
+	}
+	if id == actor.MembershipID() {
+		return true, nil
+	}
+	results, err := a.facts.projectBatch(ctx, tenantID, loaded, now)
+	if err != nil {
+		return false, err
+	}
+	return results[0].err == nil && actor.MayActOn(results[0].member) == nil, nil
+}

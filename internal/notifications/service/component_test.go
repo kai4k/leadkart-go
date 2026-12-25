@@ -129,6 +129,9 @@ func TestNotifications_AnEventReachesItsRecipientsInbox(t *testing.T) {
 			command.StockAlertRecipientResolver
 		}{},
 		Approvers: struct{ command.ApproverResolver }{},
+		PeopleApprovers: struct {
+			command.PeopleApproverResolver
+		}{},
 		EmailChangeApprovers: struct {
 			command.EmailChangeApproverResolver
 		}{},

@@ -29,7 +29,7 @@ func TestFileRepository_RoundTripsPerCompany(t *testing.T) {
 		{MembershipID: memberid.ID(uuid.NewString())},
 		{OperatorPersonID: uuid.NewString()},
 	} {
-		f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, []byte("pixels"), 30, 20, "logo.png",
+		f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, file.Kept{Bytes: []byte("pixels"), ContentType: file.ContentTypePNG, Width: 30, Height: 20}, "logo.png",
 			author, time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(t.Context(), f))

@@ -84,4 +84,7 @@ type Store interface {
 	// ListByWindow returns every fact, of any date, that shares a ref or party id with a fact in [from, to):
 	// the whole history the fold needs to count that window.
 	ListByWindow(ctx context.Context, tenantID tenancy.ID, from, to time.Time) ([]Fact, error)
+	// CountOpenOverdue counts each member's follow-ups that are neither done nor cancelled and were due
+	// before asOf; a member with none is absent.
+	CountOpenOverdue(ctx context.Context, tenantID tenancy.ID, members []string, asOf time.Time) (map[string]int64, error)
 }

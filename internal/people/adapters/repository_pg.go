@@ -100,8 +100,9 @@ func (r *PolicyRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, 
 			TenantID: pgconv.PgUUID(tid), WorkStartMinute: int32(d.WorkStartMinute), LateGraceMinutes: int32(d.LateGraceMinutes), //nolint:gosec // bounded by the aggregate
 			HalfDayMinMinutes: int32(d.HalfDayMinMinutes), FullDayMinMinutes: int32(d.FullDayMinMinutes), //nolint:gosec // bounded by the aggregate
 			WeeklyOffWeekdays: toInt16s(d.WeeklyOffWeekdays), SaturdayOffWeeks: toInt16s(d.SaturdayOffWeeks),
-			LeaveYearStartMonth: int16(d.LeaveYearStartMonth), //nolint:gosec // bounded by the aggregate
-			UpdatedAt:           pgconv.PgRequiredTimestamp(time.Unix(0, 0)),
+			LeaveYearStartMonth: int16(d.LeaveYearStartMonth),                                    //nolint:gosec // bounded by the aggregate
+			ReportMode:          string(d.ReportMode), ReportDueMinute: int32(d.ReportDueMinute), //nolint:gosec // bounded by the aggregate
+			UpdatedAt: pgconv.PgRequiredTimestamp(time.Unix(0, 0)),
 		}); err != nil {
 			return fmt.Errorf("people repo: create workday policy: %w", err)
 		}
@@ -120,8 +121,9 @@ func (r *PolicyRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, 
 			WorkStartMinute: int32(s.WorkStartMinute), LateGraceMinutes: int32(s.LateGraceMinutes), //nolint:gosec // bounded by the aggregate
 			HalfDayMinMinutes: int32(s.HalfDayMinMinutes), FullDayMinMinutes: int32(s.FullDayMinMinutes), //nolint:gosec // bounded by the aggregate
 			WeeklyOffWeekdays: toInt16s(s.WeeklyOffWeekdays), SaturdayOffWeeks: toInt16s(s.SaturdayOffWeeks),
-			LeaveYearStartMonth: int16(s.LeaveYearStartMonth), //nolint:gosec // bounded by the aggregate
-			UpdatedAt:           pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+			LeaveYearStartMonth: int16(s.LeaveYearStartMonth),                                    //nolint:gosec // bounded by the aggregate
+			ReportMode:          string(s.ReportMode), ReportDueMinute: int32(s.ReportDueMinute), //nolint:gosec // bounded by the aggregate
+			UpdatedAt: pgconv.PgRequiredTimestamp(p.UpdatedAt()),
 		}); err != nil {
 			return fmt.Errorf("people repo: update workday policy: %w", err)
 		}
@@ -135,6 +137,7 @@ func toPolicy(tenantID tenancy.ID, row db.PeopleWorkdayPolicy) *workdaypolicy.Po
 		HalfDayMinMinutes: int(row.HalfDayMinMinutes), FullDayMinMinutes: int(row.FullDayMinMinutes),
 		WeeklyOffWeekdays: fromInt16s[time.Weekday](row.WeeklyOffWeekdays), SaturdayOffWeeks: fromInt16s[int](row.SaturdayOffWeeks),
 		LeaveYearStartMonth: time.Month(row.LeaveYearStartMonth),
+		ReportMode:          workdaypolicy.ReportMode(row.ReportMode), ReportDueMinute: int(row.ReportDueMinute),
 	}, pgconv.TimeFromPg(row.UpdatedAt))
 }
 

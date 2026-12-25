@@ -14,8 +14,12 @@ type WorkdayPolicyDto struct {
 	WeeklyOffWeekdays []int `json:"weekly_off_weekdays"`
 	SaturdayOffWeeks  []int `json:"saturday_off_weeks"`
 	// LeaveYearStartMonth is 1 to 12.
-	LeaveYearStartMonth int       `json:"leave_year_start_month"`
-	UpdatedAt           time.Time `json:"updated_at,omitzero"`
+	LeaveYearStartMonth int `json:"leave_year_start_month"`
+	// ReportMode is off, optional or required.
+	ReportMode string `json:"report_mode"`
+	// ReportDueMinute is a minute of the business day.
+	ReportDueMinute int       `json:"report_due_minute"`
+	UpdatedAt       time.Time `json:"updated_at,omitzero"`
 }
 
 // PatchWorkdayPolicyRequest changes only the settings sent. Weekdays are 0 (Sunday) to 6.
@@ -28,7 +32,9 @@ type PatchWorkdayPolicyRequest struct {
 	WeeklyOffWeekdays *[]int `json:"weekly_off_weekdays"`
 	SaturdayOffWeeks  *[]int `json:"saturday_off_weeks"`
 
-	LeaveYearStartMonth *int `json:"leave_year_start_month"`
+	LeaveYearStartMonth *int    `json:"leave_year_start_month"`
+	ReportMode          *string `json:"report_mode"`
+	ReportDueMinute     *int    `json:"report_due_minute"`
 }
 
 // HolidayDto is one day of the holiday calendar. An inactive day is kept with its reason.
@@ -215,6 +221,7 @@ type DayRegisterRowDto struct {
 	LateMinutes   int               `json:"late_minutes"`
 	WorkedMinutes int               `json:"worked_minutes"`
 	FirstSignInAt *time.Time        `json:"first_sign_in_at,omitzero"`
+	ReportState   string            `json:"report_state,omitempty"`
 	LeaveTypeCode string            `json:"leave_type_code,omitempty"`
 }
 

@@ -104,6 +104,10 @@ type recordingMemberships struct {
 	seen []string
 }
 
+func (*recordingMemberships) ManagerOf(context.Context, tenancy.ID, string) (string, error) {
+	return "", nil
+}
+
 func (m *recordingMemberships) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, membershipID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -68,7 +68,10 @@ type WorkItemCompletedV1 struct {
 	WorkItemID    uuid.UUID `json:"work_item_id"`
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	ActorID       uuid.UUID `json:"actor_membership_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	// Set only when a review approved the work: the assignee who did it and the member who approved it.
+	CreditedMembershipID   uuid.UUID `json:"credited_membership_id,omitzero"`
+	ReviewedByMembershipID uuid.UUID `json:"reviewed_by_membership_id,omitzero"`
+	OccurredAtUTC          time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

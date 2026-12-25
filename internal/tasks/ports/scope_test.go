@@ -58,6 +58,10 @@ func (tm team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.
 
 type activeMembers struct{ team }
 
+func (activeMembers) ManagerOf(context.Context, tenancy.ID, string) (string, error) {
+	return "", nil
+}
+
 func (a activeMembers) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, id string) (bool, error) {
 	return a.active[id], nil
 }

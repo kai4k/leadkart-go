@@ -24,7 +24,9 @@ func NewMemberHandover(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) *sub
 }
 
 // NewEventHandlers wires every event Tasks consumes; handover comes from [NewMemberHandover].
-func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, handover *subscribers.MemberHandoverSubscriber, logger *slog.Logger) []cqrs.EventHandler {
+func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, handover *subscribers.MemberHandoverSubscriber,
+	members command.MembershipReader, logger *slog.Logger,
+) []cqrs.EventHandler {
 	repo := adapters.NewWorkItemRepository(pool, tx)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	leadAssigned := subscribers.NewLeadAssignedSubscriber(command.NewMoveLeadWorkItemsHandler(repo, adapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
@@ -32,5 +34,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, handover *subscribe
 	// opens the payment window (orders.cheque_bounced.v1, orders.cheque_notice_sent.v1).
 	cheque := subscribers.NewChequeSubscriber(command.NewAutoCreateChequeFollowUpHandler(repo, time.Now, newWorkItemID),
 		command.NewAutoCompleteBySourceHandler(repo, time.Now))
-	return append(subscribers.Handlers(leadAssigned, handover), subscribers.ChequeHandlers(cheque)...)
+	series := subscribers.NewSeriesOccurredSubscriber(command.NewCreateWorkItemHandler(repo, members, time.Now, newWorkItemID), logger)
+	handlers := append(subscribers.Handlers(leadAssigned, handover), subscribers.ChequeHandlers(cheque)...)
+	return append(handlers, subscribers.SeriesHandlers(series)...)
 }

@@ -1,11 +1,5 @@
-// Package jobs holds Tasks-module background workers driven by river.
-//
-// Two periodic jobs per BRD §6.8:
-//   - OverdueScanJob — every 15 minutes; flags due_at-slipped work
-//     items as overdue + emits the integration event for downstream
-//     notification routing.
-//   - PurgeJob — daily 03:00 UTC; soft-deletes completed/cancelled
-//     work items older than 3 months.
+// Package jobs holds Tasks-module background workers driven by river: the overdue scan, the
+// due-soon reminder scan and the recurring-series scan. Finished work items are kept.
 package jobs
 
 import (
