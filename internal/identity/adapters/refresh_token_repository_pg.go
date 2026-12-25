@@ -196,6 +196,27 @@ func (r *RefreshTokenFamilyRepository) CountForPerson(ctx context.Context, perso
 	return int(n), nil
 }
 
+// deadTokenRetention is how long a dead session's token rows are kept after it ended.
+const deadTokenRetention = 30 * 24 * time.Hour
+
+// PurgeDeadTokens deletes the token rows of the sessions dead for [deadTokenRetention] at
+// now and returns how many. A token purged this way answers as unknown. Family rows stay.
+func (r *RefreshTokenFamilyRepository) PurgeDeadTokens(ctx context.Context, now time.Time) (int, error) {
+	var n int64
+	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var derr error
+		n, derr = r.q.WithTx(tx).DeleteDeadRefreshTokens(ctx, pgconv.PgRequiredTimestamp(now.Add(-deadTokenRetention)))
+		if derr != nil {
+			return fmt.Errorf("refresh token repo: purge dead tokens: %w", derr)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 // ListActiveForTenant returns at most limit non-revoked families bound to the
 // tenant, oldest first. The tenant-suspension cascade revokes a page and asks again.
 func (r *RefreshTokenFamilyRepository) ListActiveForTenant(ctx context.Context, tenantID tenancy.ID, limit int) ([]*refreshtoken.Family, error) {

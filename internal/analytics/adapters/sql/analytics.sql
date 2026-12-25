@@ -6,8 +6,9 @@ VALUES (sqlc.arg('tenant_id'), sqlc.arg('kind'), sqlc.arg('key'), sqlc.arg('at')
 ON CONFLICT (tenant_id, kind, key) DO NOTHING;
 
 -- name: LoadFacts :many
--- The window's facts, and every fact of any date that shares a record or a party with one of them:
--- who booked the order behind a receipt, who held the lead behind a quotation.
+-- The window's facts, and the facts of any date that share a record or a party with one of them and
+-- that activity.Tally looks up: who booked the order behind a receipt, who held the lead behind it.
+-- The kind list is Tally's index() and invoice(); any other kind outside the window counts nothing.
 -- shortcut: folded at read over the raw facts; add a rolled-up table when reads get slow.
 WITH subjects AS (
     SELECT w.ref_id AS id FROM analytics.facts w
@@ -24,11 +25,17 @@ SELECT f.kind, f.key, f.at, f.member_id, f.ref_id, f.party_id, f.amount, f.detai
 FROM   analytics.facts f
 JOIN   subjects s ON f.ref_id = s.id
 WHERE  f.tenant_id = sqlc.arg('tenant_id')
+  AND  f.kind IN ('reminder_created', 'reminder_reassigned', 'reminder_rescheduled', 'reminder_done',
+                  'reminder_cancelled', 'order_booked', 'order_reopened', 'order_cancelled',
+                  'receipt_cancelled', 'lead_assigned', 'cheque_paid', 'invoice')
 UNION
 SELECT f.kind, f.key, f.at, f.member_id, f.ref_id, f.party_id, f.amount, f.detail
 FROM   analytics.facts f
 JOIN   subjects s ON f.party_id = s.id
-WHERE  f.tenant_id = sqlc.arg('tenant_id');
+WHERE  f.tenant_id = sqlc.arg('tenant_id')
+  AND  f.kind IN ('reminder_created', 'reminder_reassigned', 'reminder_rescheduled', 'reminder_done',
+                  'reminder_cancelled', 'order_booked', 'order_reopened', 'order_cancelled',
+                  'receipt_cancelled', 'lead_assigned', 'cheque_paid', 'invoice');
 
 -- name: ListActivityTargets :many
 SELECT membership_id, period, targets, version, updated_by_membership_id, updated_at

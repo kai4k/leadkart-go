@@ -116,3 +116,14 @@ SET    last_used_at  = $2,
        revoke_reason = $4,
        step_up_at    = $5
 WHERE  id = $1;
+
+-- name: DeleteDeadRefreshTokens :execrows
+-- The token rows of the families that have been dead since before @dead_before: revoked
+-- then, or with every token expired then. Whole chains go in one statement (replaced_by_id
+-- is self-referencing). The family rows stay: CountFamiliesForPerson needs them (ADR 0079).
+DELETE FROM identity.refresh_tokens t
+USING  identity.refresh_token_families f
+WHERE  f.id = t.family_id
+  AND  (f.revoked_at < @dead_before::timestamptz
+        OR NOT EXISTS (SELECT 1 FROM identity.refresh_tokens live
+                       WHERE  live.family_id = f.id AND live.expires_at >= @dead_before::timestamptz));
