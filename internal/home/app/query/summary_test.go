@@ -201,7 +201,7 @@ func handler(o *fakeOrders, l *fakeLeads, a *fakeAssigned) query.SummaryHandler 
 func handlerWith(o *fakeOrders, l *fakeLeads, a *fakeAssigned, d *fakeDispatch, i *fakeInventory) query.SummaryHandler {
 	return query.NewSummaryHandler(query.Deps{
 		Orders: o, Leads: l, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: i,
-		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, People: &fakePeople{}, Tasks: &fakePeople{}, Now: func() time.Time { return now },
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, People: &fakePeople{}, Tasks: &fakePeople{}, Layouts: &fakeLayouts{}, Board: &fakeBoard{}, Performance: &fakePerformance{}, Now: func() time.Time { return now },
 	})
 }
 
@@ -263,15 +263,34 @@ func TestOwnerHome_OrdersMonth_IsGroupedInLifecycleOrder_WithoutCancelled(t *tes
 
 func TestAWidgetTheCallerMayNotSeeIsAbsent_AndItsFactsAreNeverRead(t *testing.T) {
 	t.Parallel()
-	for name, kind := range map[string]query.Kind{"owner": query.KindOwner, "rep": query.KindRep, "accounts": query.KindAccounts} {
+	for name, kind := range map[string]query.Kind{"owner": query.KindOwner, "accounts": query.KindAccounts} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			o, l := &fakeOrders{}, &fakeLeads{}
 			s, err := handler(o, l, &fakeAssigned{}).Handle(t.Context(), query.Query{TenantID: tenantID, Kind: kind, Has: has(), Scope: leadscope.All(), Tier: "all"})
 			require.NoError(t, err)
+			// The caller's own figures need no permission.
+			s.Widgets.Workday, s.Widgets.Pipeline, s.Widgets.Leaderboard = nil, nil, nil
 			require.Equal(t, query.Widgets{}, s.Widgets)
 			require.Zero(t, o.calls.Load(), "no permission, no read")
 		})
+	}
+}
+
+func TestTheCallersOwnFigures_NeedNoPermission(t *testing.T) {
+	t.Parallel()
+	own := leadscope.Resolve(leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"}, nil)
+	o := &fakeOrders{}
+	s, err := handler(o, &fakeLeads{}, &fakeAssigned{ids: []string{"l1"}}).Handle(t.Context(), query.Query{
+		TenantID: tenantID, Kind: query.KindRep, Has: has(), Scope: own, Tier: "own",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, s.Widgets.Workday)
+	require.NotNil(t, s.Widgets.MyOrders)
+	require.NotNil(t, s.Widgets.FollowUps)
+	require.Nil(t, s.Widgets.TeamPerformance)
+	for _, r := range o.gotR {
+		require.True(t, r.Restricted, "never wider than the caller's own leads")
 	}
 }
 
@@ -378,6 +397,9 @@ type deps struct {
 	id *fakeIdentity
 	q  *fakeQueue // the caller's approver queue; nil binds none
 	p  *fakePeople
+	ly *fakeLayouts
+	b  *fakeBoard
+	pf *fakePerformance
 }
 
 // handlerFull builds the handler over the given fakes; a fake left nil is an empty one.
@@ -387,6 +409,7 @@ func handlerFull(f deps) query.SummaryHandler {
 		Dispatch: cmpOr(f.d, &fakeDispatch{}), Inventory: cmpOr(f.i, &fakeInventory{}),
 		Reminders: cmpOr(f.r, &fakeReminders{}), Identity: cmpOr(f.id, &fakeIdentity{}), Targets: &fakeTargets{},
 		People: cmpOr(f.p, &fakePeople{}), Tasks: cmpOr(f.p, &fakePeople{}),
+		Layouts: cmpOr(f.ly, &fakeLayouts{}), Board: cmpOr(f.b, &fakeBoard{}), Performance: cmpOr(f.pf, &fakePerformance{}),
 		Now: func() time.Time { return now },
 	})
 }
@@ -435,7 +458,7 @@ func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
 	a := &fakeAssigned{ids: []string{"l1"}}
 	_, err := query.NewSummaryHandler(query.Deps{
 		Orders: o, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: &fakeInventory{},
-		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, People: &fakePeople{}, Tasks: &fakePeople{}, Now: func() time.Time { return now },
+		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, People: &fakePeople{}, Tasks: &fakePeople{}, Layouts: &fakeLayouts{}, Board: &fakeBoard{}, Performance: &fakePerformance{}, Now: func() time.Time { return now },
 	}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindOffice, Has: has("dispatch.consignment_notes.read"), Scope: own, Tier: "own",
 	})
@@ -452,7 +475,7 @@ func TestTheScopeIsNotResolved_WhenNoWantedFactReadsInsideIt(t *testing.T) {
 	a := &fakeAssigned{ids: []string{"l1"}}
 	_, err := query.NewSummaryHandler(query.Deps{
 		Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: &fakeDispatch{},
-		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, People: &fakePeople{}, Tasks: &fakePeople{}, Now: func() time.Time { return now },
+		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, People: &fakePeople{}, Tasks: &fakePeople{}, Layouts: &fakeLayouts{}, Board: &fakeBoard{}, Performance: &fakePerformance{}, Now: func() time.Time { return now },
 	}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, Kind: query.KindOffice, Has: has("inventory.stock.read"), Scope: own, Tier: "own",
 	})
@@ -487,6 +510,7 @@ func TestTopProducts_AreNamedBars_BestFirst_InOneNameCall(t *testing.T) {
 	o := &fakeOrders{offset: 330, topProducts: []homefacts.ProductSale{{ProductID: "p1", SoldPaise: 5000}, {ProductID: "p2", SoldPaise: 3000}, {ProductID: "gone", SoldPaise: 100}}}
 	i := &fakeInventory{names: map[string]string{"p1": "Azee 250", "p2": "Cefix 200"}}
 	s := askWith(t, deps{o: o, i: i}, query.KindOwner, "inventory.catalog.read", "orders.orders.read_all")
+	s.Widgets.TopProducts.Drill = query.Drill{} // drills are pinned in extra_test.go
 	require.Equal(t, &query.TopProducts{Period: "2026-11", Items: []query.Bar{
 		{ID: "p1", Label: "Azee 250", ValuePaise: 5000}, {ID: "p2", Label: "Cefix 200", ValuePaise: 3000},
 	}}, s.Widgets.TopProducts, "a product with no name (gone from the catalogue) cannot be labelled and is left out")

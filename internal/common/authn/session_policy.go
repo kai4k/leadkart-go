@@ -70,7 +70,8 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //     reactivation (it issues a fresh temporary password, re-review 2 RR2-C1) and
 //     edit of a member's sign-in email (ADR 0078: a person's sign-in is global), and the
 //     discount and write-off approval decisions likewise; a saved list view is a
-//     member's, so a session saves, changes, archives and defaults none; and the money requests:
+//     member's, so a session saves, changes, archives and defaults none; a member's Home
+//     widget layout likewise; and the money requests:
 //     asking for a discount approval and posting a write-off (APR-M8). A session
 //     is Admin-equivalent with no rank, so where a company sets the default
 //     write-off tier above zero it could otherwise post a write-off directly; a
@@ -91,10 +92,13 @@ var impersonationRefusedRoutes = []string{
 	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/exports/{id}",
+	"GET /api/v1/home/layouts",
 	"GET /api/v1/search",
 	"PATCH /api/v1/saved-views/{viewId}",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/company-switches",
+	"POST /api/v1/home/layout-resets",
+	"PUT /api/v1/home/layouts",
 	"POST /api/v1/auth/me/mfa/enrolment",
 	"POST /api/v1/auth/me/mfa/enrolment/confirmation",
 	"POST /api/v1/auth/me/mfa/recovery-codes",

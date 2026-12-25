@@ -149,6 +149,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	documentsports.AddRoutes(mux, log, documentsapp.Application{}, verifier, validator)
 	exportsports.AddRoutes(mux, log, exportsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, nil, verifier, validator)
+	homeports.AddLayoutRoutes(mux, log, homeports.Layouts{}, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
 	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
@@ -320,10 +321,13 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/exports/{id}",
+	"GET /api/v1/home/layouts",
 	"GET /api/v1/search",
 	"PATCH /api/v1/saved-views/{viewId}",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/company-switches",
+	"POST /api/v1/home/layout-resets",
+	"PUT /api/v1/home/layouts",
 	"POST /api/v1/auth/me/mfa/enrolment",
 	"POST /api/v1/auth/me/mfa/enrolment/confirmation",
 	"POST /api/v1/auth/me/mfa/recovery-codes",

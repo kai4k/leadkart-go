@@ -319,3 +319,69 @@ type Workday struct {
 
 // PeopleDecisions is how much of People's work waits for the caller's decision.
 type PeopleDecisions struct{ Leave, Corrections, Reports int64 }
+
+// OwnerScope is the caller's lead scope as the CRM lists read it: everything, or the leads of
+// Members, plus the unassigned pool when Pool is set.
+type OwnerScope struct {
+	Restricted bool
+	Members    []string
+	Pool       bool
+}
+
+// AssigneeCount is one member's count.
+type AssigneeCount struct {
+	MembershipID string
+	Count        int64
+}
+
+// AssigneeCounts are the members with the most of something: Total over all of them, Rows the first few.
+type AssigneeCounts struct {
+	Total int64
+	Rows  []AssigneeCount
+}
+
+// LeadPool is the unassigned open leads.
+type LeadPool struct {
+	Count, NewToday int64
+	Oldest          *time.Time
+}
+
+// HotLead is one hot open lead nobody has called.
+type HotLead struct {
+	ID, Name, City, Stage string
+	LastContacted         *time.Time
+}
+
+// HotLeads are the hot open leads nobody has called: all of them counted, the first few listed.
+type HotLeads struct {
+	Count int64
+	Rows  []HotLead
+}
+
+// Pipeline is the leads by open stage, and those converted and lost in a window.
+type Pipeline struct {
+	Open            []StateCount
+	Converted, Lost int64
+}
+
+// Ranking is one place on the leaderboard.
+type Ranking struct {
+	Rank         int
+	MembershipID string
+	Name         string
+	Value        int64
+}
+
+// Leaderboard is the top of the ranking and the caller's own place, Me nil when they are not in it.
+type Leaderboard struct {
+	Entries []Ranking
+	Me      *Ranking
+	Of      int
+}
+
+// MemberCalls is one member's calls of a day.
+type MemberCalls struct {
+	MembershipID     string
+	Name             string
+	Calls, Connected int64
+}

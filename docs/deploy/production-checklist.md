@@ -282,6 +282,7 @@ is append-only`). Each block is idempotent:
 for f in migrations/20260606000001_application_role_grants.sql migrations/20261123000004_companysettings_grants.sql \
          migrations/20261130060002_purchase_grants.sql migrations/20261207020003_imports_grants.sql \
          migrations/20261230010002_documents_grants.sql migrations/20261231700002_exports_grants.sql migrations/20261231900012_people_grants.sql \
+         migrations/20261231900201_analytics_grants.sql migrations/20261231900801_home_grants.sql \
          migrations/20261125000003_audit_log_is_kept_forever.sql migrations/20261125000004_dead_letter_replay.sql \
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \

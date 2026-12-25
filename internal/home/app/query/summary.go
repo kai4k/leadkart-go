@@ -16,6 +16,7 @@
 package query
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,7 +69,6 @@ const (
 	permLeadsRead     = "crm.leads.read"
 	permTargetsManage = "orders.targets.manage"
 
-	permAttendanceRecord    = "people.attendance.record"
 	permAttendanceManage    = "people.attendance.manage"
 	permAttendanceManageAll = "people.attendance.manage_all"
 	permLeaveApprove        = "people.leave.approve"
@@ -101,6 +101,13 @@ type Query struct {
 	// orders.targets.manage), bound by the port and read only when the "targets to set" row is
 	// asked (from day 25); nil reaches nobody.
 	TargetReach func(ctx context.Context) (leadscope.Reach, error)
+	// Period is the date range of the period-shaped widgets; empty is this month.
+	Period PeriodKey
+	// LeadScope is the caller's CRM lead scope, TeamScope their team-performance scope; both are
+	// asked only by the opt-in widgets.
+	LeadScope, TeamScope ScopeFor
+	// NoLayout is a session that reads no member layout (impersonation).
+	NoLayout bool
 }
 
 // decides reports whether the caller may decide any permission request.
@@ -112,7 +119,11 @@ type Summary struct {
 	AsOf        time.Time
 	CompanyName string
 	Scope       string
+	Period      PeriodRange
 	Widgets     Widgets
+	// Addable is the opt-in widgets the caller may place; Layout is their arrangement of this Home.
+	Addable []string
+	Layout  *LayoutView
 }
 
 // Deps are the facts the Home composes: each module states its own, nobody imports anyone.
@@ -132,6 +143,10 @@ type Deps struct {
 	People  PeopleFacts
 	Tasks   TaskReviewCounter
 	Now     func() time.Time
+	Layouts LayoutReader
+	Board   CRMBoard
+	// Performance answers the leaderboard and the team's calls.
+	Performance Performance
 }
 
 // SummaryHandler composes the Home.
@@ -148,12 +163,17 @@ type SummaryHandler struct {
 	people    PeopleFacts
 	tasks     TaskReviewCounter
 	now       func() time.Time
+
+	layouts     LayoutReader
+	board       CRMBoard
+	performance Performance
 }
 
 // NewSummaryHandler wires the handler.
 func NewSummaryHandler(d Deps) SummaryHandler {
 	if d.Orders == nil || d.Leads == nil || d.Companies == nil || d.Assigned == nil || d.Dispatch == nil || d.Inventory == nil || d.Reminders == nil || d.Identity == nil || d.Targets == nil ||
-		d.People == nil || d.Tasks == nil {
+		d.People == nil || d.Tasks == nil ||
+		d.Layouts == nil || d.Board == nil || d.Performance == nil {
 		panic("query: NewSummaryHandler needs its facts and the lead source")
 	}
 	if d.Now == nil {
@@ -162,28 +182,26 @@ func NewSummaryHandler(d Deps) SummaryHandler {
 	return SummaryHandler{
 		targets: d.Targets, orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,
 		dispatch: d.Dispatch, inventory: d.Inventory, reminders: d.Reminders, identity: d.Identity, people: d.People, tasks: d.Tasks, now: d.Now,
+		layouts: d.Layouts, board: d.Board, performance: d.Performance,
 	}
 }
 
 // clock is the company's business day laid over the instant the request began.
 type clock struct {
-	started    time.Time
-	loc        *time.Location
-	monthStart time.Time // start of this month, business time
-	monthEnd   time.Time
-	// prevMonthStart is the start of last month; the day counts of both months (the sales
-	// pace compares the same number of days of each).
-	prevMonthStart time.Time
-	monthDays      int
-	prevMonthDays  int
-	dayStart       time.Time // start of today, business time
-	weekStart      time.Time // start of the day six days ago: the collections week
-	dayEnd         time.Time
+	started  time.Time
+	loc      *time.Location
+	monthEnd time.Time // end of this month, business time
+	dayStart time.Time // start of today, business time
+	dayEnd   time.Time
 	// cutoff is a day before the request began: what "waited over 24 h" means.
 	cutoff time.Time
 	// today is the business date as a UTC midnight (stock expiry is a printed date).
 	today  time.Time
 	policy homefacts.BusinessPolicy
+	// period is the asked date range; collFrom and collTo are the days of the collections
+	// card (the last seven days unless another period was asked).
+	period           window
+	collFrom, collTo time.Time
 }
 
 // newClock lays the business day over started through the one conversion the orders lists'
@@ -197,11 +215,22 @@ func newClock(started time.Time, p homefacts.BusinessPolicy) clock {
 	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
 	return clock{
 		started: started, loc: loc, policy: p,
-		monthStart: at(month), monthEnd: at(month.AddDate(0, 1, 0)),
-		prevMonthStart: at(month.AddDate(0, -1, 0)),
-		monthDays:      month.AddDate(0, 1, -1).Day(), prevMonthDays: month.AddDate(0, 0, -1).Day(),
-		dayStart: at(today), dayEnd: at(today.AddDate(0, 0, 1)), weekStart: at(today.AddDate(0, 0, -6)),
+		monthEnd: at(month.AddDate(0, 1, 0)), dayStart: at(today), dayEnd: at(today.AddDate(0, 0, 1)),
 		cutoff: started.AddDate(0, 0, -1), today: today,
+	}
+}
+
+// setPeriod lays the asked range over the clock. The collections card keeps its seven days
+// for this month; the campus reads the same days and is never on a Home with that card.
+func (c *clock) setPeriod(key PeriodKey, collections bool) {
+	c.period = newWindow(key, c.today, c.policy)
+	c.collFrom, c.collTo = c.today.AddDate(0, 0, -6), c.today
+	if !collections || key == PeriodThisMonth {
+		return
+	}
+	c.collFrom, c.collTo = c.period.fromDay, c.period.toDay
+	if c.collTo.After(c.today) {
+		c.collTo = c.today
 	}
 }
 
@@ -214,6 +243,8 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 	}
 	clk := newClock(started, policy)
 	want := h.widgetsFor(q)
+	key := cmp.Or(q.Period, PeriodThisMonth)
+	clk.setPeriod(key, want.collections)
 	n := want.needs()
 
 	// The caller's scope, turned into lead ids ONCE, and only when a wanted fact reads
@@ -240,8 +271,13 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	s := Summary{Kind: q.Kind, AsOf: started.In(clk.loc), CompanyName: name, Scope: q.Tier}
+	s := Summary{Kind: q.Kind, AsOf: started.In(clk.loc), CompanyName: name, Scope: q.Tier, Period: PeriodRange{
+		Key: key, From: clk.period.fromDay.Format(time.DateOnly), To: clk.period.toDay.Format(time.DateOnly),
+	}}
 	h.compose(&s.Widgets, want, clk, g, names)
+	if err := h.extras(ctx, q, clk, &s); err != nil {
+		return Summary{}, fmt.Errorf("home summary: %w", err)
+	}
 	return s, nil
 }
 
@@ -309,25 +345,25 @@ func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group
 		byDay              []homefacts.DayIndexAmount
 		toSet              int64
 	)
-	period := clk.monthStart.Format(periodLayout)
+	win := clk.period
 	basis := clk.policy.Basis
 	if n.goals {
 		group.Go(func() error {
-			v, err := h.orders.Goals(ctx, q.TenantID, period, q.memberScope())
+			v, err := h.goals(ctx, q.TenantID, win.months, q.memberScope())
 			goals = v
 			return wrap("targets", err)
 		})
 	}
 	if n.teamSales {
 		group.Go(func() error {
-			v, err := h.orders.MemberSales(ctx, q.TenantID, q.memberScope(), basis, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			v, err := h.orders.MemberSales(ctx, q.TenantID, q.memberScope(), basis, win.targetFrom, win.until)
 			teamSales = v
 			return wrap("team sales", err)
 		})
 	}
 	if n.salesByDay {
 		group.Go(func() error {
-			v, err := h.orders.SalesByDay(ctx, q.TenantID, r, basis, clk.prevMonthStart.UTC(), clk.monthEnd.UTC())
+			v, err := h.orders.SalesByDay(ctx, q.TenantID, r, basis, win.prevFrom, win.until)
 			byDay = v
 			return wrap("sales by day", err)
 		})
@@ -335,14 +371,14 @@ func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group
 	own := homefacts.MemberRestriction{Members: []string{q.MembershipID}}
 	if n.ownTarget && !n.goals {
 		group.Go(func() error {
-			v, err := h.orders.Goals(ctx, q.TenantID, period, own)
+			v, err := h.goals(ctx, q.TenantID, win.months, own)
 			ownGoals = v
 			return wrap("own target", err)
 		})
 	}
 	if n.ownTarget && !n.teamSales {
 		group.Go(func() error {
-			v, err := h.orders.MemberSales(ctx, q.TenantID, own, basis, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			v, err := h.orders.MemberSales(ctx, q.TenantID, own, basis, win.targetFrom, win.until)
 			ownSales = v
 			return wrap("own sales", err)
 		})
@@ -372,6 +408,22 @@ func (h SummaryHandler) gatherTargets(ctx context.Context, group *errgroup.Group
 		f.ownSold = ownSales[q.MembershipID]
 		return f
 	}
+}
+
+// goals sums the members' monthly targets over the period.
+// shortcut: one read per month (at most 12); a ranged statement if the year view is slow.
+func (h SummaryHandler) goals(ctx context.Context, tenant tenancy.ID, months []string, scope homefacts.MemberRestriction) (map[string]int64, error) {
+	sum := map[string]int64{}
+	for _, month := range months {
+		got, err := h.orders.Goals(ctx, tenant, month, scope)
+		if err != nil {
+			return nil, err
+		}
+		for member, paise := range got {
+			sum[member] += paise
+		}
+	}
+	return sum, nil
 }
 
 // gatherPeople adds the People and Tasks facts to the fan-out.
@@ -432,7 +484,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	})
 	if n.stateCounts {
 		group.Go(func() error {
-			v, err := h.orders.StateCounts(gctx, q.TenantID, r, clk.monthStart.UTC(), clk.monthEnd.UTC())
+			v, err := h.orders.StateCounts(gctx, q.TenantID, r, clk.period.from, clk.period.until)
 			stateCounts = v
 			return wrap("orders by state", err)
 		})
@@ -467,7 +519,9 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.collected {
 		group.Go(func() error {
-			v, err := h.orders.CollectedByDay(gctx, q.TenantID, r, clk.weekStart.UTC(), clk.dayEnd.UTC(), clk.policy.OffsetMinutes)
+			v, err := h.orders.CollectedByDay(gctx, q.TenantID, r,
+				expiry.DayStart(clk.collFrom, clk.policy.OffsetMinutes).UTC(),
+				expiry.DayStart(clk.collTo.AddDate(0, 0, 1), clk.policy.OffsetMinutes).UTC(), clk.policy.OffsetMinutes)
 			collected = v
 			return wrap("collections", err)
 		})
@@ -481,7 +535,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.topProducts > 0 {
 		group.Go(func() error {
-			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.policy.Basis, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.topProducts)
+			v, err := h.orders.TopProducts(gctx, q.TenantID, r, clk.policy.Basis, clk.period.from, clk.period.until, n.topProducts)
 			topSales = v
 			return wrap("top products", err)
 		})
@@ -530,7 +584,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.sellerRows > 0 {
 		group.Go(func() error {
-			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.policy.Basis, clk.monthStart.UTC(), clk.monthEnd.UTC(), n.sellerRows)
+			v, err := h.orders.SalesBySeller(gctx, q.TenantID, r, clk.policy.Basis, clk.period.from, clk.period.until, n.sellerRows)
 			sellers = v
 			return wrap("sales by seller", err)
 		})

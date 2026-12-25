@@ -464,3 +464,21 @@ sql:
         emit_enum_valid_method: true
         emit_all_enum_values: false
         output_db_file_name: db.go
+
+  # Home widget layouts (PBI-37).
+  - engine: postgresql
+    queries: internal/home/adapters/sql
+    schema: migrations
+    gen:
+      go:
+        package: db
+        out: internal/home/adapters/db
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        emit_interface: false
+        emit_exact_table_names: false
+        emit_enum_valid_method: true
+        emit_all_enum_values: false
+        output_db_file_name: db.go
