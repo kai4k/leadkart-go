@@ -115,9 +115,9 @@ func serve(t *testing.T) (call, string, func(time.Time)) {
 	}
 	verifier := tokens{
 		"owner":   claims(uuid.NewString(), p.Meta.TenantAdmin),
-		"rep":     claims(rep, p.People.Attendance.Record),
-		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage),
-		"peer":    claims(uuid.NewString(), p.People.Attendance.Record),
+		"rep":     claims(rep, p.People.Attendance.Record, p.People.Leave.Apply),
+		"manager": claims(manager, p.People.Attendance.ReadTeam, p.People.Attendance.Manage, p.People.Leave.ReadTeam, p.People.Leave.Approve),
+		"peer":    claims(uuid.NewString(), p.People.Attendance.Record, p.People.Leave.Apply),
 	}
 	application := service.NewApplication(pool, pg.NewTransactor(pool), service.Neighbours{
 		Team: reports{manager: {rep}},
@@ -243,4 +243,31 @@ func TestComponent_Correction_IsDecidedByThoseAboveAndShowsInTheRegisters(t *tes
 	require.Len(t, own, 1)
 	require.EqualValues(t, 1, own[0].(map[string]any)["present"])
 	require.Len(t, do("manager", http.MethodGet, "attendance-month-summaries?month=2026-12&sort=present:desc", "", http.StatusOK)["items"], 2)
+}
+
+func TestComponent_Leave_IsDecidedByThoseAboveAndShowsInTheRegister(t *testing.T) {
+	t.Parallel()
+	do, rep, _ := serve(t)
+
+	typeID := do("owner", http.MethodPost, "leave-types", `{"code":"CL","name":"Casual leave","paid":true,"yearly_quota_half_days":24}`, http.StatusCreated)["id"].(string)
+	ask := func(from, to string) string {
+		return fmt.Sprintf(`{"leave_type_id":%q,"from_date":%q,"to_date":%q,"reason":"home"}`, typeID, from, to)
+	}
+	require.Equal(t, ports.ErrCodeInsufficientBalance,
+		do("rep", http.MethodPost, "leave-requests", ask("2027-01-04", "2027-01-04"), http.StatusConflict)["error"])
+	do("owner", http.MethodPost, "leave-adjustments",
+		fmt.Sprintf(`{"membership_id":%q,"leave_type_id":%q,"year":2026,"half_days":4,"reason":"opening"}`, rep, typeID), http.StatusOK)
+
+	one := "leave-requests/" + do("rep", http.MethodPost, "leave-requests", ask("2027-01-04", "2027-01-05"), http.StatusCreated)["id"].(string)
+	require.Equal(t, ports.ErrCodeLeaveOverlaps,
+		do("rep", http.MethodPost, "leave-requests", ask("2027-01-05", "2027-01-05"), http.StatusConflict)["error"])
+	do("peer", http.MethodGet, one, "", http.StatusNotFound)
+	do("rep", http.MethodPost, one+"/approve", "", http.StatusForbidden)
+	do("peer", http.MethodPost, one+"/cancel", `{"reason":"x"}`, http.StatusNotFound)
+	require.Equal(t, "approved", do("manager", http.MethodPost, one+"/approve", "", http.StatusOK)["state"])
+
+	rows := do("manager", http.MethodGet, "attendance-registers?date=2027-01-04&q=asha", "", http.StatusOK)["items"].([]any)
+	require.Len(t, rows, 1)
+	require.Equal(t, "on_leave", rows[0].(map[string]any)["status"])
+	require.Equal(t, "CL", rows[0].(map[string]any)["leave_type_code"])
 }

@@ -35,6 +35,21 @@ type Settings struct {
 	WeeklyOffWeekdays []time.Weekday
 	// SaturdayOffWeeks are the Saturdays of a month (1-5) that are off.
 	SaturdayOffWeeks []int
+	// LeaveYearStartMonth is the month the leave year begins on its 1st.
+	LeaveYearStartMonth time.Month
+}
+
+// LeaveYear is the leave year holding the date d, named by the calendar year it starts in.
+func (s Settings) LeaveYear(d time.Time) int {
+	if d.Month() < s.LeaveYearStartMonth {
+		return d.Year() - 1
+	}
+	return d.Year()
+}
+
+// LeaveYearStart is the first date of the leave year.
+func (s Settings) LeaveYearStart(year int) time.Time {
+	return time.Date(year, s.LeaveYearStartMonth, 1, 0, 0, 0, 0, time.UTC)
 }
 
 // Defaults are what a company with no stored policy works by.
@@ -42,17 +57,19 @@ func Defaults() Settings {
 	return Settings{
 		WorkStartMinute: 570, LateGraceMinutes: 15, HalfDayMinMinutes: 240, FullDayMinMinutes: 480,
 		WeeklyOffWeekdays: []time.Weekday{time.Sunday}, SaturdayOffWeeks: []int{},
+		LeaveYearStartMonth: time.April,
 	}
 }
 
 // Changes is a partial update; a nil field is left as it is.
 type Changes struct {
-	WorkStartMinute   *int
-	LateGraceMinutes  *int
-	HalfDayMinMinutes *int
-	FullDayMinMinutes *int
-	WeeklyOffWeekdays *[]time.Weekday
-	SaturdayOffWeeks  *[]int
+	WorkStartMinute     *int
+	LateGraceMinutes    *int
+	HalfDayMinMinutes   *int
+	FullDayMinMinutes   *int
+	WeeklyOffWeekdays   *[]time.Weekday
+	SaturdayOffWeeks    *[]int
+	LeaveYearStartMonth *int
 }
 
 // Changed is the event of a policy that moved to Version.
@@ -142,6 +159,11 @@ func (p *Policy) Change(expectedVersion int64, c Changes, now time.Time) (bool, 
 			keys = append(keys, "saturday_off_weeks")
 		}
 	}
+	if c.LeaveYearStartMonth != nil {
+		start := int(next.LeaveYearStartMonth)
+		setInt("leave_year_start_month", c.LeaveYearStartMonth, &start)
+		next.LeaveYearStartMonth = time.Month(start)
+	}
 	if err := validate(next); err != nil {
 		return false, err
 	}
@@ -164,6 +186,9 @@ func validate(s Settings) error {
 		return OutOfRangeError{"full_day_min_minutes"}
 	case outside(s.HalfDayMinMinutes, 0, s.FullDayMinMinutes):
 		return OutOfRangeError{"half_day_min_minutes"}
+	}
+	if outside(int(s.LeaveYearStartMonth), int(time.January), int(time.December)) {
+		return OutOfRangeError{"leave_year_start_month"}
 	}
 	for _, d := range s.WeeklyOffWeekdays {
 		if outside(int(d), int(time.Sunday), int(time.Saturday)) {

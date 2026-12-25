@@ -32,3 +32,22 @@ func (c Calendar) Kind(d time.Time) DayKind {
 	}
 	return Working
 }
+
+// LeaveHalfDays counts the working half days of from..to; the first day may start at noon and the
+// last may end at noon.
+func (c Calendar) LeaveHalfDays(from, to time.Time, fromNoon, toNoon bool) int {
+	n := 0
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		if c.Kind(d) != Working {
+			continue
+		}
+		n += 2
+		if fromNoon && d.Equal(from) {
+			n--
+		}
+		if toNoon && d.Equal(to) {
+			n--
+		}
+	}
+	return n
+}

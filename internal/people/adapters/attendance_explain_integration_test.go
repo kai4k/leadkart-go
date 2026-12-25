@@ -122,3 +122,51 @@ func TestCorrectionAndSignInLists_UseTheirIndexes(t *testing.T) {
 		require.Contains(t, plan, c.index, "%s:\n%s", c.name, plan)
 	}
 }
+
+// Both orders of the company-wide leave list, and the register's overlap read, walk an index.
+func TestLeaveRequestReads_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+
+	tid, account, kind := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	_, err = owner.Exec(ctx, `INSERT INTO people.leave_types (id, tenant_id, code, name, paid, unlimited, yearly_quota_half_days, carry_forward_max_half_days, half_day_allowed, active)
+		VALUES ($2::uuid, $1::uuid, 'CL', 'Casual', true, false, 24, 0, false, true)`, tid, kind)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO people.leave_accounts (id, tenant_id, membership_id, leave_year) VALUES ($2::uuid, $1::uuid, md5('m')::uuid, 2027)`, tid, account)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO people.leave_requests
+		(id, tenant_id, account_id, membership_id, leave_type_id, from_date, to_date, from_half, to_half, half_days, reason, state, applied_at, decision_reason, cancel_reason)
+		SELECT gen_random_uuid(), $1::uuid, $2::uuid, md5('m')::uuid, $3::uuid, DATE '2000-01-01' + g, DATE '2000-01-01' + g, 'full', 'full', 2, '', 'approved',
+		       TIMESTAMPTZ '2000-01-01' + g * INTERVAL '1 day', '', ''
+		FROM generate_series(1, 20000) g`, tid, account, kind)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE people.leave_requests`)
+	require.NoError(t, err)
+
+	date := func(y, d int) pgtype.Date {
+		return pgtype.Date{Time: time.Date(y, 1, d, 0, 0, 0, 0, time.UTC), Valid: true}
+	}
+	for _, c := range []struct {
+		name, index string
+		args        map[string]any
+	}{
+		{"ListLeaveRequestsByFromDesc", "idx_leave_requests_from", map[string]any{"tenant_id": tid, "page_size": 51}},
+		{"ListLeaveRequestsByAppliedDesc", "idx_leave_requests_applied", map[string]any{"tenant_id": tid, "page_size": 51}},
+		{"ListLeaveRequestsOverlapping", "idx_leave_requests_", map[string]any{
+			"tenant_id": tid, "from_date": date(2020, 1), "to_date": date(2020, 31), "states": []string{"approved"},
+		}},
+	} {
+		st := pgtest.ShippedStatement(t, "sql/leave.sql", c.name)
+		args := st.Args(t, nil, c.args)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, tx, tenancy.ID(tid))
+		plan, err := st.Plan(ctx, tx, args...)
+		require.NoError(t, tx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Contains(t, plan, c.index, "%s:\n%s", c.name, plan)
+	}
+}

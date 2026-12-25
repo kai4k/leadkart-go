@@ -117,7 +117,7 @@ func handleDayRegister(log *slog.Logger, a app.Application) http.Handler {
 			out.Items = append(out.Items, DayRegisterRowDto{
 				Member: memberDto(row.Member), Status: string(row.Status), StartedAt: timeOrNil(row.Day.StartedAt),
 				EndedAt: timeOrNil(row.Day.EndedAt), LateMinutes: row.Day.LateMinutes, WorkedMinutes: row.Day.WorkedMinutes,
-				FirstSignInAt: timeOrNil(row.FirstSignInAt),
+				FirstSignInAt: timeOrNil(row.FirstSignInAt), LeaveTypeCode: row.LeaveTypeCode,
 			})
 		}
 		for s, n := range reg.ByStatus {
@@ -197,7 +197,7 @@ func handleMonthRegister(log *slog.Logger, a app.Application) http.Handler {
 		for _, row := range reg.Page.Items {
 			days := make([]MonthDayDto, 0, len(row.Days))
 			for _, d := range row.Days {
-				days = append(days, MonthDayDto{Date: d.Date.Format(time.DateOnly), Status: string(d.Status), LateMinutes: d.LateMinutes})
+				days = append(days, MonthDayDto{Date: d.Date.Format(time.DateOnly), Status: string(d.Status), LateMinutes: d.LateMinutes, LeaveTypeCode: d.LeaveTypeCode})
 			}
 			out.Items = append(out.Items, MonthRowDto{Member: memberDto(row.Member), Days: days, MonthTotalsDto: totalsDto(row.Totals)})
 		}

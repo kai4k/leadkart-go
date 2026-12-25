@@ -14886,6 +14886,318 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/people/leave-types:
+    get:
+      tags: [people]
+      summary: Leave types
+      parameters:
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: active, in: query, required: false, schema: { type: boolean } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListLeaveTypesResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [people]
+      summary: Add a leave type
+      description: |
+        Requires `people.configure`. Quotas are half days.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateLeaveTypeRequest' } } }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedLeaveTypeResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-types/{leaveTypeId}:
+    patch:
+      tags: [people]
+      summary: Change a leave type
+      description: |
+        Requires `people.configure`. Only the fields sent change.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: leaveTypeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PatchLeaveTypeRequest' } } }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-types/{leaveTypeId}/deactivate:
+    post:
+      tags: [people]
+      summary: Stop offering a leave type
+      description: |
+        Requires `people.configure`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: leaveTypeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/leave-types/{leaveTypeId}/reactivate:
+    post:
+      tags: [people]
+      summary: Offer a leave type again
+      description: |
+        Requires `people.configure`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: leaveTypeId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/leave-previews:
+    get:
+      tags: [people]
+      summary: What applying for these dates would do
+      parameters:
+        - { name: leave_type_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: from_date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to_date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: from_half, in: query, required: false, schema: { type: string, enum: [full, first_half, second_half] } }
+        - { name: to_half, in: query, required: false, schema: { type: string, enum: [full, first_half, second_half] } }
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeavePreviewDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/leave-requests:
+    get:
+      tags: [people]
+      summary: Leave requests (cursor-paginated)
+      x-list-key: people.leave_requests
+      description: |
+        `box`: `mine` (default) is the caller's own, `all` is the caller's leave read scope, `to_decide` is the
+        pending ones the caller may decide.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['from:desc', 'from:asc', 'applied:desc', 'applied:asc']
+            default: 'from:desc'
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, all, to_decide] } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [pending, approved, rejected, cancelled] } }
+        - { name: type, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: department, in: query, required: false, schema: { type: string } }
+        - { name: from_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: from_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListLeaveRequestsResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [people]
+      summary: Apply for the caller's own leave
+      description: |
+        Requires `people.leave.apply`. `409 leave_overlaps`, `409 insufficient_balance`, `422 no_working_days`, `422 crosses_leave_year`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplyLeaveRequest' } } }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedLeaveRequestResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-requests/{requestId}:
+    get:
+      tags: [people]
+      summary: One request, with the requester's balance and who else is off
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveRequestDetailDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/leave-requests/{requestId}/approve:
+    post:
+      tags: [people]
+      summary: Approve a pending request
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveRequestDetailDto' } } } }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-requests/{requestId}/reject:
+    post:
+      tags: [people]
+      summary: Reject a pending request
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LeaveDecisionRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveRequestDetailDto' } } } }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-requests/{requestId}/cancel:
+    post:
+      tags: [people]
+      summary: Cancel a request or approved leave
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LeaveDecisionRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveRequestDetailDto' } } } }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-balances:
+    get:
+      tags: [people]
+      summary: A member's balances for one leave year
+      parameters:
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: year, in: query, required: false, schema: { type: integer } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveBalancesResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/leave-adjustments:
+    post:
+      tags: [people]
+      summary: Move a balance by hand
+      description: |
+        Requires `people.configure`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LeaveAdjustmentRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveBalancesResponse' } } } }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/people/leave-balance-registers:
+    get:
+      tags: [people]
+      summary: Balances of the members in the read scope (cursor-paginated)
+      x-list-key: people.leave_balances
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['name:asc', 'available:desc']
+            default: 'name:asc'
+        - { name: year, in: query, required: false, schema: { type: integer } }
+        - { name: type, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: department, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveBalanceRegisterResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   # ----- Purchase (purchase-design.md, owner answers 2026-11-30) --------------------------------------
   # Money is int64 paise, dates are YYYY-MM-DD, instants are RFC 3339. There is no purchase-order
   # approval. Every list is keyset-paged (ADR 0038); every write answers per ADR 0074: a create
@@ -18454,7 +18766,7 @@ components:
   schemas:
     WorkdayPolicyDto:
       type: object
-      required: [version, work_start_minute, late_grace_minutes, half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks]
+      required: [version, work_start_minute, late_grace_minutes, half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, leave_year_start_month]
       properties:
         version: { type: integer, format: int64 }
         work_start_minute: { type: integer }
@@ -18463,6 +18775,7 @@ components:
         full_day_min_minutes: { type: integer }
         weekly_off_weekdays: { type: array, items: { type: integer } }
         saturday_off_weeks: { type: array, items: { type: integer } }
+        leave_year_start_month: { type: integer, minimum: 1, maximum: 12 }
         updated_at: { type: string, format: date-time }
     PatchWorkdayPolicyRequest:
       type: object
@@ -18475,6 +18788,7 @@ components:
         full_day_min_minutes: { type: integer }
         weekly_off_weekdays: { type: array, items: { type: integer } }
         saturday_off_weeks: { type: array, items: { type: integer } }
+        leave_year_start_month: { type: integer, minimum: 1, maximum: 12 }
     HolidayDto:
       type: object
       required: [id, on_date, name, kind, active]
@@ -18607,6 +18921,7 @@ components:
         late_minutes: { type: integer }
         worked_minutes: { type: integer }
         first_sign_in_at: { type: string, format: date-time }
+        leave_type_code: { type: string }
     DayRegisterSummaryDto:
       type: object
       required: [by_status]
@@ -18628,6 +18943,7 @@ components:
         date: { type: string, format: date }
         status: { type: string }
         late_minutes: { type: integer }
+        leave_type_code: { type: string }
     MonthRowDto:
       type: object
       required: [member, days, present, late, half_days, absent, leave_days, worked_minutes]
@@ -18661,6 +18977,167 @@ components:
         has_more: { type: boolean }
         next_cursor: { type: string }
         summary: { $ref: '#/components/schemas/MonthSummaryDto' }
+    LeaveTypeDto:
+      type: object
+      required: [id, code, name, paid, unlimited, yearly_quota_half_days, carry_forward_max_half_days, half_day_allowed, active]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        paid: { type: boolean }
+        unlimited: { type: boolean }
+        yearly_quota_half_days: { type: integer }
+        carry_forward_max_half_days: { type: integer }
+        half_day_allowed: { type: boolean }
+        active: { type: boolean }
+    ListLeaveTypesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LeaveTypeDto' } }
+        has_more: { type: boolean }
+    CreateLeaveTypeRequest:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        paid: { type: boolean }
+        unlimited: { type: boolean }
+        yearly_quota_half_days: { type: integer }
+        carry_forward_max_half_days: { type: integer }
+        half_day_allowed: { type: boolean }
+    PatchLeaveTypeRequest:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        paid: { type: boolean }
+        unlimited: { type: boolean }
+        yearly_quota_half_days: { type: integer }
+        carry_forward_max_half_days: { type: integer }
+        half_day_allowed: { type: boolean }
+    CreatedLeaveTypeResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    LeaveHolidayDto:
+      type: object
+      required: [date, name]
+      properties:
+        date: { type: string, format: date }
+        name: { type: string }
+    LeavePreviewDto:
+      type: object
+      required: [half_days, holidays_in_range, unlimited, available_after_half_days]
+      properties:
+        half_days: { type: integer }
+        holidays_in_range: { type: array, items: { $ref: '#/components/schemas/LeaveHolidayDto' } }
+        unlimited: { type: boolean }
+        available_after_half_days: { type: integer }
+        refusal_code: { type: string }
+    ApplyLeaveRequest:
+      type: object
+      required: [leave_type_id, from_date, to_date]
+      properties:
+        leave_type_id: { type: string, format: uuid }
+        from_date: { type: string, format: date }
+        to_date: { type: string, format: date }
+        from_half: { type: string, enum: [full, first_half, second_half] }
+        to_half: { type: string, enum: [full, first_half, second_half] }
+        reason: { type: string }
+    CreatedLeaveRequestResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    LeaveDecisionRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string }
+    LeaveRequestDto:
+      type: object
+      required: [id, membership_id, member_name, leave_type_id, from_date, to_date, from_half, to_half, half_days, state, applied_at]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: string, format: uuid }
+        member_name: { type: string }
+        leave_type_id: { type: string, format: uuid }
+        from_date: { type: string, format: date }
+        to_date: { type: string, format: date }
+        from_half: { type: string, enum: [full, first_half, second_half] }
+        to_half: { type: string, enum: [full, first_half, second_half] }
+        half_days: { type: integer }
+        reason: { type: string }
+        state: { type: string, enum: [pending, approved, rejected, cancelled] }
+        applied_at: { type: string, format: date-time }
+        manager_membership_id: { type: string, format: uuid }
+        decided_by: { type: string, format: uuid }
+        decided_at: { type: string, format: date-time }
+        decision_reason: { type: string }
+        cancelled_by: { type: string, format: uuid }
+        cancelled_at: { type: string, format: date-time }
+        cancel_reason: { type: string }
+    LeaveBalanceDto:
+      type: object
+      required: [leave_type_id, granted_half_days, carried_half_days, adjusted_half_days, taken_half_days, pending_half_days, available_half_days]
+      properties:
+        leave_type_id: { type: string, format: uuid }
+        granted_half_days: { type: integer }
+        carried_half_days: { type: integer }
+        adjusted_half_days: { type: integer }
+        taken_half_days: { type: integer }
+        pending_half_days: { type: integer }
+        available_half_days: { type: integer }
+    LeaveRequestDetailDto:
+      allOf:
+        - { $ref: '#/components/schemas/LeaveRequestDto' }
+        - type: object
+          required: [balance, overlapping]
+          properties:
+            balance: { $ref: '#/components/schemas/LeaveBalanceDto' }
+            overlapping: { type: array, items: { $ref: '#/components/schemas/LeaveRequestDto' } }
+    ListLeaveRequestsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LeaveRequestDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    LeaveBalancesResponse:
+      type: object
+      required: [year, membership_id, types, balances]
+      properties:
+        year: { type: integer }
+        membership_id: { type: string, format: uuid }
+        types: { type: array, items: { $ref: '#/components/schemas/LeaveTypeDto' } }
+        balances: { type: array, items: { $ref: '#/components/schemas/LeaveBalanceDto' } }
+    LeaveAdjustmentRequest:
+      type: object
+      required: [membership_id, leave_type_id, year, half_days, reason]
+      properties:
+        membership_id: { type: string, format: uuid }
+        leave_type_id: { type: string, format: uuid }
+        year: { type: integer }
+        half_days: { type: integer }
+        reason: { type: string }
+    LeaveBalanceRegisterRowDto:
+      type: object
+      required: [member, balances]
+      properties:
+        member: { $ref: '#/components/schemas/RegisterMemberDto' }
+        balances: { type: array, items: { $ref: '#/components/schemas/LeaveBalanceDto' } }
+    LeaveBalanceRegisterResponse:
+      type: object
+      required: [year, types, items, has_more]
+      properties:
+        year: { type: integer }
+        types: { type: array, items: { $ref: '#/components/schemas/LeaveTypeDto' } }
+        items: { type: array, items: { $ref: '#/components/schemas/LeaveBalanceRegisterRowDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
     ListHolidaysResponse:
       type: object
       required: [items, has_more]

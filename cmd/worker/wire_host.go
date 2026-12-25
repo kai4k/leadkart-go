@@ -108,8 +108,12 @@ func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]mo
 	if err != nil {
 		return nil, nil, err
 	}
+	people, err := wirePeople(deps, workers)
+	if err != nil {
+		return nil, nil, err
+	}
 	return []moduleWiring{
 		identity, crm, wirePlatform(deps), companySettings, tasks, wireDispatch(deps), orders, inventory, purchase,
-		wireImports(deps), wireNotifications(deps), exports, documents, wireAnalytics(deps), wirePeople(deps),
+		wireImports(deps), wireNotifications(deps), exports, documents, wireAnalytics(deps), people,
 	}, rescan, nil
 }

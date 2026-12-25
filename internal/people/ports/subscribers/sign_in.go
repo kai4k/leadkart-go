@@ -29,8 +29,11 @@ func NewSignInSubscriber(record command.RecordSignInHandler) *SignInSubscriber {
 }
 
 // Handlers answers the module's subscribers.
-func Handlers(signIns *SignInSubscriber) []cqrs.EventHandler {
-	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSignInLog, signIns.Handle))}
+func Handlers(signIns *SignInSubscriber, registered *MembersRegisteredSubscriber) []cqrs.EventHandler {
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSignInLog, signIns.Handle)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMembersRegistered, registered.Handle)),
+	}
 }
 
 // Handle records a company session; a session of no company membership is not logged.

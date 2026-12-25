@@ -40,6 +40,17 @@ type Commands struct {
 	RejectCorrection  command.RejectCorrectionHandler
 	CancelCorrection  command.CancelCorrectionHandler
 	RecordSignIn      command.RecordSignInHandler
+
+	AddLeaveType        command.AddLeaveTypeHandler
+	ChangeLeaveType     command.ChangeLeaveTypeHandler
+	DeactivateLeaveType command.DeactivateLeaveTypeHandler
+	ReactivateLeaveType command.ReactivateLeaveTypeHandler
+	ApplyLeave          command.ApplyLeaveHandler
+	ApproveLeave        command.ApproveLeaveHandler
+	RejectLeave         command.RejectLeaveHandler
+	CancelLeave         command.CancelLeaveHandler
+	AdjustLeave         command.AdjustLeaveHandler
+	GrantLeave          command.GrantLeaveHandler
 }
 
 // Queries aggregates the query handlers.
@@ -56,6 +67,13 @@ type Queries struct {
 	SignIns          query.SignInsHandler
 	DayRegister      query.DayRegisterHandler
 	MonthRegister    query.MonthRegisterHandler
+	ListLeaveTypes   query.ListLeaveTypesHandler
+	LeaveRequests    query.LeaveRequestsHandler
+	GetLeaveRequest  query.GetLeaveRequestHandler
+	OverlappingLeave query.OverlappingLeaveHandler
+	LeaveBalances    query.LeaveBalancesHandler
+	LeavePreview     query.LeavePreviewHandler
+	BalanceRegister  query.BalanceRegisterHandler
 	// Staff answers who a member is and their rank, for the manager's reach and names.
 	Staff attendance.Directory
 }

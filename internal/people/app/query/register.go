@@ -14,6 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
+	"github.com/leadkart/leadkart-go/internal/people/domain/leaveaccount"
+	"github.com/leadkart/leadkart-go/internal/people/domain/leavetype"
 	"github.com/leadkart/leadkart-go/internal/people/domain/workdaypolicy"
 )
 
@@ -79,6 +81,7 @@ type DayRow struct {
 	Status        attendance.Status
 	Day           DayView // zero when not started
 	FirstSignInAt time.Time
+	LeaveTypeCode string // set on a leave day
 }
 
 // DayRegister is a page of rows and the counts by status of everyone the filters keep.
@@ -92,6 +95,8 @@ type MonthDay struct {
 	Date        time.Time
 	Status      attendance.Status // empty for a working day still ahead
 	LateMinutes int
+	// LeaveTypeCode is set on a leave day.
+	LeaveTypeCode string
 }
 
 // Totals counts statuses; Present includes late days.
@@ -140,17 +145,19 @@ type registerSource struct {
 	policies PolicyLoader
 	holidays HolidayLoader
 	staff    attendance.Directory
+	leaves   LeaveReadModel
+	types    LeaveTypeLoader
 	now      func() time.Time
 	offset   int
 }
 
 func newRegisterSource(days RangeLister, policies PolicyLoader, holidays HolidayLoader, directory attendance.Directory,
-	now func() time.Time, offsetMinutes int,
+	leaves LeaveReadModel, types LeaveTypeLoader, now func() time.Time, offsetMinutes int,
 ) registerSource {
-	if days == nil || policies == nil || holidays == nil || directory == nil || now == nil {
+	if days == nil || policies == nil || holidays == nil || directory == nil || leaves == nil || types == nil || now == nil {
 		panic("query: register dependencies required")
 	}
-	return registerSource{days: days, policies: policies, holidays: holidays, staff: directory, now: now, offset: offsetMinutes}
+	return registerSource{days: days, policies: policies, holidays: holidays, staff: directory, leaves: leaves, types: types, now: now, offset: offsetMinutes}
 }
 
 // DayRegisterHandler reads one date's register.
@@ -161,12 +168,12 @@ type DayRegisterHandler struct {
 
 // NewDayRegisterHandler wires the handler.
 func NewDayRegisterHandler(days RangeLister, policies PolicyLoader, holidays HolidayLoader, directory attendance.Directory,
-	signIns FirstSignInLister, now func() time.Time, offsetMinutes int,
+	leaves LeaveReadModel, types LeaveTypeLoader, signIns FirstSignInLister, now func() time.Time, offsetMinutes int,
 ) DayRegisterHandler {
 	if signIns == nil {
 		panic("query: NewDayRegisterHandler sign-ins required")
 	}
-	return DayRegisterHandler{registerSource: newRegisterSource(days, policies, holidays, directory, now, offsetMinutes), signIns: signIns}
+	return DayRegisterHandler{registerSource: newRegisterSource(days, policies, holidays, directory, leaves, types, now, offsetMinutes), signIns: signIns}
 }
 
 // MonthRegisterHandler reads one month's register.
@@ -174,9 +181,9 @@ type MonthRegisterHandler struct{ registerSource }
 
 // NewMonthRegisterHandler wires the handler.
 func NewMonthRegisterHandler(days RangeLister, policies PolicyLoader, holidays HolidayLoader, directory attendance.Directory,
-	now func() time.Time, offsetMinutes int,
+	leaves LeaveReadModel, types LeaveTypeLoader, now func() time.Time, offsetMinutes int,
 ) MonthRegisterHandler {
-	return MonthRegisterHandler{newRegisterSource(days, policies, holidays, directory, now, offsetMinutes)}
+	return MonthRegisterHandler{newRegisterSource(days, policies, holidays, directory, leaves, types, now, offsetMinutes)}
 }
 
 // Today is the business date the register treats as now.
@@ -199,13 +206,13 @@ func (h DayRegisterHandler) Handle(ctx context.Context, q DayRegisterQuery) (Day
 	out := DayRegister{ByStatus: map[attendance.Status]int{}}
 	rows := make([]DayRow, 0, len(sheet.members))
 	for _, m := range sheet.members {
-		status, day := sheet.status(m, q.Date)
+		status, day, code := sheet.status(m, q.Date)
 		if status == attendance.StatusNotJoined || status == attendance.StatusLeft {
 			continue
 		}
 		out.ByStatus[status]++
 		if q.Status == "" || status == q.Status {
-			rows = append(rows, DayRow{Member: m, Status: status, Day: day, FirstSignInAt: firsts[m.ID]})
+			rows = append(rows, DayRow{Member: m, Status: status, Day: day, FirstSignInAt: firsts[m.ID], LeaveTypeCode: code})
 		}
 	}
 	out.Page, err = pageInMemory(rows, q.Sort, pagination.BindTenant(pagination.ListPeopleAttendanceRegister, q.TenantID), func(r DayRow) (int64, string, string) {
@@ -247,9 +254,9 @@ func (h MonthRegisterHandler) Handle(ctx context.Context, q MonthRegisterQuery) 
 		row := MonthRow{Member: m}
 		employed := false
 		for d := q.Month; !d.After(last); d = d.AddDate(0, 0, 1) {
-			status, day := sheet.status(m, d)
+			status, day, code := sheet.status(m, d)
 			employed = employed || status != attendance.StatusNotJoined && status != attendance.StatusLeft
-			row.Days = append(row.Days, MonthDay{Date: d, Status: status, LateMinutes: day.LateMinutes})
+			row.Days = append(row.Days, MonthDay{Date: d, Status: status, LateMinutes: day.LateMinutes, LeaveTypeCode: code})
 			row.Totals.add(status, day.WorkedMinutes)
 			out.Summary.add(status, day.WorkedMinutes)
 		}
@@ -280,11 +287,39 @@ type sheet struct {
 	calendar workdaypolicy.Calendar
 	today    time.Time
 	offset   int
+	leave    map[string]leaveCover // member + date
 }
 
-func (s sheet) status(m attendance.Member, date time.Time) (attendance.Status, DayView) {
+// leaveCover is how much of a date approved leave takes, and under which type.
+type leaveCover struct {
+	part attendance.Leave
+	code string
+}
+
+// addLeave marks each date of an approved request; two halves of one date make a full day.
+func (s sheet) addLeave(r LeaveRow, code string, from, to time.Time) {
+	for d := r.Request.From; !d.After(r.Request.To); d = d.AddDate(0, 0, 1) {
+		if d.Before(from) || d.After(to) {
+			continue
+		}
+		part := attendance.FullLeave
+		if d.Equal(r.Request.From) && r.Request.FromHalf == leaveaccount.SecondHalf ||
+			d.Equal(r.Request.To) && r.Request.ToHalf == leaveaccount.FirstHalf {
+			part = attendance.HalfLeave
+		}
+		key := r.Member + d.Format(time.DateOnly)
+		if was, ok := s.leave[key]; ok {
+			part, code = min(part+was.part, attendance.FullLeave), was.code
+		}
+		s.leave[key] = leaveCover{part, code}
+	}
+}
+
+// status is the date's status, stored day and, on a leave day, the leave type's code.
+func (s sheet) status(m attendance.Member, date time.Time) (attendance.Status, DayView, string) {
+	cover := s.leave[m.ID+date.Format(time.DateOnly)]
 	in := attendance.StatusInput{
-		Date: date, Today: s.today, Kind: s.calendar.Kind(date), Rules: s.calendar.Policy, JoinedOn: m.JoinedOn,
+		Date: date, Today: s.today, Kind: s.calendar.Kind(date), Rules: s.calendar.Policy, JoinedOn: m.JoinedOn, Leave: cover.part,
 	}
 	// A day counts from the later of the account's and the employment's first day.
 	if added := expiry.BusinessDay(m.JoinedAt, s.offset); added.After(in.JoinedOn) {
@@ -298,7 +333,11 @@ func (s sheet) status(m attendance.Member, date time.Time) (attendance.Status, D
 		view = dayView(d)
 		in.StartedAt, in.EndedAt, in.LateMinutes, in.WorkedMinutes = view.StartedAt, view.EndedAt, view.LateMinutes, view.WorkedMinutes
 	}
-	return attendance.StatusOf(in), view
+	status := attendance.StatusOf(in)
+	if status != attendance.StatusOnLeave && status != attendance.StatusHalfDayLeave {
+		cover.code = ""
+	}
+	return status, view, cover.code
 }
 
 func (h registerSource) load(ctx context.Context, tenantID tenancy.ID, f RegisterFilter, from, to time.Time) (sheet, error) {
@@ -306,7 +345,7 @@ func (h registerSource) load(ctx context.Context, tenantID tenancy.ID, f Registe
 	if err != nil {
 		return sheet{}, fmt.Errorf("members: %w", err)
 	}
-	s := sheet{days: map[string]*attendance.Day{}, today: h.Today(), offset: h.offset}
+	s := sheet{days: map[string]*attendance.Day{}, leave: map[string]leaveCover{}, today: h.Today(), offset: h.offset}
 	for _, m := range all {
 		if f.keeps(m) {
 			s.members = append(s.members, m)
@@ -323,12 +362,7 @@ func (h registerSource) load(ctx context.Context, tenantID tenancy.ID, f Registe
 	if err != nil {
 		return sheet{}, fmt.Errorf("holidays: %w", err)
 	}
-	s.calendar = workdaypolicy.Calendar{Policy: policy.Settings(), Holidays: map[string]string{}}
-	for _, x := range holidays {
-		if hs := x.Snapshot(); hs.Active && hs.Kind == holiday.Public {
-			s.calendar.Holidays[hs.OnDate.Format(time.DateOnly)] = hs.Name
-		}
-	}
+	s.calendar = workdaypolicy.Calendar{Policy: policy.Settings(), Holidays: holiday.PublicNames(holidays)}
 	days, err := h.days.ListBetween(ctx, tenantID, from, to)
 	if err != nil {
 		return sheet{}, fmt.Errorf("days: %w", err)
@@ -337,7 +371,32 @@ func (h registerSource) load(ctx context.Context, tenantID tenancy.ID, f Registe
 		snap := d.Snapshot()
 		s.days[snap.Member+snap.BusinessDate.Format(time.DateOnly)] = d
 	}
+	if err := h.loadLeave(ctx, tenantID, s, from, to); err != nil {
+		return sheet{}, err
+	}
 	return s, nil
+}
+
+func (h registerSource) loadLeave(ctx context.Context, tenantID tenancy.ID, s sheet, from, to time.Time) error {
+	rows, err := h.leaves.Overlapping(ctx, OverlapFilter{TenantID: tenantID, From: from, To: to, States: []leaveaccount.State{leaveaccount.Approved}})
+	if err != nil {
+		return fmt.Errorf("leave: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	types, err := h.types.ListAll(ctx, tenantID, false)
+	if err != nil {
+		return fmt.Errorf("leave types: %w", err)
+	}
+	codes := map[leavetype.ID]string{}
+	for _, t := range types {
+		codes[t.Snapshot().ID] = t.Snapshot().Code
+	}
+	for _, r := range rows {
+		s.addLeave(r, codes[r.Request.TypeID], from, to)
+	}
+	return nil
 }
 
 // pageInMemory sorts rows by their (number, text, id), the number descending for a ":desc" sort, and

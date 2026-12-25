@@ -8,7 +8,7 @@ import (
 
 // ListSpecs are the module's list routes.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{daysSpec, correctionsSpec, signInsSpec, registerSpec, registerMonthSpec}
+	return []*listquery.ListSpec{daysSpec, correctionsSpec, signInsSpec, registerSpec, registerMonthSpec, leaveRequestsSpec, leaveBalancesSpec}
 }
 
 var daysSpec = &listquery.ListSpec{
@@ -70,6 +70,37 @@ var registerSpec = &listquery.ListSpec{
 		"status":  listquery.Enum(statusValues()...),
 		"manager": listquery.ID(),
 	},
+}
+
+var leaveRequestsSpec = &listquery.ListSpec{
+	Key:   pagination.ListPeopleLeaveRequests,
+	Route: "GET /api/v1/people/leave-requests",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "from", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "from", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "applied", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "applied", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"box", "state", "type", "member", "department", "from_from", "from_to", "q"},
+	URLValues: map[string]listquery.Param{
+		"box":       listquery.Enum("mine", "all", "to_decide"),
+		"state":     listquery.Enum("pending", "approved", "rejected", "cancelled"),
+		"type":      listquery.ID(),
+		"member":    listquery.ID(),
+		"from_from": listquery.Date(),
+		"from_to":   listquery.Date(),
+	},
+}
+
+var leaveBalancesSpec = &listquery.ListSpec{
+	Key:   pagination.ListPeopleLeaveBalances,
+	Route: "GET /api/v1/people/leave-balance-registers",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}, Kind: pagination.ValueText},
+		{Sort: listquery.Sort{Key: "available", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+	},
+	Filters:   []string{"year", "type", "department", "q"},
+	URLValues: map[string]listquery.Param{"type": listquery.ID()},
 }
 
 var registerMonthSpec = &listquery.ListSpec{
