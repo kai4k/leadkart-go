@@ -21,7 +21,7 @@ const (
 
 // ExportRecord is what a [WriteRecord] of an export route says about the file.
 type ExportRecord struct {
-	// Format is "csv", "xlsx" or "json"; "" when the request named no format the API writes.
+	// Format is "csv", "xlsx", "json" or "pdf"; "" when the request named no format the API writes.
 	Format string
 	// Rows is how many rows left the server.
 	Rows int
@@ -79,7 +79,7 @@ func ExportCaller(ctx context.Context) (tenantID tenancy.ID, memberID string, ok
 // only when it is one the API writes. nil when there is none.
 func askedExport(r *http.Request) *ExportRecord {
 	switch f := r.URL.Query().Get("format"); f {
-	case "csv", "xlsx", "json": // tablehttp.Format's values; ports-only tablehttp is not imported here
+	case "csv", "xlsx", "json", "pdf": // tablehttp.Format's values; ports-only tablehttp is not imported here
 		return &ExportRecord{Format: f}
 	}
 	return nil

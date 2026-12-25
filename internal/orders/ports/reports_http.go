@@ -1,4 +1,4 @@
-// reports_http.go — the orders reports on the report contract v0 (ADR 0092) and their files.
+// reports_http.go — the orders reports on the report contract (ADR 0092) and their files.
 
 package ports
 
@@ -130,29 +130,6 @@ func salesRegisterColumns(int) []tablehttp.Column[query.SalesRegisterRow] {
 	}
 }
 
-func handleSalesRegister(log *slog.Logger, a app.Application, exporter *tablehttp.Exporter) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q, ok := salesRegisterListRequest(w, r, log, a)
-		if !ok {
-			return
-		}
-		// one row past the cap, so WriteReport refuses a period that does not fit
-		q.After, q.Limit = query.RegisterAfter{}, reportperiod.MaxReportRows+1
-		page, err := a.Queries.SalesRegister.Handle(r.Context(), q.SalesRegisterQuery)
-		if err != nil {
-			var refusal *tablehttp.Refusal
-			if errors.As(exportRefusal(err), &refusal) {
-				refusal.Write(w)
-				return
-			}
-			internal(w, log, r, "sales register", err)
-			return
-		}
-		tablehttp.WriteReport(w, tablehttp.ReportMeta{Key: "sales-register", Title: "Sales register", Period: q.Period.Period, GeneratedAt: exporter.Now().UTC()},
-			salesRegisterColumns(0), page.Items, func(v query.SalesRegisterRow) *tablehttp.Ref { return &tablehttp.Ref{Kind: "order", ID: v.OrderID} })
-	})
-}
-
 func salesRegisterExport(log *slog.Logger, a app.Application) tablehttp.ListExport[query.SalesRegisterRow, salesRegisterRequest] {
 	p := permission.IdentityPermissions.Reports.Sales
 	return listExport(a, tablehttp.ListExport[query.SalesRegisterRow, salesRegisterRequest]{
@@ -177,13 +154,42 @@ func salesRegisterExport(log *slog.Logger, a app.Application) tablehttp.ListExpo
 	})
 }
 
+// salesRegisterReport is the sales register on the report contract v1.
+func salesRegisterReport(log *slog.Logger, a app.Application) tablehttp.Report[query.SalesRegisterRow, salesRegisterRequest] {
+	type row = query.SalesRegisterRow
+	return tablehttp.Report[row, salesRegisterRequest]{
+		ListExport: salesRegisterExport(log, a),
+		Rows: func(ctx context.Context, q salesRegisterRequest) ([]row, error) {
+			// one row past the cap, so a period that does not fit is refused
+			q.After, q.Limit = query.RegisterAfter{}, reportperiod.MaxReportRows+1
+			page, err := a.Queries.SalesRegister.Handle(ctx, q.SalesRegisterQuery)
+			return page.Items, err
+		},
+		Ref: func(v row) *tablehttp.Ref { return &tablehttp.Ref{Kind: "order", ID: v.OrderID} },
+		Fail: func(w http.ResponseWriter, r *http.Request, err error) {
+			var refusal *tablehttp.Refusal
+			if errors.As(exportRefusal(err), &refusal) {
+				refusal.Write(w)
+				return
+			}
+			internal(w, log, r, "sales register", err)
+		},
+		Dimensions: []tablehttp.Dimension[row]{
+			{Key: "customer", Label: "Customer", IDName: "customer_lead_id", Value: func(v row) (string, string) { return v.CustomerLeadID, v.CustomerName }},
+			{Key: "seller", Label: "Seller", IDName: "membership_id", Value: func(v row) (string, string) { return v.SellerID, v.SellerName }},
+			{Key: "place_of_supply", Label: "Place of supply", Value: func(v row) (string, string) { return v.PlaceOfSupply, v.PlaceOfSupply }},
+			{Key: "document", Label: "Document", Value: func(v row) (string, string) { return v.Kind, registerKindLabels[v.Kind] }},
+		},
+	}
+}
+
 // addReportRoutes registers the report screens and their files.
 func addReportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	sales := permission.IdentityPermissions.Reports.Sales
 	salesView := authn.RequirePermission(verifier, stampValidator, sales.View)
 	salesExport := authn.RequirePermission(verifier, stampValidator, sales.Export)
 
-	mux.Handle("GET /api/v1/orders/reports/sales-registers", authn.RejectTenantScope(salesView(handleSalesRegister(log, a, exporter))))
+	mux.Handle("GET /api/v1/orders/reports/sales-registers", authn.RejectTenantScope(salesView(salesRegisterReport(log, a).Screen(exporter))))
 	gstView := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Reports.GST.View)
 	mux.Handle("GET /api/v1/orders/reports/gstr-1-returns", authn.RejectTenantScope(gstView(handleGstr1(log, a, exporter))))
 	gstExport := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Reports.GST.Export)
@@ -193,5 +199,5 @@ func addReportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 	mux.Handle("POST /api/v1/orders/reports/gstr-3b-returns/export",
 		authn.RejectTenantScope(gstView(gstExport(handleGstr3bExport(log, a, exporter, requests)))))
 	mux.Handle("POST /api/v1/orders/reports/sales-registers/export",
-		authn.RejectTenantScope(salesView(salesExport(salesRegisterExport(log, a).Handler(exporter, requests)))))
+		authn.RejectTenantScope(salesView(salesExport(salesRegisterReport(log, a).ExportHandler(exporter, requests)))))
 }

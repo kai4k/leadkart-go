@@ -36,6 +36,7 @@ var documentTemplates = map[string]sheetTemplate{
 	"receipt":            {file: "receipt.gohtml"},
 	"packing-slip":       {file: "packing-slip.gohtml"},
 	"customer-statement": {file: "customer-statement.gohtml"},
+	"report":             {file: "report.gohtml", orientation: printdoc.OrientationLandscape},
 }
 
 type parsed struct {
