@@ -28,6 +28,26 @@ func (q *Queries) CountFamiliesForPerson(ctx context.Context, personID pgtype.UU
 	return opened, err
 }
 
+const deleteDeadRefreshTokens = `-- name: DeleteDeadRefreshTokens :execrows
+DELETE FROM identity.refresh_tokens t
+USING  identity.refresh_token_families f
+WHERE  f.id = t.family_id
+  AND  (f.revoked_at < $1::timestamptz
+        OR NOT EXISTS (SELECT 1 FROM identity.refresh_tokens live
+                       WHERE  live.family_id = f.id AND live.expires_at >= $1::timestamptz))
+`
+
+// The token rows of the families that have been dead since before @dead_before: revoked
+// then, or with every token expired then. Whole chains go in one statement (replaced_by_id
+// is self-referencing). The family rows stay: CountFamiliesForPerson needs them (ADR 0079).
+func (q *Queries) DeleteDeadRefreshTokens(ctx context.Context, deadBefore pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDeadRefreshTokens, deadBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getRefreshTokenByHash = `-- name: GetRefreshTokenByHash :one
 SELECT id, family_id, token_hash, generation,
        issued_at, expires_at, consumed_at, replaced_by_id,

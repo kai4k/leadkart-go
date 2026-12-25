@@ -185,7 +185,7 @@ func (h GetActivityTargetsHandler) achieved(ctx context.Context, tenantID tenanc
 		return nil, fmt.Errorf("analytics targets: facts: %w", err)
 	}
 	sum := map[string]activity.Counts{}
-	for _, d := range activity.Tally(facts, off, from, to.AddDate(0, 0, -1), expiry.BusinessDay(h.now(), off)) {
+	for _, d := range activity.Tally(facts, off, from, to, expiry.BusinessDay(h.now(), off)) {
 		c := sum[d.MemberID]
 		c.Merge(d.Counts)
 		sum[d.MemberID] = c

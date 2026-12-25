@@ -199,7 +199,8 @@ their inbox, and the deciders of a request in theirs.
    image set it): it is distinct from the api's `LEADKART_LISTEN__ADMIN` (`:9090`),
    must not be published outside the host, and the probe reads the same variable, so
    changing one without the other makes the container unhealthy.
-6. **`GOMEMLIMIT`** (900MiB for the 1 GiB api container; set in `compose.prod.yml`).
+6. **`GOMEMLIMIT`** (900MiB for the 1 GiB api container; set in `compose.prod.yml`;
+   the 512 MiB worker has 450MiB, override with `WORKER_GOMEMLIMIT`).
    Raise `LEADKART_ARGON2__MAX_CONCURRENT` only together with the container limit and
    `GOMEMLIMIT` (16 slots hold about 312 MiB of live Argon2 memory, and the collector
    needs headroom).
@@ -352,6 +353,16 @@ directory is in the repository at the release tag, the `migrate` image has no sh
     it (`POST /api/v1/platform/persons/{id}/global-suspend`), then log in with the right
     password (expect 401 `invalid_credentials`, the same answer as a wrong password),
     refresh an older session (401), and lift the suspension (the login works again).
+15. **Remove old images**, or each release stays on the disk. Keep the release now running and the
+    one before it, which a rollback needs (`docs/runbooks/worker-down.md`). Set the four tags and
+    `IMAGE_REGISTRY` by hand; the command stops if one is missing.
+
+    ```sh
+    keep="${LEADKART_RELEASE:?}|${PREVIOUS_LEADKART_RELEASE:?}|${WEB_RELEASE:?}|${PREVIOUS_WEB_RELEASE:?}"
+    docker image ls --filter "reference=${IMAGE_REGISTRY:?}/leadkart-*" --format '{{.Repository}}:{{.Tag}}' |
+      grep -vE ":($keep)$" | xargs -r docker rmi
+    docker image prune -f
+    ```
 
 ## Residual risks accepted
 
