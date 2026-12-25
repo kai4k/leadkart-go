@@ -15152,7 +15152,9 @@ paths:
       tags: [people]
       summary: Move a balance by hand
       description: |
-        Requires `people.configure`.
+        Requires `people.configure`. The member must be one the caller outranks: their own balance
+        answers 403 `self_decision`, a rank they do not cover 403 `forbidden`. A caller who may not
+        read the member's leave gets 204.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/XTenantId'
@@ -18921,7 +18923,7 @@ components:
         late_minutes: { type: integer }
         worked_minutes: { type: integer }
         first_sign_in_at: { type: string, format: date-time }
-        leave_type_code: { type: string }
+        leave_type_code: { type: string, description: 'Only for the caller and members whose leave they may read' }
     DayRegisterSummaryDto:
       type: object
       required: [by_status]
@@ -18943,7 +18945,7 @@ components:
         date: { type: string, format: date }
         status: { type: string }
         late_minutes: { type: integer }
-        leave_type_code: { type: string }
+        leave_type_code: { type: string, description: 'Only for the caller and members whose leave they may read' }
     MonthRowDto:
       type: object
       required: [member, days, present, late, half_days, absent, leave_days, worked_minutes]
@@ -19082,11 +19084,12 @@ components:
         cancel_reason: { type: string }
     LeaveBalanceDto:
       type: object
-      required: [leave_type_id, granted_half_days, carried_half_days, adjusted_half_days, taken_half_days, pending_half_days, available_half_days]
+      required: [leave_type_id, granted_half_days, carried_half_days, adjusted_half_days, carried_out_half_days, taken_half_days, pending_half_days, available_half_days]
       properties:
         leave_type_id: { type: string, format: uuid }
         granted_half_days: { type: integer }
         carried_half_days: { type: integer }
+        carried_out_half_days: { type: integer }
         adjusted_half_days: { type: integer }
         taken_half_days: { type: integer }
         pending_half_days: { type: integer }

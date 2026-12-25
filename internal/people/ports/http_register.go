@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -78,6 +79,22 @@ func registerMembers(w http.ResponseWriter, r *http.Request, log *slog.Logger, a
 	return only(allowed, team), true
 }
 
+// leaveCodes answers whose leave type the caller may know: their own and their leave read scope's;
+// the register's other readers see only that a member is on leave.
+func leaveCodes(ctx context.Context, a app.Application) (func(member, code string) string, error) {
+	allowed, err := leaveReadable(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	own, _ := authn.CanonicalID(authn.ActorMembershipID(ctx))
+	return func(member, code string) string {
+		if allowed == nil || member == own || slices.Contains(allowed, member) {
+			return code
+		}
+		return ""
+	}, nil
+}
+
 func memberDto(m attendance.Member) RegisterMemberDto {
 	return RegisterMemberDto{ID: m.ID, Name: m.Name, Designation: m.Designation, Department: m.Department}
 }
@@ -109,6 +126,11 @@ func handleDayRegister(log *slog.Logger, a app.Application) http.Handler {
 			answerError(w, r, log, "day register", err)
 			return
 		}
+		code, err := leaveCodes(r.Context(), a)
+		if err != nil {
+			answerError(w, r, log, "register leave scope", err)
+			return
+		}
 		out := DayRegisterResponse{
 			BusinessDate: date.Format(time.DateOnly), Items: make([]DayRegisterRowDto, 0, len(reg.Page.Items)),
 			HasMore: reg.Page.HasMore, NextCursor: reg.Page.NextCursor, Summary: DayRegisterSummaryDto{ByStatus: map[string]int{}},
@@ -117,7 +139,7 @@ func handleDayRegister(log *slog.Logger, a app.Application) http.Handler {
 			out.Items = append(out.Items, DayRegisterRowDto{
 				Member: memberDto(row.Member), Status: string(row.Status), StartedAt: timeOrNil(row.Day.StartedAt),
 				EndedAt: timeOrNil(row.Day.EndedAt), LateMinutes: row.Day.LateMinutes, WorkedMinutes: row.Day.WorkedMinutes,
-				FirstSignInAt: timeOrNil(row.FirstSignInAt), LeaveTypeCode: row.LeaveTypeCode,
+				FirstSignInAt: timeOrNil(row.FirstSignInAt), LeaveTypeCode: code(row.Member.ID, row.LeaveTypeCode),
 			})
 		}
 		for s, n := range reg.ByStatus {
@@ -189,6 +211,11 @@ func handleMonthRegister(log *slog.Logger, a app.Application) http.Handler {
 			answerError(w, r, log, "month register", err)
 			return
 		}
+		code, err := leaveCodes(r.Context(), a)
+		if err != nil {
+			answerError(w, r, log, "register leave scope", err)
+			return
+		}
 		out := MonthRegisterResponse{
 			Month: month.Format(monthLayout), Items: make([]MonthRowDto, 0, len(reg.Page.Items)),
 			HasMore: reg.Page.HasMore, NextCursor: reg.Page.NextCursor,
@@ -197,7 +224,7 @@ func handleMonthRegister(log *slog.Logger, a app.Application) http.Handler {
 		for _, row := range reg.Page.Items {
 			days := make([]MonthDayDto, 0, len(row.Days))
 			for _, d := range row.Days {
-				days = append(days, MonthDayDto{Date: d.Date.Format(time.DateOnly), Status: string(d.Status), LateMinutes: d.LateMinutes, LeaveTypeCode: d.LeaveTypeCode})
+				days = append(days, MonthDayDto{Date: d.Date.Format(time.DateOnly), Status: string(d.Status), LateMinutes: d.LateMinutes, LeaveTypeCode: code(row.Member.ID, d.LeaveTypeCode)})
 			}
 			out.Items = append(out.Items, MonthRowDto{Member: memberDto(row.Member), Days: days, MonthTotalsDto: totalsDto(row.Totals)})
 		}

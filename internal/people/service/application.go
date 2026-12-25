@@ -78,7 +78,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			RejectLeave:         command.NewRejectLeaveHandler(leave),
 			CancelLeave:         command.NewCancelLeaveHandler(leave),
 			AdjustLeave:         command.NewAdjustLeaveHandler(leave),
-			GrantLeave:          command.NewGrantLeaveHandler(leave, leaveAccounts),
+			GrantLeave:          command.NewGrantLeaveHandler(leave, leaveAccounts, tx),
 		},
 		Queries: app.Queries{
 			GetWorkdayPolicy: query.NewGetWorkdayPolicyHandler(policies),

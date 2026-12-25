@@ -227,7 +227,7 @@ func leaveRequestDto(row query.LeaveRow, names map[string]string) LeaveRequestDt
 
 func leaveBalanceDto(b leaveaccount.Balance) LeaveBalanceDto {
 	return LeaveBalanceDto{
-		LeaveTypeID: string(b.TypeID), GrantedHalfDays: b.GrantedHalfDays, CarriedHalfDays: b.CarriedHalfDays,
+		LeaveTypeID: string(b.TypeID), GrantedHalfDays: b.GrantedHalfDays, CarriedHalfDays: b.CarriedHalfDays, CarriedOutHalfDays: b.CarriedOutHalfDays,
 		AdjustedHalfDays: b.AdjustedHalfDays, TakenHalfDays: b.TakenHalfDays, PendingHalfDays: b.PendingHalfDays,
 		AvailableHalfDays: b.AvailableHalfDays,
 	}
@@ -569,7 +569,31 @@ func handleLeaveBalances(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-var errMemberNotFound = errors.New("leave: member not found")
+var (
+	errMemberNotFound = errors.New("leave: member not found")
+	errRankNotCovered = errors.New("leave: member is not below the caller")
+)
+
+// adjustable refuses a balance the caller may not move: their own, an unknown member's, or one of
+// a rank they do not cover.
+func adjustable(ctx context.Context, a app.Application, tid tenancy.ID, actor, member string) error {
+	if actor == member {
+		return leaveaccount.ErrSelfDecision
+	}
+	ranks, err := a.Queries.Staff.Ranks(ctx, tid, []string{member})
+	if err != nil {
+		return err
+	}
+	rank, known := ranks[member]
+	if !known {
+		return errMemberNotFound
+	}
+	reach, err := authn.ResolveReach(ctx, a.Queries.Team, authn.ReachPerms{Company: permission.IdentityPermissions.People.Configure})
+	if err == nil && !reach.Covers(member, rank) {
+		err = errRankNotCovered
+	}
+	return err
+}
 
 func handleAdjustLeave(log *slog.Logger, a app.Application) http.Handler {
 	return handle(func(w http.ResponseWriter, r *http.Request, tid tenancy.ID) {
@@ -592,15 +616,19 @@ func handleAdjustLeave(log *slog.Logger, a app.Application) http.Handler {
 			writeFieldError(w, "year", "out_of_range")
 			return
 		}
-		ranks, err := a.Queries.Staff.Ranks(r.Context(), tid, []string{member})
-		if _, known := ranks[member]; err == nil && !known {
-			err = errMemberNotFound
-		}
+		err := adjustable(r.Context(), a, tid, actor, member)
 		if err == nil {
 			err = a.Commands.AdjustLeave.Handle(r.Context(), command.AdjustLeaveCommand{
 				TenantID: tid, Member: member, TypeID: leavetype.ID(typeID), Year: req.Year,
 				HalfDays: req.HalfDays, Reason: req.Reason, By: actor,
 			})
+		}
+		// The write stands, so a caller who may not read the balances gets no body.
+		if err == nil {
+			if reached, rerr := leaveReaches(r.Context(), a, tid, member); rerr != nil || !reached {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 		httpanswer.Answer(w, r, httpanswer.Mutation[LeaveBalancesResponse]{
 			Log: log, What: "read leave balances after write", Status: http.StatusOK, Err: err,
@@ -693,6 +721,7 @@ func leaveProblem(err error) (problem, bool) {
 		{leaveaccount.ErrInsufficientBalance, problem{http.StatusConflict, ErrCodeInsufficientBalance, "not enough balance"}},
 		{leaveaccount.ErrNotPending, problem{http.StatusConflict, ErrCodeRequestNotPending, "the request is already decided"}},
 		{leaveaccount.ErrLeaveStarted, problem{http.StatusConflict, ErrCodeLeaveStarted, "the leave has already started"}},
+		{errRankNotCovered, problem{http.StatusForbidden, "forbidden", "member is not below the caller"}},
 		{leaveaccount.ErrSelfDecision, problem{http.StatusForbidden, ErrCodeSelfDecision, "nobody decides their own request"}},
 		{leaveaccount.ErrHalfDayNotAllowed, problem{http.StatusUnprocessableEntity, ErrCodeHalfDayNotAllowed, "this leave type allows no half days"}},
 		{leaveaccount.ErrCrossesLeaveYear, problem{http.StatusUnprocessableEntity, ErrCodeCrossesLeaveYear, "apply for each leave year separately"}},

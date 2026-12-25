@@ -45,7 +45,7 @@ CREATE TABLE people.leave_entries
     reason           text        NOT NULL DEFAULT '',
     by_membership_id uuid,
     at               timestamptz NOT NULL,
-    CONSTRAINT leave_entries_kind CHECK (kind IN ('grant', 'carry_forward', 'adjustment'))
+    CONSTRAINT leave_entries_kind CHECK (kind IN ('grant', 'carry_forward', 'carry_out', 'adjustment'))
 );
 CREATE INDEX idx_leave_entries_account ON people.leave_entries (tenant_id, account_id);
 CREATE UNIQUE INDEX uq_leave_entries_credit ON people.leave_entries (account_id, leave_type_id, kind) WHERE kind <> 'adjustment';

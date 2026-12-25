@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/people/domain/leaveaccount"
 	"github.com/leadkart/leadkart-go/internal/people/domain/leavetype"
@@ -28,14 +29,15 @@ type GrantLeaveCommand struct {
 type GrantLeaveHandler struct {
 	d    Leave
 	read LeaveAccountLister
+	tx   pg.TenantUnitOfWork
 }
 
 // NewGrantLeaveHandler wires the handler.
-func NewGrantLeaveHandler(d Leave, read LeaveAccountLister) GrantLeaveHandler {
-	if read == nil {
-		panic("command: NewGrantLeaveHandler accounts required")
+func NewGrantLeaveHandler(d Leave, read LeaveAccountLister, tx pg.TenantUnitOfWork) GrantLeaveHandler {
+	if read == nil || tx == nil {
+		panic("command: NewGrantLeaveHandler accounts and tx required")
 	}
-	return GrantLeaveHandler{d: d.check(), read: read}
+	return GrantLeaveHandler{d: d.check(), read: read, tx: tx}
 }
 
 type credit struct {
@@ -76,18 +78,60 @@ func (h GrantLeaveHandler) Handle(ctx context.Context, cmd GrantLeaveCommand) er
 	for _, m := range members {
 		registered := expiry.BusinessDay(cmd.Members[m], h.d.Offset)
 		var due []credit
+		var carry []*leavetype.Type
 		for _, t := range types {
 			s := t.Snapshot()
 			due = append(due, credit{s.ID, leaveaccount.Grant, leaveaccount.ProRataHalfDays(s.YearlyQuotaHalfDays, start, registered)})
-			if p := previous[m]; p != nil {
-				due = append(due, credit{s.ID, leaveaccount.CarryForward, min(p.Balance(s.ID).AvailableHalfDays, s.CarryForwardMaxHalfDays)})
+			if p := previous[m]; p != nil && carriable(p, s) > 0 &&
+				(current[m] == nil || current[m].Balance(s.ID).CarriedHalfDays == 0) {
+				carry = append(carry, t)
 			}
 		}
-		if err := h.book(ctx, cmd.TenantID, m, year, current[m], due); err != nil {
+		if err := h.settle(ctx, cmd.TenantID, m, year, current[m], due, carry); err != nil {
 			return fmt.Errorf("grant leave: member %s: %w", m, err)
 		}
 	}
 	return nil
+}
+
+// carriable is what may still leave the year: days held by pending requests stay.
+func carriable(p *leaveaccount.Account, s leavetype.Snapshot) int {
+	b := p.Balance(s.ID)
+	return min(b.AvailableHalfDays-b.PendingHalfDays, s.CarryForwardMaxHalfDays)
+}
+
+// settle books the member's year. A carry forward is taken off last year in the same transaction, so
+// the days cannot be spent in both; last year is locked before this one.
+//
+// shortcut: each type carries once, days freed on last year afterwards stay there; top up when
+// companies ask.
+func (h GrantLeaveHandler) settle(ctx context.Context, tenantID tenancy.ID, member string, year int,
+	seen *leaveaccount.Account, due []credit, carry []*leavetype.Type,
+) error {
+	if len(carry) == 0 {
+		return h.book(ctx, tenantID, member, year, seen, due)
+	}
+	return h.tx.WithinTenantTx(ctx, tenantID, func(ctx context.Context) error {
+		var all []credit
+		err := h.d.Accounts.UpdateByKeys(ctx, tenantID, member, year-1, leaveaccount.ID(h.d.NewID()),
+			func(p *leaveaccount.Account) (bool, error) {
+				all = slices.Clone(due)
+				booked := false
+				for _, t := range carry {
+					s := t.Snapshot()
+					n := carriable(p, s)
+					if p.Credit(leaveaccount.EntryID(h.d.NewID()), s.ID, leaveaccount.CarryOut, n, h.d.Now()) {
+						all = append(all, credit{s.ID, leaveaccount.CarryForward, n})
+						booked = true
+					}
+				}
+				return booked, nil
+			})
+		if err != nil {
+			return fmt.Errorf("carry out: %w", err)
+		}
+		return h.book(ctx, tenantID, member, year, seen, all)
+	})
 }
 
 // book writes only when something is still owed, so the daily run locks no settled account.

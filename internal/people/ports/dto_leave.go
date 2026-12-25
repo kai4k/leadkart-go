@@ -124,13 +124,14 @@ type LeaveRequestDto struct {
 
 // LeaveBalanceDto is a member's standing in one type for one leave year.
 type LeaveBalanceDto struct {
-	LeaveTypeID       string `json:"leave_type_id"`
-	GrantedHalfDays   int    `json:"granted_half_days"`
-	CarriedHalfDays   int    `json:"carried_half_days"`
-	AdjustedHalfDays  int    `json:"adjusted_half_days"`
-	TakenHalfDays     int    `json:"taken_half_days"`
-	PendingHalfDays   int    `json:"pending_half_days"`
-	AvailableHalfDays int    `json:"available_half_days"`
+	LeaveTypeID        string `json:"leave_type_id"`
+	GrantedHalfDays    int    `json:"granted_half_days"`
+	CarriedHalfDays    int    `json:"carried_half_days"`
+	CarriedOutHalfDays int    `json:"carried_out_half_days"`
+	AdjustedHalfDays   int    `json:"adjusted_half_days"`
+	TakenHalfDays      int    `json:"taken_half_days"`
+	PendingHalfDays    int    `json:"pending_half_days"`
+	AvailableHalfDays  int    `json:"available_half_days"`
 }
 
 // LeaveRequestDetailDto adds the requester's balance of the type and who else is off then.

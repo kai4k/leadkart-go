@@ -103,6 +103,13 @@ func TestAccount_CreditOnce(t *testing.T) {
 	require.Equal(t, 28, a.Balance("cl").AvailableHalfDays)
 }
 
+func TestAccount_NobodyAdjustsTheirOwnBalance(t *testing.T) {
+	t.Parallel()
+	a := granted(t, 4)
+	require.ErrorIs(t, a.Adjust("e", "cl", 2, "extra", "m", now), ErrSelfDecision)
+	require.NoError(t, a.Adjust("e", "cl", 2, "extra", "boss", now))
+}
+
 func TestCount(t *testing.T) {
 	t.Parallel()
 	cal := workdaypolicy.Calendar{Policy: workdaypolicy.Defaults(), Holidays: map[string]string{"2026-07-07": "Fair"}}

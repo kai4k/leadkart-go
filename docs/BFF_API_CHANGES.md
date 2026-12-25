@@ -16,6 +16,8 @@ All under `/api/v1/people/`; amounts are half days; every write takes `X-Command
 - New: `GET|POST leave-types`, `PATCH leave-types/{id}`, `POST .../{id}/deactivate|reactivate`; `GET leave-previews`; `GET|POST leave-requests`, `GET .../{id}`, `POST .../{id}/approve|reject|cancel` (`{reason}` on reject and cancel); `GET leave-balances`, `POST leave-adjustments`, `GET leave-balance-registers`.
 - Codes: `insufficient_balance`, `leave_overlaps`, `request_not_pending`, `leave_started`, `leave_type_inactive`, `leave_type_code_taken`, `leave_type_name_taken` (409), `leave_request_not_found`, `leave_type_not_found` (404), `self_decision` (403), `half_day_not_allowed`, `crosses_leave_year`, `no_working_days` (422).
 - Changed: `GET|PATCH workday-rules` add `leave_year_start_month` (1-12, default 4).
+- Balances carry `carried_out_half_days`. `POST leave-adjustments` refuses the caller's own balance (403 `self_decision`) and a rank they do not cover (403 `forbidden`), and answers 204 when the caller may not read the member's leave.
+- Attendance registers and month summaries send `leave_type_code` only for the caller and members whose leave they may read.
 
 ## People attendance (PBI-29)
 

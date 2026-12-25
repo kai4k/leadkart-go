@@ -56,6 +56,8 @@ const (
 	Grant        Kind = "grant"
 	CarryForward Kind = "carry_forward"
 	Adjustment   Kind = "adjustment"
+	// CarryOut takes off a year what its next year's CarryForward brought over.
+	CarryOut Kind = "carry_out"
 )
 
 const (
@@ -149,13 +151,14 @@ type Entry struct {
 
 // Balance is one type's standing. Available is not reduced by pending requests.
 type Balance struct {
-	TypeID            leavetype.ID
-	GrantedHalfDays   int
-	CarriedHalfDays   int
-	AdjustedHalfDays  int
-	TakenHalfDays     int
-	PendingHalfDays   int
-	AvailableHalfDays int
+	TypeID             leavetype.ID
+	GrantedHalfDays    int
+	CarriedHalfDays    int
+	CarriedOutHalfDays int
+	AdjustedHalfDays   int
+	TakenHalfDays      int
+	PendingHalfDays    int
+	AvailableHalfDays  int
 }
 
 // Snapshot is the stored form.
@@ -215,6 +218,8 @@ func (a *Account) Balance(typeID leavetype.ID) Balance {
 			b.CarriedHalfDays += e.HalfDays
 		case Adjustment:
 			b.AdjustedHalfDays += e.HalfDays
+		case CarryOut:
+			b.CarriedOutHalfDays += e.HalfDays
 		}
 	}
 	for _, r := range a.s.Requests {
@@ -229,7 +234,7 @@ func (a *Account) Balance(typeID leavetype.ID) Balance {
 		case Rejected, Cancelled:
 		}
 	}
-	b.AvailableHalfDays = b.GrantedHalfDays + b.CarriedHalfDays + b.AdjustedHalfDays - b.TakenHalfDays
+	b.AvailableHalfDays = b.GrantedHalfDays + b.CarriedHalfDays + b.AdjustedHalfDays - b.CarriedOutHalfDays - b.TakenHalfDays
 	return b
 }
 
@@ -382,6 +387,9 @@ func (a *Account) request(id RequestID) *Request {
 
 // Adjust moves a balance by hand, with its reason.
 func (a *Account) Adjust(id EntryID, typeID leavetype.ID, halfDays int, reason, by string, now time.Time) error {
+	if by == a.s.Member {
+		return ErrSelfDecision
+	}
 	reason, err := requiredReason(reason)
 	if err != nil {
 		return err
@@ -399,7 +407,7 @@ func (a *Account) Adjust(id EntryID, typeID leavetype.ID, halfDays int, reason, 
 	return nil
 }
 
-// Credit books a yearly grant or carry forward, once per type and kind; it reports whether it did.
+// Credit books a yearly grant, carry forward or carry out, once per type and kind; it reports whether it did.
 func (a *Account) Credit(id EntryID, typeID leavetype.ID, kind Kind, halfDays int, now time.Time) bool {
 	if halfDays <= 0 || kind == Adjustment || slices.ContainsFunc(a.s.Entries, func(e Entry) bool {
 		return e.TypeID == typeID && e.Kind == kind
@@ -407,9 +415,13 @@ func (a *Account) Credit(id EntryID, typeID leavetype.ID, kind Kind, halfDays in
 		return false
 	}
 	a.s.Entries = append(a.s.Entries, Entry{ID: id, TypeID: typeID, Kind: kind, HalfDays: halfDays, At: now.UTC()})
+	moved := halfDays
+	if kind == CarryOut {
+		moved = -halfDays
+	}
 	a.recordEvent(Granted{
 		TenantID: a.s.TenantID, Member: a.s.Member, TypeID: typeID, Year: a.s.Year,
-		Kind: kind, HalfDays: halfDays, At: now.UTC(),
+		Kind: kind, HalfDays: moved, At: now.UTC(),
 	})
 	return true
 }
