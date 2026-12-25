@@ -43,7 +43,13 @@ func TestComponent_Review_IsHiddenUntilSharedAndNeverOnesOwn(t *testing.T) {
 	one := "reviews/" + do("manager", http.MethodPost, "reviews", body, http.StatusCreated)["id"].(string)
 	do("rep", http.MethodGet, one, "", http.StatusNotFound)
 	do("peer", http.MethodGet, one, "", http.StatusNotFound)
+	// Another's draft is hidden from someone whose reach covers the member.
+	do("owner", http.MethodGet, one, "", http.StatusNotFound)
+	do("owner", http.MethodPost, one+"/share", "", http.StatusNotFound)
+	require.Empty(t, do("owner", http.MethodGet, "reviews?box=team", "", http.StatusOK)["items"])
+	require.Len(t, do("manager", http.MethodGet, "reviews?box=team", "", http.StatusOK)["items"], 1)
 	do("manager", http.MethodPost, one+"/share", "", http.StatusOK)
+	require.Equal(t, ports.ErrCodeNotReviewer, do("owner", http.MethodPatch, one, `{"rating":1}`, http.StatusForbidden)["error"])
 	do("rep", http.MethodGet, one, "", http.StatusOK)
 	require.Len(t, do("rep", http.MethodGet, "reviews", "", http.StatusOK)["items"], 1)
 	require.Empty(t, do("peer", http.MethodGet, "reviews", "", http.StatusOK)["items"])

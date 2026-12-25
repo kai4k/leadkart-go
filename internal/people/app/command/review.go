@@ -65,12 +65,16 @@ func NewEditReviewHandler(repo perfreview.Repository, now func() time.Time, newI
 type EditReviewCommand struct {
 	TenantID tenancy.ID
 	ID       perfreview.ID
+	Actor    string
 	Content  perfreview.Content
 }
 
 // Handle changes an unacknowledged review.
 func (h EditReviewHandler) Handle(ctx context.Context, cmd EditReviewCommand) error {
 	err := h.d.repo.UpdateByID(ctx, cmd.TenantID, cmd.ID, func(x *perfreview.Review) (bool, error) {
+		if err := x.WritableBy(cmd.Actor); err != nil {
+			return false, err
+		}
 		return true, x.Edit(cmd.Content, h.d.now())
 	})
 	if err != nil {
@@ -91,11 +95,15 @@ func NewShareReviewHandler(repo perfreview.Repository, now func() time.Time, new
 type ShareReviewCommand struct {
 	TenantID tenancy.ID
 	ID       perfreview.ID
+	Actor    string
 }
 
 // Handle is a no-op on a review already shared.
 func (h ShareReviewHandler) Handle(ctx context.Context, cmd ShareReviewCommand) error {
 	err := h.d.repo.UpdateByID(ctx, cmd.TenantID, cmd.ID, func(x *perfreview.Review) (bool, error) {
+		if err := x.WritableBy(cmd.Actor); err != nil {
+			return false, err
+		}
 		return x.Share(h.d.now())
 	})
 	if err != nil {

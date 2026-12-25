@@ -33,13 +33,13 @@ type ReviewReadModel interface {
 
 // ListReviewsQuery is one page of reviews; a nil Members means everyone's, a zero Month every month.
 type ListReviewsQuery struct {
-	TenantID   tenancy.ID
-	Members    []string
-	SharedOnly bool // drafts hidden
-	State      perfreview.State
-	Month      time.Time
-	Cursor     pagination.Cursor
-	PageSize   int
+	TenantID tenancy.ID
+	Members  []string
+	Viewer   string // drafts show only to their reviewer
+	State    perfreview.State
+	Month    time.Time
+	Cursor   pagination.Cursor
+	PageSize int
 }
 
 // GetReviewQuery names one review.

@@ -25,7 +25,7 @@ SELECT id, tenant_id, membership_id, period_month, reviewer_membership_id, ratin
 FROM people.performance_reviews
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('members')::uuid[] IS NULL OR membership_id = ANY (sqlc.narg('members')::uuid[]))
-  AND (NOT sqlc.arg('shared_only')::boolean OR state <> 'draft')
+  AND (state <> 'draft' OR reviewer_membership_id = sqlc.narg('viewer')::uuid)
   AND (sqlc.narg('state')::text IS NULL OR state = sqlc.narg('state')::text)
   AND (sqlc.narg('month')::date IS NULL OR period_month = sqlc.narg('month')::date)
   AND (sqlc.narg('after_month')::date IS NULL

@@ -94,10 +94,27 @@ func (h CreateSeriesHandler) Handle(ctx context.Context, cmd CreateSeriesCommand
 	return s.ID(), nil
 }
 
+// SeriesWriter is who asks to change a series. MayReassign says whether they hold the reassign permission
+// over an assignee; nil when they do not.
+type SeriesWriter struct {
+	Actor       string
+	MayReassign func(assignee string) bool
+}
+
+// check refuses the assignee among others: they must not rewrite the review rules of their own work.
+func (w SeriesWriter) check(s *taskseries.Series) error {
+	assignee := s.Definition().AssigneeID
+	if w.Actor == s.CreatedBy() || (w.Actor != assignee && w.MayReassign != nil && w.MayReassign(assignee)) {
+		return nil
+	}
+	return ErrNotSeriesManager
+}
+
 // ChangeSeriesCommand edits a series; Edit applies the fields the caller sent to the stored definition.
 type ChangeSeriesCommand struct {
 	TenantID tenancy.ID
 	SeriesID taskseries.ID
+	Writer   SeriesWriter
 	Edit     func(taskseries.Definition) taskseries.Definition
 }
 
@@ -126,6 +143,9 @@ func (h ChangeSeriesHandler) Handle(ctx context.Context, cmd ChangeSeriesCommand
 		return err
 	}
 	return h.deps.Repo.UpdateByID(ctx, cmd.TenantID, cmd.SeriesID, func(s *taskseries.Series) (bool, error) {
+		if err := cmd.Writer.check(s); err != nil {
+			return false, err
+		}
 		return true, s.Change(def, day)
 	})
 }
@@ -134,7 +154,7 @@ func (h ChangeSeriesHandler) Handle(ctx context.Context, cmd ChangeSeriesCommand
 type SetSeriesActiveCommand struct {
 	TenantID tenancy.ID
 	SeriesID taskseries.ID
-	Actor    string
+	Writer   SeriesWriter
 	Active   bool
 }
 
@@ -154,10 +174,13 @@ func (h SetSeriesActiveHandler) Handle(ctx context.Context, cmd SetSeriesActiveC
 		return err
 	}
 	return h.deps.Repo.UpdateByID(ctx, cmd.TenantID, cmd.SeriesID, func(s *taskseries.Series) (bool, error) {
-		if cmd.Active {
-			return s.Resume(cmd.Actor, h.deps.Now(), day), nil
+		if err := cmd.Writer.check(s); err != nil {
+			return false, err
 		}
-		return s.Pause(cmd.Actor, h.deps.Now()), nil
+		if cmd.Active {
+			return s.Resume(cmd.Writer.Actor, h.deps.Now(), day), nil
+		}
+		return s.Pause(cmd.Writer.Actor, h.deps.Now()), nil
 	})
 }
 

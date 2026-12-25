@@ -58,6 +58,8 @@ func answerReviewError(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeReviewAcknowledged, "an acknowledged review cannot be changed")
 	case errors.Is(err, perfreview.ErrPeriodInFuture):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePeriodInFuture, "a month that has not started cannot be reviewed")
+	case errors.Is(err, perfreview.ErrNotReviewer):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeNotReviewer, "only its reviewer changes a review")
 	case errors.Is(err, perfreview.ErrSelfDecision):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSelfDecision, "nobody writes their own review")
 	default:
@@ -113,10 +115,11 @@ func loadReview(ctx context.Context, a app.Application, tid tenancy.ID, id perfr
 	if err != nil {
 		return s, err
 	}
-	if own, ok := authn.CanonicalID(authn.ActorMembershipID(ctx)); ok && own == s.Member {
-		if s.State == perfreview.Draft {
-			return s, perfreview.ErrNotFound
-		}
+	viewer, ok := authn.CanonicalID(authn.ActorMembershipID(ctx))
+	if s.HiddenFrom(viewer) {
+		return s, perfreview.ErrNotFound
+	}
+	if ok && viewer == s.Member {
 		return s, nil
 	}
 	scope, err := reviewScope(ctx, a)
@@ -229,7 +232,7 @@ func handleEditReview(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := writableReview(r.Context(), a, tid, actor, id)
 		if err == nil {
-			err = a.Commands.EditReview.Handle(r.Context(), command.EditReviewCommand{TenantID: tid, ID: id, Content: content(req)})
+			err = a.Commands.EditReview.Handle(r.Context(), command.EditReviewCommand{TenantID: tid, ID: id, Actor: actor, Content: content(req)})
 		}
 		answerReview(w, r, log, a, tid, id, "edit review", err)
 	})
@@ -247,7 +250,7 @@ func handleShareReview(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := writableReview(r.Context(), a, tid, actor, id)
 		if err == nil {
-			err = a.Commands.ShareReview.Handle(r.Context(), command.ShareReviewCommand{TenantID: tid, ID: id})
+			err = a.Commands.ShareReview.Handle(r.Context(), command.ShareReviewCommand{TenantID: tid, ID: id, Actor: actor})
 		}
 		answerReview(w, r, log, a, tid, id, "share review", err)
 	})
@@ -317,13 +320,14 @@ func handleListReviews(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		viewer, _ := authn.CanonicalID(authn.ActorMembershipID(r.Context()))
+		in.Viewer = viewer
 		switch q.Get("box") {
 		case "", "mine":
 			own, ok := callerMember(w, r)
 			if !ok {
 				return
 			}
-			in.Members, in.SharedOnly = []string{own}, true
+			in.Members = []string{own}
 		case "team":
 			in.Members, err = reviewScope(r.Context(), a)
 			if err != nil {
@@ -396,7 +400,8 @@ func handleReviewBoard(log *slog.Logger, a app.Application) http.Handler {
 		out := ReviewBoardResponse{Month: month.Format(monthLayout), Items: make([]ReviewBoardRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, row := range page.Items {
 			dto := ReviewBoardRowDto{Member: memberDto(row.Member), State: row.State()}
-			if row.Review != nil {
+			// another's draft still counts as started, but says nothing more
+			if row.Review != nil && !row.Review.HiddenFrom(self) {
 				dto.ReviewID, dto.Rating = string(row.Review.ID), row.Review.Content.Rating
 			}
 			out.Items = append(out.Items, dto)

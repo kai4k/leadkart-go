@@ -8755,6 +8755,7 @@ paths:
       summary: Change a recurring task
       description: |
         An absent field is left as it is. Tasks already raised do not change. 404 `series_not_found`.
+        Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
       parameters:
         - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -8784,6 +8785,8 @@ paths:
     post:
       tags: [tasks]
       summary: Pause a recurring task
+      description: |
+        Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
       parameters:
         - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -8808,6 +8811,8 @@ paths:
     post:
       tags: [tasks]
       summary: Resume a recurring task from the current business day
+      description: |
+        Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
       parameters:
         - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -16017,7 +16022,7 @@ paths:
       summary: Monthly reviews (cursor-paginated)
       x-list-key: people.reviews
       description: |
-        `box`: `mine` (default) is the caller's own shared reviews, `team` is the read scope without the caller.
+        `box`: `mine` (default) is the caller's own shared reviews, `team` is the read scope without the caller. A draft is listed only for its reviewer.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -16058,6 +16063,8 @@ paths:
     get:
       tags: [people]
       summary: Members and their review of one month (cursor-paginated)
+      description: |
+        Another reviewer's draft shows `state: draft` without `review_id` or `rating`.
       x-list-key: people.review_board
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
@@ -16079,7 +16086,7 @@ paths:
       tags: [people]
       summary: One review
       description: |
-        The member sees it once shared, without `manager_note`.
+        The member sees it once shared, without `manager_note`. A draft is 404 to everyone but its reviewer.
       parameters:
         - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
@@ -16093,6 +16100,8 @@ paths:
     patch:
       tags: [people]
       summary: Change a review's content
+      description: |
+        Only its reviewer (403 `not_reviewer`; another's draft is 404).
       parameters:
         - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
@@ -16114,6 +16123,8 @@ paths:
     post:
       tags: [people]
       summary: Share a review with its member
+      description: |
+        Only its reviewer (403 `not_reviewer`; another's draft is 404).
       parameters:
         - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
