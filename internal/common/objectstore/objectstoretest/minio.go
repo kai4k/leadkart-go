@@ -5,6 +5,7 @@ package objectstoretest
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -66,17 +67,21 @@ func Start(t *testing.T) Service {
 // returns the store over it and the bucket's name: prefix plus a random suffix.
 func (s Service) Bucket(t *testing.T, prefix string, mode minio.RetentionMode, years uint) (*objectstore.S3, string) {
 	t.Helper()
-	name := prefix + "-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-	if err := s.Admin.MakeBucket(s.Ctx, name, minio.MakeBucketOptions{ObjectLocking: mode != ""}); err != nil {
-		t.Fatalf("make bucket: %v", err)
+	var name string
+	var err error
+	// MinIO has refused Object Lock on a bucket it had just made with it (seen once in CI, soon after start),
+	// so a failed attempt starts again on a new bucket.
+	for range 3 {
+		name = prefix + "-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+		if err = s.makeBucket(name, mode, years); err == nil {
+			break
+		}
+		t.Logf("bucket %s: %v", name, err)
+	}
+	if err != nil {
+		t.Fatalf("bucket: %v", err)
 	}
 	t.Cleanup(func() { s.remove(context.WithoutCancel(s.Ctx), name) })
-	if mode != "" {
-		unit := minio.Years
-		if err := s.Admin.SetObjectLockConfig(s.Ctx, name, &mode, &years, &unit); err != nil {
-			t.Fatalf("set object lock: %v", err)
-		}
-	}
 	cfg := s.cfg
 	cfg.Bucket = name
 	store, err := objectstore.NewS3(cfg)
@@ -84,6 +89,20 @@ func (s Service) Bucket(t *testing.T, prefix string, mode minio.RetentionMode, y
 		t.Fatalf("store: %v", err)
 	}
 	return store, name
+}
+
+func (s Service) makeBucket(name string, mode minio.RetentionMode, years uint) error {
+	if err := s.Admin.MakeBucket(s.Ctx, name, minio.MakeBucketOptions{ObjectLocking: mode != ""}); err != nil {
+		return fmt.Errorf("make bucket: %w", err)
+	}
+	if mode == "" {
+		return nil
+	}
+	unit := minio.Years
+	if err := s.Admin.SetObjectLockConfig(s.Ctx, name, &mode, &years, &unit); err != nil {
+		return fmt.Errorf("set object lock: %w", err)
+	}
+	return nil
 }
 
 // remove empties and drops a bucket, as far as the store allows.
