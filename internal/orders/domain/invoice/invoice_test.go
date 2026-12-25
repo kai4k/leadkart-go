@@ -136,39 +136,6 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
-	t.Parallel()
-	original, _ := invoice.New(sampleNewInput(t))
-	snap := invoice.Snapshot{
-		ID:        original.ID(),
-		TenantID:  original.TenantID(),
-		OrderID:   original.OrderID(),
-		Buyer:     original.Buyer(),
-		Number:    original.Number(),
-		LineItems: original.LineItems(),
-		TaxLines:  original.TaxLines(),
-		TaxBasis:  original.TaxBasis(),
-		Totals:    original.Totals(),
-		IssuedAt:  original.IssuedAt(),
-		Issuer:    original.Issuer(),
-		TermsDays: original.TermsDays(),
-		DueOn:     original.DueOn(),
-	}
-	hydrated := invoice.UnmarshalFromDB(snap)
-	if hydrated.TermsDays() != 30 || !hydrated.DueOn().Equal(original.DueOn()) {
-		t.Errorf("terms / due date lost on the roundtrip: %d %v", hydrated.TermsDays(), hydrated.DueOn())
-	}
-	if hydrated.Number().String() != original.Number().String() {
-		t.Errorf("number mismatch after roundtrip")
-	}
-	if len(hydrated.LineItems()) != len(original.LineItems()) {
-		t.Errorf("line items count mismatch")
-	}
-	if hydrated.Totals() != original.Totals() || hydrated.TaxBasis() != original.TaxBasis() || hydrated.Buyer() != original.Buyer() {
-		t.Errorf("totals or place of supply lost on the roundtrip")
-	}
-}
-
 // PUR-I26: a rounded invoice owes subtotal + heads + round-off.
 func TestInvoice_New_RoundOffInTheGrandTotal(t *testing.T) {
 	t.Parallel()

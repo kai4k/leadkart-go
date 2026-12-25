@@ -7,12 +7,11 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	tasksjobs "github.com/leadkart/leadkart-go/internal/tasks/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	taskssubscribers "github.com/leadkart/leadkart-go/internal/tasks/ports/subscribers"
+	tasksservice "github.com/leadkart/leadkart-go/internal/tasks/service"
 )
 
 // wireTasks wires Tasks' subscribers and its overdue scan. Writes ride the shared common.outbox; the
@@ -22,23 +21,14 @@ import (
 func wireTasks(deps hostDeps, workers *river.Workers, handover *taskssubscribers.MemberHandoverSubscriber) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	tasksRepo := tasksadapters.NewWorkItemRepository(pool, tx)
-	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
-	tasksAutoComplete := taskscommand.NewAutoCompleteBySourceHandler(tasksRepo, time.Now)
 	tasksMarkOverdue := taskscommand.NewMarkOverdueHandler(tasksRepo, time.Now)
-	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
-	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
-	// A Section 138 bounce asks the member who recorded it for the demand notice; a served notice
-	// opens the payment window (orders.cheque_bounced.v1, orders.cheque_notice_sent.v1).
-	tasksChequeSub := taskssubscribers.NewChequeSubscriber(taskscommand.NewAutoCreateChequeFollowUpHandler(tasksRepo, time.Now, newWorkItemID), tasksAutoComplete)
 
 	// Tasks module river job (Phase C.2 — BRD §6.8): the overdue scan. Finished work items are kept.
 	if err := river.AddWorkerSafely(workers, tasksjobs.NewOverdueScanWorker(tasksRepo, tasksMarkOverdue, logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register tasks overdue scan worker: %w", err)
 	}
-	handlers := taskssubscribers.Handlers(tasksLeadAssignedSub, handover)
-	handlers = append(handlers, taskssubscribers.ChequeHandlers(tasksChequeSub)...)
 	return moduleWiring{
-		handlers: handlers,
+		handlers: tasksservice.NewEventHandlers(pool, tx, handover, logger),
 		periodics: []*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(tasksjobs.OverdueScanInterval),

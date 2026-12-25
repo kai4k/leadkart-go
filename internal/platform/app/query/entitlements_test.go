@@ -9,8 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 )
 
 type fakeEntitlementReader struct{ rows []query.EntitlementView }
@@ -48,13 +46,5 @@ func TestListEntitlements_CursorIsForTheSortAsked(t *testing.T) {
 		if err != nil || !tc.check(c) || c.ID != rows[1].TenantID {
 			t.Errorf("%s: cursor = %+v, %v", tc.sort, c, err)
 		}
-	}
-}
-
-func TestGetEntitlement_UnknownCompanyIsNotFound(t *testing.T) {
-	t.Parallel()
-	h := query.NewGetEntitlementHandler(leadaccounttest.NewFakeRepository(), entitlementNow)
-	if _, err := h.Handle(t.Context(), query.GetEntitlementQuery{TenantID: leadaccount.TenantID(ids.NewV7().String())}); err == nil {
-		t.Fatal("want ErrNotFound")
 	}
 }

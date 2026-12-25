@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -83,6 +84,28 @@ func TestReportingHistory_ReasonIsBoundedBeforeAnythingRuns(t *testing.T) {
 	}
 	if err := h.setMgr.Handle(t.Context(), command.AssignUserManagerCommand{TenantID: awTenant, MembershipID: exec.ID(), ManagerID: mgr.ID(), Reason: strings.Repeat("é", command.MaxReasonChars), Actor: w.adminActor(t)}); err != nil {
 		t.Errorf("a reason of exactly %d characters: %v", command.MaxReasonChars, err)
+	}
+}
+
+// The same bound guards the other three writers of the column, each under its own field name.
+func TestReportingHistory_ClearTransferAndCreateBoundTheReason(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", command.MaxReasonChars+1)
+	w := newTransferWorld(t, false)
+	admin := w.adminActor(t)
+	createH, _ := w.createUserHandler(t)
+	create := createUserCmd(t, faketest.New(t).Email("long"), admin)
+	create.ManagerID, create.ManagerReason = w.tl2.ID(), long
+	_, createErr := createH.Handle(t.Context(), create)
+	_, transferErr := w.h.Handle(t.Context(), command.TransferReportsCommand{TenantID: awTenant, FromMembershipID: w.leaver.ID(), NewManagerID: w.tl2.ID(), Reason: long, Actor: admin})
+	clearErr := w.handlers().clearMgr.Handle(t.Context(), command.RemoveUserManagerCommand{TenantID: awTenant, MembershipID: w.exec1.ID(), Reason: long, Actor: admin})
+	for field, err := range map[string]error{"manager_reason": createErr, "transfer reason": transferErr, "clear reason": clearErr} {
+		if _, ok := textlimit.Of(err); !ok {
+			t.Errorf("%s: err = %v, want a *textlimit.Error", field, err)
+		}
+	}
+	if got := w.history.All(); len(got) != 0 {
+		t.Errorf("history = %+v after refusals, want none", got)
 	}
 }
 

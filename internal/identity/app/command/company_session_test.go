@@ -1319,7 +1319,7 @@ func TestChangePassword_PolicyAndSizeBoundComeBeforeAnyHashing(t *testing.T) {
 }
 
 // Fix round item 1: a credential replacement ends the person's sessions in the
-// same unit of work. (Real-transaction behaviour: password_sessions_integration_test.go.)
+// same unit of work. (Row locks: adapters/session_locks_integration_test.go.)
 
 // seedFamilyIn is an active session of owner in company tid.
 func seedFamilyIn(t *testing.T, families *refreshtokentest.FakeRepository, owner person.ID, tid tenancy.ID) refreshtoken.FamilyID {

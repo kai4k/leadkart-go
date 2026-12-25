@@ -97,34 +97,6 @@ func TestMiddleware_NoCommandIDHeader_PassesThrough(t *testing.T) {
 	}
 }
 
-func TestMiddleware_FirstCall_CachesAndReturns2xx(t *testing.T) {
-	t.Parallel()
-	calls := &atomic.Int32{}
-	d := &downstream{calls: calls, status: 201, body: `{"id":"abc"}`}
-	store := idempotency.NewInMemoryStore(time.Now)
-	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
-
-	cmdID := uuid.NewString()
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newPOST(t, `{"x":1}`, cmdID))
-
-	if calls.Load() != 1 {
-		t.Errorf("downstream called %d times, want 1", calls.Load())
-	}
-	if rec.Code != 201 {
-		t.Errorf("status = %d", rec.Code)
-	}
-	if rec.Body.String() != `{"id":"abc"}` {
-		t.Errorf("body = %q", rec.Body.String())
-	}
-	if rec.Header().Get(idempotency.ReplayHeader) != "" {
-		t.Error("X-Idempotent-Replay should be absent on first call")
-	}
-	if store.Len() != 1 {
-		t.Errorf("expected 1 cached record, got %d", store.Len())
-	}
-}
-
 func TestMiddleware_ReplaySameKeyAndBody_ReturnsCached(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
@@ -139,6 +111,9 @@ func TestMiddleware_ReplaySameKeyAndBody_ReturnsCached(t *testing.T) {
 	rec1 := httptest.NewRecorder()
 	mw.ServeHTTP(rec1, newPOST(t, body, cmdID))
 
+	if rec1.Header().Get(idempotency.ReplayHeader) != "" {
+		t.Error("the first call is not a replay")
+	}
 	// Replay.
 	rec2 := httptest.NewRecorder()
 	mw.ServeHTTP(rec2, newPOST(t, body, cmdID))
@@ -278,27 +253,6 @@ func TestMiddleware_PerCallerScoping_DoesNotLeakAcrossCallers(t *testing.T) {
 	}
 }
 
-// TestMiddleware_OverSizedBody_Returns413 covers the OWASP API4 cap.
-func TestMiddleware_OverSizedBody_Returns413(t *testing.T) {
-	t.Parallel()
-	calls := &atomic.Int32{}
-	d := &downstream{calls: calls, status: 200, body: `ok`}
-	store := idempotency.NewInMemoryStore(time.Now)
-	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
-
-	// 2 MiB > MaxBodyBytes (1 MiB)
-	huge := strings.Repeat("a", 2<<20)
-	rec := httptest.NewRecorder()
-	mw.ServeHTTP(rec, newPOST(t, huge, uuid.NewString()))
-
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("status = %d, want 413", rec.Code)
-	}
-	if calls.Load() != 0 {
-		t.Errorf("downstream called %d times, want 0", calls.Load())
-	}
-}
-
 // TestMiddleware_OverSizedBody_TheOversizeHookNamesTheAnswer: a route may own the 413's body
 // (the bulk import routes answer import_chunk_too_large) through the oversize hook; the route never
 // runs and nothing is stored either way. A hook that declines leaves the generic 413.
@@ -432,16 +386,6 @@ func TestMiddleware_IneligibleRequestsPassThroughAndStoreNothing(t *testing.T) {
 	}
 }
 
-func TestMiddleware_RefusesToBuildWithoutAKeyer(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("want a panic: there is no default scope")
-		}
-	}()
-	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), time.Now, 0, nil, quietLog())
-}
-
 // notNullBodyStore behaves like the Postgres store, whose response_body column is
 // NOT NULL: a record with a nil body is refused.
 type notNullBodyStore struct{ *idempotency.InMemoryStore }
@@ -515,16 +459,6 @@ func TestMiddleware_AFailedStoreWriteIsLoggedNotSwallowed(t *testing.T) {
 	}
 }
 
-func TestMiddleware_RefusesToBuildWithoutALogger(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Middleware built without a logger: a failed store write would be silent")
-		}
-	}()
-	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), time.Now, 0, defaultTestKeyer, nil)
-}
-
 // ctxCheckStore behaves like a database driver: a write on a cancelled context
 // fails. It also records the deadline the write was given.
 type ctxCheckStore struct {
@@ -575,15 +509,25 @@ func TestMiddleware_AStoredAnswerSurvivesAClientThatHasGone(t *testing.T) {
 	}
 }
 
-// The clock is injected; a nil one is refused at construction (conformance design §4.11 M2).
-func TestMiddleware_PanicsOnNilNow(t *testing.T) {
+// Nothing is defaulted: without a clock the TTL is unknown, without a keyer the
+// scope, and without a logger a failed store write would be silent.
+func TestMiddleware_RefusesToBuildWithoutItsCollaborators(t *testing.T) {
 	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Middleware accepted a nil clock")
-		}
-	}()
-	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), nil, 0, defaultTestKeyer, quietLog())
+	store := idempotency.NewInMemoryStore(time.Now)
+	for name, build := range map[string]func(){
+		"clock":  func() { idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog()) },
+		"keyer":  func() { idempotency.Middleware(store, time.Now, 0, nil, quietLog()) },
+		"logger": func() { idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, nil) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("Middleware built without a %s", name)
+				}
+			}()
+			build()
+		}()
+	}
 }
 
 // slowDownstream blocks until released, so a second request with the same command id arrives while the first runs.

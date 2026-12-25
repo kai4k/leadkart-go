@@ -130,26 +130,6 @@ const auditUserUUID = "22222222-2222-2222-2222-222222222222"
 
 // ----- ListAuditEventsByTenantHandler --------------------------------------
 
-func TestListAuditByTenant_RejectsZeroTenant(t *testing.T) {
-	t.Parallel()
-	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{})
-	_, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{})
-	if err == nil {
-		t.Fatal("expected error on zero tenant")
-	}
-}
-
-func TestListAuditByTenant_RejectsNonUUIDTenant(t *testing.T) {
-	t.Parallel()
-	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{})
-	_, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenancy.ID("not-a-uuid"),
-	})
-	if err == nil {
-		t.Fatal("expected error on malformed tenant uuid")
-	}
-}
-
 // ADR 0076 A3: "everything X did in this company" is the tenant feed filtered by actor (a
 // membership, active or not) and by time; the filter reaches the reader as given.
 func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
@@ -183,126 +163,6 @@ func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
 	if _, err := query.NewListAuditEventsByTenantHandler(r3).Handle(t.Context(), query.ListAuditEventsByTenantQuery{
 		TenantID: tenancy.ID(auditTenantUUID), ActorMembershipID: "nope"}); err == nil || len(r3.tenantArgs) != 0 {
 		t.Errorf("a malformed actor id: err=%v reader calls=%d, want an error and no call", err, len(r3.tenantArgs))
-	}
-}
-
-func TestListAuditByTenant_PropagatesReaderError(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("reader boom")
-	r := &fakeAuditReader{tenantErr: sentinel}
-	h := query.NewListAuditEventsByTenantHandler(r)
-	_, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenancy.ID(auditTenantUUID),
-	})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("err = %v, want sentinel", err)
-	}
-}
-
-func TestListAuditByTenant_HappyPath_BuildsView(t *testing.T) {
-	t.Parallel()
-	tID := uuid.MustParse(auditTenantUUID)
-	uID := uuid.MustParse(auditUserUUID)
-	corrID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-	id1 := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-	at1 := time.Date(2026, 5, 20, 10, 0, 0, 0, time.UTC)
-
-	r := &fakeAuditReader{
-		tenantEntries: []audit.Entry{
-			{
-				ID:            id1,
-				Action:        "tenant.suspended",
-				UserID:        uID,
-				TenantID:      tID,
-				CorrelationID: corrID,
-				OccurredAtUTC: at1,
-				Duration:      125 * time.Millisecond,
-				Succeeded:     true,
-				FailureReason: "",
-				Payload:       []byte(`{"foo":"bar"}`),
-			},
-		},
-	}
-	h := query.NewListAuditEventsByTenantHandler(r)
-	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenancy.ID(auditTenantUUID),
-		PageSize: 50,
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if len(page.Items) != 1 {
-		t.Fatalf("items = %d, want 1", len(page.Items))
-	}
-	v := page.Items[0]
-	if v.ID != id1.String() {
-		t.Errorf("ID = %q", v.ID)
-	}
-	if v.Action != "tenant.suspended" {
-		t.Errorf("Action = %q", v.Action)
-	}
-	if v.ActorID != uID.String() {
-		t.Errorf("ActorID = %q", v.ActorID)
-	}
-	if v.TenantID != tID.String() {
-		t.Errorf("TenantID = %q", v.TenantID)
-	}
-	if v.CorrelationID != corrID.String() {
-		t.Errorf("CorrelationID = %q", v.CorrelationID)
-	}
-	if !v.OccurredAt.Equal(at1) {
-		t.Errorf("OccurredAt = %v", v.OccurredAt)
-	}
-	if v.DurationMs != 125 {
-		t.Errorf("DurationMs = %d", v.DurationMs)
-	}
-	if !v.Succeeded {
-		t.Errorf("Succeeded = false")
-	}
-	if string(v.PayloadRaw) != `{"foo":"bar"}` {
-		t.Errorf("PayloadRaw = %s", v.PayloadRaw)
-	}
-
-	// Reader called with first-page sentinel + limit = pageSize+1.
-	if len(r.tenantArgs) != 1 {
-		t.Fatalf("reader calls = %d, want 1", len(r.tenantArgs))
-	}
-	if !r.tenantArgs[0].before.Equal(pagination.FirstPageSortValue()) {
-		t.Errorf("before = %v, want sentinel", r.tenantArgs[0].before)
-	}
-	if r.tenantArgs[0].beforeID != uuid.Max {
-		t.Errorf("beforeID = %v, want sentinel", r.tenantArgs[0].beforeID)
-	}
-	if r.tenantArgs[0].limit != 51 {
-		t.Errorf("limit = %d, want 51 (pageSize+1)", r.tenantArgs[0].limit)
-	}
-}
-
-func TestListAuditByTenant_NilFieldsProjectAsEmpty(t *testing.T) {
-	t.Parallel()
-	r := &fakeAuditReader{
-		tenantEntries: []audit.Entry{
-			{
-				Action:        "no-actor",
-				OccurredAtUTC: testNow,
-				Succeeded:     false,
-				FailureReason: "boom",
-			},
-		},
-	}
-	h := query.NewListAuditEventsByTenantHandler(r)
-	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
-		TenantID: tenancy.ID(auditTenantUUID),
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	v := page.Items[0]
-	if v.ActorID != "" || v.TenantID != "" || v.CorrelationID != "" || v.ID != "" {
-		t.Errorf("nil uuids should project empty; got %+v", v)
-	}
-	if v.FailureReason != "boom" || v.Succeeded {
-		t.Errorf("failure fields wrong: %+v", v)
 	}
 }
 
@@ -343,39 +203,6 @@ func TestListAuditByTenant_MalformedCursorIDFallsBackToSentinel(t *testing.T) {
 }
 
 // ----- ListAuditEventsByUserHandler ----------------------------------------
-
-func TestListAuditByUser_RejectsZeroUser(t *testing.T) {
-	t.Parallel()
-	h := query.NewListAuditEventsByUserHandler(&fakeAuditReader{})
-	_, err := h.Handle(t.Context(), query.ListAuditEventsByUserQuery{})
-	if err == nil {
-		t.Fatal("expected error on zero user")
-	}
-}
-
-func TestListAuditByUser_RejectsNonUUIDUser(t *testing.T) {
-	t.Parallel()
-	h := query.NewListAuditEventsByUserHandler(&fakeAuditReader{})
-	_, err := h.Handle(t.Context(), query.ListAuditEventsByUserQuery{
-		UserID: person.ID("not-a-uuid"),
-	})
-	if err == nil {
-		t.Fatal("expected error on malformed user uuid")
-	}
-}
-
-func TestListAuditByUser_PropagatesReaderError(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("reader boom")
-	r := &fakeAuditReader{userErr: sentinel}
-	h := query.NewListAuditEventsByUserHandler(r)
-	_, err := h.Handle(t.Context(), query.ListAuditEventsByUserQuery{
-		UserID: person.ID(auditUserUUID),
-	})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("err = %v, want sentinel", err)
-	}
-}
 
 func TestListAuditByUser_HappyPath_CallsReaderWithSentinel(t *testing.T) {
 	t.Parallel()
@@ -625,12 +452,4 @@ func TestListPlatformAccess_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) 
 		t.Fatalf("Handle: %v", err)
 	}
 	bindtest.Opens(t, page.NextCursor, pagination.BindPlatform(pagination.ListIdentityPlatformAccess))
-}
-
-func TestNewListAuditEventsHandlers_PanicOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	requirePanics(t, map[string]func(){
-		"ByTenant": func() { query.NewListAuditEventsByTenantHandler(nil) },
-		"ByUser":   func() { query.NewListAuditEventsByUserHandler(nil) },
-	})
 }

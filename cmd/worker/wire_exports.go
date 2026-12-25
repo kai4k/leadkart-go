@@ -15,7 +15,7 @@ import (
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
 	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
-	exportssubscribers "github.com/leadkart/leadkart-go/internal/exports/ports/subscribers"
+	exportsservice "github.com/leadkart/leadkart-go/internal/exports/service"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	"github.com/leadkart/leadkart-go/internal/host/listregistry"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
@@ -37,7 +37,6 @@ func wireExportStore(cfg config.ObjectStoreConfig) (exportsjobs.FilePutter, erro
 
 func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	builds := exportsadapters.NewBuildEnqueuer()
-	requests := exportsadapters.NewExportRequestRepository(deps.Tx)
 	returns := purchasequery.NewItc04Handler(purchaseadapters.JobWorkReader{Reader: purchaseadapters.NewReader(deps.Pool, deps.Tx)},
 		bridges.NewPurchaseCompany(deps.Tx))
 	// the lists' own parsers read the stored asks, and they take only sealed list specs
@@ -53,16 +52,16 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
 		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
-	builders := exportsbuilders.From(files...)
-	if err := river.AddWorkerSafely(workers, exportsjobs.NewBuildWorker(requests, deps.ExportFiles, builders, deps.Now, deps.Log)); err != nil {
+	module := exportsservice.NewWorker(deps.Tx, deps.ExportFiles, builds, exportsbuilders.From(files...), deps.Now, deps.Log)
+	if err := river.AddWorkerSafely(workers, module.Build); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export build worker: %w", err)
 	}
-	if err := river.AddWorkerSafely(workers, exportsjobs.NewPurgeWorker(exportsadapters.NewExportRequestRepository(deps.Tx), deps.Now, deps.Log)); err != nil {
+	if err := river.AddWorkerSafely(workers, module.Purge); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export purge worker: %w", err)
 	}
 	return moduleWiring{
-		handlers:  exportssubscribers.Handlers(exportssubscribers.NewExportRequestedSubscriber(builds)),
-		periodics: []*river.PeriodicJob{exportsjobs.PeriodicJob()},
+		handlers:  module.Handlers,
+		periodics: module.Periodics,
 		bind:      func(c *jobs.Client) { builds.Bind(c) },
 	}, nil
 }

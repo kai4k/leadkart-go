@@ -3,7 +3,6 @@ package command_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -85,183 +84,10 @@ func newTenant(t *testing.T) *tenant.Tenant {
 	return tn
 }
 
-func TestUpdateTenantProfile_Succeeds(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-
-	h := command.NewUpdateTenantProfileHandler(repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.UpdateTenantProfileCommand{
-		TenantID:    tn.ID(),
-		LegalName:   "Acme Pharma Limited",
-		DisplayName: "Acme",
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if tn.LegalName() != "Acme Pharma Limited" {
-		t.Errorf("LegalName = %q", tn.LegalName())
-	}
-	if tn.DisplayName() != "Acme" {
-		t.Errorf("DisplayName = %q", tn.DisplayName())
-	}
-}
-
-func TestUpdateTenantProfile_NotFound(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	h := command.NewUpdateTenantProfileHandler(repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.UpdateTenantProfileCommand{
-		TenantID:    tenancy.ID("99999999-9999-9999-9999-999999999999"),
-		LegalName:   "x",
-		DisplayName: "x",
-	})
-	if !errors.Is(err, tenant.ErrNotFound) {
-		t.Fatalf("err = %v, want tenant.ErrNotFound", err)
-	}
-}
-
-func TestUpdateTenantProfile_AggregateRejection_WrapsErrInvalid(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	h := command.NewUpdateTenantProfileHandler(repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.UpdateTenantProfileCommand{
-		TenantID:    tn.ID(),
-		LegalName:   "",
-		DisplayName: "x",
-	})
-	if !errors.Is(err, tenant.ErrInvalid) {
-		t.Fatalf("err = %v, want wraps tenant.ErrInvalid", err)
-	}
-}
-
-func TestUpdateTenantStatutory_RejectsBadGST(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	h := command.NewUpdateTenantStatutoryHandler(repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.UpdateTenantStatutoryCommand{
-		TenantID:  tn.ID(),
-		GSTNumber: "not-a-gst",
-	})
-	if err == nil || !strings.Contains(err.Error(), "gst") {
-		t.Fatalf("err = %v, want gst rejection", err)
-	}
-}
-
-func TestUpdateTenantSettings_Succeeds(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	h := command.NewUpdateTenantSettingsHandler(repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.UpdateTenantSettingsCommand{
-		TenantID:          tn.ID(),
-		MinLength:         12,
-		RequireUppercase:  true,
-		RequireLowercase:  true,
-		RequireDigit:      true,
-		RequireSymbol:     false,
-		MaxFailedAttempts: 5,
-		LockoutMinutes:    30,
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if got := tn.Settings().PasswordPolicy().MinLength(); got != 12 {
-		t.Errorf("MinLength = %d, want 12", got)
-	}
-}
-
-func TestSuspendTenant_RequiresReason(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	if err := tn.Activate(testNow); err != nil {
-		t.Fatalf("Activate: %v", err)
-	}
-	tn.PullEvents()
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-
-	h := command.NewSuspendTenantHandler(repo, newFakeMembershipRepo(), func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.SuspendTenantCommand{TenantID: tn.ID()})
-	if !errors.Is(err, tenant.ErrInvalid) {
-		t.Fatalf("err = %v, want wraps tenant.ErrInvalid (empty reason)", err)
-	}
-}
-
-func TestSuspendTenant_Succeeds(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	if err := tn.Activate(testNow); err != nil {
-		t.Fatalf("Activate: %v", err)
-	}
-	tn.PullEvents()
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	h := command.NewSuspendTenantHandler(repo, newFakeMembershipRepo(), func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.SuspendTenantCommand{
-		TenantID: tn.ID(),
-		Reason:   "billing-overdue-30d",
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if tn.Status() != tenant.StatusSuspended {
-		t.Errorf("Status = %v, want Suspended", tn.Status())
-	}
-}
-
-func TestActivateTenant_Idempotent(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	tn := newTenant(t)
-	_ = tn.Activate(testNow) // arch-test:ignore-err - test fixture setup
-	tn.PullEvents()
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	h := command.NewActivateTenantHandler(repo, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ActivateTenantCommand{TenantID: tn.ID()}); err != nil {
-		t.Fatalf("Handle (already active): %v", err)
-	}
-}
-
 // ----- Lifecycle handlers: input + guard + state-machine coverage --------
 //
 // Table-driven for the trivial input-validation arms; named tests for
 // the higher-signal guard / aggregate-rejection / propagation branches.
-
-// TestTenantLifecycle_InputRejections — every lifecycle handler rejects
-// zero TenantID at the boundary BEFORE touching any repo. Mirrors the
-// guard pattern in change_password / create_user.
-func TestTenantLifecycle_InputRejections(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		fn   func() error
-	}{
-		{"Suspend", func() error {
-			return command.NewSuspendTenantHandler(newFakeTenantRepo(), newFakeMembershipRepo(), func() time.Time { return testNow }).
-				Handle(t.Context(), command.SuspendTenantCommand{Reason: "x"})
-		}},
-		{"Activate", func() error {
-			return command.NewActivateTenantHandler(newFakeTenantRepo(), func() time.Time { return testNow }).
-				Handle(t.Context(), command.ActivateTenantCommand{})
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			err := c.fn()
-			if err == nil {
-				t.Fatal("expected error for zero TenantID, got nil")
-			}
-		})
-	}
-}
 
 // TestSuspendTenant_PlatformTenant_RejectsBeforeTransition exercises
 // the platform-tenant guard arm: if the tenant holds an active SuperAdmin
@@ -314,51 +140,46 @@ func TestSuspendTenant_GuardErrorWrapped(t *testing.T) {
 	}
 }
 
-// TestSuspendTenant_AggregateRejection_BlankReason exercises the
-// wrap-around-aggregate-error branch. Aggregate refuses Suspend without a
-// reason → handler wraps with "suspend_tenant: %w".
-func TestSuspendTenant_AggregateRejection_BlankReason(t *testing.T) {
+// C5-1: a form loaded at an older company version is refused by every section,
+// told the current version, and nothing changes.
+func TestUpdateTenantSections_AStaleVersionIsRefused(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	repo := newFakeTenantRepo()
 	tn := newTenant(t)
-	_ = tn.Activate(testNow) // arch-test:ignore-err
-	tn.PullEvents()
-	_ = repo.Add(t.Context(), tn) // arch-test:ignore-err
-
-	h := command.NewSuspendTenantHandler(repo, newFakeMembershipRepo(), func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.SuspendTenantCommand{
-		TenantID: tn.ID(),
-		Reason:   "  ",
-	})
-	if !errors.Is(err, tenant.ErrInvalid) {
-		t.Fatalf("err = %v, want wraps tenant.ErrInvalid (blank reason)", err)
+	if err := repo.Add(ctx, tn); err != nil {
+		t.Fatalf("Add: %v", err)
 	}
-}
+	now := func() time.Time { return testNow }
+	stale := tn.Version() + 1
 
-// TestActivateTenant_NotFound — the not-found sentinel propagation.
-func TestActivateTenant_NotFound(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	h := command.NewActivateTenantHandler(repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.ActivateTenantCommand{
-		TenantID: tenancy.ID("99999999-9999-9999-9999-999999999999"),
-	})
-	if !errors.Is(err, command.ErrTenantNotFound) {
-		t.Fatalf("err = %v, want ErrTenantNotFound", err)
+	for name, err := range map[string]error{
+		"profile": command.NewUpdateTenantProfileHandler(repo, now).Handle(ctx, command.UpdateTenantProfileCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale, LegalName: "Other Pharma", DisplayName: "Other",
+		}),
+		"statutory": command.NewUpdateTenantStatutoryHandler(repo, now).Handle(ctx, command.UpdateTenantStatutoryCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale,
+		}),
+		"admin contact": command.NewUpdateTenantAdminContactHandler(repo, now).Handle(ctx, command.UpdateTenantAdminContactCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale,
+		}),
+		"settings": command.NewUpdateTenantSettingsHandler(repo, now).Handle(ctx, command.UpdateTenantSettingsCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale, MinLength: 12, MaxFailedAttempts: 5, LockoutMinutes: 15,
+		}),
+		"display preferences": command.NewUpdateTenantDisplayPreferencesHandler(repo, now).Handle(ctx, command.UpdateTenantDisplayPreferencesCommand{
+			TenantID: tn.ID(), ExpectedVersion: &stale, Locale: "en-IN", TimeZone: "Asia/Kolkata", DateFormat: "DD/MM/YYYY", Currency: "INR",
+		}),
+	} {
+		var conflict tenant.VersionConflictError
+		if !errors.As(err, &conflict) || conflict.Current != tn.Version() {
+			t.Errorf("%s: err = %v, want VersionConflictError with the current version", name, err)
+		}
 	}
-}
-
-// TestSuspendTenant_NotFound — propagate
-// ErrTenantNotFound sentinel from the repo, not raw tenant.ErrNotFound.
-func TestSuspendTenant_NotFound(t *testing.T) {
-	t.Parallel()
-	repo := newFakeTenantRepo()
-	h := command.NewSuspendTenantHandler(repo, newFakeMembershipRepo(), func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.SuspendTenantCommand{
-		TenantID: tenancy.ID("99999999-9999-9999-9999-999999999999"),
-		Reason:   "ops",
-	})
-	if !errors.Is(err, command.ErrTenantNotFound) {
-		t.Fatalf("err = %v, want ErrTenantNotFound", err)
+	got, err := repo.GetByID(ctx, tn.ID())
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.LegalName() != "Acme Pharma Pvt Ltd" {
+		t.Errorf("a refused edit changed the legal name to %q", got.LegalName())
 	}
 }

@@ -68,6 +68,9 @@ func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 	assert.Equal(t, "wrong party", listed[0].RevokeReason())
 	assert.Equal(t, at.Add(time.Hour), listed[0].RevokedAt())
 	assert.Equal(t, by, listed[0].RevokedBy())
+	theirs, err := repo.ListBySource(t.Context(), other, kind.Invoice, link.SourceID(), sharelink.ListLimit)
+	require.NoError(t, err)
+	assert.Empty(t, theirs)
 
 	// A revocation is written once: a second write finds no live row.
 	require.Error(t, repo.UpdateByID(t.Context(), tid, link.ID(), func(*sharelink.ShareLink) (bool, error) { return true, nil }))

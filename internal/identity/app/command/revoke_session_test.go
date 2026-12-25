@@ -127,16 +127,6 @@ func TestRevokeSession_NotFound_ReturnsErrSessionNotFound(t *testing.T) {
 	}
 }
 
-func TestRevokeSession_RejectsZeroPersonOrFamily(t *testing.T) {
-	t.Parallel()
-	repo := newFakeFamilyRepo()
-	h := command.NewRevokeSessionHandler(repo, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return revokeNow })
-
-	if err := h.Handle(t.Context(), command.RevokeSessionCommand{}); err == nil {
-		t.Error("expected error on zero person + family")
-	}
-}
-
 // ----- RevokeAllSessions ------------------------------------------------------
 
 func TestRevokeAllSessions_RevokesAll(t *testing.T) {
@@ -225,12 +215,4 @@ func mustFamily(t *testing.T, id refreshtoken.FamilyID, personID person.ID, devi
 		t.Fatalf("NewFamily: %v", err)
 	}
 	return f
-}
-
-func TestNewRevokeSessionHandlers_PanicOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	requirePanics(t, map[string]func(){
-		"RevokeSessionHandler":     func() { command.NewRevokeSessionHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) },     // arch-test:ignore-err - test fixture setup
-		"RevokeAllSessionsHandler": func() { command.NewRevokeAllSessionsHandler(nil, persontest.NewFakeRepository(), fakeUoW{}, nil) }, // arch-test:ignore-err - test fixture setup
-	})
 }

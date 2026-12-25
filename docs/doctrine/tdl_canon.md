@@ -219,22 +219,24 @@ Local interfaces (`UserService` in `command/services.go`) instead of a shared in
 ### Position
 Per [microservices-test-architecture](https://threedots.tech/post/microservices-test-architecture/) and [database-integration-testing](https://threedots.tech/post/database-integration-testing/):
 
-| Layer | What it tests | How |
+| Level | What it answers | Where |
 |---|---|---|
-| Unit (domain) | Business rules — invariants, state machines, VO validation | Pure tests in `domain/<aggregate>/*_test.go` |
-| Unit (handler) | Orchestration — calls repo, emits events, error paths | Tests in `app/command/*_test.go` against per-aggregate `FakeRepository` |
-| Integration (adapter) | SQL contract — RLS fires, JSONB round-trip, constraint translation, outbox-row write | `_repository_pg_test.go` against real Postgres via testcontainers |
-| Component | Full service with real infra, mocked external services | `service/component_test.go` — happy path only |
-| HTTP | Critical cross-service contracts | Few; smoke-test depth only |
+| Domain unit | Is the rule right, in every corner case? Includes who may do what | `domain/<aggregate>/*_test.go` |
+| App unit | Does the command tell the right things to its collaborators? Only where it orchestrates; glue and queries have no test | `app/command/*_test.go` |
+| Adapter | Does the SQL do what the method says? Round trip, missing row, tenant isolation, rollback, race | `adapters/*_integration_test.go` |
+| Component | Is the module wired? Real database, other modules faked, happy path only, a handful per module | `service/component_test.go` |
+| End to end | Do the running parts connect? | `leadkart-web`, Playwright |
 
-**Fakes, not mocks.** Every aggregate ships a `<aggregate>test/fake_repository.go`. The fake passes the **same contract test suite** as the SQL adapter, proving behavioural equivalence.
+A check is written once, at the lowest level that can answer it. ADR 0062 has the detail.
+
+**Fakes, not mocks.** Every aggregate ships a `<aggregate>test/fake_repository.go` that behaves like the SQL adapter.
 
 ### Why
 TDL: *"All Pub/Sub implementations are passing the same test suite"* ([database-integration-testing](https://threedots.tech/post/database-integration-testing/)). Mocks freeze a snapshot of what the handler thought the repo would do; fakes prove the handler will work against the real adapter because both pass the same tests.
 
 Speed budget: *"Tests must run locally in under 10 seconds; CI tests in under 1 minute."* That budget kills any "test everything through Postgres" temptation.
 
-The SQL-contract vs business-rule split is load-bearing: SQL tests assert what only the SQL adapter can verify (RLS firing, SQLSTATE 23505 translation, partial-index behaviour, EXPLAIN under RLS). Business rules are tested at the domain/handler layer where they actually live.
+The split is load-bearing: adapter tests assert what only the database can get wrong. Business rules are tested in the domain, where they live.
 
 ### Anti-pattern
 - Mocks generated from interfaces in handler tests — freeze a snapshot, can't catch contract drift.
@@ -254,7 +256,7 @@ The SQL-contract vs business-rule split is load-bearing: SQL tests assert what o
 ### How to enforce
 - For every `domain/<aggregate>/repository.go`, require a sibling `<aggregate>test/fake_repository.go` with `var _ <aggregate>.Repository = (*FakeRepository)(nil)`.
 - Forbid mock-generation tools (mockery, gomock) under `internal/` — adapters and fakes only.
-- For every `_repository_pg_test.go`, fail if the test body doesn't reference at least one of: `RLS`, `SQLSTATE`, `pgconn.PgError`, `outbox`, `EXPLAIN`, `index`. (Heuristic — flags tests doing pure round-trips that belong at the fake layer.)
+- `TestArch_DatabaseTestsLiveInAdaptersOrService`: a module's database tests sit in `adapters/` or `service/`.
 - Forbid `time.Sleep` in `_test.go` files except behind a `//nolint:test_sleep` comment with justification.
 
 ---

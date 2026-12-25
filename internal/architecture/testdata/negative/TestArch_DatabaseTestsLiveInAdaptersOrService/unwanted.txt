@@ -1,0 +1,2 @@
+internal/orders/adapters/x_integration_test.go
+internal/orders/service/x_integration_test.go

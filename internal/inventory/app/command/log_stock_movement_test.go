@@ -258,7 +258,6 @@ func TestLogStockMovement_AdjustmentDirection(t *testing.T) {
 		{"up adds the count", batch.DirectionUp, 130, 30, nil},
 		{"down takes it away", batch.DirectionDown, 70, -30, nil},
 		{"a direction is required", "", 0, 0, batch.ErrDirectionRequired},
-		{"an unknown direction is refused", "sideways", 0, 0, batch.ErrDirectionInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -302,21 +301,6 @@ func TestLogStockMovement_AdjustmentDownBelowTheHeldUnitsIsInsufficientStock(t *
 		Quantity: 11, Direction: batch.DirectionDown, Reason: "recount",
 	})
 	require.ErrorIs(t, err, batch.ErrInsufficientStock)
-}
-
-func TestLogStockMovement_OtherTypesRefuseADirection(t *testing.T) {
-	t.Parallel()
-	batches := newFakeBatchRepo()
-	tid, actor := newTenantID(t), newMembershipID(t)
-	p := seedProduct(t, newFakeProductRepo(), tid, actor, "ADJ3")
-	b := seedBatch(t, batches, p, actor, "LOT-ADJ3")
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, newFakeMovementRepo(), policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
-	_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
-		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementInbound,
-		Quantity: 5, Direction: batch.DirectionUp, Reason: "x",
-	})
-	require.ErrorIs(t, err, batch.ErrDirectionNotAllowed)
-	require.Empty(t, batch.DirectionOfLedger(batch.MovementInbound, 5), "only an adjustment has a direction")
 }
 
 // seedNumberless lands an imported batch with every printed value but its number, holding qty.

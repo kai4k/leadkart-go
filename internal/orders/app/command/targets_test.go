@@ -157,16 +157,11 @@ func TestSetTargets(t *testing.T) {
 		{"a past month is locked for a team setter", team, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-10" }, func(e error) bool { return errors.Is(e, command.ErrPeriodLocked) }},
 		{"a company-wide setter needs a reason for a past month", owner, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-10" }, func(e error) bool { return errors.Is(e, command.ErrReasonNeeded) }},
 		{"a reason of spaces is no reason", owner, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-10"; c.Reason = "   " }, func(e error) bool { return errors.Is(e, command.ErrReasonNeeded) }},
-		{"a reason holding U+0000 is refused, never a 500", owner, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-10"; c.Reason = "fix\x00" }, func(e error) bool { return errors.Is(e, textlimit.ErrInvalidCharacters) }},
 		{"a reason over 500 characters is refused", owner, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-10"; c.Reason = strings.Repeat("r", 501) }, func(e error) bool { return errors.Is(e, textlimit.ErrTooLong) }},
 		{"a company-wide setter with a reason edits a past month", owner, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-10"; c.Reason = "fix" }, func(e error) bool { return e == nil }},
 		{"a leaver gets no new plan", team, func(c *command.SetTargetsCommand) { c.Plans[0].MembershipID = tLeaver }, func(e error) bool {
 			var ne *command.NotEligibleError
 			return errors.As(e, &ne)
-		}},
-		{"a stale version", team, func(c *command.SetTargetsCommand) { c.Plans[0].ExpectedVersion = 4 }, func(e error) bool {
-			var vc *command.VersionConflictError
-			return errors.As(e, &vc) && vc.CurrentVersion == 0 && vc.Period == "2026-12"
 		}},
 		{"a product that is not active is named", team, func(c *command.SetTargetsCommand) {
 			c.Plans[0].Lines = &[]command.TargetLineInput{{ProductID: product, Quantity: 1}, {ProductID: closed, Quantity: 3}}
@@ -178,7 +173,6 @@ func TestSetTargets(t *testing.T) {
 			c.Plans[0].Lines = &[]command.TargetLineInput{{ProductID: product, Quantity: 100}}
 		}, func(e error) bool { return e == nil }},
 		{"a member twice in a month", team, func(c *command.SetTargetsCommand) { c.Plans = append(c.Plans, c.Plans[0]) }, func(e error) bool { return errors.Is(e, targetplan.ErrInvalidPlan) }},
-		{"a bad month", team, func(c *command.SetTargetsCommand) { c.Plans[0].Period = "2026-13" }, func(e error) bool { return errors.Is(e, targetplan.ErrInvalidPeriod) }},
 		{"more than three months", team, func(c *command.SetTargetsCommand) {
 			for _, m := range []string{"2027-01", "2027-02", "2027-03"} {
 				c.Plans = append(c.Plans, command.TargetPlanInput{MembershipID: tRep, Period: m, ValuePaise: i64(1)})

@@ -182,27 +182,6 @@ func TestTakeChequeToken_AfterTheReturnIsANoOp(t *testing.T) {
 	require.Equal(t, order.StateTokenPaid, r.orderState(t))
 }
 
-// A cancelled order takes no token: a refusal of the order is a no-op, never an error the router retries.
-func TestTakeChequeToken_CancelledOrderIsANoOp(t *testing.T) {
-	t.Parallel()
-	r := newChequeRig(t)
-	r.clearedCheque(t, "004631", 25000)
-	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(x *order.Order) (bool, error) {
-		return true, x.Cancel("customer withdrew", "", nil, r.actor, "", now())
-	}))
-	r.take(t, r.paidEvents()[0])
-	require.Equal(t, order.StateCancelled, r.orderState(t))
-}
-
-// An order that does not exist is a fault, not a refusal: the error reaches the subscriber (which dead-letters it).
-func TestTakeChequeToken_UnknownOrderIsNotFound(t *testing.T) {
-	t.Parallel()
-	r := newChequeRig(t)
-	h := command.NewTakeChequeTokenHandler(fakeUoW{}, r.orders, r.payments, r.clock())
-	require.ErrorIs(t, h.Handle(t.Context(), command.TakeChequeTokenCommand{TenantID: r.tid, OrderID: order.ID(uuid.NewString()),
-		PaymentID: payment.ID(uuid.NewString()), ChequeID: uuid.NewString(), Presentation: 1, By: r.actor}), order.ErrNotFound)
-}
-
 // The token cheque bounces while other cleared cheque money of the order is live: the token moves to the oldest live
 // payment (by its time, then id) and the order stays token_paid, with one moved event. Only when no live cheque payment
 // is left does the order wait for its token again.

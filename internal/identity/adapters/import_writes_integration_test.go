@@ -145,101 +145,271 @@ func (r importRig) writeChunk(t *testing.T, ps []*person.Person, ms []*membershi
 	})
 }
 
-func TestImportWrites_AddManyRoundTrip(t *testing.T) {
+// TestImportWrites shares one database between its cases, which run one at a time and seed what they read.
+func TestImportWrites(t *testing.T) {
 	t.Parallel()
-	r := newImportRig(t, repoFixture(t))
-	role2 := r.seedRole(t, r.tn, "Second Imported Role")
-	imp := ids.NewV7().String()
-	ps := awaiting(t, 3)
-	ms := imported(t, r.tn, imp, ps, []role.ID{r.role, role2}, func(i int) int {
-		if i == 2 {
-			return 0 // one manager edge, inside the chunk
-		}
-		return -1
-	})
-	require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
-
-	ctx := ctxOf(t, r.tn)
-	logins := adapters.NewLoginRepository(r.pool, r.tx)
-	for i, want := range ms {
-		got, err := r.members.GetByID(ctx, r.tn, want.ID())
-		require.NoError(t, err)
-		require.Equal(t, membership.StatusInactive, got.Status())
-		require.Equal(t, imp, got.ImportID())
-		require.ElementsMatch(t, []role.ID{r.role, role2}, got.RoleAssignments())
-		require.Equal(t, want.ReportsTo(), got.ReportsTo(), "row %d", i)
-
-		// ADR 0079 amendment: an imported member has no login (no membership_logins row) until
-		// activation issues one; the person is active (an eligible reporting manager).
-		_, err = logins.GetByID(t.Context(), want.ID())
-		require.ErrorIs(t, err, login.ErrNotFound)
-		p, err := r.persons.GetByID(t.Context(), ps[i].ID())
-		require.NoError(t, err)
-		require.True(t, p.IsActive())
-	}
-	rows, err := r.history.ListForMember(ctx, r.tn, ms[2].ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 10)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, ms[0].ID(), rows[0].ManagerID)
-	require.Equal(t, imp, rows[0].BatchID)
-
-	// Activation issues the credential: the membership's login is written with the issued hash
-	// (Plan 1 Task 5 writes it through UpdateByID, the path exercised here).
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA")
-	require.NoError(t, err)
-	require.NoError(t, logins.UpdateByID(t.Context(), login.OwnerOf(ms[0]), func(l *login.Login) (bool, error) {
-		return true, l.IssueInitialPassword(hash, person.NewSecurityStamp(ids.NewV7()), "", testNow.Add(72*time.Hour), testNow)
-	}))
-	l, err := logins.GetByID(t.Context(), ms[0].ID())
-	require.NoError(t, err)
-	require.True(t, l.HasCredential())
-	require.Equal(t, hash, l.PasswordHash())
-	require.True(t, l.MustChangePassword())
-}
-
-func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {
-	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
-	require.NoError(t, err)
-	counter := pgtest.NewQueryCounter()
-	cfg.ConnConfig.Tracer = counter
-	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	r := newImportRig(t, pool)
-	imp := ids.NewV7().String()
-	ps := awaiting(t, 300)
-	ms := imported(t, r.tn, imp, ps, []role.ID{r.role}, func(i int) int {
-		if i == 0 {
+	repoFixture(t)                                 // holds the database from the first case to the last
+	t.Run("AddManyRoundTrip", func(t *testing.T) { // arch-test:serial shares the parent's database
+		r := newImportRig(t, repoFixture(t))
+		role2 := r.seedRole(t, r.tn, "Second Imported Role")
+		imp := ids.NewV7().String()
+		ps := awaiting(t, 3)
+		ms := imported(t, r.tn, imp, ps, []role.ID{r.role, role2}, func(i int) int {
+			if i == 2 {
+				return 0 // one manager edge, inside the chunk
+			}
 			return -1
+		})
+		require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
+
+		ctx := ctxOf(t, r.tn)
+		logins := adapters.NewLoginRepository(r.pool, r.tx)
+		for i, want := range ms {
+			got, err := r.members.GetByID(ctx, r.tn, want.ID())
+			require.NoError(t, err)
+			require.Equal(t, membership.StatusInactive, got.Status())
+			require.Equal(t, imp, got.ImportID())
+			require.ElementsMatch(t, []role.ID{r.role, role2}, got.RoleAssignments())
+			require.Equal(t, want.ReportsTo(), got.ReportsTo(), "row %d", i)
+
+			// ADR 0079 amendment: an imported member has no login (no membership_logins row) until
+			// activation issues one; the person is active (an eligible reporting manager).
+			_, err = logins.GetByID(t.Context(), want.ID())
+			require.ErrorIs(t, err, login.ErrNotFound)
+			p, err := r.persons.GetByID(t.Context(), ps[i].ID())
+			require.NoError(t, err)
+			require.True(t, p.IsActive())
 		}
-		return 0 // everyone else reports to the first row
-	})
-	counter.Reset()
-
-	require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
-
-	got := counter.Matching("Insert")
-	require.Equal(t, map[string]int{"InsertPersons": 1, "InsertMemberships": 1, "InsertRoleAssignments": 1, "InsertReportingLineHistory": 1}, got)
-
-	// Every row landed.
-	ctx := ctxOf(t, r.tn)
-	stored, err := r.persons.GetByIDs(t.Context(), personIDs(ps))
-	require.NoError(t, err)
-	require.Len(t, stored, 300)
-	page, err := r.members.ListForTenantPageFiltered(ctx, r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
-		"", 301)
-	require.NoError(t, err)
-	require.Len(t, page, 300)
-	history := 0
-	for _, m := range page {
-		require.Equal(t, []role.ID{r.role}, m.RoleAssignments())
-		rows, err := r.history.ListForMember(ctx, r.tn, m.ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 2)
+		rows, err := r.history.ListForMember(ctx, r.tn, ms[2].ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 10)
 		require.NoError(t, err)
-		history += len(rows)
-	}
-	require.Equal(t, 299, history)
+		require.Len(t, rows, 1)
+		require.Equal(t, ms[0].ID(), rows[0].ManagerID)
+		require.Equal(t, imp, rows[0].BatchID)
+
+		// Activation issues the credential: the membership's login is written with the issued hash
+		// (Plan 1 Task 5 writes it through UpdateByID, the path exercised here).
+		hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA")
+		require.NoError(t, err)
+		require.NoError(t, logins.UpdateByID(t.Context(), login.OwnerOf(ms[0]), func(l *login.Login) (bool, error) {
+			return true, l.IssueInitialPassword(hash, person.NewSecurityStamp(ids.NewV7()), "", testNow.Add(72*time.Hour), testNow)
+		}))
+		l, err := logins.GetByID(t.Context(), ms[0].ID())
+		require.NoError(t, err)
+		require.True(t, l.HasCredential())
+		require.Equal(t, hash, l.PasswordHash())
+		require.True(t, l.MustChangePassword())
+	})
+	t.Run("AddManyIsOneStatementPerTable", func(t *testing.T) { // arch-test:serial shares the parent's database
+		cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
+		require.NoError(t, err)
+		counter := pgtest.NewQueryCounter()
+		cfg.ConnConfig.Tracer = counter
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+
+		r := newImportRig(t, pool)
+		imp := ids.NewV7().String()
+		ps := awaiting(t, 300)
+		ms := imported(t, r.tn, imp, ps, []role.ID{r.role}, func(i int) int {
+			if i == 0 {
+				return -1
+			}
+			return 0 // everyone else reports to the first row
+		})
+		counter.Reset()
+
+		require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
+
+		got := counter.Matching("Insert")
+		require.Equal(t, map[string]int{"InsertPersons": 1, "InsertMemberships": 1, "InsertRoleAssignments": 1, "InsertReportingLineHistory": 1}, got)
+
+		// Every row landed.
+		ctx := ctxOf(t, r.tn)
+		stored, err := r.persons.GetByIDs(t.Context(), personIDs(ps))
+		require.NoError(t, err)
+		require.Len(t, stored, 300)
+		page, err := r.members.ListForTenantPageFiltered(ctx, r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
+			"", 301)
+		require.NoError(t, err)
+		require.Len(t, page, 300)
+		history := 0
+		for _, m := range page {
+			require.Equal(t, []role.ID{r.role}, m.RoleAssignments())
+			rows, err := r.history.ListForMember(ctx, r.tn, m.ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 2)
+			require.NoError(t, err)
+			history += len(rows)
+		}
+		require.Equal(t, 299, history)
+	})
+	// Pre-flight F16: the import's unit of work is platform-scoped (row-level security bypassed), so
+	// the duplicate lookup's tenant confinement is its own tenant_id predicate.
+	t.Run("ListByEmailsInTenantOnly", func(t *testing.T) { // arch-test:serial shares the parent's database
+		r := newImportRig(t, repoFixture(t))
+		other := seedTenant(t, r.tenants).ID()
+		ps := awaiting(t, 2)
+		require.NoError(t, r.persons.AddMany(t.Context(), ps))
+		shared, onlyB := ps[0], ps[1]
+		ms := imported(t, r.tn, ids.NewV7().String(), []*person.Person{shared}, nil, func(int) int { return -1 })
+		require.NoError(t, r.members.AddMany(ctxOf(t, r.tn), r.tn, ms))
+		for _, p := range []*person.Person{shared, onlyB} {
+			mb, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), other, memberid.ID(""), testNow)
+			require.NoError(t, err)
+			require.NoError(t, r.members.Add(ctxOf(t, other), mb))
+		}
+		stranger, err := email.New("nobody-" + ids.NewV7().String() + "@example.test")
+		require.NoError(t, err)
+		asked := []email.Address{shared.Email(), onlyB.Email(), stranger}
+
+		var underPlatform []membership.MemberByEmail
+		require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+			var lerr error
+			underPlatform, lerr = r.members.ListByEmails(ctx, r.tn, asked)
+			return lerr
+		}))
+		require.Len(t, underPlatform, 1, "a platform-scope read returns only tenant A's member")
+		require.Equal(t, shared.Email(), underPlatform[0].Email)
+		require.Equal(t, ms[0].ID(), underPlatform[0].Membership.ID())
+		require.Equal(t, r.tn, underPlatform[0].Membership.TenantID())
+
+		alone, err := r.members.ListByEmails(ctxOf(t, r.tn), r.tn, asked)
+		require.NoError(t, err)
+		require.Len(t, alone, 1)
+		require.Equal(t, ms[0].ID(), alone[0].Membership.ID())
+
+		fromB, err := r.members.ListByEmails(ctxOf(t, other), other, asked)
+		require.NoError(t, err)
+		require.Len(t, fromB, 2)
+	})
+	// Owner decision 2026-12-08: each person's CURRENT memberships (Active and Inactive, never Left),
+	// with their status, ordered by tenant: the import's staff refusal and person_existed warning.
+	t.Run("ListCurrentRefsForPersons", func(t *testing.T) { // arch-test:serial shares the parent's database
+		r := newImportRig(t, repoFixture(t))
+		tnB, tnC, tnD := seedTenant(t, r.tenants).ID(), seedTenant(t, r.tenants).ID(), seedTenant(t, r.tenants).ID()
+		ps := awaiting(t, 2)
+		require.NoError(t, r.persons.AddMany(t.Context(), ps))
+		x, nowhere := ps[0], ps[1]
+		var want []membership.Ref
+		for _, c := range []struct {
+			tn    tenancy.ID
+			state func(*membership.Membership) error
+		}{
+			{tnB, func(*membership.Membership) error { return nil }},
+			{tnC, func(m *membership.Membership) error { return m.SwitchOff("switched off", testNow) }},
+			{tnD, func(m *membership.Membership) error { return m.MarkLeft("left", membership.HandoverPlan{}, testNow) }},
+		} {
+			m, err := membership.New(memberid.ID(ids.NewV7().String()), x.ID(), c.tn, memberid.ID(""), testNow)
+			require.NoError(t, err)
+			require.NoError(t, c.state(m))
+			require.NoError(t, r.members.Add(ctxOf(t, c.tn), m))
+			if m.Status().IsCurrent() {
+				want = append(want, membership.RefOf(m))
+			}
+		}
+		slices.SortFunc(want, func(a, b membership.Ref) int { return strings.Compare(a.TenantID.String(), b.TenantID.String()) })
+		wantMap := map[person.ID][]membership.Ref{x.ID(): want}
+
+		got, err := r.members.ListCurrentRefsForPersons(t.Context(), []person.ID{x.ID(), nowhere.ID()})
+		require.NoError(t, err)
+		require.Equal(t, wantMap, got)
+
+		// The import's platform-scoped unit of work: the same answer on the caller's transaction.
+		require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+			inTx, err := r.members.ListCurrentRefsForPersons(ctx, []person.ID{x.ID(), nowhere.ID()})
+			require.NoError(t, err)
+			require.Equal(t, wantMap, inTx)
+			return nil
+		}))
+		// A tenant-scoped unit of work would confine the read to one tenant: refused, not answered.
+		err = r.tx.WithinTx(ctxOf(t, r.tn), pg.TxScopeTenant, func(ctx context.Context) error {
+			_, err := r.members.ListCurrentRefsForPersons(ctx, []person.ID{x.ID()})
+			return err
+		})
+		require.ErrorIs(t, err, pg.ErrJoinNotPlatformTx)
+		got, err = r.members.ListCurrentRefsForPersons(t.Context(), nil)
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
+	t.Run("AlreadyMemberViolation", func(t *testing.T) { // arch-test:serial shares the parent's database
+		r := newImportRig(t, repoFixture(t))
+		ps := awaiting(t, 2)
+		require.NoError(t, r.persons.AddMany(t.Context(), ps))
+		member, newcomer := ps[0], ps[1]
+		existing, err := membership.New(memberid.ID(ids.NewV7().String()), member.ID(), r.tn, memberid.ID(""), testNow)
+		require.NoError(t, err)
+		require.NoError(t, existing.SwitchOff("switched off", testNow)) // any status is a member
+		require.NoError(t, r.members.Add(ctxOf(t, r.tn), existing))
+
+		imp := ids.NewV7().String()
+		ms := imported(t, r.tn, imp, []*person.Person{newcomer, member}, []role.ID{r.role}, func(int) int { return -1 })
+		err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+			return r.members.AddMany(ctx, r.tn, ms)
+		})
+		require.ErrorIs(t, err, membership.ErrAlreadyMember)
+
+		_, err = r.members.GetByID(ctxOf(t, r.tn), r.tn, ms[0].ID())
+		require.ErrorIs(t, err, membership.ErrNotFound, "the newcomer's membership was written")
+		page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
+			"", 10)
+		require.NoError(t, err)
+		require.Empty(t, page)
+
+		// The persons write refuses a held email the same way: nothing of the batch is written.
+		fresh := awaiting(t, 1)
+		clash, err := person.NewAwaitingActivation(person.ID(ids.NewV7().String()), member.Email(), "Same", "Email", testNow)
+		require.NoError(t, err)
+		err = r.persons.AddMany(t.Context(), []*person.Person{fresh[0], clash})
+		require.ErrorIs(t, err, person.ErrEmailTaken)
+		_, err = r.persons.GetByID(t.Context(), fresh[0].ID())
+		require.ErrorIs(t, err, person.ErrNotFound)
+	})
+	// Review M4: AddMany writes the row, its roles and its manager only; a membership carrying a
+	// profile or permission overrides (events already drained) is refused, never silently cut down.
+	t.Run("AddManyRefusesWhatItWouldDrop", func(t *testing.T) { // arch-test:serial shares the parent's database
+		r := newImportRig(t, repoFixture(t))
+		leads := permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read)
+		for name, carry := range map[string]func(m *membership.Membership) error{
+			"a profile": func(m *membership.Membership) error { return m.UpdateProfile("Area Manager", "Sales", "", testNow) },
+			"a grant":   func(m *membership.Membership) error { return m.GrantPermission(leads, time.Time{}, testNow) },
+			"a revoke":  func(m *membership.Membership) error { return m.RevokePermission(leads, testNow) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				ps := awaiting(t, 2)
+				require.NoError(t, r.persons.AddMany(t.Context(), ps))
+				ms := imported(t, r.tn, ids.NewV7().String(), ps, []role.ID{r.role}, func(int) int { return -1 })
+				require.NoError(t, carry(ms[1]))
+				ms[1].PullEvents()
+				err := r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+					return r.members.AddMany(ctx, r.tn, ms)
+				})
+				require.ErrorContains(t, err, "this path would lose")
+				_, err = r.members.GetByID(ctxOf(t, r.tn), r.tn, ms[0].ID())
+				require.ErrorIs(t, err, membership.ErrNotFound, "a membership of the refused batch was written")
+			})
+		}
+	})
+	t.Run("ImportIDFilter", func(t *testing.T) { // arch-test:serial shares the parent's database
+		r := newImportRig(t, repoFixture(t))
+		imp, otherImp := ids.NewV7().String(), ids.NewV7().String()
+		ps := awaiting(t, 5)
+		require.NoError(t, r.persons.AddMany(t.Context(), ps))
+		mine := imported(t, r.tn, imp, ps[:3], nil, func(int) int { return -1 })
+		theirs := imported(t, r.tn, otherImp, ps[3:4], nil, func(int) int { return -1 })
+		require.NoError(t, r.members.AddMany(ctxOf(t, r.tn), r.tn, append(slices.Clone(mine), theirs...)))
+		byHand, err := membership.New(memberid.ID(ids.NewV7().String()), ps[4].ID(), r.tn, memberid.ID(""), testNow)
+		require.NoError(t, err)
+		require.NoError(t, r.members.Add(ctxOf(t, r.tn), byHand))
+
+		page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
+			"", 50)
+		require.NoError(t, err)
+		got := make([]memberid.ID, 0, len(page))
+		for _, m := range page {
+			got = append(got, m.ID())
+		}
+		require.ElementsMatch(t, []memberid.ID{mine[0].ID(), mine[1].ID(), mine[2].ID()}, got)
+	})
 }
 
 func personIDs(ps []*person.Person) []person.ID {
@@ -248,182 +418,4 @@ func personIDs(ps []*person.Person) []person.ID {
 		out = append(out, p.ID())
 	}
 	return out
-}
-
-// Pre-flight F16: the import's unit of work is platform-scoped (row-level security bypassed), so
-// the duplicate lookup's tenant confinement is its own tenant_id predicate.
-func TestImportWrites_ListByEmailsInTenantOnly(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t, repoFixture(t))
-	other := seedTenant(t, r.tenants).ID()
-	ps := awaiting(t, 2)
-	require.NoError(t, r.persons.AddMany(t.Context(), ps))
-	shared, onlyB := ps[0], ps[1]
-	ms := imported(t, r.tn, ids.NewV7().String(), []*person.Person{shared}, nil, func(int) int { return -1 })
-	require.NoError(t, r.members.AddMany(ctxOf(t, r.tn), r.tn, ms))
-	for _, p := range []*person.Person{shared, onlyB} {
-		mb, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), other, memberid.ID(""), testNow)
-		require.NoError(t, err)
-		require.NoError(t, r.members.Add(ctxOf(t, other), mb))
-	}
-	stranger, err := email.New("nobody-" + ids.NewV7().String() + "@example.test")
-	require.NoError(t, err)
-	asked := []email.Address{shared.Email(), onlyB.Email(), stranger}
-
-	var underPlatform []membership.MemberByEmail
-	require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		var lerr error
-		underPlatform, lerr = r.members.ListByEmails(ctx, r.tn, asked)
-		return lerr
-	}))
-	require.Len(t, underPlatform, 1, "a platform-scope read returns only tenant A's member")
-	require.Equal(t, shared.Email(), underPlatform[0].Email)
-	require.Equal(t, ms[0].ID(), underPlatform[0].Membership.ID())
-	require.Equal(t, r.tn, underPlatform[0].Membership.TenantID())
-
-	alone, err := r.members.ListByEmails(ctxOf(t, r.tn), r.tn, asked)
-	require.NoError(t, err)
-	require.Len(t, alone, 1)
-	require.Equal(t, ms[0].ID(), alone[0].Membership.ID())
-
-	fromB, err := r.members.ListByEmails(ctxOf(t, other), other, asked)
-	require.NoError(t, err)
-	require.Len(t, fromB, 2)
-}
-
-// Owner decision 2026-12-08: each person's CURRENT memberships (Active and Inactive, never Left),
-// with their status, ordered by tenant: the import's staff refusal and person_existed warning.
-func TestImportWrites_ListCurrentRefsForPersons(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t, repoFixture(t))
-	tnB, tnC, tnD := seedTenant(t, r.tenants).ID(), seedTenant(t, r.tenants).ID(), seedTenant(t, r.tenants).ID()
-	ps := awaiting(t, 2)
-	require.NoError(t, r.persons.AddMany(t.Context(), ps))
-	x, nowhere := ps[0], ps[1]
-	var want []membership.Ref
-	for _, c := range []struct {
-		tn    tenancy.ID
-		state func(*membership.Membership) error
-	}{
-		{tnB, func(*membership.Membership) error { return nil }},
-		{tnC, func(m *membership.Membership) error { return m.SwitchOff("switched off", testNow) }},
-		{tnD, func(m *membership.Membership) error { return m.MarkLeft("left", membership.HandoverPlan{}, testNow) }},
-	} {
-		m, err := membership.New(memberid.ID(ids.NewV7().String()), x.ID(), c.tn, memberid.ID(""), testNow)
-		require.NoError(t, err)
-		require.NoError(t, c.state(m))
-		require.NoError(t, r.members.Add(ctxOf(t, c.tn), m))
-		if m.Status().IsCurrent() {
-			want = append(want, membership.RefOf(m))
-		}
-	}
-	slices.SortFunc(want, func(a, b membership.Ref) int { return strings.Compare(a.TenantID.String(), b.TenantID.String()) })
-	wantMap := map[person.ID][]membership.Ref{x.ID(): want}
-
-	got, err := r.members.ListCurrentRefsForPersons(t.Context(), []person.ID{x.ID(), nowhere.ID()})
-	require.NoError(t, err)
-	require.Equal(t, wantMap, got)
-
-	// The import's platform-scoped unit of work: the same answer on the caller's transaction.
-	require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		inTx, err := r.members.ListCurrentRefsForPersons(ctx, []person.ID{x.ID(), nowhere.ID()})
-		require.NoError(t, err)
-		require.Equal(t, wantMap, inTx)
-		return nil
-	}))
-	// A tenant-scoped unit of work would confine the read to one tenant: refused, not answered.
-	err = r.tx.WithinTx(ctxOf(t, r.tn), pg.TxScopeTenant, func(ctx context.Context) error {
-		_, err := r.members.ListCurrentRefsForPersons(ctx, []person.ID{x.ID()})
-		return err
-	})
-	require.ErrorIs(t, err, pg.ErrJoinNotPlatformTx)
-	got, err = r.members.ListCurrentRefsForPersons(t.Context(), nil)
-	require.NoError(t, err)
-	require.Empty(t, got)
-}
-
-func TestImportWrites_AlreadyMemberViolation(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t, repoFixture(t))
-	ps := awaiting(t, 2)
-	require.NoError(t, r.persons.AddMany(t.Context(), ps))
-	member, newcomer := ps[0], ps[1]
-	existing, err := membership.New(memberid.ID(ids.NewV7().String()), member.ID(), r.tn, memberid.ID(""), testNow)
-	require.NoError(t, err)
-	require.NoError(t, existing.SwitchOff("switched off", testNow)) // any status is a member
-	require.NoError(t, r.members.Add(ctxOf(t, r.tn), existing))
-
-	imp := ids.NewV7().String()
-	ms := imported(t, r.tn, imp, []*person.Person{newcomer, member}, []role.ID{r.role}, func(int) int { return -1 })
-	err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		return r.members.AddMany(ctx, r.tn, ms)
-	})
-	require.ErrorIs(t, err, membership.ErrAlreadyMember)
-
-	_, err = r.members.GetByID(ctxOf(t, r.tn), r.tn, ms[0].ID())
-	require.ErrorIs(t, err, membership.ErrNotFound, "the newcomer's membership was written")
-	page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
-		"", 10)
-	require.NoError(t, err)
-	require.Empty(t, page)
-
-	// The persons write refuses a held email the same way: nothing of the batch is written.
-	fresh := awaiting(t, 1)
-	clash, err := person.NewAwaitingActivation(person.ID(ids.NewV7().String()), member.Email(), "Same", "Email", testNow)
-	require.NoError(t, err)
-	err = r.persons.AddMany(t.Context(), []*person.Person{fresh[0], clash})
-	require.ErrorIs(t, err, person.ErrEmailTaken)
-	_, err = r.persons.GetByID(t.Context(), fresh[0].ID())
-	require.ErrorIs(t, err, person.ErrNotFound)
-}
-
-// Review M4: AddMany writes the row, its roles and its manager only; a membership carrying a
-// profile or permission overrides (events already drained) is refused, never silently cut down.
-func TestImportWrites_AddManyRefusesWhatItWouldDrop(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t, repoFixture(t))
-	leads := permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read)
-	for name, carry := range map[string]func(m *membership.Membership) error{
-		"a profile": func(m *membership.Membership) error { return m.UpdateProfile("Area Manager", "Sales", "", testNow) },
-		"a grant":   func(m *membership.Membership) error { return m.GrantPermission(leads, time.Time{}, testNow) },
-		"a revoke":  func(m *membership.Membership) error { return m.RevokePermission(leads, testNow) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ps := awaiting(t, 2)
-			require.NoError(t, r.persons.AddMany(t.Context(), ps))
-			ms := imported(t, r.tn, ids.NewV7().String(), ps, []role.ID{r.role}, func(int) int { return -1 })
-			require.NoError(t, carry(ms[1]))
-			ms[1].PullEvents()
-			err := r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-				return r.members.AddMany(ctx, r.tn, ms)
-			})
-			require.ErrorContains(t, err, "this path would lose")
-			_, err = r.members.GetByID(ctxOf(t, r.tn), r.tn, ms[0].ID())
-			require.ErrorIs(t, err, membership.ErrNotFound, "a membership of the refused batch was written")
-		})
-	}
-}
-
-func TestListUsers_ImportIDFilter(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t, repoFixture(t))
-	imp, otherImp := ids.NewV7().String(), ids.NewV7().String()
-	ps := awaiting(t, 5)
-	require.NoError(t, r.persons.AddMany(t.Context(), ps))
-	mine := imported(t, r.tn, imp, ps[:3], nil, func(int) int { return -1 })
-	theirs := imported(t, r.tn, otherImp, ps[3:4], nil, func(int) int { return -1 })
-	require.NoError(t, r.members.AddMany(ctxOf(t, r.tn), r.tn, append(slices.Clone(mine), theirs...)))
-	byHand, err := membership.New(memberid.ID(ids.NewV7().String()), ps[4].ID(), r.tn, memberid.ID(""), testNow)
-	require.NoError(t, err)
-	require.NoError(t, r.members.Add(ctxOf(t, r.tn), byHand))
-
-	page, err := r.members.ListForTenantPageFiltered(ctxOf(t, r.tn), r.tn, membership.ListFilter{Status: membership.FilterAll, ImportID: imp},
-		"", 50)
-	require.NoError(t, err)
-	got := make([]memberid.ID, 0, len(page))
-	for _, m := range page {
-		got = append(got, m.ID())
-	}
-	require.ElementsMatch(t, []memberid.ID{mine[0].ID(), mine[1].ID(), mine[2].ID()}, got)
 }

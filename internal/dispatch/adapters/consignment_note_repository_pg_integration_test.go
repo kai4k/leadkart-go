@@ -242,3 +242,31 @@ func TestConsignmentNoteRepository_APendingRepackRoundTripsAndIsCleared(t *testi
 		t.Fatalf("applied: status=%q packedAt=%s carrier=%q pending=%+v", got.Status(), got.PackedAt(), got.CarrierName(), got.PendingRepack())
 	}
 }
+
+// Another company neither reads nor writes a note by its id or its order.
+func TestConsignmentNoteRepository_OtherTenantSeesNothing(t *testing.T) {
+	t.Parallel()
+	pool := dispatchPool(t)
+	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
+
+	owner := tenancy.ID(ids.NewV7().String())
+	cn := newNote(t, owner, consignmentnote.OrderID(ids.NewV7().String()))
+	if err := repo.Add(t.Context(), cn); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+
+	other := tenancy.ID(ids.NewV7().String())
+	if _, err := repo.GetByID(t.Context(), other, cn.ID()); !errors.Is(err, consignmentnote.ErrNotFound) {
+		t.Errorf("get by id: %v, want ErrNotFound", err)
+	}
+	if _, err := repo.GetByOrderID(t.Context(), other, cn.OrderID()); !errors.Is(err, consignmentnote.ErrNotFound) {
+		t.Errorf("get by order: %v, want ErrNotFound", err)
+	}
+	err := repo.UpdateByID(t.Context(), other, cn.ID(), func(n *consignmentnote.ConsignmentNote) (bool, error) {
+		t.Error("the update function ran for another company's note")
+		return false, nil
+	})
+	if !errors.Is(err, consignmentnote.ErrNotFound) {
+		t.Errorf("update: %v, want ErrNotFound", err)
+	}
+}

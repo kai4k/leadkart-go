@@ -220,20 +220,6 @@ func StartOrderEventStackKeeping(t *testing.T, pool *pgxpool.Pool, keep func(han
 	return stack
 }
 
-// invoicedOrderID makes a real order that holds 10 units of valid stock and has a tax invoice
-// (quote, approve, token payment, confirm and its reservation, pack, manual invoice) and
-// returns its id: a consignment note is dispatched only for an order with an invoice (review
-// G2d B1) and a hold to ship (the dispatch saga, ADR 0086).
-func InvoicedOrderID(t *testing.T, f HTTPFixture, tok, sku string) string {
-	t.Helper()
-	orderID, orderPath := PackedOrderID(t, f, tok, sku)
-	if r := f.AuthedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.Status != http.StatusOK {
-		t.Fatalf("invoice: %d %s", r.Status, r.Body)
-	}
-	waitForInvoiceReceivable(t, f, tok, orderPath)
-	return orderID
-}
-
 // packedOrderID is [invoicedOrderID] up to the pack: a real order that holds 10 units of valid stock,
 // packed and not yet invoiced; it returns its id and path.
 func PackedOrderID(t *testing.T, f HTTPFixture, tok, sku string) (orderID, orderPath string) {

@@ -43,4 +43,13 @@ func TestGetCustomerStatement_RunningBalanceAndRange(t *testing.T) {
 	q.From = day.AddDate(-2, 0, 0)
 	_, err = h.Handle(t.Context(), q)
 	require.ErrorIs(t, err, query.ErrStatementRangeTooLong)
+
+	// an unknown customer, and one that is another person's, both read as not there
+	q.From = time.Time{}
+	q.CustomerLeadID = "lead-2"
+	_, err = h.Handle(t.Context(), q)
+	require.ErrorIs(t, err, query.ErrCustomerNotFound)
+	q.CustomerLeadID, q.Scope = "lead-1", scopeOf(t, leadscope.Input{MembershipID: scopePeer})
+	_, err = h.Handle(t.Context(), q)
+	require.ErrorIs(t, err, query.ErrCustomerNotFound)
 }

@@ -44,7 +44,7 @@ The marketplace is the main revenue line. Wave 1 sold a lead in one transaction.
 ## Fitness function
 
 - Last slot: `TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot`.
-- Allowance gone between check and charge: `TestPurchaseSaga_DeclineReleasesTheSlot`.
+- Allowance gone between check and charge: `TestComponent_PurchaseDeclinedReleasesTheSlot`.
 - Events delivered twice: `TestChargeAccount_ReplayChargesOnceAndRepeatsTheAnswer`, `TestConfirmPurchase_EnqueuesLeadPurchasedOnceAndReplayIsANoOp`, `TestIngest_AttachReplayIsANoOp`.
 - A held number: `TestIngest_AttachesToTheLeadHoldingThePhone`, `TestHTTP_Marketplace_BuyingAHeldNumberAttaches`.
 - Browse never leaks: `TestBrowse_ProjectionHoldsNoPII`, `TestRLS_UnlistedLeadInvisibleToNonOwner`.

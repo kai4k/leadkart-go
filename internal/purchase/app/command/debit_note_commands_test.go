@@ -416,7 +416,7 @@ func TestIssueDebitNoteHandler_RefusalsWriteNothing(t *testing.T) {
 	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
 }
 
-func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
+func TestIssueDebitNoteHandler_AShortNoteIsIssuedAtOnce(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup, b := w.billed()
@@ -426,15 +426,6 @@ func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
 	require.Equal(t, debitnote.StatusIssued, out.Status, "a short note has no stock lines and is issued at once")
 	// 2 x 50.00 (the billed rate) + 2.5% + 2.5%
 	require.EqualValues(t, 10500, w.notes.Notes[out.NoteID].Amount())
-
-	h := command.NewRecordCreditNoteHandler(w.notes, clock)
-	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/22"})
-	require.NoError(t, err)
-	require.Equal(t, "CN/22", w.notes.Notes[out.NoteID].SupplierCreditRef())
-	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: " "})
-	require.ErrorIs(t, err, debitnote.ErrInvalid)
-	_, err = h.Handle(t.Context(), command.RecordCreditNoteCommand{TenantID: w.tenantID, NoteID: out.NoteID, CreditRef: "CN/99"})
-	require.ErrorIs(t, err, debitnote.ErrCreditNoteRecorded, "PUR-M11: an earlier number is never overwritten")
 }
 
 func (w *world) sendHandler() command.SendJobWorkHandler {

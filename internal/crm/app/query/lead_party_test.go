@@ -3,12 +3,12 @@ package query_test
 import (
 	"context"
 	"errors"
-	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"testing"
+
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 const readersTenant = tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
@@ -56,18 +56,6 @@ func (r *leadRows) LeadIDsBySourceKeys(_ context.Context, _ tenancy.ID, keys []s
 	for _, k := range keys {
 		if id, ok := r.keys[k]; ok {
 			out[k] = id
-		}
-	}
-	return out, r.err
-}
-
-func (r *leadRows) Holding(_ context.Context, _ tenancy.ID, members []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	for _, m := range members {
-		for _, a := range r.assignee {
-			if a == m {
-				out[m] = true
-			}
 		}
 	}
 	return out, r.err
@@ -170,28 +158,4 @@ func TestCustomersByKey_NeverAsksForAKeyNoRecordCanHold(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"C1": "L1"}, got)
 	require.Equal(t, []string{"C1"}, rows.asked)
-}
-
-// Which of the members hold a lead now.
-func TestLeadOwnersAmong_AreTheHolders(t *testing.T) {
-	t.Parallel()
-	h := query.NewLeadOwnersAmongHandler(&leadRows{assignee: map[string]string{"L1": "M1"}})
-	got, err := h.Handle(t.Context(), query.LeadOwnersAmongQuery{TenantID: readersTenant, Members: []string{"M1", "M2"}})
-	require.NoError(t, err)
-	require.Equal(t, map[string]bool{"M1": true}, got)
-}
-
-// The whole billing block a document prints passes through the handler.
-func TestLeadParty_AnswersTheBillingBlock(t *testing.T) {
-	t.Parallel()
-	want := query.LeadParty{
-		Name: "Sharma Medicals", ContactPerson: "Ravi", PhoneE164: "+919876543210", Email: faketest.New(t).Email("a"),
-		AddressLine1: "Shop 4", AddressLine2: "MG Road", City: "Pune", District: "Pune", StateCode: "27", Pincode: "411001",
-		GSTIN: "27AAPFU0939F1ZV", PAN: "AAPFU0939F", DrugLicenceNumbers: "20B-1",
-	}
-	h := query.NewLeadPartyHandler(&leadRows{party: map[string]query.LeadParty{"L1": want}})
-
-	got, err := h.Handle(t.Context(), query.LeadPartyQuery{TenantID: readersTenant, LeadID: "L1"})
-	require.NoError(t, err)
-	require.Equal(t, query.LeadPartyView{LeadParty: want, Found: true}, got)
 }

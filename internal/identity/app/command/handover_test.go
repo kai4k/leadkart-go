@@ -210,7 +210,7 @@ func TestMarkMemberLeft_HandoverPolicyDecidesBeforeThePlan(t *testing.T) {
 	junior := actorAs(t, solo.exec1.ID(), authority.RankUser)
 	err = solo.h.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: solo.leaver.ID(), Reason: "resigned", Actor: junior,
 		Handover: &command.HandoverRequest{WorkTo: membership.HandoverToMember, WorkMemberID: "0190a000-0000-7000-8000-0000000000ff"}})
-	if errors.Is(err, command.ErrHandoverAssigneeNotEligible) || err == nil {
+	if !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("a caller without rank: err = %v, want the rank refusal before the plan's", err)
 	}
 }
@@ -229,8 +229,8 @@ func TestHandoverPreview_IsTheDeactivationsOwnPlan(t *testing.T) {
 	if got.TeamLead != w.mgrM.ID() || got.WorkManager != w.ownerM.ID() || got.DirectReports != 2 || got.AutoCandidates != 1 {
 		t.Fatalf("preview %+v; want lead %s, work to the owner, 2 reports, 1 candidate (%s)", got, w.mgrM.ID(), mate.ID())
 	}
-	if _, err := w.h.PlanFor(t.Context(), awTenant, w.leaver.ID(), actorAs(t, w.exec1.ID(), authority.RankUser), companyReach, companyReach); err == nil {
-		t.Fatal("a caller without rank over the member was answered a preview")
+	if _, err := w.h.PlanFor(t.Context(), awTenant, w.leaver.ID(), actorAs(t, w.exec1.ID(), authority.RankUser), companyReach, companyReach); !errors.Is(err, authority.ErrInsufficientRank) {
+		t.Fatalf("a caller without rank over the member: err = %v, want the rank refusal", err)
 	}
 	if w.leaver.Status() != membership.StatusActive || len(w.store.rows) != 0 {
 		t.Fatal("a preview wrote something")

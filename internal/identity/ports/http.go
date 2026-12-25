@@ -624,6 +624,18 @@ func handleLoginChallenge(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+// loginCommandOf is the command a password sign-in asks for: its body, the device label and the
+// browser's device token (the header).
+func loginCommandOf(r *http.Request, req LoginRequest, addr email.Address) command.LoginCommand {
+	return command.LoginCommand{
+		Email:       addr,
+		Password:    req.Password,
+		DeviceLabel: resolveDeviceLabel(req.DeviceLabel, r),
+		DeviceToken: deviceTokenOf(r),
+		Captcha:     req.Captcha,
+	}
+}
+
 func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req LoginRequest
@@ -640,13 +652,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		out, err := a.Commands.Login.Handle(r.Context(), command.LoginCommand{
-			Email:       addr,
-			Password:    req.Password,
-			DeviceLabel: resolveDeviceLabel(req.DeviceLabel, r),
-			DeviceToken: deviceTokenOf(r),
-			Captcha:     req.Captcha,
-		})
+		out, err := a.Commands.Login.Handle(r.Context(), loginCommandOf(r, req, addr))
 		switch {
 		case writePasswordWorkRefusal(w, err):
 			return

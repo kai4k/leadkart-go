@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
@@ -144,6 +146,12 @@ type ewayWarns struct{}
 
 func (ewayWarns) EwayBlocks(context.Context, tenancy.ID) (bool, error) { return false, nil }
 
+type noPincode struct{}
+
+func (noPincode) AddressFacts(context.Context, tenancy.ID, string) (command.AddressFacts, error) {
+	return command.AddressFacts{Name: "City Medicos", HasAddress: true}, nil
+}
+
 type addressedCustomer struct{}
 
 func (addressedCustomer) AddressFacts(context.Context, tenancy.ID, string) (command.AddressFacts, error) {
@@ -185,6 +193,16 @@ func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
 		return rec
 	}
 
+	// a customer without a pincode: 422 missing_field naming the customer, and nothing is recorded
+	unaddressed := a
+	unaddressed.Commands.RequestDispatch = command.NewRequestDispatchHandler(repo, noPincode{}, ewayWarns{}, uuid.NewString, now, messaging.SagaStalled)
+	complete := a
+	a = unaddressed
+	if rec := post("BDX-1", read, manage, all); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "missing_field") {
+		t.Fatalf("no pincode: %d %s, want 422 missing_field", rec.Code, rec.Body.String())
+	}
+	a = complete
+
 	rec := post("BDX-1", read, manage, all)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("a reader: %d %s", rec.Code, rec.Body.String())
@@ -204,4 +222,16 @@ func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "dispatch_in_progress") {
 		t.Fatalf("another docket while dispatching: %d %s, want 409 dispatch_in_progress", rec.Code, rec.Body.String())
 	}
+}
+
+// A text over its column limit answers 422 with the limit's own code, not the generic invalid_body.
+func TestWriteInvalid_ATextOverItsLimitNamesTheRule(t *testing.T) {
+	t.Parallel()
+	err := textlimit.Chars("docket", "abc", 2)
+	te, ok := textlimit.Of(err)
+	require.True(t, ok)
+	rec := httptest.NewRecorder()
+	writeInvalid(rec, fmt.Errorf("wrapped: %w", err))
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Contains(t, rec.Body.String(), te.Code())
 }

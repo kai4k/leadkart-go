@@ -3,6 +3,9 @@ package command_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -14,8 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
-	"slices"
-	"testing"
 )
 
 type bulkWorld struct {

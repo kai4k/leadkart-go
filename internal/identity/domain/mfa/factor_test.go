@@ -192,7 +192,7 @@ func TestFactor_SealIsBoundToTheFactorAndPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyID, sealed := a.SealedSecret()
-	if bytes.Contains(sealed, testSecret) && keyID == "" {
+	if bytes.Contains(sealed, testSecret) || keyID == "" {
 		t.Fatal("sealed without a key id")
 	}
 	for name, rec := range map[string]mfa.FactorRecord{

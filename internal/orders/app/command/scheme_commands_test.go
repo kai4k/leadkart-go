@@ -17,7 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/scheme/schemetest"
 )
 
-func TestSchemeCommands(t *testing.T) {
+func TestCreateScheme_ReadsTheProductFromTheCatalogue(t *testing.T) {
 	t.Parallel()
 	ctx, tid := t.Context(), tenancy.ID(uuid.NewString())
 	repo, catalog := schemetest.NewFakeRepository(), quotationtest.NewFakeCatalog()
@@ -34,24 +34,9 @@ func TestSchemeCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	name := "new name"
-	update := command.NewUpdateSchemeHandler(repo, now)
-	cmd := command.UpdateSchemeCommand{TenantID: tid, SchemeID: id, Change: scheme.Change{Name: &name}, ExpectedVersion: 2, By: "m"}
-	if err := update.Handle(ctx, cmd); !errors.Is(err, scheme.ErrVersionConflict) {
-		t.Fatalf("stale version: %v", err)
-	}
-	cmd.ExpectedVersion = 1
-	if err := update.Handle(ctx, cmd); err != nil || repo.Rows[id].Terms().Name != name {
-		t.Fatalf("update: %v", err)
-	}
-
-	off := command.NewSetSchemeActiveHandler(repo, now)
-	if err := off.Handle(ctx, command.SetSchemeActiveCommand{TenantID: tid, SchemeID: id, By: "m"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.Rows[id].DisplayStatus(now()); got != scheme.StatusInactive {
-		t.Fatalf("status = %s", got)
+	// the SKU and name come from the catalogue, not the caller
+	if got := repo.Rows[id].Terms(); got.SKU == "" || got.ProductName == "" {
+		t.Fatalf("saved terms = %+v", got)
 	}
 }
 

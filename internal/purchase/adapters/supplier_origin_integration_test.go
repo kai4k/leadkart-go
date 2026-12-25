@@ -89,6 +89,27 @@ func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
 	require.Empty(t, none, "another company's keys are not this one's")
 }
 
+// A single supplier's insert and update map the unique keys to the same errors as a chunk's insert.
+func TestSupplierRepository_AddAndUpdateRefuseATakenKey(t *testing.T) {
+	t.Parallel()
+	pool := purchasePool(t)
+	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
+	ctx := t.Context()
+	tid := tenancy.ID(ids.NewV7().String())
+	const g = "27AAACM1234C1Z5"
+	require.NoError(t, repo.Add(ctx, importedSupplier(t, tid, "Live Co", g, false)))
+	keyed := importedUnder(t, tid, "Keyed Co", "S1", uuid.New())
+	require.NoError(t, repo.Add(ctx, keyed))
+
+	require.ErrorIs(t, repo.Add(ctx, importedUnder(t, tid, "Twin Co", "S1", uuid.New())), supplier.ErrSourceKeyTaken)
+	require.ErrorIs(t, repo.Add(ctx, importedSupplier(t, tid, "Twin Co", g, false)), supplier.ErrGSTINTaken)
+	require.ErrorIs(t, repo.UpdateByID(ctx, tid, keyed.ID(), func(s *supplier.Supplier) (bool, error) {
+		d := s.Details()
+		d.GSTIN = g
+		return true, s.Update(d, supplierImportedAt)
+	}), supplier.ErrGSTINTaken)
+}
+
 // A chunk's Registered events leave as one batched event; a supplier made by hand as one of one item.
 func TestSupplierRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 	t.Parallel()

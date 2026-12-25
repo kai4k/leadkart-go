@@ -3,11 +3,14 @@ package ports
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/stretchr/testify/require"
 	"io"
@@ -68,6 +71,38 @@ func TestWriteTenantMutationResult_MapsOutcomes(t *testing.T) {
 			if body.Error != tc.wantCode {
 				t.Errorf("code = %q, want %q", body.Error, tc.wantCode)
 			}
+			// C5-1: the conflict carries the version to reload at.
+			if tc.wantCode == ErrCodeTenantVersionConflict && (body.CurrentVersion == nil || *body.CurrentVersion != 7) {
+				t.Errorf("current_version = %v, want 7", body.CurrentVersion)
+			}
 		})
+	}
+}
+
+// A refused name answers 422 under the aggregate's code with the request's field name, so the form can mark it.
+func TestWriteRegisterInvalid_NamesTheRequestField(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err         error
+		code, field string
+	}{
+		{fmt.Errorf("%w: %w", tenant.ErrInvalid, humantext.Check("display_name", "a\u202eb")), ErrCodeTenantInvalid, "display_name"},
+		{fmt.Errorf("%w: %w", person.ErrInvalid, humantext.Check("first_name", "a\u202eb")), ErrCodePersonInvalid, "admin_first_name"},
+	} {
+		if !registerFieldRefusal(tc.err) {
+			t.Fatalf("%s is not treated as a field refusal", tc.field)
+		}
+		rec := httptest.NewRecorder()
+		writeRegisterInvalid(rec, tc.err)
+		var body struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got := body.Errors[tc.field]; rec.Code != http.StatusUnprocessableEntity || body.Error != tc.code || len(got) != 1 || got[0] != "invalid_characters" {
+			t.Errorf("%s: %d %s, want 422 %s errors{%s:[invalid_characters]}", tc.field, rec.Code, rec.Body, tc.code, tc.field)
+		}
 	}
 }

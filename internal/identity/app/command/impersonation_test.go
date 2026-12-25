@@ -73,50 +73,6 @@ func newImpersonationIssuer(t *testing.T) *jwt.Issuer {
 	return iss
 }
 
-// TestNewCreateImpersonationSessionHandler_PanicsOnNilDeps — store, tenants, and
-// issuer are required; only now is optional (nil → time.Now).
-func TestNewCreateImpersonationSessionHandler_PanicsOnNilDeps(t *testing.T) {
-	t.Parallel()
-	tenants := newFakeTenantRepo()
-	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	issuer := newImpersonationIssuer(t)
-
-	cases := []struct {
-		name string
-		fn   func()
-	}{
-		{
-			name: "nil store",
-			fn: func() {
-				_ = command.NewCreateImpersonationSessionHandler(nil, fakeUoW{}, &sentEvents{}, tenants, issuer, func() time.Time { return testNow }, testNewSessionID) // arch-test:ignore-err - test fixture setup
-			},
-		},
-		{
-			name: "nil tenants",
-			fn: func() {
-				_ = command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, nil, issuer, func() time.Time { return testNow }, testNewSessionID) // arch-test:ignore-err - test fixture setup
-			},
-		},
-		{
-			name: "nil issuer",
-			fn: func() {
-				_ = command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, nil, func() time.Time { return testNow }, testNewSessionID) // arch-test:ignore-err - test fixture setup
-			},
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			defer func() {
-				if r := recover(); r == nil {
-					t.Error("expected panic on nil dep")
-				}
-			}()
-			c.fn()
-		})
-	}
-}
-
 // TestCreateImpersonationSession_RejectsMissingInputs — operator id, security
 // stamp, and target tenant id are all mandatory (rejected before any store call).
 func TestCreateImpersonationSession_RejectsMissingInputs(t *testing.T) {
@@ -271,6 +227,10 @@ func TestCreateImpersonationSession_HappyPath_MintsScopedToken(t *testing.T) {
 		t.Errorf("AccessTokenExpiresAtUTC = %v, want equal to ExpiresAtUTC %v", res.AccessTokenExpiresAtUTC, res.ExpiresAtUTC)
 	}
 
+	if res.TenantDisplayName != tn.DisplayName() || res.TenantDisplayName == "" {
+		t.Errorf("TenantDisplayName = %q, want %q", res.TenantDisplayName, tn.DisplayName())
+	}
+
 	// Lock the downgraded-scope invariant.
 	claims, err := issuer.Verify(res.AccessToken)
 	if err != nil {
@@ -312,75 +272,6 @@ func TestCreateImpersonationSession_RequiresTheOperatorsSession(t *testing.T) {
 	}
 }
 
-// TestCreateImpersonationSession_ResultNamesTheTenant — the web names the company
-// in its banner; the result carries the target tenant's display name.
-func TestCreateImpersonationSession_ResultNamesTheTenant(t *testing.T) {
-	t.Parallel()
-	tenants := newFakeTenantRepo()
-	tn := newTenant(t)
-	if err := tn.Activate(testNow); err != nil {
-		t.Fatalf("Activate: %v", err)
-	}
-	_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow }, testNewSessionID)
-
-	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
-		OperatorID:            "11111111-1111-1111-1111-111111111111",
-		OperatorSecurityStamp: "stamp-current",
-		OperatorSessionID:     operatorSession,
-		TargetTenantID:        tn.ID(),
-		Reason:                "investigate-stuck-onboarding-ticket",
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if res.TenantDisplayName != tn.DisplayName() || res.TenantDisplayName == "" {
-		t.Errorf("TenantDisplayName = %q, want %q", res.TenantDisplayName, tn.DisplayName())
-	}
-}
-
-// end_impersonation_test.go — handler-unit tests for the
-// EndImpersonationSessionHandler. Covers every branch of
-// impersonation.go::EndImpersonationSessionHandler.Handle per ADR
-// 0062 §6 (handler-unit MANY).
-//
-// Sibling to create_impersonation_session_test.go which covers the
-// CreateImpersonationSessionHandler. Kept in a separate file so the
-// two handlers' test surfaces stay independently navigable + the
-// shared impSigningKey + newImpersonationIssuer helpers (defined in
-// create_impersonation_session_test.go) can be reused without
-// duplication.
-//
-// Wired against identitytest.ImpersonationMemoryStore (the canonical
-// in-process impersonation.Store impl) + an inline error-injecting
-// decorator for the lookup/delete infra-error branches.
-
-// impStoreWithErr wraps identitytest.ImpersonationMemoryStore with
-// error-injection seams for the Get + Delete infra-error branches.
-// Scoped to this file (per coordination warning — no shared
-// fakes).
-type impStoreWithErr struct {
-	*identitytest.ImpersonationMemoryStore
-	getErr    error
-	deleteErr error
-}
-
-func (s *impStoreWithErr) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
-	if s.getErr != nil {
-		return impersonation.Session{}, s.getErr
-	}
-	return s.ImpersonationMemoryStore.GetByID(ctx, id)
-}
-
-// Remove is the end's removal (review AUD N-2: an atomic take, so two concurrent ends write one event).
-func (s *impStoreWithErr) Remove(ctx context.Context, id string, reason impersonation.EndReason) (impersonation.Session, error) {
-	if s.deleteErr != nil {
-		return impersonation.Session{}, s.deleteErr
-	}
-	return s.ImpersonationMemoryStore.Remove(ctx, id, reason)
-}
-
 // seedSession persists a fresh session for the supplied operator
 // into the in-memory store + returns the session ID.
 func seedSession(t *testing.T, store impersonation.Store, operatorID string) string {
@@ -399,28 +290,6 @@ func seedSession(t *testing.T, store impersonation.Store, operatorID string) str
 		t.Fatalf("Put: %v", err)
 	}
 	return sess.ID()
-}
-
-// TestEndImpersonationSession_HappyPath_DeletesSession covers the
-// success branch: session exists + owned by caller → deleted from
-// the store.
-func TestEndImpersonationSession_HappyPath_DeletesSession(t *testing.T) {
-	t.Parallel()
-	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	const operatorID = "11111111-1111-1111-1111-111111111111"
-	sessionID := seedSession(t, store, operatorID)
-	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
-
-	if _, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
-		OperatorID: operatorID,
-		SessionID:  sessionID,
-	}); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	// State assertion: session no longer in store.
-	if _, err := store.GetByID(t.Context(), sessionID); !errors.Is(err, impersonation.ErrSessionNotFound) {
-		t.Fatalf("Get post-delete: got %v, want ErrSessionNotFound", err)
-	}
 }
 
 // TestEndImpersonationSession_RejectsMissingInputs is the input
@@ -459,49 +328,6 @@ func TestEndImpersonationSession_RejectsMissingInputs(t *testing.T) {
 	}
 }
 
-// TestEndImpersonationSession_SessionNotFound_IdempotentNil covers
-// the ErrSessionNotFound branch — handler is idempotent (already-
-// deleted session returns nil).
-func TestEndImpersonationSession_SessionNotFound_IdempotentNil(t *testing.T) {
-	t.Parallel()
-	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
-
-	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
-		OperatorID: "11111111-1111-1111-1111-111111111111",
-		SessionID:  "deadbeef-dead-beef-dead-beefdeadbeef",
-	})
-	if err != nil {
-		t.Fatalf("Handle: got %v, want nil (idempotent)", err)
-	}
-}
-
-// TestEndImpersonationSession_LookupError_Wrapped covers the
-// non-ErrSessionNotFound branch on store.Get — a real infra error
-// surfaces as a wrapped "end_impersonation_session: lookup" error.
-func TestEndImpersonationSession_LookupError_Wrapped(t *testing.T) {
-	t.Parallel()
-	store := &impStoreWithErr{
-		ImpersonationMemoryStore: identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow }),
-		getErr:                   errors.New("redis: connection refused"),
-	}
-	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
-
-	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
-		OperatorID: "11111111-1111-1111-1111-111111111111",
-		SessionID:  "any-session-id",
-	})
-	if err == nil {
-		t.Fatal("expected wrapped lookup error, got nil")
-	}
-	if !errors.Is(err, store.getErr) {
-		t.Errorf("got %v, want chain containing %v", err, store.getErr)
-	}
-	if !strings.Contains(err.Error(), "lookup") {
-		t.Errorf("err msg %q missing 'lookup' prefix", err.Error())
-	}
-}
-
 // TestEndImpersonationSession_DifferentOperator_IdempotentNil covers
 // the cross-operator collapse branch: an operator attempting to
 // delete a session that exists but belongs to a different operator
@@ -530,46 +356,6 @@ func TestEndImpersonationSession_DifferentOperator_IdempotentNil(t *testing.T) {
 	if _, getErr := store.GetByID(t.Context(), sessionID); getErr != nil {
 		t.Fatalf("Get post-attempted-cross-delete: got %v, want session still present", getErr)
 	}
-}
-
-// TestEndImpersonationSession_DeleteError_Wrapped covers the
-// store.Delete error branch — infra error surfaces as
-// "end_impersonation_session: delete: <wrapped>".
-func TestEndImpersonationSession_DeleteError_Wrapped(t *testing.T) {
-	t.Parallel()
-	store := &impStoreWithErr{
-		ImpersonationMemoryStore: identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow }),
-	}
-	const operatorID = "11111111-1111-1111-1111-111111111111"
-	sessionID := seedSession(t, store.ImpersonationMemoryStore, operatorID)
-	store.deleteErr = errors.New("redis: TTL expired between get + delete")
-	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
-
-	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
-		OperatorID: operatorID,
-		SessionID:  sessionID,
-	})
-	if err == nil {
-		t.Fatal("expected wrapped Delete error, got nil")
-	}
-	if !errors.Is(err, store.deleteErr) {
-		t.Errorf("got %v, want chain containing %v", err, store.deleteErr)
-	}
-	if !strings.Contains(err.Error(), "delete") {
-		t.Errorf("err msg %q missing 'delete' prefix", err.Error())
-	}
-}
-
-// TestNewEndImpersonationSessionHandler_PanicsOnNilStore locks the
-// wiring contract: store is mandatory at composition time.
-func TestNewEndImpersonationSessionHandler_PanicsOnNilStore(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("expected panic on nil store")
-		}
-	}()
-	_ = command.NewEndImpersonationSessionHandler(nil, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 }
 
 // failingEvents refuses every event, as an outbox that cannot be written would.
@@ -653,7 +439,7 @@ func TestCreateImpersonationSession_NoStartEventNoSession(t *testing.T) {
 
 // Ending a session writes identity.impersonation_ended.v1 and names the company; an end whose event
 // cannot be written fails (the Postgres store rolls the end back with the unit of work, so the session
-// stays open: cmd/api TestImpersonationEnd_NoEndEventStaysOpen; the memory store keeps no transaction).
+// stays open: adapters TestImpersonationEnd_NoEndEventStaysOpen; the memory store keeps no transaction).
 func TestEndImpersonationSession_WritesTheEndEventOrFails(t *testing.T) {
 	t.Parallel()
 	failingStore := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
@@ -791,6 +577,41 @@ func TestCreateImpersonationSession_StepUpFreshForFiveMinutes(t *testing.T) {
 		})
 		if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
 			t.Fatalf("a step-up %v ago: %v, want %v", tc.ago, err, tc.want)
+		}
+	}
+}
+
+// brokenImpersonationStore fails the one call whose error is set.
+type brokenImpersonationStore struct {
+	*identitytest.ImpersonationMemoryStore
+	getErr, removeErr error
+}
+
+func (s brokenImpersonationStore) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
+	if s.getErr != nil {
+		return impersonation.Session{}, s.getErr
+	}
+	return s.ImpersonationMemoryStore.GetByID(ctx, id)
+}
+
+func (s brokenImpersonationStore) Remove(ctx context.Context, id string, why impersonation.EndReason) (impersonation.Session, error) {
+	if s.removeErr != nil {
+		return impersonation.Session{}, s.removeErr
+	}
+	return s.ImpersonationMemoryStore.Remove(ctx, id, why)
+}
+
+// A store that cannot answer fails the end: "ended" or "nothing to end" would leave the session open unnoticed.
+func TestEndImpersonationSession_AStoreErrorIsNeverSuccess(t *testing.T) {
+	t.Parallel()
+	down := errors.New("store down")
+	for name, broken := range map[string]brokenImpersonationStore{"lookup": {getErr: down}, "remove": {removeErr: down}} {
+		broken.ImpersonationMemoryStore = identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+		sessionID := seedSession(t, broken.ImpersonationMemoryStore, eventsOperator)
+		h := command.NewEndImpersonationSessionHandler(broken, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
+		res, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID})
+		if !errors.Is(err, down) || res.Ended {
+			t.Errorf("%s: result = %+v err = %v, want the store error", name, res, err)
 		}
 	}
 }

@@ -202,7 +202,8 @@ tasks:
       # listing compiles the same way and the run reuses that compile. Go keys
       # its build cache on the full flag set, so listing without them is a
       # second compile of the same package (-cover = the run's -coverprofile).
-      - '{{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -flags="{{.RACE}} -cover" -slice={{.SLICE}} -of={{.SLICES}} {{.PKG}})" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- {{.RACE}} -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}{{.PKG}}'
+      # Only the packages that hold a database test: the unit job runs the rest.
+      - 'PKGS="$(grep -rlE --include="*_test.go" "^//go:build integration" {{.PKG | trimSuffix "/..."}} | sed "s|^[.]/||; s|/[^/]*$||; s|^|./|" | sort -u | tr "\n" " ")" && test -n "$PKGS" && {{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -flags="{{.RACE}} -cover" -slice={{.SLICE}} -of={{.SLICES}} $PKGS)" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- {{.RACE}} -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}$PKGS'
 
   test:int:pkg:
     desc: |

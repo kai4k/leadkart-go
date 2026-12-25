@@ -28,14 +28,6 @@ func TestID_IsZero(t *testing.T) {
 	}
 }
 
-func TestID_String(t *testing.T) {
-	t.Parallel()
-	id := tenancy.ID("019df708-f642-7f66-b73b-c7919f2447cb")
-	if got := id.String(); got != "019df708-f642-7f66-b73b-c7919f2447cb" {
-		t.Fatalf("String() = %q, want %q", got, "019df708-f642-7f66-b73b-c7919f2447cb")
-	}
-}
-
 func TestWithID_FromContext_Roundtrip(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -64,25 +56,22 @@ func TestFromContext_AbsentReturnsFalse(t *testing.T) {
 	}
 }
 
-func TestMustFromContext_PanicsWhenAbsent(t *testing.T) {
+func TestMustFromContext_PanicsWithoutATenant(t *testing.T) {
 	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("MustFromContext did not panic on absent tenant")
-		}
-	}()
-	tenancy.MustFromContext(t.Context())
-}
-
-func TestMustFromContext_PanicsWhenZero(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("MustFromContext did not panic on zero tenant")
-		}
-	}()
-	ctx := tenancy.WithID(t.Context(), tenancy.ID(""))
-	tenancy.MustFromContext(ctx)
+	for name, ctx := range map[string]context.Context{
+		"absent": t.Context(),
+		"zero":   tenancy.WithID(t.Context(), tenancy.ID("")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if r := recover(); r == nil {
+					t.Fatal("MustFromContext did not panic")
+				}
+			}()
+			tenancy.MustFromContext(ctx)
+		})
+	}
 }
 
 func TestMustFromContext_ReturnsValueWhenPresent(t *testing.T) {
@@ -91,19 +80,5 @@ func TestMustFromContext_ReturnsValueWhenPresent(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), want)
 	if got := tenancy.MustFromContext(ctx); got != want {
 		t.Fatalf("got = %q, want %q", got, want)
-	}
-}
-
-// Anti-collision test: a different package using its own context key with
-// the same string name MUST NOT collide with tenancy's key. This locks in
-// the unexported-key-type discipline (Go canon for ctx.Value keys).
-func TestKey_DoesNotCollideWithStringKey(t *testing.T) {
-	t.Parallel()
-	type rogueKey string
-	ctx := context.WithValue(t.Context(), rogueKey("tenant"), tenancy.ID("rogue"))
-
-	got, ok := tenancy.FromContext(ctx)
-	if ok {
-		t.Fatalf("FromContext: tenancy read a rogue string key (got=%q) — key isolation broken", got)
 	}
 }

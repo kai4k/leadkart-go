@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -33,14 +34,15 @@ type fakeBoard struct {
 	// set are the members with a target for the month SetMembers is asked about
 	set   map[string]bool
 	asked []string
+	trail []query.HistoryRow
 }
 
 func (f *fakeBoard) Board(_ context.Context, _ tenancy.ID, req query.BoardRequest) (query.BoardData, error) {
 	f.req = req
 	return f.data, nil
 }
-func (*fakeBoard) History(context.Context, tenancy.ID, string, string) ([]query.HistoryRow, error) {
-	return []query.HistoryRow{}, nil
+func (f *fakeBoard) History(context.Context, tenancy.ID, string, string) ([]query.HistoryRow, error) {
+	return f.trail, nil
 }
 func (f *fakeBoard) SetMembers(_ context.Context, _ tenancy.ID, _ string, members []string) (map[string]bool, error) {
 	f.asked = members
@@ -234,6 +236,17 @@ func TestGetTargets_RepSeesOnlyTheirScope_AndNoRangeIsThisMonth(t *testing.T) {
 	if len(view.Nodes) != 1 || view.From != "2026-12" || view.To != "2026-12" || view.CurrentPeriod != "2026-12" || view.CurrentDay != 1 {
 		t.Errorf("view = %+v", view)
 	}
+}
+
+func TestGetTargetHistory_OutsideTheScopeIsNotFound(t *testing.T) {
+	t.Parallel()
+	h := query.NewGetTargetHistoryHandler(&fakeBoard{trail: []query.HistoryRow{{}}}, company(), names{})
+	q := query.GetTargetHistoryQuery{TenantID: qTenant, Member: qRepA, Period: "2026-11"}
+	_, err := h.Handle(t.Context(), q)
+	require.ErrorIs(t, err, query.ErrTargetHistoryNotFound, "a trail exists, the caller's scope does not reach it")
+	q.Scope = leadscope.All()
+	_, err = h.Handle(t.Context(), q)
+	require.NoError(t, err)
 }
 
 func TestParsePeriodRange(t *testing.T) {

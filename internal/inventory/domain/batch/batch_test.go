@@ -346,7 +346,7 @@ func TestApplyMovement_OutboundCannotShipReservedStock(t *testing.T) {
 func TestApplyMovement_RejectsZeroQuantityForMutatingTypes(t *testing.T) {
 	t.Parallel()
 	b := freshBatch(t)
-	for _, tp := range []batch.MovementType{batch.MovementInbound, batch.MovementOutbound, batch.MovementAdjustment} {
+	for _, tp := range []batch.MovementType{batch.MovementInbound, batch.MovementOutbound, batch.MovementAdjustment, batch.MovementReturnToMaker} {
 		t.Run(string(tp), func(t *testing.T) {
 			t.Parallel()
 			if err := b.ApplyMovement(tp, 0, fixedNow, fixedNow); !errors.Is(err, batch.ErrInvalid) {

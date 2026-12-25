@@ -1,6 +1,7 @@
 package attendance_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -36,4 +37,20 @@ func TestEnd(t *testing.T) {
 	require.Equal(t, 930, d.Snapshot().WorkedMinutes)
 	require.ErrorIs(t, d.End(d.Snapshot().EndedAt, ""), attendance.ErrAlreadyEnded)
 	require.Len(t, d.PullEvents(), 2)
+}
+
+func TestDay_RefusesWhatItCannotRecord(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC)
+	long := strings.Repeat("é", 501)
+	begin := func(member, note string) error {
+		_, err := attendance.NewDay("d", "t", member, at, at, note, workdaypolicy.Defaults(), ist)
+		return err
+	}
+	require.Error(t, begin("", ""))
+	require.ErrorIs(t, begin("m", long), attendance.ErrNote)
+	require.NoError(t, begin("m", long[:1000]), "the limit counts characters, not bytes")
+
+	require.ErrorIs(t, attendance.UnmarshalFromDB(attendance.Snapshot{}).End(at, ""), attendance.ErrNotStarted)
+	require.ErrorIs(t, start(t, "2026-12-18T04:00:00Z").End(at, long), attendance.ErrNote)
 }

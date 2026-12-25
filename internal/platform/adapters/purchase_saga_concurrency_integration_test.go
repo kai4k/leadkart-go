@@ -30,6 +30,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
 // holdingAccounts parks a writer inside the account's lock until released, and reports its backend; the handler under it is
@@ -152,6 +153,30 @@ func TestChargeAccount_ARetryRacingTheOriginalDeliveryChargesOnce(t *testing.T) 
 	if err != nil || a.AllowanceUsed() != 1 {
 		t.Fatalf("allowance used = %d (%v), want 1", a.AllowanceUsed(), err)
 	}
+}
+
+// A charge whose answer cannot be queued rolls back with it: the ledger is unique on the purchase, so a stray entry would
+// hide the lost answer and the retry would never send it.
+func TestChargeAccount_AFailedOutboxRollsBackTheEntryAndTheAllowance(t *testing.T) {
+	t.Parallel()
+	r := newSagaRace(t, 3)
+	h := command.NewChargeAccountHandler(r.tx, r.accounts, failingOutbox{}, func() time.Time { return r.now })
+	if err := h.Handle(t.Context(), r.cmd()); err == nil {
+		t.Fatal("charge with a failing outbox answered nil")
+	}
+	if entries, events := r.answers(t); entries != 0 || events != 0 {
+		t.Errorf("ledger entries %d, events %d after the rollback, want none", entries, events)
+	}
+	a, err := r.accounts.GetByTenant(t.Context(), r.tenant)
+	if err != nil || a.AllowanceUsed() != 0 {
+		t.Errorf("allowance used = %d (%v), want 0", a.AllowanceUsed(), err)
+	}
+}
+
+type failingOutbox struct{}
+
+func (failingOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) error {
+	return errors.New("outbox down")
 }
 
 // Several Try again requests at once charge once: whoever comes second to the lock repeats the recorded answer.

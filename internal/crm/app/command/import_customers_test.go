@@ -181,15 +181,6 @@ func TestImportCustomers_AlreadyThereFromTheLeadsOwnKey(t *testing.T) {
 	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, rep.Rows[1].Reasons[0].Code)
 }
 
-func TestNewImportCustomersHandler_PanicsOnNilNow(t *testing.T) {
-	t.Parallel()
-	leads := crmleadtest.NewFakeRepository()
-	require.Panics(t, func() {
-		command.NewImportCustomersHandler(crmleadtest.InlineTenantUoW{}, leads, leads, heldRows{}, &chunkLog{}, nil,
-			func() crmlead.ID { return "" }, uuid.New)
-	})
-}
-
 // A key repeated in a later chunk of the SAME import is a repeat in the workbook; the same key under another
 // import is a key already there.
 func TestImportCustomers_AKeyRepeatedInALaterChunkOfOneImport(t *testing.T) {

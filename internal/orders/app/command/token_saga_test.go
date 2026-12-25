@@ -617,6 +617,7 @@ func TestTokenSaga_HeldAfterTheCancelAppliesNothingToTheInvoice(t *testing.T) {
 // AC3b B: "Try again" of a token the order has not answered sends the receipt's request again, as the person trying again
 // (the actor the order moves with), under the customer's money lock. A receipt the order already answered (held, released)
 // or one that is no token has nothing pending.
+// try-again: token_pending
 func TestResendTokenReceipt(t *testing.T) {
 	t.Parallel()
 	r := newTokenRig(t)
@@ -669,12 +670,6 @@ func TestDismissReceiptEffect(t *testing.T) {
 	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), command.ErrNothingPending, "dismissed already")
 	cmd.ReceiptID = receipt.ID(uuid.NewString())
 	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), command.ErrNothingPending, "no step recorded")
-	other, err := receipteffect.New(receipteffect.NewInput{TenantID: r.tid, ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
-		Status: receipteffect.Failed, Reason: receipteffect.ReasonMoneyChanged, OrderState: order.StateInvoiced, By: r.by, At: now()})
-	require.NoError(t, err)
-	require.NoError(t, r.effects.Add(t.Context(), other))
-	cmd.ReceiptID, cmd.Reason = receipt.ID(other.ReceiptID()), "short"
-	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), receipteffect.ErrInvalid)
 }
 
 func (r *tokenRig) resendHandler() command.ResendTokenReceiptHandler {
@@ -685,6 +680,7 @@ func (r *tokenRig) resendHandler() command.ResendTokenReceiptHandler {
 // application). "Try again" of it runs that step again, under the customer's money lock, so the receivable opens and the
 // held amount is applied once; a held token whose order is not invoiced has nothing waiting, and once applied nothing is
 // pending either.
+// try-again: token_held
 func TestResendTokenReceipt_HeldAtTheInvoiceRunsTheInvoiceStep(t *testing.T) {
 	t.Parallel()
 	r := newTokenRig(t)

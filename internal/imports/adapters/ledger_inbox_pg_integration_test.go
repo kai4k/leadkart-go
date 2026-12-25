@@ -206,6 +206,12 @@ func TestInbox_ListByKindsAndStatus(t *testing.T) {
 	require.Empty(t, none)
 	_, err = other.rows.GetByID(t.Context(), other.tid, dismissed.ID())
 	require.ErrorIs(t, err, inbox.ErrNotFound)
+	// nor writes one (its edit and dismissal both go through UpdateByID)
+	err = other.rows.UpdateByID(t.Context(), other.tid, dismissed.ID(), func(*inbox.Row) (bool, error) {
+		t.Error("another company's row reached its update")
+		return false, nil
+	})
+	require.ErrorIs(t, err, inbox.ErrNotFound)
 }
 
 func TestInbox_OpenWaitingOn(t *testing.T) {

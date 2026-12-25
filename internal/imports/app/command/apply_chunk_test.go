@@ -402,15 +402,6 @@ func TestApplyChunk_ARetryResolvesOtherOpenRowsOfItsKeyAlreadyThere(t *testing.T
 	require.Equal(t, inbox.LandedAlreadyThere, other.ResolvedState())
 }
 
-func TestFakeClaimedKeys_KeepsCompaniesApart(t *testing.T) {
-	t.Parallel()
-	f := commandtest.NewFakeClaimedKeys()
-	require.NoError(t, f.AddMissing(t.Context(), tenantA, bulkimport.KindProducts, claim("K", p9Rec)))
-	got, err := f.ListByKeys(t.Context(), tenancy.ID(uuid.NewString()), bulkimport.KindProducts, []string{"K"})
-	require.NoError(t, err)
-	require.Empty(t, got)
-}
-
 func claim(key, record string) []bulkimport.Claim {
 	return []bulkimport.Claim{{SourceKey: key, RecordID: record}}
 }

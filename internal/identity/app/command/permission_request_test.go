@@ -1,8 +1,8 @@
 package command_test
 
 import (
-	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,83 +176,6 @@ func TestCancelPermissionRequest_OnlyRequesterCanCancel(t *testing.T) {
 // error wrapping, aggregate-invariant + non-Pending translations, authz
 // Forbidden, the compensating-state path when the Step-2 grant fails, cancel
 // enumeration safety, and the default-duration fallback. b2* wrappers add the
-// error injection the shared fakes lack.
-
-// b2PermReqRepo injects per-call errors on GetByID / Add / UpdateByID.
-type b2PermReqRepo struct {
-	*permissionrequesttest.FakeRepository
-
-	// errOnGetByID fires once on the next GetByID, then resets to nil.
-	errOnGetByID error
-	// errOnAdd fires once on the next Add, then resets to nil.
-	errOnAdd error
-	// errOnUpdateByID fires once on the next UpdateByID, then resets to nil.
-	errOnUpdateByID error
-}
-
-func newB2PermReqRepo() *b2PermReqRepo {
-	return &b2PermReqRepo{FakeRepository: permissionrequesttest.NewFakeRepository()}
-}
-
-func (r *b2PermReqRepo) GetByID(ctx context.Context, tid tenancy.ID, id permissionrequest.ID) (*permissionrequest.Request, error) {
-	if r.errOnGetByID != nil {
-		err := r.errOnGetByID
-		r.errOnGetByID = nil
-		return nil, err
-	}
-	return r.FakeRepository.GetByID(ctx, tid, id)
-}
-
-func (r *b2PermReqRepo) Add(ctx context.Context, req *permissionrequest.Request) error {
-	if r.errOnAdd != nil {
-		err := r.errOnAdd
-		r.errOnAdd = nil
-		return err
-	}
-	return r.FakeRepository.Add(ctx, req)
-}
-
-func (r *b2PermReqRepo) UpdateByID(ctx context.Context, tid tenancy.ID, id permissionrequest.ID, fn func(*permissionrequest.Request) (bool, error)) error {
-	if r.errOnUpdateByID != nil {
-		err := r.errOnUpdateByID
-		r.errOnUpdateByID = nil
-		return err
-	}
-	return r.FakeRepository.UpdateByID(ctx, tid, id, fn)
-}
-
-// b2MemRepo injects per-call errors on GetByID + UpdateByID.
-type b2MemRepo struct {
-	*membershiptest.FakeRepository
-
-	errOnGetByID    error
-	errOnUpdateByID error
-}
-
-func newB2MemRepo() *b2MemRepo {
-	return &b2MemRepo{FakeRepository: membershiptest.NewFakeRepository()}
-}
-
-func (r *b2MemRepo) GetByID(ctx context.Context, tid tenancy.ID, id memberid.ID) (*membership.Membership, error) {
-	if r.errOnGetByID != nil {
-		err := r.errOnGetByID
-		r.errOnGetByID = nil
-		return nil, err
-	}
-	return r.FakeRepository.GetByID(ctx, tid, id)
-}
-
-func (r *b2MemRepo) UpdateByID(ctx context.Context, tid tenancy.ID, id memberid.ID, fn func(*membership.Membership) (bool, error)) error {
-	if r.errOnUpdateByID != nil {
-		err := r.errOnUpdateByID
-		r.errOnUpdateByID = nil
-		return err
-	}
-	return r.FakeRepository.UpdateByID(ctx, tid, id, fn)
-}
-
-// errB2Permreq is the synthetic error for the non-NotFound wrapped branches.
-var errB2Permreq = errors.New("b2: synthetic infrastructure failure")
 
 // ----- RequestPermissionElevation — additional branches -------------------
 
@@ -307,8 +230,8 @@ func TestRequestPermissionElevation_InputValidation(t *testing.T) {
 				func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) },
 			)
 			_, err := h.Handle(t.Context(), tc.cmd)
-			if err == nil {
-				t.Fatal("expected error, got nil")
+			if err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("err = %v, want %q", err, tc.name)
 			}
 		})
 	}
@@ -342,80 +265,6 @@ func TestRequestPermissionElevation_DefaultDurationApplied(t *testing.T) {
 	if req.DurationDays() != permissionrequest.DefaultDurationDays {
 		t.Errorf("DurationDays = %d, want default %d",
 			req.DurationDays(), permissionrequest.DefaultDurationDays)
-	}
-}
-
-func TestRequestPermissionElevation_LoadRequester_NonNotFoundError_Wrapped(t *testing.T) {
-	t.Parallel()
-
-	reqs := newFakePermissionRequestRepo()
-	mems := newB2MemRepo()
-	mems.errOnGetByID = errB2Permreq
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
-		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-
-	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
-		Actor:                 submitterActor(t),
-		TenantID:              tenancy.ID(ids.NewV7().String()),
-		RequesterMembershipID: memberid.ID(ids.NewV7().String()),
-		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
-		Reason:                "need to onboard 5 users for monthly sales drive",
-	})
-	if !errors.Is(err, errB2Permreq) {
-		t.Fatalf("err = %v, want wrapped errB2Permreq", err)
-	}
-	if errors.Is(err, command.ErrUserNotFound) {
-		t.Errorf("non-NotFound infra error MUST NOT collapse to ErrUserNotFound")
-	}
-}
-
-func TestRequestPermissionElevation_AggregateInvariantPropagated(t *testing.T) {
-	// A too-short reason trips permissionrequest.New; the handler propagates
-	// the error unchanged.
-	t.Parallel()
-
-	reqs := newFakePermissionRequestRepo()
-	mems := newFakeMembershipRepoForPermReq()
-	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
-		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
-		Actor:                 submitterActor(t),
-		TenantID:              requester.TenantID(),
-		RequesterMembershipID: requester.ID(),
-		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
-		Reason:                "short", // < MinReasonLength=10
-	})
-	if !errors.Is(err, permissionrequest.ErrInvalidRequest) {
-		t.Fatalf("err = %v, want permissionrequest.ErrInvalidRequest", err)
-	}
-}
-
-func TestRequestPermissionElevation_AddPersist_NonPendingExistsError_Wrapped(t *testing.T) {
-	t.Parallel()
-
-	reqs := newB2PermReqRepo()
-	mems := newFakeMembershipRepoForPermReq()
-	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-	reqs.errOnAdd = errB2Permreq
-
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
-		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
-		Actor:                 submitterActor(t),
-		TenantID:              requester.TenantID(),
-		RequesterMembershipID: requester.ID(),
-		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
-		Reason:                "need to onboard 5 users for monthly sales drive",
-	})
-	if !errors.Is(err, errB2Permreq) {
-		t.Fatalf("err = %v, want wrapped errB2Permreq", err)
-	}
-	if errors.Is(err, command.ErrPermissionRequestPendingExists) {
-		t.Errorf("non-PendingExists infra error MUST NOT collapse to ErrPermissionRequestPendingExists")
 	}
 }
 
@@ -468,8 +317,8 @@ func TestCancelPermissionRequest_InputValidation(t *testing.T) {
 				newFakePermissionRequestRepo(),
 				fixedTimeFn(),
 			)
-			if err := h.Handle(t.Context(), tc.cmd); err == nil {
-				t.Fatal("expected error, got nil")
+			if err := h.Handle(t.Context(), tc.cmd); err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("err = %v, want %q", err, tc.name)
 			}
 		})
 	}

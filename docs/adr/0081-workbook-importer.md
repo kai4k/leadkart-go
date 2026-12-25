@@ -101,7 +101,7 @@ A product row that names a supplier (`manufacturer_key`) whose own row is held l
 
 **Scope.** Customers on the import paths only: the workbook and `POST /crm/customers/bulk` (one handler, its inbox retry included). Adding or editing a lead by hand still refuses a phone another lead holds (`409 duplicate_phone`). Suppliers have no phone uniqueness rule (only a GSTIN of an active supplier is unique), so nothing changes for them.
 
-**Consequence.** The note and its `ref` / `record_id` members are additive in the OpenAPI (`ImportNote`); a client that ignores them sees an incomplete customer without a phone. The CLI's result workbook names who kept the phone beside the note. Fitness: `TestImportCustomers_ASharedPhoneLandsBlanked`, `TestImportCustomers_APhoneAnEarlierChunkTookStaysItsRows`, `TestHTTP_CustomersBulk_DryRunThenCommitThenRerun`, `TestHTTP_WorkbookImport_RepeatsAcrossChunks` (the phone across the 500-row boundary, dry run equal to commit), `TestHTTP_CrmManualLead_CreateEditPoolAndSource` (manual 409).
+**Consequence.** The note and its `ref` / `record_id` members are additive in the OpenAPI (`ImportNote`); a client that ignores them sees an incomplete customer without a phone. The CLI's result workbook names who kept the phone beside the note. Fitness: `TestImportCustomers_ASharedPhoneLandsBlanked`, `TestImportCustomers_APhoneAnEarlierChunkTookStaysItsRows`, `TestHTTP_WorkbookImport_RepeatsAcrossChunks` (the phone across the 500-row boundary, dry run equal to commit), `TestCreateLead_ThePhoneOfAnotherLeadIsRefusedWithItsHolder` (manual 409).
 
 ## Addendum (2026-12-14): a row that only lacks data lands
 

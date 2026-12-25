@@ -35,7 +35,7 @@ Erasure is not decided; it is not built, and nothing here is a design for it. It
 
 ## Fitness function
 
-`TestArch_RouteHasSpecOperation` and `TestArch_BFFRouteGateTable` fail if a removed route comes back without an OpenAPI operation and a gate row; `TestArch_NoDropColumnWithoutADRRef` ties the two column-dropping migrations to this ADR. The end-to-end tests `TestHTTP_RemovedErasureRoutes_AreGone` and `TestHTTP_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended` (integration tag) pin the behaviour.
+`TestArch_RouteHasSpecOperation` and `TestArch_BFFRouteGateTable` fail if a removed route comes back without an OpenAPI operation and a gate row; `TestArch_NoDropColumnWithoutADRRef` ties the two column-dropping migrations to this ADR. `TestLogin_InactiveAndSuspendedPersons_LockLikeAnUnknownEmail` and `TestLogin_NoActiveMembership_RightPasswordCountsLikeAWrongOne` keep a left or inactive person's sign-in answer identical to an unknown one, and `TestSearchIndex_FindsSuspendedTenantsAndTheStatusSetIsClosed` (integration tag) holds the closed company status set.
 
 ## Amendment 2026-12-17: the dead-letter metric exists
 

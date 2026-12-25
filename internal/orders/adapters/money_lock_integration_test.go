@@ -862,6 +862,7 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled, net of its held token")
 	require.Zero(t, ex.ReceivablePaise)
+	require.Zero(t, ex.CreditToApplyPaise, "the held token is the order's money, never the customer's credit to apply")
 
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	ex, err = b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
@@ -1194,20 +1195,6 @@ func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T)
 	}
 }
 
-// An invoiced order awaiting its receivable is counted net of the token held for it: the token is the order's money
-// (F22), so the exposure does not jump by the token between the invoice's issue and its money step.
-func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
-	t.Parallel()
-	b := newMoneyBooks(t)
-	lead := uuid.NewString()
-	o, _ := b.invoiced(lead) // its token held, as the token saga leaves it ([storedToken])
-
-	ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
-	require.NoError(t, err)
-	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "the held token is the order's money")
-	require.Zero(t, ex.CreditToApplyPaise, "and never the customer's credit to apply")
-}
-
 // tokenPaise is the token a customer pays on an order in these fixtures (the http payToken pays the same).
 const tokenPaise = int64(25_000)
 
@@ -1239,4 +1226,26 @@ func storedToken(t *testing.T, tid tenancy.ID, id order.ID) order.TokenRef {
 		return adapters.NewReceiptRepository(pool, tx).Add(ctx, r)
 	}))
 	return ref
+}
+
+// Two credit notes that each fit the invoice alone cannot both be minted: the second queues and counts the first.
+func TestMoneyLock_ConcurrentCreditNotesCannotExceedTheInvoice(t *testing.T) {
+	t.Parallel()
+	b := newMoneyBooks(t)
+	_, inv := b.invoicedAndOpen(uuid.NewString())
+	cmd := b.creditNoteOn(inv)
+	cmd.Lines[0].TaxablePaise = inv.TaxLines()[0].TaxableValuePaise
+	note := func(uow pg.UnitOfWork) error {
+		_, err := b.mintCreditNote(uow).Handle(b.ctx, cmd)
+		return err
+	}
+
+	queued, first, second := pair(t, b, advisoryWait, note, func() error { return note(b.tx) })
+
+	require.NoError(t, queued, "the second note queues behind the first on the customer's money lock")
+	require.NoError(t, first)
+	require.ErrorIs(t, second, creditnote.ErrExceedsInvoice)
+	notes, err := adapters.NewCreditNoteRepository(b.pool, b.tx).ListByInvoice(b.ctx, b.tid, inv.ID())
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
 }

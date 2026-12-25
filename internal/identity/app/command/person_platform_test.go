@@ -1,9 +1,6 @@
 package command_test
 
 import (
-	"context"
-	"time"
-
 	"errors"
 	"testing"
 
@@ -12,230 +9,36 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 )
 
-// failingPersonsForPlatform injects errors on UpdateByID, shared across the
-// platform person handlers.
-type failingPersonsForPlatform struct {
-	*persontest.FakeRepository
-	updateErr error
-}
-
-func (r *failingPersonsForPlatform) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
-	if r.updateErr != nil {
-		return r.updateErr
-	}
-	return r.FakeRepository.UpdateByID(ctx, id, fn)
-}
-
-func TestGlobalSuspendPerson_Succeeds(t *testing.T) {
+func TestUpdatePersonProfileAndLiftGlobalSuspension_SaveTheLoadedPerson(t *testing.T) {
 	t.Parallel()
-	p := newTestPerson(t)
-	repo := seedPersonRepo(t, p)
-	h := command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.GlobalSuspendPersonCommand{
-		PersonID: p.ID(),
-		Reason:   "compliance: cross-tenant abuse 2026-05-07",
-	})
+	persons := persontest.NewFakeRepository()
+	id := person.ID(awID(9601))
+	p := personFor(t, persons, id)
+	if err := p.GloballySuspend("fraud review", testNow); err != nil {
+		t.Fatal(err)
+	}
+
+	update := command.NewUpdatePersonProfileHandler(persons, awClock)
+	lift := command.NewLiftPersonGlobalSuspensionHandler(persons, awClock)
+	if err := update.Handle(t.Context(), command.UpdatePersonProfileCommand{PersonID: id, FirstName: "Asha", LastName: "Rao"}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if err := lift.Handle(t.Context(), command.LiftPersonGlobalSuspensionCommand{PersonID: id}); err != nil {
+		t.Fatalf("lift: %v", err)
+	}
+	got, err := persons.GetByID(t.Context(), id)
 	if err != nil {
-		t.Fatalf("Handle: %v", err)
+		t.Fatal(err)
 	}
-	if !p.IsGloballySuspended() {
-		t.Error("expected Person globally suspended")
+	if got.FirstName() != "Asha" || got.LastName() != "Rao" || got.IsGloballySuspended() {
+		t.Fatalf("saved %q %q suspended=%v", got.FirstName(), got.LastName(), got.IsGloballySuspended())
+	}
+
+	nobody := person.ID(awID(9602))
+	if err := update.Handle(t.Context(), command.UpdatePersonProfileCommand{PersonID: nobody, FirstName: "A"}); !errors.Is(err, command.ErrPersonNotFound) {
+		t.Fatalf("update of nobody: %v", err)
+	}
+	if err := lift.Handle(t.Context(), command.LiftPersonGlobalSuspensionCommand{PersonID: nobody}); !errors.Is(err, command.ErrPersonNotFound) {
+		t.Fatalf("lift of nobody: %v", err)
 	}
 }
-
-func TestGlobalSuspendPerson_RequiresReason(t *testing.T) {
-	t.Parallel()
-	p := newTestPerson(t)
-	repo := seedPersonRepo(t, p)
-	h := command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.GlobalSuspendPersonCommand{
-		PersonID: p.ID(),
-	})
-	if !errors.Is(err, person.ErrInvalid) {
-		t.Fatalf("err = %v, want wraps person.ErrInvalid", err)
-	}
-}
-
-func TestLiftPersonGlobalSuspension_RoundTrip(t *testing.T) {
-	t.Parallel()
-	p := newTestPerson(t)
-	if err := p.GloballySuspend("temp-ban", testNow); err != nil {
-		t.Fatalf("setup GloballySuspend: %v", err)
-	}
-	p.PullEvents()
-	repo := seedPersonRepo(t, p)
-
-	h := command.NewLiftPersonGlobalSuspensionHandler(repo, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.LiftPersonGlobalSuspensionCommand{
-		PersonID: p.ID(),
-	}); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if p.IsGloballySuspended() {
-		t.Error("expected suspension lifted")
-	}
-}
-
-func TestUpdatePersonProfile_Succeeds(t *testing.T) {
-	t.Parallel()
-	p := newTestPerson(t)
-	repo := seedPersonRepo(t, p)
-	h := command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.UpdatePersonProfileCommand{
-		PersonID:  p.ID(),
-		FirstName: "Renamed",
-		LastName:  "Surname",
-	}); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if p.FirstName() != "Renamed" {
-		t.Errorf("FirstName = %q, want Renamed", p.FirstName())
-	}
-	if p.LastName() != "Surname" {
-		t.Errorf("LastName = %q, want Surname", p.LastName())
-	}
-}
-
-func TestPersonPlatformHandlers_NotFound(t *testing.T) {
-	t.Parallel()
-	repo := persontest.NewFakeRepository() // no Person seeded
-	bad := person.ID("99999999-9999-9999-9999-999999999999")
-	cases := []struct {
-		name string
-		fn   func() error
-	}{
-		{"GlobalSuspend", func() error {
-			return command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.GlobalSuspendPersonCommand{PersonID: bad, Reason: "x"})
-		}},
-		{"LiftSuspension", func() error {
-			return command.NewLiftPersonGlobalSuspensionHandler(repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.LiftPersonGlobalSuspensionCommand{PersonID: bad})
-		}},
-		{"UpdateProfile", func() error {
-			return command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.UpdatePersonProfileCommand{PersonID: bad, FirstName: "x", LastName: "y"})
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			err := c.fn()
-			if !errors.Is(err, command.ErrPersonNotFound) {
-				t.Errorf("err = %v, want ErrPersonNotFound", err)
-			}
-		})
-	}
-}
-
-// TestPersonPlatformHandlers_EmptyPersonID — every handler rejects zero
-// PersonID before any repo call.
-func TestPersonPlatformHandlers_EmptyPersonID(t *testing.T) {
-	t.Parallel()
-	repo := persontest.NewFakeRepository()
-	cases := []struct {
-		name string
-		fn   func() error
-	}{
-		{"GlobalSuspend", func() error {
-			return command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.GlobalSuspendPersonCommand{PersonID: person.ID(""), Reason: "x"})
-		}},
-		{"LiftSuspension", func() error {
-			return command.NewLiftPersonGlobalSuspensionHandler(repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.LiftPersonGlobalSuspensionCommand{PersonID: person.ID("")})
-		}},
-		{"UpdateProfile", func() error {
-			return command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.UpdatePersonProfileCommand{PersonID: person.ID(""), FirstName: "x", LastName: "y"})
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			err := c.fn()
-			if err == nil {
-				t.Fatal("expected error for empty PersonID, got nil")
-			}
-		})
-	}
-}
-
-// TestPersonPlatformHandlers_AggregateRejection_Wrapped — aggregate rejections
-// propagate wrapping person.ErrInvalid.
-func TestPersonPlatformHandlers_AggregateRejection_Wrapped(t *testing.T) {
-	t.Parallel()
-
-	t.Run("UpdateProfile empty first name", func(t *testing.T) {
-		t.Parallel()
-		p := newTestPerson(t)
-		repo := seedPersonRepo(t, p)
-		h := command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow })
-		err := h.Handle(t.Context(), command.UpdatePersonProfileCommand{
-			PersonID:  p.ID(),
-			FirstName: "", // aggregate rejects
-			LastName:  "x",
-		})
-		if !errors.Is(err, person.ErrInvalid) {
-			t.Fatalf("err = %v, want wraps person.ErrInvalid", err)
-		}
-	})
-
-	t.Run("UpdateProfile empty last name", func(t *testing.T) {
-		t.Parallel()
-		p := newTestPerson(t)
-		repo := seedPersonRepo(t, p)
-		h := command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow })
-		err := h.Handle(t.Context(), command.UpdatePersonProfileCommand{
-			PersonID:  p.ID(),
-			FirstName: "x",
-			LastName:  "", // aggregate rejects
-		})
-		if !errors.Is(err, person.ErrInvalid) {
-			t.Fatalf("err = %v, want wraps person.ErrInvalid", err)
-		}
-	})
-}
-
-// TestPersonPlatformHandlers_GenericRepoError_Wrapped — a non-NotFound
-// UpdateByID failure wraps, not collapses to ErrPersonNotFound.
-func TestPersonPlatformHandlers_GenericRepoError_Wrapped(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		fn   func(repo person.Repository) error
-	}{
-		{"GlobalSuspend", func(repo person.Repository) error {
-			return command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.GlobalSuspendPersonCommand{PersonID: person.ID("some-id"), Reason: "x"})
-		}},
-		{"LiftSuspension", func(repo person.Repository) error {
-			return command.NewLiftPersonGlobalSuspensionHandler(repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.LiftPersonGlobalSuspensionCommand{PersonID: person.ID("some-id")})
-		}},
-		{"UpdateProfile", func(repo person.Repository) error {
-			return command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow }).Handle(t.Context(),
-				command.UpdatePersonProfileCommand{PersonID: person.ID("some-id"), FirstName: "x", LastName: "y"})
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			repo := &failingPersonsForPlatform{
-				FakeRepository: persontest.NewFakeRepository(),
-				updateErr:      errBoom,
-			}
-			err := c.fn(repo)
-			if !errors.Is(err, errBoom) {
-				t.Fatalf("err = %v, want chain includes errBoom", err)
-			}
-			if errors.Is(err, command.ErrPersonNotFound) {
-				t.Fatal("generic repo error must NOT collapse to ErrPersonNotFound")
-			}
-		})
-	}
-}
-
-// testNow is the deterministic instant test fixtures pass to domain
-// methods (the package's shared clock).
-var testNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)

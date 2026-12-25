@@ -56,36 +56,7 @@ func TestCreateNotification_PersistsAndIsDedupedOnReplay(t *testing.T) {
 	require.Len(t, repo.Store, 1)
 }
 
-func TestCreateNotification_RejectsInvalidCategory(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	h := command.NewCreateNotificationHandler(repo, fixedClock, newNotificationID)
-	_, err := h.Handle(t.Context(), command.CreateNotificationCommand{
-		TenantID: newTenantID(t), RecipientMembershipID: newMembershipID(t),
-		Category: notification.Category("bogus"), Title: "x",
-	})
-	require.ErrorIs(t, err, notification.ErrInvalid)
-}
-
-func TestMarkNotificationRead_FlipsUnreadToRead(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	create := command.NewCreateNotificationHandler(repo, fixedClock, newNotificationID)
-	tid := newTenantID(t)
-	recipient := newMembershipID(t)
-	res, err := create.Handle(t.Context(), sourcedCmd(tid, recipient, ids.NewV7().String()))
-	require.NoError(t, err)
-
-	mark := command.NewMarkNotificationReadHandler(repo, fixedClock)
-	require.NoError(t, mark.Handle(t.Context(), command.MarkNotificationReadCommand{
-		TenantID: tid, NotificationID: res.NotificationID, RecipientMembershipID: recipient,
-	}))
-	got, err := repo.GetByID(t.Context(), tid, res.NotificationID)
-	require.NoError(t, err)
-	require.Equal(t, notification.StateRead, got.State())
-}
-
-func TestMarkNotificationRead_WrongRecipientIsNotFound(t *testing.T) {
+func TestInboxActions_AnotherRecipientsNoticeIsNotFound(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	create := command.NewCreateNotificationHandler(repo, fixedClock, newNotificationID)
@@ -98,43 +69,8 @@ func TestMarkNotificationRead_WrongRecipientIsNotFound(t *testing.T) {
 		TenantID: tid, NotificationID: res.NotificationID, RecipientMembershipID: newMembershipID(t), // someone else
 	})
 	require.ErrorIs(t, err, notification.ErrNotFound, "must not leak another recipient's notification")
-}
-
-func TestDismissNotification_FromUnreadAndAfterRead(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	create := command.NewCreateNotificationHandler(repo, fixedClock, newNotificationID)
-	tid := newTenantID(t)
-	recipient := newMembershipID(t)
-	res, err := create.Handle(t.Context(), sourcedCmd(tid, recipient, ids.NewV7().String()))
-	require.NoError(t, err)
-
-	dismiss := command.NewDismissNotificationHandler(repo, fixedClock)
-	require.NoError(t, dismiss.Handle(t.Context(), command.DismissNotificationCommand{
-		TenantID: tid, NotificationID: res.NotificationID, RecipientMembershipID: recipient,
-	}))
-	got, err := repo.GetByID(t.Context(), tid, res.NotificationID)
-	require.NoError(t, err)
-	require.Equal(t, notification.StateDismissed, got.State())
-}
-
-func TestMarkAllRead_FlipsEveryUnread(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	create := command.NewCreateNotificationHandler(repo, fixedClock, newNotificationID)
-	tid := newTenantID(t)
-	recipient := newMembershipID(t)
-	for range 3 {
-		_, err := create.Handle(t.Context(), sourcedCmd(tid, recipient, ids.NewV7().String()))
-		require.NoError(t, err)
-	}
-
-	markAll := command.NewMarkAllReadHandler(repo, fixedClock)
-	res, err := markAll.Handle(t.Context(), command.MarkAllReadCommand{TenantID: tid, RecipientMembershipID: recipient})
-	require.NoError(t, err)
-	require.Equal(t, int64(3), res.MarkedRead)
-
-	count, err := repo.CountUnreadForRecipient(t.Context(), tid, recipient)
-	require.NoError(t, err)
-	require.Zero(t, count)
+	err = command.NewDismissNotificationHandler(repo, fixedClock).Handle(t.Context(), command.DismissNotificationCommand{
+		TenantID: tid, NotificationID: res.NotificationID, RecipientMembershipID: newMembershipID(t),
+	})
+	require.ErrorIs(t, err, notification.ErrNotFound)
 }

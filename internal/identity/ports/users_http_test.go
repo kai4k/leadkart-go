@@ -13,15 +13,23 @@ import (
 
 // I-5: the reports transfer answers a missing reason like the CRM and Tasks bulk transfers do:
 // 422 reason_required (ADR 0076 W2), not 400.
-func TestHandleTransferReports_BlankReasonIs422(t *testing.T) {
+func TestHandleTransferReports_RefusesABadBody(t *testing.T) {
 	t.Parallel()
 	id := uuid.NewString()
-	req := httptest.NewRequestWithContext(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), http.MethodPost,
-		"/api/v1/users/"+id+"/reports/transfer", strings.NewReader(`{"reason":"  "}`))
-	req.SetPathValue("userId", id)
-	rec := httptest.NewRecorder()
-	handleTransferReports(slog.New(slog.DiscardHandler), app.Application{}).ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"reason_required"`) {
-		t.Fatalf("%d %s, want 422 reason_required", rec.Code, rec.Body.String())
+	for body, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		`{"reason":"  "}`:                          {http.StatusUnprocessableEntity, `"reason_required"`},
+		`{"reason":"x","manager_id":"not-a-uuid"}`: {http.StatusBadRequest, `"invalid_manager_id"`},
+	} {
+		req := httptest.NewRequestWithContext(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), http.MethodPost,
+			"/api/v1/users/"+id+"/reports/transfer", strings.NewReader(body))
+		req.SetPathValue("userId", id)
+		rec := httptest.NewRecorder()
+		handleTransferReports(slog.New(slog.DiscardHandler), app.Application{}).ServeHTTP(rec, req)
+		if rec.Code != want.status || !strings.Contains(rec.Body.String(), want.code) {
+			t.Fatalf("%s: %d %s, want %d %s", body, rec.Code, rec.Body.String(), want.status, want.code)
+		}
 	}
 }

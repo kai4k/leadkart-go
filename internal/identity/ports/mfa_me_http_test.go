@@ -3,6 +3,7 @@ package ports
 import (
 	jwtv5 "github.com/golang-jwt/jwt/v5"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"go/ast"
@@ -26,6 +27,9 @@ func TestDeviceToken_EveryRouteThatReadsItPassesTheHeaderThrough(t *testing.T) {
 		path string
 		got  func(r *http.Request) command.DeviceToken
 	}{
+		{"login", "/api/v1/auth/login", func(r *http.Request) command.DeviceToken {
+			return loginCommandOf(r, LoginRequest{}, email.Address{}).DeviceToken
+		}},
 		{"login/company", "/api/v1/auth/login/company", func(r *http.Request) command.DeviceToken {
 			return chooseCompanyCommandOf(r, CompanyChoiceRequest{}).DeviceToken
 		}},
@@ -119,5 +123,18 @@ func TestDeviceToken_EverySignedInRouteReadsTheSessionThroughOneFunction(t *test
 		if !found {
 			t.Errorf("%s does not read its session through signedInSession: the X-Device-Token header is lost", name)
 		}
+	}
+}
+
+// The self confirmation answers the codes and nothing else: no token, no cookie, never cached.
+func TestWriteRecoveryCodes_AnswersTheCodesOnly(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	writeRecoveryCodes(rec, command.RecoveryCodes{"aaaa", "bbbb"})
+	if body := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || body != `{"recovery_codes":["aaaa","bbbb"]}` {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "" {
+		t.Errorf("headers %v", rec.Header())
 	}
 }

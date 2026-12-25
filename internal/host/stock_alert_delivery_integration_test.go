@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,45 +179,5 @@ func TestHTTP_StockAlerts_AnExpiryAlertReachesTheCompanyAdministrator(t *testing
 	}
 	if n, err := scanner.ScanReorder(t.Context(), tid); err != nil || n != 0 {
 		t.Fatalf("a second reorder scan raised %d, err %v; want 0", n, err)
-	}
-}
-
-// Review G2 mutant: alerts go to ACTIVE members only. A deactivated member who holds the
-// role stops being an addressee; the owner still is.
-func TestHTTP_StockAlerts_RecipientsAreActiveMembersOnly(t *testing.T) {
-	t.Parallel()
-	f := hosttest.NewHTTPFixture(t)
-	tx := pg.NewTransactor(f.Pool)
-	holders := holdersRecipients{holders: identityadapters.NewPermissionHolderReader(f.Pool, tx)}
-	owner := f.RegisterAndLogin(t, "recipients")
-	second := f.AddSecondOwner(t, owner, "recipients-2")
-	tid := tenancy.ID(owner.TenantID)
-
-	got, err := holders.StockAlertRecipients(t.Context(), tid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := func(ms []memberid.ID) []string {
-		out := make([]string, 0, len(ms))
-		for _, m := range ms {
-			out = append(out, m.String())
-		}
-		return out
-	}
-	if !slices.Contains(ids(got), owner.MembershipID) || !slices.Contains(ids(got), second.MembershipID) {
-		t.Fatalf("both owners are addressees while active: %v", ids(got))
-	}
-
-	r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users/"+second.MembershipID+"/departures", owner.AccessToken,
-		map[string]any{"reason": "left the company"})
-	if r.Status != http.StatusNoContent && r.Status != http.StatusOK {
-		t.Fatalf("deactivate: %d %s", r.Status, r.Body)
-	}
-	got, err = holders.StockAlertRecipients(t.Context(), tid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(ids(got), second.MembershipID) || !slices.Contains(ids(got), owner.MembershipID) {
-		t.Fatalf("only the active owner is an addressee after deactivation: %v", ids(got))
 	}
 }

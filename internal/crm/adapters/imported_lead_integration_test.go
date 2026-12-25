@@ -144,13 +144,18 @@ func TestLeadRepository_AKeyIsUniquePerImportKind(t *testing.T) {
 	require.NoError(t, err)
 	asLeads, err := repo.ListIDsBySourceKeys(ctx, tid, bulkimport.KindLeads, []string{"17"})
 	require.NoError(t, err)
-	require.Equal(t, cust.ID(), asCustomers["17"].ID)
+	require.Equal(t, crmlead.Keyed{ID: cust.ID(), ImportID: origin.ImportID}, asCustomers["17"])
 	require.Equal(t, lead.ID(), asLeads["17"].ID)
 
 	again, err := crmlead.NewImportedLead(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Lead twin"}, origin,
 		crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, member, uuid.Nil, importedAt)
 	require.NoError(t, err)
 	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{again}), crmlead.ErrSourceKeyTaken)
+
+	other := tenancy.ID(ids.NewV7().String())
+	elsewhere, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), other, crmlead.Profile{ContactName: "Elsewhere"}, origin, member, uuid.Nil, importedAt)
+	require.NoError(t, err)
+	require.NoError(t, repo.AddMany(ctx, other, []*crmlead.CrmLead{elsewhere}), "another company may use the key")
 }
 
 // FilersOf names, per lead, its current owner and its creator (the follow-up author's fallbacks), only for leads of

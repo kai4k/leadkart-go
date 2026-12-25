@@ -582,3 +582,52 @@ func TestChequeToken_AnotherLivePaymentKeepsTheToken(t *testing.T) {
 	require.Equal(t, otherPay.String(), moved[0].TokenID)
 	require.Equal(t, string(order.TokenChequePayment), moved[0].TokenKind)
 }
+
+// The register's filters (bank and number prefix, inclusive amount and date bounds) and its two sorts.
+func TestChequeRepository_ListFiltersAndSorts(t *testing.T) {
+	t.Parallel()
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	tid := tenancy.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tid)
+	today := expiry.BusinessDay(time.Now(), 330)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx),
+		adapters.NewPolicyReplicaRepository(pool, tx), time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	add := func(number, bank string, amount int64, ago int) cheque.ID {
+		t.Helper()
+		id, err := record.Handle(ctx, command.RecordChequeCommand{
+			TenantID: tid, CustomerLeadID: uuid.NewString(), Number: number, DraweeBank: bank, DrawerName: "X", AmountPaise: amount,
+			ChequeDate: today.AddDate(0, 0, -ago), ReceivedOn: today.AddDate(0, 0, -ago), By: memberid.ID(uuid.NewString()),
+		})
+		require.NoError(t, err)
+		return id
+	}
+	old := add("000321", "HDFC Bank", 300000, 20)
+	mid := add("000399", "State Bank of India", 100000, 10)
+	young := add("004521", "HDFC Bank", 200000, 1)
+
+	from, to := today.AddDate(0, 0, -12), today.AddDate(0, 0, -5)
+	low, high := int64(200000), int64(199999)
+	for name, c := range map[string]struct {
+		f    query.ChequeFilter
+		want []cheque.ID
+	}{
+		"date asc":    {query.ChequeFilter{}, []cheque.ID{old, mid, young}},
+		"date desc":   {query.ChequeFilter{Sort: listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Desc}}, []cheque.ID{young, mid, old}},
+		"amount desc": {query.ChequeFilter{Sort: listquery.Sort{Key: query.ChequeSortAmount, Dir: listquery.Desc}}, []cheque.ID{old, young, mid}},
+		"bank":        {query.ChequeFilter{BankPrefix: "hdfc"}, []cheque.ID{old, young}},
+		"number":      {query.ChequeFilter{NumberPrefix: "0003"}, []cheque.ID{old, mid}},
+		"amount min":  {query.ChequeFilter{AmountMin: &low}, []cheque.ID{old, young}},
+		"amount max":  {query.ChequeFilter{AmountMax: &high}, []cheque.ID{mid}},
+		"dates":       {query.ChequeFilter{DatedAfter: &from, DueBy: &to}, []cheque.ID{mid}},
+	} {
+		got, err := cheques.ListCheques(ctx, tid, c.f, pagination.Cursor{}, 10)
+		require.NoError(t, err, name)
+		ids := []cheque.ID{}
+		for _, ch := range got {
+			ids = append(ids, ch.ID())
+		}
+		require.Equal(t, c.want, ids, name)
+	}
+}

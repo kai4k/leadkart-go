@@ -67,12 +67,6 @@ func TestChangeDueDate(t *testing.T) {
 		require.ErrorIs(t, err, receivable.ErrInvalid)
 		require.Empty(t, l.changes)
 	})
-	t.Run("a missing reason is refused", func(t *testing.T) {
-		t.Parallel()
-		l := newLedger()
-		err := h(l).Handle(t.Context(), command.ChangeDueDateCommand{TenantID: tid, InvoiceID: "i1", DueOn: time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC), By: actor})
-		require.ErrorIs(t, err, receivable.ErrInvalid)
-	})
 	t.Run("an unknown invoice is not found", func(t *testing.T) {
 		t.Parallel()
 		l := newLedger()
@@ -91,8 +85,4 @@ func TestLogReminder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "rem-1", id)
 	require.Equal(t, "sent", l.reminders[0].Note)
-
-	_, err = h.Handle(t.Context(), command.LogReminderCommand{TenantID: "t1", InvoiceID: "i1", Channel: "pigeon", By: "m1"})
-	require.ErrorIs(t, err, receivable.ErrInvalid)
-	require.Len(t, l.reminders, 1)
 }

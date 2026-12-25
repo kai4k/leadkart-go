@@ -117,3 +117,22 @@ func TestGoodsReceiptRepository_GetByIDs(t *testing.T) {
 	}
 	require.ElementsMatch(t, []goodsreceipt.ID{first, second}, found)
 }
+
+// Two teams booking one challan at once both pass the handler's look-up: the delivery key in the database
+// refuses the second, naming the receipt that holds it.
+func TestGoodsReceiptRepository_TheSameDeliveryIsBookedOnce(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	repo := adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx)
+	first := b.received(repo, 1, "DC-7")
+	again, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 2,
+		Actor: b.actor, SupplierID: b.supplier.String(), SupplierRef: "DC-7", ReceivedOn: first.ReceivedOn(), Now: time.Now().UTC(),
+		Lines: []goodsreceipt.LineInput{{Kind: goodsreceipt.LineMaterial, ItemID: first.Lines()[0].ItemID, RatePaise: 100, ReceivedQty: 100}}})
+	require.NoError(t, err)
+
+	var dup *goodsreceipt.DuplicateError
+	err = repo.Add(t.Context(), again)
+	require.ErrorIs(t, err, goodsreceipt.ErrDuplicate)
+	require.ErrorAs(t, err, &dup)
+	require.Equal(t, int64(1), dup.NumberSeq)
+}

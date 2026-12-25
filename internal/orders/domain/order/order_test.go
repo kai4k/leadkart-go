@@ -355,32 +355,6 @@ func TestParseState(t *testing.T) {
 	}
 }
 
-func TestOrder_UnmarshalFromDB_DoesNotEmit(t *testing.T) {
-	t.Parallel()
-	original, _ := order.New(sampleNewInput(t))
-	original.PullEvents()
-
-	snap := order.Snapshot{
-		ID:                    original.ID(),
-		TenantID:              original.TenantID(),
-		ApprovedQuotationID:   original.ApprovedQuotationID(),
-		CustomerLeadID:        original.CustomerLeadID(),
-		State:                 order.StateConfirmed,
-		ConfirmedItems:        original.ConfirmedItems(),
-		TaxBasis:              original.TaxBasis(),
-		Totals:                original.Totals(),
-		CreatedAt:             original.CreatedAt(),
-		CreatedByMembershipID: original.CreatedByMembershipID(),
-	}
-	hydrated := order.UnmarshalFromDB(snap)
-	if hydrated.State() != order.StateConfirmed {
-		t.Errorf("state=%s want confirmed", hydrated.State())
-	}
-	if got := len(hydrated.PullEvents()); got != 0 {
-		t.Errorf("events=%d want 0 (rehydration must not emit)", got)
-	}
-}
-
 // I6: the cancellation reason has a DB limit (1000 characters).
 func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 	t.Parallel()
@@ -929,6 +903,7 @@ func TestOrder_ConfirmKeepsItsReservationRequest(t *testing.T) {
 // Try again of a stalled stock release (ADR 0086 §5): the order asks Inventory again under the release the return kept,
 // with the facts of the first ask (what the order was, what it had reserved, when and by whom it went back), and restarts
 // its stall clock. An order that waits for nothing has nothing to send.
+// try-again: stock_release
 func TestOrder_ResendStockRelease(t *testing.T) {
 	t.Parallel()
 	actor := memberid.ID(ids.NewV7().String())

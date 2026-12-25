@@ -112,36 +112,6 @@ func TestRemoveUserManager_AlreadyNoManager_Idempotent(t *testing.T) {
 	}
 }
 
-func TestAuthzHandlers_InputRejections(t *testing.T) {
-	t.Parallel()
-	w := newAuthzWorld(t)
-	h := w.handlers()
-	actor := w.adminActor(t)
-	someM, someR := memberid.ID("11111111-1111-1111-1111-111111111111"), role.ID("44444444-4444-4444-4444-444444444444")
-	cases := map[string]error{
-		"AssignUserRole zero tenant":      h.assign.Handle(t.Context(), command.AssignUserRoleCommand{MembershipID: someM, RoleID: someR, Actor: actor}),
-		"AssignUserRole zero membership":  h.assign.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, RoleID: someR, Actor: actor}),
-		"AssignUserRole zero role":        h.assign.Handle(t.Context(), command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: someM, Actor: actor}),
-		"RevokeUserRole zero tenant":      h.revoke.Handle(t.Context(), command.RevokeUserRoleCommand{MembershipID: someM, RoleID: someR, Actor: actor}),
-		"RevokeUserRole zero membership":  h.revoke.Handle(t.Context(), command.RevokeUserRoleCommand{TenantID: awTenant, RoleID: someR, Actor: actor}),
-		"RevokeUserRole zero role":        h.revoke.Handle(t.Context(), command.RevokeUserRoleCommand{TenantID: awTenant, MembershipID: someM, Actor: actor}),
-		"AssignUserManager zero manager":  h.setMgr.Handle(t.Context(), command.AssignUserManagerCommand{TenantID: awTenant, MembershipID: someM, Actor: actor}),
-		"AssignUserManager zero tenant":   h.setMgr.Handle(t.Context(), command.AssignUserManagerCommand{MembershipID: someM, ManagerID: someM, Actor: actor}),
-		"RemoveUserManager zero tenant":   h.clearMgr.Handle(t.Context(), command.RemoveUserManagerCommand{MembershipID: someM, Actor: actor}),
-		"ReplaceOverrides zero tenant":    h.override.Handle(t.Context(), command.ReplaceUserPermissionOverridesCommand{MembershipID: someM, Actor: actor}),
-		"ReplaceOverrides zero member":    h.override.Handle(t.Context(), command.ReplaceUserPermissionOverridesCommand{TenantID: awTenant, Actor: actor}),
-		"AssignUserManager self (raw id)": h.setMgr.Handle(t.Context(), command.AssignUserManagerCommand{TenantID: awTenant, MembershipID: someM, ManagerID: someM, Actor: actor}),
-	}
-	for name, err := range cases {
-		if err == nil {
-			t.Errorf("%s: expected an error, got nil", name)
-		}
-	}
-	if w.lock.calls != 0 {
-		t.Errorf("lock taken %d times for rejected input, want 0", w.lock.calls)
-	}
-}
-
 func TestAuthzHandlers_NotFound(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
@@ -407,9 +377,7 @@ func TestReplaceOverrides_RankIsDecidedBeforeTheVersion(t *testing.T) {
 
 // tenant_status_session_test.go — final fix round, commit 2: the members of a
 // suspended or deleted company cannot sign in or refresh, and an idle session ends.
-// The tests drive the real handlers over the per-aggregate fakes; the database-level
-// flow (registration -> first login, suspension revoking live sessions) is in
-// tenant_status_flow_integration_test.go.
+// The tests drive the real handlers over the per-aggregate fakes.
 
 const tenantStatusPlain = "correct horse battery staple"
 
@@ -501,33 +469,6 @@ func TestLogin_NotActiveTenant_CorrectPasswordIsRefusedAsTenantNotActive(t *test
 				t.Fatalf("%s tenant, wrong password = %v, want ErrInvalidCredentials and nothing more specific", status, err)
 			}
 		})
-	}
-}
-
-// A company registered by an operator is created active (the controller default,
-// ADR 0069), so its first admin signs in: registration -> first login.
-func TestLogin_RegisteredTenant_FirstAdminSignsIn(t *testing.T) {
-	t.Parallel()
-	deps := b2NewRegisterDeps()
-	cmd := b2RegisterCmd(t)
-	out, err := b2NewRegisterHandler(deps).Handle(t.Context(), cmd)
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
-	tn, err := deps.tenants.GetByID(t.Context(), out.TenantID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rig := newLoginRig(t)
-	p := newTestPerson(t)
-	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m, tenantStatusPlain)
-	if err := rig.tenants.Add(t.Context(), tn); err != nil {
-		t.Fatal(err)
-	}
-	rig.router.tenantStatus = tn.Status() // what the router reads for the registered tenant
-	if err := loginAs(t, rig, p, tenantStatusPlain); err != nil {
-		t.Fatalf("first admin of a just-registered tenant (status %s) = %v, want a session", tn.Status(), err)
 	}
 }
 

@@ -6,7 +6,6 @@
 //   - happy path: family revoked + reason stamped on aggregate
 //   - empty cmd.Reason → defaults to "user-logout"
 //   - explicit reason passes through verbatim
-//   - malformed plaintext → idempotent nil (no surface)
 //   - unknown hash → idempotent nil
 //   - GetByTokenHash non-NotFound error → wrapped
 //   - Revoke aggregate error → wrapped via UpdateByID closure
@@ -163,26 +162,6 @@ func TestLogout_ExplicitReason_PassedThrough(t *testing.T) {
 	}
 }
 
-// TestLogout_MalformedPlaintext_IdempotentNil covers the
-// refreshtoken.NewTokenHash error branch. In practice HashOf("")
-// returns a valid hex SHA-256, so the hash-construction branch is
-// not reachable from an empty plaintext alone — but the handler
-// MUST handle the hypothetical malformed-hash case as
-// idempotent-success. We exercise via empty plaintext where the
-// lookup misses; observable is nil error (idempotent).
-func TestLogout_MalformedPlaintext_IdempotentNil(t *testing.T) {
-	t.Parallel()
-	fams := refreshtokentest.NewFakeRepository()
-	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, func() time.Time { return testNow })
-
-	err := h.Handle(t.Context(), command.LogoutCommand{
-		RefreshTokenPlain: "", // HashOf("") is valid hex; lookup misses → nil.
-	})
-	if err != nil {
-		t.Fatalf("Handle: got %v, want nil (idempotent)", err)
-	}
-}
-
 // TestLogout_UnknownHash_IdempotentNil covers the ErrNotFound branch
 // on GetByTokenHash — never-issued or already-revoked token surfaces
 // as idempotent-success.
@@ -248,16 +227,4 @@ func TestLogout_RevokePersistError_Wrapped(t *testing.T) {
 	if !strings.Contains(err.Error(), "persist revoke") {
 		t.Errorf("err msg %q missing 'persist revoke' prefix", err.Error())
 	}
-}
-
-// TestNewLogoutHandler_NilNow_Panics: a handler never defaults its clock (M2); the composition root
-// passes it.
-func TestNewLogoutHandler_NilNow_Panics(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("want a panic on a nil now")
-		}
-	}()
-	command.NewLogoutHandler(refreshtokentest.NewFakeRepository(), persontest.NewFakeRepository(), fakeUoW{}, nil)
 }

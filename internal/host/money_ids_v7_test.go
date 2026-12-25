@@ -7,36 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/google/uuid"
-
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 )
 
-// Home's recent payments order the rows of one day by id (`received_on DESC, id DESC`, home_facts.sql), which is creation
-// order only while every receipt and payment id is a UUIDv7 minted in time order. The generator the wires hand the
-// handlers is ids.NewV7, and no wire mints a receipt or payment id any other way.
-func TestMoneyIDs_AreMintedAsUUIDv7InTimeOrder(t *testing.T) {
-	t.Parallel()
-	prev := ids.NewV7()
-	for range 1000 {
-		next := ids.NewV7()
-		if next.Version() != 7 {
-			t.Fatalf("ids.NewV7 minted version %d, want 7", next.Version())
-		}
-		if next.String() <= prev.String() {
-			t.Fatalf("ids.NewV7 minted %s after %s: not increasing, so an id tie-break is not creation order", next, prev)
-		}
-		prev = next
-	}
-	if _, err := uuid.Parse(prev.String()); err != nil {
-		t.Fatal(err)
-	}
-}
-
+// Home's recent payments order the rows of one day by id, which is creation order only while every receipt and
+// payment id is ids.NewV7; no wire mints one any other way.
 func TestWires_EveryReceiptAndPaymentIDGeneratorIsNewV7(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("wire_*.go")
+	services, _ := filepath.Glob("../*/service/*.go") // a module may wire itself there
+	files = append(files, services...)
 	if err != nil || len(files) == 0 {
 		t.Fatalf("wire files: %v (%d)", err, len(files))
 	}

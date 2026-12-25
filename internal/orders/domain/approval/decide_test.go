@@ -201,3 +201,20 @@ func TestSubtreeNeededForBox_UnlessTheAdministratorTier(t *testing.T) {
 		t.Error("the administrator tier needs no walk")
 	}
 }
+
+// The decider a request is judged against takes the caller's permission, impersonation and tier limit.
+func TestDecisionFacts_DeciderCarriesTheCaller(t *testing.T) {
+	t.Parallel()
+	p := commercepolicy.Default()
+	thirty, twenty := 30, 20
+	r := requestBy(t, rep) // 800 bps
+
+	d := approval.NewDecisionFacts(p, approval.Caller{MembershipID: lead, Rank: &thirty, MayApprove: allow, Impersonating: true}, []memberid.ID{rep}).Decider(r)
+	if !d.Permitted || !d.Impersonating || !d.LimitCovers || d.MembershipID != lead {
+		t.Errorf("a lead's 8%% decider = %+v", d)
+	}
+	d = approval.NewDecisionFacts(p, approval.Caller{MembershipID: manager, Rank: &twenty}, nil).Decider(r)
+	if d.Permitted || d.Impersonating {
+		t.Errorf("no permission, no impersonation = %+v", d)
+	}
+}

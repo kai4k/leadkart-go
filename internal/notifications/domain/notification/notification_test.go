@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
-	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
 )
 
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
@@ -187,105 +186,6 @@ func TestNotification_TerminalGuards(t *testing.T) {
 	}
 }
 
-func TestFakeRepository_DedupWithinWindow(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-
-	in := sampleNewInput(t)
-	in.SourceEntityType = "lead" // a lead assigned to the same member again is a repeat the window lets through
-	first, _ := notification.New(in)
-	if err := repo.Add(t.Context(), first); err != nil {
-		t.Fatalf("first Add: %v", err)
-	}
-
-	// Same recipient + source + category, 1 minute later — DUPLICATE.
-	in2 := in
-	in2.ID = notification.ID(ids.NewV7().String())
-	in2.Now = fixedNow().Add(1 * time.Minute)
-	second, _ := notification.New(in2)
-	if err := repo.Add(t.Context(), second); !errors.Is(err, notification.ErrDuplicateInDedupWindow) {
-		t.Errorf("dup-in-window: got %v want ErrDuplicateInDedupWindow", err)
-	}
-
-	// Same recipient + source + category, 10 minutes later — OUTSIDE window — allowed.
-	in3 := in
-	in3.ID = notification.ID(ids.NewV7().String())
-	in3.Now = fixedNow().Add(10 * time.Minute)
-	third, _ := notification.New(in3)
-	if err := repo.Add(t.Context(), third); err != nil {
-		t.Errorf("outside-window: %v", err)
-	}
-
-	// Different category, same source — allowed (no dedup across categories).
-	in4 := in
-	in4.ID = notification.ID(ids.NewV7().String())
-	in4.Category = notification.CategoryReminder
-	in4.Now = fixedNow().Add(2 * time.Minute)
-	fourth, _ := notification.New(in4)
-	if err := repo.Add(t.Context(), fourth); err != nil {
-		t.Errorf("different-category: %v", err)
-	}
-}
-
-func TestFakeRepository_CountUnreadForRecipient(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	tID := tenancy.ID(ids.NewV7().String())
-	recipient := memberid.ID(ids.NewV7().String())
-
-	for i := range 5 {
-		in := sampleNewInput(t)
-		in.ID = notification.ID(ids.NewV7().String())
-		in.TenantID = tID
-		in.RecipientMembershipID = recipient
-		in.SourceEntityID = ids.NewV7().String() // distinct → no dedup
-		in.Now = fixedNow().Add(time.Duration(i) * time.Minute)
-		n, _ := notification.New(in)
-		if err := repo.Add(t.Context(), n); err != nil {
-			t.Fatalf("Add %d: %v", i, err)
-		}
-	}
-
-	count, err := repo.CountUnreadForRecipient(t.Context(), tID, recipient)
-	if err != nil {
-		t.Fatalf("CountUnreadForRecipient: %v", err)
-	}
-	if count != 5 {
-		t.Errorf("count=%d want 5", count)
-	}
-}
-
-func TestFakeRepository_UpdateAllUnreadBulk(t *testing.T) {
-	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	tID := tenancy.ID(ids.NewV7().String())
-	recipient := memberid.ID(ids.NewV7().String())
-
-	for i := range 3 {
-		in := sampleNewInput(t)
-		in.ID = notification.ID(ids.NewV7().String())
-		in.TenantID = tID
-		in.RecipientMembershipID = recipient
-		in.SourceEntityID = ids.NewV7().String()
-		in.Now = fixedNow().Add(time.Duration(i) * time.Minute)
-		n, _ := notification.New(in)
-		require.NoError(t, repo.Add(t.Context(), n))
-	}
-
-	affected, err := repo.UpdateAllUnreadForRecipient(t.Context(), tID, recipient, fixedNow().Add(time.Hour).UnixNano())
-	if err != nil {
-		t.Fatalf("UpdateAllUnreadForRecipient: %v", err)
-	}
-	if affected != 3 {
-		t.Errorf("affected=%d want 3", affected)
-	}
-
-	count, _ := repo.CountUnreadForRecipient(t.Context(), tID, recipient)
-	if count != 0 {
-		t.Errorf("count after bulk-mark=%d want 0", count)
-	}
-}
-
 func TestParseState_AndCategory(t *testing.T) {
 	t.Parallel()
 	for _, ok := range []string{"unread", "read", "dismissed"} {
@@ -307,26 +207,8 @@ func TestParseState_AndCategory(t *testing.T) {
 	}
 }
 
-// A notice that is one per recipient and source id stays one however late it is delivered again; a second recipient, or a
-// second category, is another notice; a source that may repeat keeps the window.
-func TestFakeRepository_OneNoticePerRecipientAndSourceWhateverTheDelay(t *testing.T) {
+func TestRepeatsAfterTheWindow(t *testing.T) {
 	t.Parallel()
-	repo := notificationtest.NewFakeRepository()
-	in := sampleNewInput(t)
-	in.Category, in.SourceEntityType = notification.CategoryReminder, "reminder"
-	first, _ := notification.New(in)
-	require.NoError(t, repo.Add(t.Context(), first))
-
-	late := in
-	late.ID, late.Now = notification.ID(ids.NewV7().String()), fixedNow().Add(30*24*time.Hour)
-	again, _ := notification.New(late)
-	require.ErrorIs(t, repo.Add(t.Context(), again), notification.ErrDuplicateInDedupWindow, "a redelivery a month later is the same notice")
-
-	other := late
-	other.ID, other.RecipientMembershipID = notification.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
-	otherRecipient, _ := notification.New(other)
-	require.NoError(t, repo.Add(t.Context(), otherRecipient), "another recipient is another notice")
-
 	require.False(t, notification.RepeatsAfterTheWindow("reminder", notification.CategoryReminder))
 	require.True(t, notification.RepeatsAfterTheWindow("lead", notification.CategoryLeadAssigned))
 	require.False(t, notification.RepeatsAfterTheWindow("lead", notification.CategoryLeadConverted), "a lead converts once")

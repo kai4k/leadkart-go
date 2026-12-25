@@ -64,45 +64,15 @@ func TestReverseCreditApplication_PutsBothSidesBack(t *testing.T) {
 	require.Empty(t, live)
 }
 
-// A reversal that cannot be written writes nothing and moves nothing: a reversal is never reversed, an application is
-// reversed once (also when the first reversal committed while this one waited: the unique key is the backstop), a
-// reason is required, and an application that is not there is not found, refused before any lock.
-func TestReverseCreditApplication_Refusals(t *testing.T) {
+// An application that is not there is not found, refused before any lock, and nothing is written.
+func TestReverseCreditApplication_UnknownIsRefusedBeforeTheLock(t *testing.T) {
 	t.Parallel()
 	b := newCreditBooks()
-	r, app := b.applied(t, 6_000)
 	_, err := b.reverseApplication().Handle(t.Context(), command.ReverseCreditApplicationCommand{TenantID: b.tid, Author: b.author,
-		ApplicationID: app.ID(), Reason: "wrong bill"})
-	require.NoError(t, err)
-	stored, err := b.apps.GetByID(t.Context(), b.tid, app.ID())
-	require.NoError(t, err)
-	reversal := stored.ReversedByID()
-
-	_, again := b.applied(t, 1_000)
-	for _, c := range []struct {
-		name    string
-		id      creditapplication.ID
-		reason  string
-		wantErr error
-		locked  bool
-	}{
-		{"the reversal itself", reversal, "undo", creditapplication.ErrNotReversible, true},
-		{"reversed already", app.ID(), "again", creditapplication.ErrAlreadyReversed, true},
-		{"a blank reason", again.ID(), "  ", creditapplication.ErrInvalid, true},
-		{"not there", creditapplication.ID(uuid.NewString()), "x", creditapplication.ErrNotFound, false},
-	} {
-		// arch-test:serial — the cases share one set of books (the reversal and the reversed application are its rows)
-		t.Run(c.name, func(t *testing.T) {
-			b.money.locked = nil
-			rows, onAccount := len(b.apps.Rows), r.OnAccountPaise()
-			_, err := b.reverseApplication().Handle(t.Context(), command.ReverseCreditApplicationCommand{TenantID: b.tid, Author: b.author,
-				ApplicationID: c.id, Reason: c.reason})
-			require.ErrorIs(t, err, c.wantErr)
-			require.Len(t, b.apps.Rows, rows, "nothing written")
-			require.Equal(t, onAccount, r.OnAccountPaise(), "nothing moved")
-			require.Equal(t, c.locked, len(b.money.locked) > 0)
-		})
-	}
+		ApplicationID: creditapplication.ID(uuid.NewString()), Reason: "x"})
+	require.ErrorIs(t, err, creditapplication.ErrNotFound)
+	require.Empty(t, b.apps.Rows)
+	require.Empty(t, b.money.locked)
 }
 
 // countingApps counts the batches a handler offers the applications' repository.

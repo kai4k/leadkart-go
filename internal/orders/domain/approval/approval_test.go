@@ -1,6 +1,7 @@
 package approval_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -159,4 +160,48 @@ func TestDecisions(t *testing.T) {
 		require.False(t, rejected.Supersede(at))
 		require.Equal(t, approval.StateRejected, rejected.State())
 	})
+}
+
+func TestNew_RefusesAMalformedAsk(t *testing.T) {
+	t.Parallel()
+	discountAsk := approval.NewInput{
+		ID: "a-1", TenantID: "t-1", Kind: approval.KindDiscount,
+		Subject:        approval.Subject{QuotationID: "q-1", RevisionNumber: 2, Ref: "QT-0935", CustomerLeadID: "lead-1"},
+		RequestedValue: 800, LimitAtRequest: 500, Requester: "rep", Reason: "matching the distributor's rate", Now: at,
+	}
+	writeOffAsk := discountAsk
+	writeOffAsk.Kind = approval.KindWriteOff
+	writeOffAsk.Subject = approval.Subject{OrderID: "o-1", InvoiceID: "i-1", Ref: "INV-1", CustomerLeadID: "lead-1"}
+	writeOffAsk.LimitAtRequest = 0
+	for name, in := range map[string]approval.NewInput{"discount": discountAsk, "write-off": writeOffAsk} {
+		_, err := approval.New(in)
+		require.NoError(t, err, name)
+	}
+
+	for name, c := range map[string]struct {
+		in   approval.NewInput
+		edit func(*approval.NewInput)
+	}{
+		"no requester":        {discountAsk, func(in *approval.NewInput) { in.Requester = "" }},
+		"no time":             {discountAsk, func(in *approval.NewInput) { in.Now = time.Time{} }},
+		"unknown kind":        {discountAsk, func(in *approval.NewInput) { in.Kind = "other" }},
+		"no revision":         {discountAsk, func(in *approval.NewInput) { in.Subject.RevisionNumber = 0 }},
+		"the whole price":     {discountAsk, func(in *approval.NewInput) { in.RequestedValue = 10000 }},
+		"two subjects":        {discountAsk, func(in *approval.NewInput) { in.Subject.OrderID = "o-1" }},
+		"no customer":         {discountAsk, func(in *approval.NewInput) { in.Subject.CustomerLeadID = "" }},
+		"no invoice":          {writeOffAsk, func(in *approval.NewInput) { in.Subject.InvoiceID = "" }},
+		"reason over the cap": {discountAsk, func(in *approval.NewInput) { in.Reason = strings.Repeat("x", approval.MaxReasonChars+1) }},
+		"NUL in the reason":   {discountAsk, func(in *approval.NewInput) { in.Reason += "\x00" }},
+	} {
+		in := c.in
+		c.edit(&in)
+		_, err := approval.New(in)
+		require.ErrorIs(t, err, approval.ErrInvalid, name)
+	}
+
+	k, err := approval.ParseKind("write_off")
+	require.NoError(t, err)
+	require.Equal(t, approval.KindWriteOff, k)
+	_, err = approval.ParseKind("refund")
+	require.ErrorIs(t, err, approval.ErrInvalid)
 }

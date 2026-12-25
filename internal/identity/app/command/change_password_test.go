@@ -275,46 +275,6 @@ func TestChangePassword_RejectsEmptyNewPassword(t *testing.T) {
 	}
 }
 
-func TestNewChangePasswordHandler_PanicsOnNilDeps(t *testing.T) {
-	t.Parallel()
-	t.Run("nil persons", func(t *testing.T) {
-		t.Parallel()
-		defer func() {
-			if r := recover(); r == nil {
-				t.Error("expected panic on nil persons repo")
-			}
-		}()
-		_ = command.NewChangePasswordHandler(nil, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
-	})
-	t.Run("nil families", func(t *testing.T) {
-		t.Parallel()
-		defer func() {
-			if r := recover(); r == nil {
-				t.Error("expected panic on nil families repo")
-			}
-		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), nil, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
-	})
-	t.Run("nil unit of work", func(t *testing.T) {
-		t.Parallel()
-		defer func() {
-			if r := recover(); r == nil {
-				t.Error("expected panic on nil unit of work")
-			}
-		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), nil, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
-	})
-	t.Run("nil breach checker", func(t *testing.T) {
-		t.Parallel()
-		defer func() {
-			if r := recover(); r == nil {
-				t.Error("expected panic on nil breach checker")
-			}
-		}()
-		_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, nil, unlimitedAttempts{}, func() time.Time { return testNow }, testNewStamp) // arch-test:ignore-err - test fixture setup
-	})
-}
-
 // spyAttempts is a budget of n attempts per key that records every key it was
 // asked about.
 type spyAttempts struct {

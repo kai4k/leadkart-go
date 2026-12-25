@@ -16,7 +16,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
 // A cancel racing an application of credit to the same bill queues on the supplier's money lock, then sees the
@@ -44,4 +46,49 @@ func TestCancelBill_QueuesBehindApplyCreditOnTheMoneyLock(t *testing.T) {
 	require.NoError(t, errApply)
 	require.ErrorIs(t, errCancel, bill.ErrHasSettlements)
 	require.Equal(t, int64(4_000), b.owed(x))
+}
+
+// A cancelled bill leaves payables, its receipt takes the billing back, and its invoice number is free again.
+func TestCancelBill_ReleasesTheReceiptAndLeavesPayables(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	ctx, pool := t.Context(), purchasePool(t)
+	bills, receipts := adapters.NewBillRepository(pool, b.tx), adapters.NewGoodsReceiptRepository(pool, b.tx)
+	g := b.receipt(b.supplier, 1, "DC-1", listDay(1), false)
+	billed := func() int64 {
+		got, err := receipts.GetByID(ctx, b.tid, g.ID())
+		require.NoError(t, err)
+		return got.Lines()[0].BilledQty
+	}
+	apply := func() {
+		require.NoError(t, receipts.UpdateByID(ctx, b.tid, g.ID(), func(g *goodsreceipt.GoodsReceipt) (bool, error) {
+			return true, g.ApplyBilling([]goodsreceipt.BillQty{{LineNo: 1, Qty: 1}}, creditNow())
+		}))
+	}
+	apply()
+	x := b.supplierBill(b.supplier, 1, "INV-1", listDay(2), g.ID().String())
+
+	_, err := command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(pool), bills, creditNow).
+		Handle(ctx, command.CancelBillCommand{TenantID: b.tid, Bill: x.ID(), Reason: "wrong invoice", Actor: b.actor})
+	require.NoError(t, err)
+	got, err := bills.GetByID(ctx, b.tid, x.ID())
+	require.NoError(t, err)
+	require.Equal(t, bill.StatusCancelled, got.Status())
+	require.Equal(t, "wrong invoice", got.Cancellation().Reason)
+	require.Zero(t, got.Outstanding())
+	payables, err := adapters.BillReader{Reader: adapters.NewReader(pool, b.tx)}.
+		Payables(ctx, b.tid, query.PayablesFilter{Today: creditDay}, query.Page{PageSize: 10})
+	require.NoError(t, err)
+	require.Empty(t, payables.Items)
+
+	require.Len(t, got.ReceiptReleases(), 1)
+	require.NoError(t, command.NewReleaseReceiptBillingHandler(receipts, creditNow).Handle(ctx, command.ReleaseReceiptBillingCommand{
+		TenantID: b.tid, Receipt: g.ID().String(), BillID: x.ID().String(), Lines: []goodsreceipt.BillQty{{LineNo: 1, Qty: 1}}}))
+	require.Zero(t, billed())
+	released, err := receipts.GetByID(ctx, b.tid, g.ID())
+	require.NoError(t, err)
+	require.True(t, released.HasReleased(x.ID().String()), "the release is remembered, so its redelivery writes nothing")
+
+	apply()
+	b.supplierBill(b.supplier, 2, "INV-1", listDay(2), g.ID().String())
 }

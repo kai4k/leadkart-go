@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,13 +112,4 @@ func (f HTTPFixture) QuoteAndOrder(t *testing.T, ownerTok, lead string) (quotati
 	}
 	time.Sleep(5 * time.Millisecond) // arch-test:wait-justified — distinct created_at keeps list order deterministic
 	return c.QuotationID, ap.OrderID
-}
-
-func IdsOf[T any](items []T, id func(T) string) []string { // arch-test:bare-any-generic — projection helper
-	out := make([]string, 0, len(items))
-	for _, it := range items {
-		out = append(out, id(it))
-	}
-	slices.Sort(out)
-	return out
 }

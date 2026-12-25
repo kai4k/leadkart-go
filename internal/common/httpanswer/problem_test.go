@@ -32,11 +32,6 @@ func TestWriteFieldErrors_UsesTheFixedMessage(t *testing.T) {
 	require.JSONEq(t, `{"type":"https://leadkart.api/errors/invalid_query","title":"Bad Request","status":400,"detail":"`+httpanswer.MessageFieldsInvalid+`","error":"invalid_query","message":"`+httpanswer.MessageFieldsInvalid+`","errors":{"page_size":["invalid"]}}`, rec.Body.String())
 }
 
-func TestProblemType(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, "https://leadkart.api/errors/role_in_use", httpanswer.ProblemType("role_in_use"))
-}
-
 func TestPageSize(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

@@ -65,20 +65,21 @@ func TestTenantScope(t *testing.T) {
 		header     string
 		wantStatus int
 		wantTenant string
+		wantCode   string
 	}{
-		{"operator switches", op(), tenantB, 200, tenantB},
-		{"operator switches, upper-case spelling", op(), "0190A000-0000-7000-8000-00000000000B", 200, tenantB},
-		{"operator no header", op(), "", 200, tenantA},
-		{"operator malformed", op(), "nope", 400, ""},
-		{"operator padded header is malformed, not trimmed", op(), " " + tenantB, 400, ""},
-		{"operator trailing space is malformed, not trimmed", op(), tenantB + " ", 400, ""},
-		{"operator wrapped in spaces (38 characters)", op(), " " + tenantB + " ", 400, ""},
-		{"operator unknown tenant", op(), "0190a000-0000-7000-8000-0000000000ee", 404, ""},
-		{"member header ignored", member(), tenantB, 200, tenantA},
-		{"member malformed header ignored", member(), "nope", 200, tenantA},
-		{"impersonation header ignored", imp(), tenantB, 200, tenantA},
-		{"impersonation of platform operator header ignored", impOperator(), tenantB, 200, tenantA},
-		{"is_platform without slug anchor ignored", nonSlug(), tenantB, 200, tenantA},
+		{"operator switches", op(), tenantB, 200, tenantB, ""},
+		{"operator switches, upper-case spelling", op(), "0190A000-0000-7000-8000-00000000000B", 200, tenantB, ""},
+		{"operator no header", op(), "", 200, tenantA, ""},
+		{"operator malformed", op(), "nope", 400, "", "invalid_tenant_scope"},
+		{"operator padded header is malformed, not trimmed", op(), " " + tenantB, 400, "", ""},
+		{"operator trailing space is malformed, not trimmed", op(), tenantB + " ", 400, "", ""},
+		{"operator wrapped in spaces (38 characters)", op(), " " + tenantB + " ", 400, "", ""},
+		{"operator unknown tenant", op(), "0190a000-0000-7000-8000-0000000000ee", 404, "", "tenant_scope_not_found"},
+		{"member header ignored", member(), tenantB, 200, tenantA, ""},
+		{"member malformed header ignored", member(), "nope", 200, tenantA, ""},
+		{"impersonation header ignored", imp(), tenantB, 200, tenantA, ""},
+		{"impersonation of platform operator header ignored", impOperator(), tenantB, 200, tenantA, ""},
+		{"is_platform without slug anchor ignored", nonSlug(), tenantB, 200, tenantA, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,25 +90,13 @@ func TestTenantScope(t *testing.T) {
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status %d want %d body %s", rec.Code, tc.wantStatus, rec.Body.String())
 			}
+			if tc.wantCode != "" && !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Fatalf("body %s want code %s", rec.Body.String(), tc.wantCode)
+			}
 			if tc.wantTenant != "" && string(s.tenantID) != tc.wantTenant {
 				t.Fatalf("tenant %q want %q", s.tenantID, tc.wantTenant)
 			}
 		})
-	}
-}
-
-func TestTenantScope_ErrorCodes(t *testing.T) {
-	t.Parallel()
-	op := &tokenclaims.Claims{TenantID: tenantA, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, Permissions: []string{"platform.tenants.view"}}
-	for header, want := range map[string]string{
-		"nope":                                 "invalid_tenant_scope",
-		"0190a000-0000-7000-8000-0000000000ee": "tenant_scope_not_found",
-	} {
-		rec := httptest.NewRecorder()
-		scopeChain(op, &sentinel{}).ServeHTTP(rec, scopeReq(t, header))
-		if !strings.Contains(rec.Body.String(), want) {
-			t.Fatalf("header %q: body %s want code %s", header, rec.Body.String(), want)
-		}
 	}
 }
 
@@ -179,19 +168,10 @@ func TestActorMembershipID(t *testing.T) {
 	if got := authn.ActorMembershipID(t.Context()); got != "" {
 		t.Fatalf("no claims: %q", got)
 	}
-}
-
-func TestEffectiveTenantID(t *testing.T) {
-	t.Parallel()
-	c := &tokenclaims.Claims{TenantID: tenantA}
-	if id, ok := authn.EffectiveTenantID(tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(tenantB))); !ok || id != tenantB {
-		t.Fatalf("bound tenant wins: %q %v", id, ok)
-	}
-	if id, ok := authn.EffectiveTenantID(authn.WithClaims(t.Context(), c)); ok || id != "" {
-		t.Fatalf("no bound tenant must fail closed, not fall back to claims: %q %v", id, ok)
-	}
-	if _, ok := authn.EffectiveTenantID(t.Context()); ok {
-		t.Fatal("no tenant, no claims -> not ok")
+	// an impersonation token's membership id is the session's, no membership row: never a creator
+	imp := &tokenclaims.Claims{TenantID: tenantA, MembershipID: m, Act: &tokenclaims.ActClaim{Sub: "operator"}}
+	if got := authn.ActorMembershipID(tenancy.WithID(authn.WithClaims(t.Context(), imp), tenancy.ID(tenantA))); got != "" {
+		t.Fatalf("impersonation: %q", got)
 	}
 }
 

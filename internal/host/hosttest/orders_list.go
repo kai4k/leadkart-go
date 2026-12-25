@@ -50,27 +50,3 @@ func SeedOrdersList(t *testing.T, f HTTPFixture, tok string) listFixture {
 	out.OrderID = ap.OrderID
 	return out
 }
-
-func ListQuotations(t *testing.T, f HTTPFixture, tok, qs string, hdr map[string]string) (int, ordersports.ListQuotationsResponse, []byte) {
-	t.Helper()
-	r := f.DoWithHeaders(t, http.MethodGet, "/api/v1/orders/quotations"+qs, tok, nil, hdr)
-	var out ordersports.ListQuotationsResponse
-	if r.Status == http.StatusOK {
-		if err := json.Unmarshal(r.Body, &out); err != nil {
-			t.Fatalf("decode quotations: %v %s", err, r.Body)
-		}
-	}
-	return r.Status, out, r.Body
-}
-
-func ListOrders(t *testing.T, f HTTPFixture, tok, qs string, hdr map[string]string) (int, ordersports.ListOrdersResponse, []byte) {
-	t.Helper()
-	r := f.DoWithHeaders(t, http.MethodGet, "/api/v1/orders/orders"+qs, tok, nil, hdr)
-	var out ordersports.ListOrdersResponse
-	if r.Status == http.StatusOK {
-		if err := json.Unmarshal(r.Body, &out); err != nil {
-			t.Fatalf("decode orders: %v %s", err, r.Body)
-		}
-	}
-	return r.Status, out, r.Body
-}

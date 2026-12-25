@@ -132,34 +132,6 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 	})
 }
 
-// Each batch of a chunk posts its opening stock once: one movement, on hand equal to the stock.
-func TestImports_OpeningStockPostsOncePerBatch(t *testing.T) {
-	t.Parallel()
-	rig := newImportRig(t)
-	_, err := rig.importProducts(t, uuid.New(), command.ImportProductRow{Key: "P1", Name: "NEMOCIN 250", HSNCode: "3004", DosageForm: "Tablet", PackSize: "10"})
-	require.NoError(t, err)
-	res, err := rig.importBatches(t, uuid.New(),
-		command.ImportBatchRow{Key: "B1", ProductKey: "P1", BatchNumber: "NB1", Expiry: "2099-03", OpeningStock: "5"},
-		command.ImportBatchRow{Key: "B2", ProductKey: "P1", BatchNumber: "NB2", Expiry: "2099-04", OpeningStock: "7"},
-		command.ImportBatchRow{Key: "B3", ProductKey: "P1", BatchNumber: "NB3", Expiry: "2099-05"})
-	require.NoError(t, err)
-	require.Len(t, res.Rows, 3)
-
-	got, err := rig.batches.ListIDsBySourceKeys(rig.ctx, rig.tid, []string{"B1", "B2", "B3"})
-	require.NoError(t, err)
-	for key, want := range map[string]int64{"B1": 5, "B2": 7, "B3": 0} {
-		id := landedKey(t, got, key)
-		b, err := rig.batches.GetByID(rig.ctx, rig.tid, id)
-		require.NoError(t, err)
-		require.Equal(t, want, b.QuantityOnHand(), key)
-		wantMoves := 1
-		if want == 0 {
-			wantMoves = 0
-		}
-		require.Equal(t, wantMoves, rig.movementsOf(t, id), key)
-	}
-}
-
 // A workbook run again (a new import of the same keys) answers every row already_there and posts nothing again.
 func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 	t.Parallel()

@@ -39,13 +39,3 @@ func TestOldestDecidablePermissionRequests_RefusesWhatItCannotAnswer(t *testing.
 		t.Errorf("a zero actor has no authority: %v", err)
 	}
 }
-
-func TestNewOldestDecidablePermissionRequestsHandler_RequiresTheClock(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("want a panic: a handler never defaults its clock")
-		}
-	}()
-	query.NewOldestDecidablePermissionRequestsHandler(noUoW{}, noOldest{}, noAuthority{}, nil)
-}

@@ -70,16 +70,6 @@ func OrdersConfirmedOrder(t *testing.T, f HTTPFixture, tok string) string {
 	return orderPath
 }
 
-func OrdersState(t *testing.T, f HTTPFixture, tok, orderPath string) string {
-	t.Helper()
-	resp := f.AuthedJSON(t, http.MethodGet, orderPath, tok, nil)
-	var ord ordersports.OrderDto
-	if err := json.Unmarshal(resp.Body, &ord); err != nil {
-		t.Fatalf("decode order: %v", err)
-	}
-	return ord.State
-}
-
 // invProductWithBatch creates a product and one live batch; returns both ids.
 func InvProductWithBatch(t *testing.T, f HTTPFixture, tok, sku string) (productID, batchID string) {
 	t.Helper()
@@ -149,16 +139,6 @@ func WaitForReceivableOpen(t *testing.T, f HTTPFixture, tok, orderPath string) {
 	WaitFor(t, "the invoice's receivable opens", func() bool {
 		return f.AuthedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+inv.ID, tok, nil).Status == http.StatusOK
 	})
-}
-
-func OrdersPaymentCount(t *testing.T, f HTTPFixture, tok, orderPath string) int {
-	t.Helper()
-	resp := f.AuthedJSON(t, http.MethodGet, orderPath+"/payments", tok, nil)
-	var pays ordersports.ListPaymentsResponse
-	if err := json.Unmarshal(resp.Body, &pays); err != nil {
-		t.Fatalf("decode payments: %v", err)
-	}
-	return len(pays.Payments)
 }
 
 // creditLine is a credit-note request of taxable value on the invoice's first line.

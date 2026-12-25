@@ -75,123 +75,46 @@ func InsertOpeningPayables(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, 
 // NewOpeningID is a fresh opening payable id.
 func NewOpeningID() string { return uuid.NewString() }
 
-// OutstandingOf sums the outstanding paise of the opening payables.
-func OutstandingOf(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, openingIDs []string) (int64, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
+// BackdateReceiptRequest moves a receipt's stock request back by d, as if Inventory had not
+// answered for that long: the shipped read-modify-write with every other column carried across.
+func BackdateReceiptRequest(ctx context.Context, tx pgx.Tx, receiptID string, d time.Duration) error {
+	id, err := pgconv.ParseUUID("receipt id", receiptID)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	q := db.New(tx)
-	var sum int64
-	for _, s := range openingIDs {
-		id, err := pgconv.ParseUUID("opening id", s)
-		if err != nil {
-			return 0, err
-		}
-		o, err := q.GetOpeningPayable(ctx, db.GetOpeningPayableParams{TenantID: tid, ID: id})
-		if err != nil {
-			return 0, fmt.Errorf("read opening payable %s: %w", s, err)
-		}
-		sum += o.OutstandingPaise
-	}
-	return sum, nil
-}
-
-// ApplicationAuthors is who wrote each of a supplier's credit applications.
-type ApplicationAuthors struct{ CreatedBy, OperatorPerson string }
-
-// CreditApplicationAuthors lists the authors of every credit application of one supplier ("" for the
-// author that is not set).
-func CreditApplicationAuthors(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, supplierID string) ([]ApplicationAuthors, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
+	g, err := q.GetGoodsReceiptByIDForUpdate(ctx, id)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("read receipt %s: %w", receiptID, err)
 	}
-	party, err := pgconv.ParseUUID("supplier id", supplierID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.New(tx).ListCreditApplicationsByParty(ctx, db.ListCreditApplicationsByPartyParams{
-		TenantID: tid, PartyID: party, CursorCreatedAt: farFuture(), CursorID: maxUUID(), RowLimit: 100000,
+	return q.UpdateGoodsReceipt(ctx, db.UpdateGoodsReceiptParams{
+		ID: g.ID, Billing: g.Billing, Lines: g.Lines, Version: g.Version, Status: g.Status,
+		FailureCode: g.FailureCode, FailureLineNo: g.FailureLineNo, FailureField: g.FailureField,
+		FailureFieldCode: g.FailureFieldCode, FailedAt: g.FailedAt,
+		RequestedAt:  pgconv.PgRequiredTimestamp(g.RequestedAt.Time.Add(-d)),
+		CancelReason: g.CancelReason, CancelRequestedAt: g.CancelRequestedAt,
+		CancelRequestedByMembershipID: g.CancelRequestedByMembershipID, CancelAttemptID: g.CancelAttemptID,
+		CancelStep: g.CancelStep, CancelMaterialsOut: g.CancelMaterialsOut, CancelFailureCode: g.CancelFailureCode,
+		CancelFailureBatchID: g.CancelFailureBatchID, CancelFailureBatchNumber: g.CancelFailureBatchNumber,
+		CancelFailureShortQty: g.CancelFailureShortQty, CancelledAt: g.CancelledAt, ReleasedBillIds: g.ReleasedBillIds,
 	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ApplicationAuthors, len(rows))
-	for i, r := range rows {
-		if r.CreatedByMembershipID.Valid {
-			out[i].CreatedBy = pgconv.UUIDFromPg(r.CreatedByMembershipID).String()
-		}
-		if r.OperatorPersonID.Valid {
-			out[i].OperatorPerson = pgconv.UUIDFromPg(r.OperatorPersonID).String()
-		}
-	}
-	return out, nil
 }
 
-// The newest-first keyset starts past every row: a cursor in the far future.
-func farFuture() pgtype.Timestamptz { return pgconv.PgRequiredTimestamp(time.Now().AddDate(100, 0, 0)) }
-
-func maxUUID() pgtype.UUID {
-	return pgtype.UUID{Bytes: [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, Valid: true}
-}
-
-// CreditRowsOfSource counts a source's applications and reversals.
-func CreditRowsOfSource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) (applications, reversals int, err error) {
-	rows, err := listBySource(ctx, tx, tenantID, sourceID)
+// BackdateDebitNoteRequest is [BackdateReceiptRequest] for a debit note.
+func BackdateDebitNoteRequest(ctx context.Context, tx pgx.Tx, noteID string, d time.Duration) error {
+	id, err := pgconv.ParseUUID("note id", noteID)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
-	for _, r := range rows {
-		if r.ReversesID.Valid {
-			reversals++
-		} else {
-			applications++
-		}
-	}
-	return applications, reversals, nil
-}
-
-// LiveApplicationOf is the id of the one application of source to target that no reversal undoes.
-func LiveApplicationOf(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID, targetID string) (string, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
+	q := db.New(tx)
+	n, err := q.GetDebitNoteByIDForUpdate(ctx, id)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("read note %s: %w", noteID, err)
 	}
-	src, err := pgconv.ParseUUID("source id", sourceID)
-	if err != nil {
-		return "", err
-	}
-	tgt, err := pgconv.ParseUUID("target id", targetID)
-	if err != nil {
-		return "", err
-	}
-	rows, err := db.New(tx).ListLiveCreditApplicationsBySource(ctx, db.ListLiveCreditApplicationsBySourceParams{TenantID: tid, SourceID: src})
-	if err != nil {
-		return "", err
-	}
-	var found []string
-	for _, r := range rows {
-		if r.TargetID == tgt {
-			found = append(found, pgconv.UUIDFromPg(r.ID).String())
-		}
-	}
-	if len(found) != 1 {
-		return "", fmt.Errorf("%d live applications of %s to %s; want one", len(found), sourceID, targetID)
-	}
-	return found[0], nil
-}
-
-func listBySource(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, sourceID string) ([]db.ListCreditApplicationsBySourceRow, error) {
-	tid, err := pgconv.ParseUUID("tenant id", string(tenantID))
-	if err != nil {
-		return nil, err
-	}
-	src, err := pgconv.ParseUUID("source id", sourceID)
-	if err != nil {
-		return nil, err
-	}
-	return db.New(tx).ListCreditApplicationsBySource(ctx, db.ListCreditApplicationsBySourceParams{
-		TenantID: tid, SourceID: src, CursorCreatedAt: farFuture(), CursorID: maxUUID(), RowLimit: 100000,
+	return q.UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
+		ID: n.ID, SupplierCreditRef: n.SupplierCreditRef, Version: n.Version, Status: n.Status,
+		FailureCode: n.FailureCode, FailureBatchID: n.FailureBatchID, FailedAt: n.FailedAt,
+		RequestedAt:    pgconv.PgRequiredTimestamp(n.RequestedAt.Time.Add(-d)),
+		UnappliedPaise: n.UnappliedPaise,
 	})
 }

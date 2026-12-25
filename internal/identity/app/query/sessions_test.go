@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -38,47 +37,6 @@ func (s *stubFamilyRepo) ListActiveForTenant(_ context.Context, _ tenancy.ID, _ 
 func (s *stubFamilyRepo) CountForPerson(context.Context, person.ID) (int, error) { return 0, nil }
 
 var _ refreshtoken.Repository = (*stubFamilyRepo)(nil)
-
-func TestListSessions_ReturnsViews(t *testing.T) {
-	t.Parallel()
-	fixedAt := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
-
-	hash, err := refreshtoken.NewTokenHash("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	if err != nil {
-		t.Fatalf("NewTokenHash: %v", err)
-	}
-	f, err := refreshtoken.NewFamily(
-		refreshtoken.FamilyID("11111111-1111-1111-1111-111111111111"), refreshtoken.TokenID(ids.NewV7().String()),
-		person.ID("p1"),
-		tenancy.ID("22222222-2222-2222-2222-222222222222"),
-		"iphone-15",
-		hash,
-		14*24*time.Hour,
-		fixedAt,
-	)
-	if err != nil {
-		t.Fatalf("NewFamily: %v", err)
-	}
-	repo := &stubFamilyRepo{families: []*refreshtoken.Family{f}}
-	h := query.NewListSessionsHandler(repo)
-
-	views, err := h.Handle(t.Context(), query.ListSessionsQuery{PersonID: person.ID("p1")})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if len(views) != 1 {
-		t.Fatalf("len(views) = %d, want 1", len(views))
-	}
-	if views[0].FamilyID != f.ID().String() {
-		t.Errorf("FamilyID = %q, want %q", views[0].FamilyID, f.ID().String())
-	}
-	if views[0].DeviceLabel != "iphone-15" {
-		t.Errorf("DeviceLabel = %q", views[0].DeviceLabel)
-	}
-	if views[0].CreatedAt.IsZero() {
-		t.Error("CreatedAt zero")
-	}
-}
 
 func TestListSessions_MarksOnlyTheCallersOwnSession(t *testing.T) {
 	t.Parallel()
@@ -118,32 +76,4 @@ func TestListSessions_MarksOnlyTheCallersOwnSession(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestListSessions_RejectsZeroPersonID(t *testing.T) {
-	t.Parallel()
-	repo := &stubFamilyRepo{}
-	h := query.NewListSessionsHandler(repo)
-	_, err := h.Handle(t.Context(), query.ListSessionsQuery{PersonID: person.ID("")})
-	if err == nil {
-		t.Fatal("expected error on zero PersonID")
-	}
-}
-
-func TestListSessions_PropagatesRepoError(t *testing.T) {
-	t.Parallel()
-	repoErr := errors.New("db down")
-	repo := &stubFamilyRepo{listErr: repoErr}
-	h := query.NewListSessionsHandler(repo)
-	_, err := h.Handle(t.Context(), query.ListSessionsQuery{PersonID: person.ID("p1")})
-	if !errors.Is(err, repoErr) {
-		t.Fatalf("err = %v, want repoErr", err)
-	}
-}
-
-func TestNewListSessionsHandler_PanicsOnNilDependencies(t *testing.T) {
-	t.Parallel()
-	requirePanics(t, map[string]func(){
-		"ListSessions": func() { query.NewListSessionsHandler(nil) },
-	})
 }

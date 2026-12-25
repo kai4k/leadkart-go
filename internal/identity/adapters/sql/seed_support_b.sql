@@ -166,9 +166,6 @@ FROM generate_series(1, 20000) g;
 INSERT INTO identity.saved_view_defaults (tenant_id, created_by_membership_id, list_key, view_id, updated_at)
 VALUES (gen_random_uuid(), gen_random_uuid(), sqlc.arg(list_key)::text, sqlc.arg(view_id)::uuid, now());
 
--- name: CountTenantsBySlug :one
-SELECT count(*)::bigint AS tenants FROM identity.tenants WHERE slug = sqlc.arg(slug)::text;
-
 -- name: FixtureEnsureLogin :exec
 -- A membership with no login yet is given one (a fresh stamp, no password).
 INSERT INTO identity.membership_logins (membership_id, security_stamp, updated_at)
@@ -200,33 +197,5 @@ RETURNING (current_sessions ->> sqlc.arg(tenant_key)::text)::text AS session_id;
 -- name: FixtureClearMustChangePassword :execrows
 UPDATE identity.membership_logins l
 SET    must_change_password = false, temporary_password_expires_at = NULL
-FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
-WHERE  m.id = l.membership_id AND p.email = lower(sqlc.arg(email)::text);
-
--- name: FixtureSetPermissionRequestPermission :execrows
-UPDATE identity.permission_requests SET permission_constant = sqlc.arg(permission)::text WHERE id = sqlc.arg(id)::uuid;
-
--- name: FixtureCountFamilyTokens :one
-SELECT count(*)::bigint AS tokens FROM identity.refresh_tokens
-WHERE family_id = (SELECT family_id FROM identity.refresh_tokens WHERE token_hash = sqlc.arg(token_hash)::text);
-
--- name: FixtureRestoreTemporaryPassword :execrows
-UPDATE identity.membership_logins SET must_change_password = true, temporary_password_expires_at = sqlc.arg(expires_at)::timestamptz
-WHERE membership_id = sqlc.arg(membership_id)::uuid;
-
--- name: FixtureCountPersonsWithEmail :one
-SELECT count(*)::bigint AS persons FROM identity.persons WHERE email = lower(sqlc.arg(email)::text);
-
--- name: FixtureCountMfaFactors :one
-SELECT (count(*) FILTER (WHERE revoked_at IS NULL))::bigint AS live, (count(*) FILTER (WHERE revoked_at IS NOT NULL))::bigint AS revoked
-FROM identity.mfa_factors WHERE person_id = sqlc.arg(person_id)::uuid;
-
--- name: FixtureCountUsedRecoveryCodes :one
-SELECT count(*)::bigint AS used FROM identity.mfa_recovery_codes c
-JOIN identity.mfa_factors f ON f.id = c.factor_id WHERE f.person_id = sqlc.arg(person_id)::uuid AND c.used_at IS NOT NULL;
-
--- name: FixtureSettlePassword :execrows
-UPDATE identity.membership_logins l
-SET    password_set_at = now() - interval '1 hour'
 FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
 WHERE  m.id = l.membership_id AND p.email = lower(sqlc.arg(email)::text);

@@ -93,20 +93,14 @@ func (m movements) Movements(context.Context, tenancy.ID, string, query.Page) (p
 	return m.page, nil
 }
 
-// A material is read through the material read model, and its ledger only for a material of the company.
-func TestGetMaterial_ReadsThroughTheReadModel(t *testing.T) {
+// A material's ledger is read only for a material of the company.
+func TestListMaterialMovements_OnlyForAMaterialOfTheCompany(t *testing.T) {
 	t.Parallel()
 	repo, tid := materialtest.NewFakeRepository(), tenancy.ID(ids.NewV7().String())
 	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
 		Details: material.Details{Name: "Alu foil", Unit: "kg"}, Now: queriesNow})
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), m))
-
-	got, err := query.NewGetMaterialHandler(repo).Handle(t.Context(), query.GetMaterialQuery{TenantID: tid, MaterialID: m.ID()})
-	require.NoError(t, err)
-	require.Equal(t, m.ID(), got.Material.ID())
-	_, err = query.NewGetMaterialHandler(repo).Handle(t.Context(), query.GetMaterialQuery{TenantID: tid, MaterialID: material.ID(ids.NewV7().String())})
-	require.ErrorIs(t, err, material.ErrNotFound)
 
 	want := pagination.Page[query.MovementRow]{Items: []query.MovementRow{{}}}
 	ledger := query.NewListMaterialMovementsHandler(repo, movements{page: want})

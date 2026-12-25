@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -49,6 +48,3 @@ func newFakeMovementRepo() *stockmovementtest.FakeRepository {
 // ----- compile-time interface checks -----------------------------------------
 
 var _ pg.UnitOfWork = (*fakeUoW)(nil)
-
-// errSentinel stands in for any non-domain error.
-var errSentinel = errors.New("sentinel")

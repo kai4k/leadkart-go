@@ -26,13 +26,3 @@ func TestDecidableEmailChangeRequests_ACallerWhoMayManageNoSignInReadsNothing(t 
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
-
-func TestNewDecidableEmailChangeRequestsHandler_RequiresTheClock(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("want a panic: a handler never defaults its clock")
-		}
-	}()
-	query.NewDecidableEmailChangeRequestsHandler(noUoW{}, noPending{}, noAuthority{}, nil)
-}

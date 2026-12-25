@@ -3,6 +3,15 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -19,15 +28,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/stretchr/testify/require"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
 )
 
 func importRequest(t *testing.T, method, target, body, tid string, perms ...string) *http.Request {
@@ -137,6 +139,35 @@ func TestBatchDto_CarriesMissingFields(t *testing.T) {
 		"mrp_paise", "supplier_id", "last_sellable_day", "source_key", "opening_stock_pending"} {
 		require.JSONEq(t, "null", string(got[nullable]), nullable)
 	}
+}
+
+// A fill takes the caller's right to read purchase prices into account: without it the stored price
+// is refused like a wrong guess.
+func TestInventoryHTTP_PatchBatchNeverConfirmsAHiddenPrice(t *testing.T) {
+	t.Parallel()
+	tid := uuid.NewString()
+	repo := batchtest.NewFakeRepository()
+	clock := func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) }
+	paid := int64(150)
+	b, err := batch.NewImported(batch.ID(uuid.NewString()), product.ID(uuid.NewString()), tenancy.ID(tid), "", uuid.New(),
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, batch.ImportSpec{BatchNumber: "NB24", PurchasePricePaise: &paid}, clock())
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), b))
+	a := app.Application{
+		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, policytest.Default(), clock)},
+		Queries:  app.Queries{GetBatch: query.NewGetBatchHandler(repo, policytest.Default(), clock)},
+	}
+	patch := func(body string, perms ...string) int {
+		rec := httptest.NewRecorder()
+		r := importRequest(t, http.MethodPatch, "/", body, tid, perms...)
+		r.SetPathValue("batchId", b.ID().String())
+		handleFillBatch(discardLog(), a).ServeHTTP(rec, r)
+		return rec.Code
+	}
+	manage := permission.IdentityPermissions.Inventory.Stock.Manage
+	require.Equal(t, http.StatusUnprocessableEntity, patch(`{"purchase_price_paise":150}`, manage))
+	require.Equal(t, http.StatusUnprocessableEntity, patch(`{"purchase_price_paise":151}`, manage))
+	require.Equal(t, http.StatusNoContent, patch(`{"purchase_price_paise":150}`, manage, permission.IdentityPermissions.Purchase.Bills.Read), "no read permission, so no body")
 }
 
 // An imported batch names its row (its name while it has no number, review M-2) and the opening stock it
@@ -291,5 +322,32 @@ func TestParsePathUUID_Canonical(t *testing.T) {
 		if _, ok := parsePathUUID(rec, r, "productId"); ok || rec.Code != http.StatusBadRequest {
 			t.Errorf("parsePathUUID(%q): ok=%v status=%d, want false 400", in, ok, rec.Code)
 		}
+	}
+}
+
+// Reservation and release are the order saga's bookkeeping: the refusal comes before any command, so a zero
+// application is enough.
+// A write-off needs an approved request, so the direct route answers 409 before anything is read.
+func TestInventoryHTTP_AWriteOffNeedsApproval(t *testing.T) {
+	t.Parallel()
+	a := app.Application{Commands: app.Commands{LogStockMovement: command.NewLogStockMovementHandler(nil, nil, nil, nil, time.Now,
+		func() stockmovement.ID { return stockmovement.ID(uuid.NewString()) })}}
+	r := importRequest(t, http.MethodPost, "/", `{"type":"write_off","quantity":1}`, uuid.NewString())
+	r.SetPathValue("batchId", uuid.NewString())
+	rec := httptest.NewRecorder()
+	handleLogStockMovement(discardLog(), a).ServeHTTP(rec, r)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), ErrCodeApprovalRequired)
+}
+
+func TestInventoryHTTP_ThePublicMovementRouteRefusesTheSagasTypes(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"reservation", "release", "bogus", ""} {
+		r := importRequest(t, http.MethodPost, "/", `{"type":"`+typ+`","quantity":1}`, uuid.NewString())
+		r.SetPathValue("batchId", uuid.NewString())
+		rec := httptest.NewRecorder()
+		handleLogStockMovement(discardLog(), app.Application{}).ServeHTTP(rec, r)
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, typ)
+		require.Contains(t, rec.Body.String(), ErrCodeInvalidMovementType, typ)
 	}
 }

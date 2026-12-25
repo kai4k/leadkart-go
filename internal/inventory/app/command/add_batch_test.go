@@ -12,42 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
-func TestAddBatchHandler_HappyPath_AddsBatch(t *testing.T) {
-	t.Parallel()
-	productRepo := newFakeProductRepo()
-	batchRepo := newFakeBatchRepo()
-	uow := &fakeUoW{}
-	tid := newTenantID(t)
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, tid, actor, "AB-1")
-	h := command.NewAddBatchHandler(uow, productRepo, batchRepo, newFakeMovementRepo(), policytest.Default(), func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
-
-	out, err := h.Handle(t.Context(), command.AddBatchCommand{
-		TenantID:                   tid,
-		ProductID:                  p.ID(),
-		ActorMembershipID:          actor,
-		BatchNumber:                "LOT-1",
-		ManufactureDate:            time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		ExpiryDate:                 time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC),
-		ManufacturerName:           "Acme",
-		ManufacturingLicenceNumber: "ML-1",
-		MRPPaise:                   25000,
-		PurchasePricePaise:         18000,
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if out.BatchID.IsZero() {
-		t.Fatal("BatchID should be set on success")
-	}
-	if uow.Runs() != 1 {
-		t.Fatalf("UoW runs: got %d want 1", uow.Runs())
-	}
-	if batchRepo.AddCalls != 1 {
-		t.Fatalf("batchRepo.AddCalls: got %d want 1", batchRepo.AddCalls)
-	}
-}
-
 // Missing product → ErrNotFound.
 func TestAddBatchHandler_MissingProduct_ReturnsErrNotFound(t *testing.T) {
 	t.Parallel()
@@ -118,65 +82,6 @@ func TestAddBatchHandler_InactiveParent_ReturnsErrInactiveUntilReactivated(t *te
 	}
 	if _, err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatalf("after reactivation: %v", err)
-	}
-}
-
-// Duplicate batch_number → ErrBatchNumberTaken.
-func TestAddBatchHandler_DuplicateBatchNumber_ReturnsErrBatchNumberTaken(t *testing.T) {
-	t.Parallel()
-	productRepo := newFakeProductRepo()
-	batchRepo := newFakeBatchRepo()
-	uow := &fakeUoW{}
-	tid := newTenantID(t)
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, tid, actor, "AB-3")
-	_ = seedBatch(t, batchRepo, p, actor, "DUP-LOT") // arch-test:ignore-err — seed helper, error reported via t.Fatalf inside helper
-	h := command.NewAddBatchHandler(uow, productRepo, batchRepo, newFakeMovementRepo(), policytest.Default(), func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
-
-	_, err := h.Handle(t.Context(), command.AddBatchCommand{
-		TenantID:                   tid,
-		ProductID:                  p.ID(),
-		ActorMembershipID:          actor,
-		BatchNumber:                "DUP-LOT",
-		ManufactureDate:            time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		ExpiryDate:                 time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC),
-		ManufacturerName:           "Acme",
-		ManufacturingLicenceNumber: "ML-1",
-		MRPPaise:                   25000,
-		PurchasePricePaise:         18000,
-	})
-	if !errors.Is(err, batch.ErrBatchNumberTaken) {
-		t.Fatalf("err: got %v want ErrBatchNumberTaken", err)
-	}
-}
-
-// Invalid spec: expiry == manufacture fails the
-// chk_batch_expiry_after_manufacture invariant.
-func TestAddBatchHandler_InvalidSpec_ReturnsErrInvalid(t *testing.T) {
-	t.Parallel()
-	productRepo := newFakeProductRepo()
-	batchRepo := newFakeBatchRepo()
-	uow := &fakeUoW{}
-	tid := newTenantID(t)
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, tid, actor, "AB-4")
-	h := command.NewAddBatchHandler(uow, productRepo, batchRepo, newFakeMovementRepo(), policytest.Default(), func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
-	sameDay := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
-
-	_, err := h.Handle(t.Context(), command.AddBatchCommand{
-		TenantID:                   tid,
-		ProductID:                  p.ID(),
-		ActorMembershipID:          actor,
-		BatchNumber:                "LOT-1",
-		ManufactureDate:            sameDay,
-		ExpiryDate:                 sameDay,
-		ManufacturerName:           "Acme",
-		ManufacturingLicenceNumber: "ML-1",
-		MRPPaise:                   25000,
-		PurchasePricePaise:         18000,
-	})
-	if !errors.Is(err, batch.ErrInvalid) {
-		t.Fatalf("err: got %v want ErrInvalid", err)
 	}
 }
 

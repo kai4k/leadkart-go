@@ -2,6 +2,8 @@ package command_test
 
 import (
 	"context"
+	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -56,3 +58,30 @@ func newTestHistoryID() assignmenthistory.ID { return assignmenthistory.ID(ids.N
 // newTestReminderID is the test-side Reminder ID factory injected into
 // command handlers per the `TestArch_HandlersInjectIDFactory` discipline.
 func newTestReminderID() reminder.ID { return reminder.ID(ids.NewV7().String()) }
+
+// fixedSeed is the deterministic clock used by every seedLead caller
+// across the command-test suite. Stable wall-clock keeps the emitted-
+// event timestamps comparable between runs.
+var fixedSeed = time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+
+// seedLead creates a fresh CrmLead inside the fake repository + returns
+// its ID â€” used by every transition test. The lead carries
+// [testTenantID] so per-aggregate fake tenant filtering aligns with
+// the command's TenantID payload.
+func seedLead(t *testing.T, r *crmleadtest.FakeRepository) crmlead.ID {
+	t.Helper()
+	l, err := crmlead.New(
+		crmlead.ID(ids.NewV7().String()),
+		testTenantID,
+		crmlead.Profile{ContactName: "X", PhoneE164: "+919812345678"},
+		"01923400-0000-7000-8000-cccccccc0001",
+		fixedSeed,
+	)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := r.Add(t.Context(), l); err != nil {
+		t.Fatalf("seed Add: %v", err)
+	}
+	return l.ID()
+}

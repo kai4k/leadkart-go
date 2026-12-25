@@ -10,37 +10,14 @@ import (
 )
 
 const countAnyLockWaiters = `-- name: CountAnyLockWaiters :one
+
 SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
 `
 
+// Lock and deadlock probes of the wired http tests (pg_stat_* views, stubbed in schema/pg_stat_stubs.sql). Test support only.
 func (q *Queries) CountAnyLockWaiters(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, countAnyLockWaiters)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const countMembershipLoginLockWaiters = `-- name: CountMembershipLoginLockWaiters :one
-SELECT count(*) FROM pg_stat_activity
-WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1::int AND query LIKE '%membership_logins%'
-`
-
-func (q *Queries) CountMembershipLoginLockWaiters(ctx context.Context, holder int32) (int64, error) {
-	row := q.db.QueryRow(ctx, countMembershipLoginLockWaiters, holder)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const databaseDeadlocks = `-- name: DatabaseDeadlocks :one
-
-SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()
-`
-
-// Lock and deadlock probes of the wired http tests (pg_stat_* views, stubbed in schema/pg_stat_stubs.sql). Test support only.
-func (q *Queries) DatabaseDeadlocks(ctx context.Context) (*int64, error) {
-	row := q.db.QueryRow(ctx, databaseDeadlocks)
-	var deadlocks *int64
-	err := row.Scan(&deadlocks)
-	return deadlocks, err
 }

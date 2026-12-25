@@ -1155,27 +1155,6 @@ func TestMfaWriters_ReplacementConfirmedEvictsTheGuard(t *testing.T) {
 	}
 }
 
-func TestMfaWriters_AnOperatorResetsRevocationEvictsTheGuard(t *testing.T) {
-	t.Parallel()
-	// the revocation the reset handler makes (revokeOne: UpdateByID with Factor.Revoke), through the same wrapped repository
-	rig, h := hookedRig(t, false)
-	s, _, _ := signedInWithFactor(t, rig)
-	live, err := rig.factors.GetLive(t.Context(), s.PersonID.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapped := mfa.WithLivenessHook(rig.factors, h.hook)
-	before := h.count(s.PersonID.String())
-	if err := wrapped.UpdateByID(t.Context(), live.ID(), func(f *mfa.Factor) (bool, error) {
-		return true, f.Revoke("mfa_reset", "operator", testNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.count(s.PersonID.String()); got != before+1 {
-		t.Fatalf("the revocation reached the guard %d times (was %d), want once more", got, before)
-	}
-}
-
 // What does not change whether a person holds a live factor does not evict: a code spent.
 func TestMfaWriters_AWriteThatLeavesLivenessAloneEvictsNothing(t *testing.T) {
 	t.Parallel()

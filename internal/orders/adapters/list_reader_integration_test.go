@@ -5,6 +5,7 @@
 package adapters_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -194,4 +196,42 @@ func TestLeadOfOrderReader_UnderRLS(t *testing.T) {
 	_, found, err = reader.LeadOfOrder(t.Context(), tenancy.ID(mine), uuid.NewString())
 	require.NoError(t, err)
 	require.False(t, found)
+}
+
+// The two filters that read beside the document: a quotation waiting for an approval, an order Inventory answered short.
+func TestSalesReaders_NeedsApprovalAndStockShortFilters(t *testing.T) {
+	t.Parallel()
+	b := newMoneyBooks(t)
+	repo := adapters.NewQuotationRepository(b.pool, b.tx)
+	lead := uuid.NewString()
+	waiting := seedQuotationAt(t, repo, b.tid, lead, nowUTC())
+	seedQuotationAt(t, repo, b.tid, lead, nowUTC().Add(time.Second))
+	ask, err := approval.New(approval.NewInput{
+		ID: approval.ID(uuid.NewString()), TenantID: b.tid, Kind: approval.KindDiscount,
+		Subject:        approval.Subject{QuotationID: waiting.ID().String(), RevisionNumber: 1, Ref: "QT-0001", CustomerLeadID: lead},
+		RequestedValue: 800, LimitAtRequest: 100, Requester: b.actor, RequesterRank: 5,
+		Reason: "regular customer, large order", Now: nowUTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return adapters.NewApprovalRepository(b.pool, b.tx).Add(ctx, ask)
+	}))
+	quotes, err := adapters.NewQuotationReader(b.pool, b.tx).ListQuotations(b.ctx, b.tid, query.QuotationListFilter{NeedsApproval: true}, pagination.Cursor{}, 50)
+	require.NoError(t, err)
+	require.Len(t, quotes, 1)
+	require.Equal(t, waiting.ID().String(), quotes[0].ID)
+
+	req := uuid.NewString()
+	short := b.newOrder(lead, func(o *order.Order) error {
+		if err := o.Confirm(order.ConfirmInput{Actor: b.actor, Now: nowUTC(), ReservationRequestID: req}); err != nil {
+			return err
+		}
+		require.True(t, o.StockShort(req, []order.Shortfall{{ProductID: uuid.NewString(), RequestedQuantity: 10, AvailableQuantity: 1}}, nil, nowUTC()))
+		return nil
+	})
+	b.newOrder(lead, b.confirmed)
+	orders, err := adapters.NewOrderReader(b.pool, b.tx).ListOrders(b.ctx, b.tid, query.OrderListFilter{StockShort: true}, pagination.Cursor{}, 50)
+	require.NoError(t, err)
+	require.Len(t, orders, 1)
+	require.Equal(t, short.ID().String(), orders[0].ID)
 }

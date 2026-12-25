@@ -18,18 +18,6 @@ func InvObj(t *testing.T, body []byte) map[string]any {
 	return m
 }
 
-// invFieldCodes returns the rule codes of one field in an error body.
-func InvFieldCodes(t *testing.T, body []byte, field string) []string {
-	t.Helper()
-	var e struct {
-		Errors map[string][]string `json:"errors"`
-	}
-	if err := json.Unmarshal(body, &e); err != nil {
-		t.Fatalf("decode error body %q: %v", body, err)
-	}
-	return e.Errors[field]
-}
-
 // invProductBody is a valid create body with the given SKU; extra keys are merged in.
 func InvProductBody(sku string, extra map[string]any) map[string]any {
 	b := map[string]any{

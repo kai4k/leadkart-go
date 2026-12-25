@@ -27,6 +27,27 @@ func TestWriteCompanyChoiceRequired_IsNotStored(t *testing.T) {
 	}
 }
 
+// Review sec2: the other credential-bearing sign-in answers (session tokens, second-factor
+// challenge, a temporary password) are not stored either.
+func TestSignInAnswers_AreNotStored(t *testing.T) {
+	t.Parallel()
+	session, challenge := httptest.NewRecorder(), httptest.NewRecorder()
+	writeSession(session, command.LoginResult{})
+	if !writeMfaRequired(challenge, &command.MfaRequiredError{}) {
+		t.Fatal("the challenge was not answered")
+	}
+	temp := httptest.NewRecorder()
+	writeTemporaryPassword(temp, slog.New(slog.DiscardHandler), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), "pw", nil)
+	if temp.Code != http.StatusCreated {
+		t.Fatalf("temporary password status %d, want 201", temp.Code)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{session, challenge, temp} {
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", got)
+		}
+	}
+}
+
 // Review T7: the switch's own refusals on the wire. Its 401 stale_token carries the Bearer
 // challenge like authn's (the BFF refreshes only on 401 + WWW-Authenticate); a 422 never does.
 func TestSwitchCompany_RefusalsOnTheWire(t *testing.T) {

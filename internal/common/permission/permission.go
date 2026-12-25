@@ -386,7 +386,7 @@ type notificationsPermissions struct {
 // regardless of which bounded context owns the named action.
 // Adding a new module-owned permission = append to this catalogue +
 // the [allNames] slice. Drift caught at test time
-// (TestAll_NoDuplicates + TestIdentityPermissions_Catalogue).
+// (TestAll_NoDuplicates).
 var IdentityPermissions = struct {
 	Meta     metaPermissions
 	Platform platformPermissions

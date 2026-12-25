@@ -47,4 +47,4 @@ The web needs the registers and reports a business files and shares (decisions D
 - `TestExportAudit_ImpersonationIsRefusedAndRecorded`, `TestImpersonationRefused_EveryExportRoute`: a support session downloads nothing, and the attempt is recorded.
 - `TestAuditWrites_RecordsAnExportRouteOnce`, `TestAuditWrites_ARefusedExportIsAPIExport`, `TestAuditRefusalsBeforeRouting_RecordsARefusedExport`: one row, refusals included.
 - `TestAccept_*`, `TestWrite_AListPastTheCapFails`, `TestWriteBook_OverTheCapFails`, `TestWriteFile_LoadsThenWritesUnlessOverTheCap`: the ask, the probe and the caps of a built file. Decision 3's slots, streaming and write deadline are replaced by the job of ADR 0094, whose tests it names.
-- `TestHTTP_ITC04Export_*`: the real route leaves its row, refuses without the permission and inside operator scope, and records no search text.
+- `TestITC04_TheFileIsAskedForOnlyOnTheExportRoute`, `TestItc04Params_KeepsThePeriodAndTheTable`, `TestPurchaseHTTP_EachStepNeedsItsOwnPermission`: ITC-04 is asked for on its export route only, with its permission, and no search text is kept; the row and the operator-scope refusal are the gates above.

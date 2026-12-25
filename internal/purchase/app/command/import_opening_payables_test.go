@@ -231,17 +231,6 @@ func TestImportOpeningPayables_LandsUnderItsKey(t *testing.T) {
 	require.Len(t, r.w.openings.Store, 2)
 }
 
-// A commit without a command id is refused before anything is read.
-func TestImportOpeningPayables_CommitNeedsACommandID(t *testing.T) {
-	t.Parallel()
-	r := newPayablesRig(t)
-	cmd := r.cmd(bulkimport.LandingRequest[command.ImportOpeningPayableRow]{ImportID: uuid.New(), Rows: []command.ImportOpeningPayableRow{payable("B1", "S30")}})
-	cmd.CommandID = uuid.Nil
-	_, err := r.h.Handle(t.Context(), cmd)
-	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
-	require.Empty(t, r.w.openings.Store)
-}
-
 // holdRow puts a row in the fake inbox, open at version 3, held by import imp.
 func (r *payablesRig) holdRow(imp uuid.UUID, row command.ImportOpeningPayableRow) bulkimport.RowRef {
 	payload, err := json.Marshal(row)

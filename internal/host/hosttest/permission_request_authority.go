@@ -39,15 +39,6 @@ func (w *prHTTP) Exec(t *testing.T) (CreatedMember, string) {
 	return e, w.F.LoginToken(t, e.Email, e.Password)
 }
 
-func (w *prHTTP) Decide(t *testing.T, verb, token, reqID string) HttpResp {
-	t.Helper()
-	body := any(ports.ApprovePermissionRequestRequest{DecisionReason: "ok"})
-	if verb == "deny" {
-		body = ports.DenyPermissionRequestRequest{DecisionReason: "not now"}
-	}
-	return w.F.AuthedJSON(t, http.MethodPost, "/api/v1/permission-requests/"+reqID+"/"+verb, token, body)
-}
-
 func NewPRHTTP(t *testing.T) *prHTTP {
 	t.Helper()
 	f := NewHTTPFixtureAt(t, time.Now)

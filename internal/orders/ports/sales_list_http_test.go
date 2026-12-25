@@ -77,6 +77,9 @@ func TestParseQuotationList_W3(t *testing.T) {
 		"customer=ab":                  "customer_query_too_short",
 		"cursor=nonsense":              "invalid_cursor",
 		"customer_lead_id=not-an-uuid": "invalid_customer_lead_id",
+		"placed_to=2026-13-40":         "invalid_placed_to",
+		"page_size=abc":                "invalid_page_size",
+		"placed_from=2026-11-05&placed_to=2026-11-01": "invalid_placed_range",
 	} {
 		code, body = listCall(t, a, tid, base+"?"+query)
 		require.Equal(t, http.StatusBadRequest, code, query)

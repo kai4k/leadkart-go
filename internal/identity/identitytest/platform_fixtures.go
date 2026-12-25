@@ -115,23 +115,6 @@ func AddRolePermission(ctx context.Context, t testing.TB, pool *pgxpool.Pool, ro
 	})
 }
 
-// SetMembershipDesignation rewrites a member's designation through the shipped profile update,
-// keeping every other profile column at its stored value.
-func SetMembershipDesignation(ctx context.Context, t testing.TB, pool *pgxpool.Pool, membershipID, designation string) {
-	t.Helper()
-	id := UUID(t, membershipID)
-	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
-		m, err := q.GetMembershipByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		return q.UpdateMembershipProfile(ctx, db.UpdateMembershipProfileParams{
-			ID: m.ID, Designation: designation, Department: m.Department, StatusMessage: m.StatusMessage,
-			ReportsTo: m.ReportsTo, Mobile: m.Mobile, MobileSetByAdmin: m.MobileSetByAdmin,
-		})
-	})
-}
-
 // ForceTenantStatus writes a company's status through the shipped UpdateTenant and returns the
 // database's answer, so a test can assert a CHECK refusal.
 func ForceTenantStatus(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID, status string, clearActivatedAt bool) error {
@@ -151,26 +134,6 @@ func ForceTenantStatus(ctx context.Context, t testing.TB, pool *pgxpool.Pool, te
 	})
 }
 
-// SetPersonFlags rewrites a person's active / global-suspension state through UpdatePerson.
-func SetPersonFlags(ctx context.Context, t testing.TB, pool *pgxpool.Pool, email string, active, suspended bool, reason string) {
-	t.Helper()
-	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
-		p, err := q.GetPersonByEmail(ctx, email)
-		if err != nil {
-			return err
-		}
-		at := p.GloballySuspendedAt
-		if suspended {
-			at = pgconv.PgRequiredTimestamp(time.Now())
-		}
-		return q.UpdatePerson(ctx, db.UpdatePersonParams{
-			ID: p.ID, Email: p.Email, FirstName: p.FirstName, LastName: p.LastName, IsActive: active,
-			IsGloballySuspended: suspended, GlobalSuspensionReason: reason, GloballySuspendedAt: at,
-			CurrentSessions: p.CurrentSessions,
-		})
-	})
-}
-
 func tenantParams(r db.IdentityTenant) db.UpdateTenantParams {
 	return db.UpdateTenantParams{
 		ID: r.ID, LegalName: r.LegalName, DisplayName: r.DisplayName, Status: r.Status,
@@ -186,71 +149,6 @@ func tenantParams(r db.IdentityTenant) db.UpdateTenantParams {
 	}
 }
 
-// ActiveFamilies lists a company's non-revoked refresh-token families (ListActiveFamiliesForTenant;
-// the table is not row-level secured).
-func ActiveFamilies(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenancy.ID) []db.IdentityRefreshTokenFamily {
-	t.Helper()
-	fams, err := db.New(pool).ListActiveFamiliesForTenant(ctx, db.ListActiveFamiliesForTenantParams{TenantID: UUID(t, tenantID.String()), Limit: 1000})
-	require.NoError(t, err)
-	return fams
-}
-
-// CountRevokedAs counts how many of the given families carry the revoke reason.
-func CountRevokedAs(ctx context.Context, t testing.TB, pool *pgxpool.Pool, families []db.IdentityRefreshTokenFamily, reason string) int {
-	t.Helper()
-	n := 0
-	for _, f := range families {
-		got, err := db.New(pool).GetRefreshTokenFamilyByID(ctx, f.ID)
-		require.NoError(t, err)
-		if got.RevokeReason != nil && *got.RevokeReason == reason {
-			n++
-		}
-	}
-	return n
-}
-
-// TokenFamilyRevokeReason is the revoke reason of the family the refresh token belongs to ("" when
-// the family is live), looked up by the token's stored hash.
-func TokenFamilyRevokeReason(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tokenHash string) string {
-	t.Helper()
-	q := db.New(pool)
-	tok, err := q.GetRefreshTokenByHash(ctx, tokenHash)
-	require.NoError(t, err)
-	fam, err := q.GetRefreshTokenFamilyByID(ctx, tok.FamilyID)
-	require.NoError(t, err)
-	if fam.RevokeReason == nil {
-		return ""
-	}
-	return *fam.RevokeReason
-}
-
-// ClearConsumedBinding forgets the client binding recorded on a consumed token (the row a pre-binding
-// deployment would have written), through the shipped token upsert.
-func ClearConsumedBinding(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tokenHash string) {
-	t.Helper()
-	q := db.New(pool)
-	tok, err := q.GetRefreshTokenByHash(ctx, tokenHash)
-	require.NoError(t, err)
-	require.NoError(t, q.UpsertRefreshToken(ctx, db.UpsertRefreshTokenParams{
-		ID: tok.ID, FamilyID: tok.FamilyID, TokenHash: tok.TokenHash, Generation: tok.Generation,
-		IssuedAt: tok.IssuedAt, ExpiresAt: tok.ExpiresAt, ConsumedAt: tok.ConsumedAt, ReplacedByID: tok.ReplacedByID,
-		ConsumedClientBinding: nil, GraceReplays: tok.GraceReplays,
-	}))
-}
-
-// SeedPendingPermissionRequest stores a pending permission-elevation request for a member through
-// the shipped InsertPermissionRequest, as one submitted before a rule change would sit, and answers
-// its id.
-func SeedPendingPermissionRequest(ctx context.Context, t testing.TB, pool *pgxpool.Pool, id string, tenantID tenancy.ID, membershipID, permission string, days int32, reason string) {
-	t.Helper()
-	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
-		return q.InsertPermissionRequest(ctx, db.InsertPermissionRequestParams{
-			ID: UUID(t, id), TenantID: UUID(t, tenantID.String()), RequesterMembershipID: UUID(t, membershipID),
-			PermissionConstant: permission, DurationDays: days, Reason: reason, CreatedAt: pgconv.PgRequiredTimestamp(time.Now()),
-		})
-	})
-}
-
 // SetMembershipStatus writes a member's status through the shipped UpdateMembershipStatus. leftAt
 // stays unset (NULL) so a status other than the leaver flow's is reproduced exactly.
 func SetMembershipStatus(ctx context.Context, t testing.TB, pool *pgxpool.Pool, membershipID, status string) {
@@ -258,26 +156,4 @@ func SetMembershipStatus(ctx context.Context, t testing.TB, pool *pgxpool.Pool, 
 	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) error {
 		return q.UpdateMembershipStatus(ctx, db.UpdateMembershipStatusParams{ID: UUID(t, membershipID), Status: status})
 	})
-}
-
-// TenantByID reads a company's row through the shipped query, platform scope.
-func TenantByID(ctx context.Context, t testing.TB, pool *pgxpool.Pool, id string) db.IdentityTenant {
-	t.Helper()
-	var r db.IdentityTenant
-	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) (err error) {
-		r, err = q.GetTenantByID(ctx, UUID(t, id))
-		return err
-	})
-	return r
-}
-
-// EmailChangeRequestByID reads an email-change request through the shipped query, platform scope.
-func EmailChangeRequestByID(ctx context.Context, t testing.TB, pool *pgxpool.Pool, id string) db.IdentityEmailChangeRequest {
-	t.Helper()
-	var r db.IdentityEmailChangeRequest
-	MustAsPlatform(ctx, t, pool, func(ctx context.Context, q *db.Queries) (err error) {
-		r, err = q.GetEmailChangeRequestByID(ctx, UUID(t, id))
-		return err
-	})
-	return r
 }

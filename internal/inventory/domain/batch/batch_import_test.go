@@ -169,6 +169,18 @@ func TestFill_BatchIsFillOnly(t *testing.T) {
 	require.ErrorIs(t, b.Fill(filler, batch.Fill{ManufactureDate: ptr(mfg.AddDate(0, 0, 1))}, later), completeness.ErrAlreadySet)
 }
 
+// A stored price the author may not read is never confirmed: the right guess is refused like a wrong one.
+func TestFill_HiddenPriceRefusesEvenTheStoredValue(t *testing.T) {
+	t.Parallel()
+	_, _, _, filler := freshIDs(t)
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24", PurchasePricePaise: ptr(int64(150))})
+	for _, guess := range []int64{150, 151} {
+		err := b.Fill(filler, batch.Fill{PurchasePricePaise: &guess, PriceHidden: true}, fixedNow)
+		require.ErrorIs(t, err, completeness.ErrAlreadySet, guess)
+	}
+	require.NoError(t, b.Fill(filler, batch.Fill{PurchasePricePaise: ptr(int64(150))}, fixedNow), "a reader repeating it is no change")
+}
+
 func TestFill_BatchValidatesAndChangesNothingOnRefusal(t *testing.T) {
 	t.Parallel()
 	_, _, _, filler := freshIDs(t)

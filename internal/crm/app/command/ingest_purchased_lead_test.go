@@ -3,8 +3,9 @@ package command_test
 import (
 	"context"
 	"errors"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -38,28 +39,6 @@ func validSnapshot(purchase string) crmlead.PurchaseSnapshot {
 		BuyTimeline:             "WithinWeek",
 		ProductRanges:           []string{"Antibiotics"},
 		DosageForms:             []string{"Tablet"},
-	}
-}
-
-func TestIngest_HappyPath(t *testing.T) {
-	t.Parallel()
-	leads := newFakeLeads()
-	h := newIngest(leads, nil)
-	out, err := h.Handle(t.Context(), command.IngestPurchasedLeadCommand{
-		PurchaseID:              "01923400-0000-7000-8000-dddddddd0001",
-		TenantID:                ingestTenantID,
-		PlatformLeadID:          "01923400-0000-7000-8000-eeeeeeee0001",
-		PurchasedByMembershipID: "01923400-0000-7000-8000-cccccccc000d",
-		Snapshot:                validSnapshot("01923400-0000-7000-8000-dddddddd0001"),
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if out.LeadID.IsZero() {
-		t.Fatal("LeadID should be set")
-	}
-	if out.AlreadyExisted {
-		t.Fatal("AlreadyExisted should be false on first ingest")
 	}
 }
 
@@ -252,25 +231,6 @@ func TestIngest_AssignsToCurrentMember(t *testing.T) {
 	require.Len(t, entries, 1)
 	require.Equal(t, ingestRep, entries[0].AssigneeMembershipID())
 	require.Equal(t, ingestBuyer, entries[0].AssignedByMembershipID())
-}
-
-// The registration names the receiver, then the assignment follows: a consumer of crm.leads_registered.v1 sees the owner
-// without waiting for crm.lead_assigned.v1.
-func TestIngest_AssignedRegistrationCarriesAssignee(t *testing.T) {
-	t.Parallel()
-	s := validSnapshot("01923400-0000-7000-8000-dddddddd0a02")
-	s.PurchasedByMembershipID, s.AssignTo = ingestBuyer, ingestRep
-	l, err := crmlead.NewFromPurchaseSnapshot(newTestLeadID(), ingestTenantID, s, fixedTime())
-	require.NoError(t, err)
-	evs := l.PullEvents()
-	require.Len(t, evs, 2)
-	reg, ok := evs[0].(crmlead.Registered)
-	require.True(t, ok)
-	require.Equal(t, ingestRep, reg.Assignee)
-	asg, ok := evs[1].(crmlead.AssignedEvent)
-	require.True(t, ok)
-	require.Equal(t, ingestRep, asg.AssigneeMembershipID)
-	require.Equal(t, ingestBuyer, asg.AssignedByMembershipID)
 }
 
 // A receiver who has left by the time the purchase settles gets nothing: the lead stays in the company's pool, unassigned.

@@ -12,14 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 )
 
-// ownerCount runs a count as the database owner (no row-level security in the way).
-func OwnerCount(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
-	t.Helper()
-	var n int
-	OwnerDo(t, pool, func(conn *pgx.Conn) error { return conn.QueryRow(t.Context(), sql, args...).Scan(&n) })
-	return n
-}
-
 // ownerDo runs fn on a connection of the database owner to the fixture's database.
 func OwnerDo(t *testing.T, pool *pgxpool.Pool, fn func(*pgx.Conn) error) {
 	t.Helper()

@@ -3,16 +3,12 @@ package command_test
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -58,12 +54,4 @@ func chunkEvent[E integrationevents.Event](events []integrationevents.Event) (E,
 	}
 	var zero E
 	return zero, false
-}
-
-// decodeLanding is the request body through the shared strict decode: false when it was refused.
-func decodeLanding[R any](t *testing.T, body string) (bulkimport.LandingRequest[R], bool) { // arch-test:bare-any-generic — see bulkimport.LandingRequest.
-	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	return bulkimporthttp.DecodeLanding[R](httptest.NewRecorder(), r, uuid.New)
 }

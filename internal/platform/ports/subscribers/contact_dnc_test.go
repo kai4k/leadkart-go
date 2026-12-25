@@ -114,109 +114,20 @@ func (r dncRig) deliver(t *testing.T, events ...*platformevents.ContactDoNotCont
 	}
 }
 
-func TestUnlistLeadOnDoNotContact_OnlyWhenSetAndOnALead(t *testing.T) {
+// The subscriber hands the command the event's number, state and version; the follow rules are proven in app/command and domain.
+func TestUnlistLeadOnDoNotContact_MapsTheEvent(t *testing.T) {
 	t.Parallel()
 
-	t.Run("set unlists the lead, and a replay is harmless", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		on := r.mark(t, true)
-		r.deliver(t, on, on)
-		if r.state(t) != platformlead.Unlisted {
-			t.Error("lead still listed")
-		}
-	})
-	t.Run("lifting the mark on a listed lead leaves it listed", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		r.mark(t, true) // the mark was on; its event is not what this case delivers
-		r.deliver(t, r.mark(t, false))
-		if r.state(t) != platformlead.Listed {
-			t.Error("the lift unlisted a listed lead")
-		}
-	})
-	t.Run("lifting does not list it again", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		r.deliver(t, r.mark(t, true), r.mark(t, false))
-		if r.state(t) != platformlead.Unlisted {
-			t.Error("lifting the mark listed the lead again")
-		}
-	})
-	t.Run("a number with no lead has nothing to unlist", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, false)
-		r.deliver(t, r.mark(t, true))
-	})
-	t.Run("another number's lead is untouched", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		other := platformlead.ID(ids.NewV7().String())
-		r.addLead(t, other, "+919876543299")
-		r.deliver(t, r.mark(t, true))
-		if r.state(t) != platformlead.Unlisted || r.stateOf(t, other) != platformlead.Listed {
-			t.Errorf("states = %s and %s, want the number's lead unlisted and the other number's listed", r.state(t), r.stateOf(t, other))
-		}
-	})
-	t.Run("every lead of the number follows", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		twin := platformlead.ID(ids.NewV7().String())
-		r.addLead(t, twin, dncMobile)
-		r.deliver(t, r.mark(t, true))
-		if r.state(t) != platformlead.Unlisted || r.stateOf(t, twin) != platformlead.Unlisted {
-			t.Errorf("states = %s and %s, want both leads of the number unlisted", r.state(t), r.stateOf(t, twin))
-		}
-	})
-}
-
-// A mark event can arrive late, twice or out of order. The lead applies a change only when its version is newer than the last
-// one it applied, so what it ends at is what the newest change says.
-func TestUnlistLeadOnDoNotContact_StaleAndOutOfOrderEventsDoNothing(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a stale on after a newer off", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		on := r.mark(t, true)
-		off := r.mark(t, false)
-		r.deliver(t, off, on) // the newer lift first, the older mark after it
-		if r.state(t) != platformlead.Listed {
-			t.Error("a stale on-event unlisted a lead whose newer change was a lift")
-		}
-	})
-	t.Run("a person relisted the lead after the lift, then the old event is replayed", func(t *testing.T) {
-		t.Parallel()
-		r := newDNCRig(t, true)
-		on := r.mark(t, true)
-		r.deliver(t, on, r.mark(t, false))
-		if err := r.leads.UpdateByID(t.Context(), r.lead, func(l *platformlead.PlatformLead) (bool, error) {
-			l.Relist(testNow)
-			return true, nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		r.deliver(t, on)
-		if r.state(t) != platformlead.Listed {
-			t.Error("a replayed on-event unlisted a relisted lead whose mark was lifted")
-		}
-	})
-	t.Run("a lead that follows the newest change in any order of delivery ends where it says", func(t *testing.T) {
-		t.Parallel()
-		for name, order := range map[string][]int{"in order": {0, 1, 2}, "newest first": {2, 1, 0}, "scrambled": {1, 2, 0}} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				r := newDNCRig(t, true)
-				events := []*platformevents.ContactDoNotContactSetV1{r.mark(t, true), r.mark(t, false), r.mark(t, true)} // v1 on, v2 off, v3 on
-				for _, i := range order {
-					r.deliver(t, events[i])
-				}
-				if r.state(t) != platformlead.Unlisted {
-					t.Errorf("state = %s after delivery %v, want unlisted: the newest change (v3) is a mark", r.state(t), order)
-				}
-			})
-		}
-	})
+	r := newDNCRig(t, true)
+	on := r.mark(t, true)
+	r.deliver(t, r.mark(t, false), on) // the newer lift first: the older mark is stale by its version
+	if r.state(t) != platformlead.Listed {
+		t.Error("a stale on-event unlisted a lead whose newer change was a lift")
+	}
+	r.deliver(t, r.mark(t, true))
+	if r.state(t) != platformlead.Unlisted {
+		t.Error("lead still listed")
+	}
 }
 
 func TestHandlers_TheUnlistStepIsReplaySafe(t *testing.T) {

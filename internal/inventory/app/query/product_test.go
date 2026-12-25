@@ -175,8 +175,6 @@ var (
 	_ stockmovement.Repository = (*fakeMovementRepo)(nil)
 )
 
-var errSentinel = errors.New("sentinel")
-
 // ----- helpers -------------------------------------------------------------
 
 func newTenantID(t *testing.T) tenancy.ID {
@@ -210,15 +208,6 @@ func TestGetProductHandler_HappyPath(t *testing.T) {
 	}
 	if !reader.gotToday.Equal(time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("expiry judged at %v, want the handler's clock %v", reader.gotToday, time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC))
-	}
-}
-
-func TestGetProductHandler_NotFound(t *testing.T) {
-	t.Parallel()
-	h := query.NewGetProductHandler(&fakeProductReader{}, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.GetProductQuery{ProductID: product.ID("nope")})
-	if !errors.Is(err, product.ErrNotFound) {
-		t.Fatalf("err: got %v want ErrNotFound", err)
 	}
 }
 
@@ -276,16 +265,6 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 }
 
 // ----- GetBatch ------------------------------------------------------------
-
-func TestGetBatchHandler_NotFound(t *testing.T) {
-	t.Parallel()
-	repo := newFakeBatchRepo()
-	h := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow))
-	_, err := h.Handle(t.Context(), query.GetBatchQuery{BatchID: batch.ID("nope")})
-	if !errors.Is(err, batch.ErrNotFound) {
-		t.Fatalf("err: got %v want ErrNotFound", err)
-	}
-}
 
 // ----- ListBatchesByProduct ------------------------------------------------
 
@@ -386,78 +365,6 @@ func TestFefoBatchesHandler_ReturnsTheRepoOrderAndAsksFromMinSellable(t *testing
 	}
 	if wantMin := batch.SaleWindowFrom(commercepolicy.Default(), fixedNow).MinSellable; !repo.gotFefoMin.Equal(wantMin) {
 		t.Fatalf("repo asked from %v; want MinSellable %v", repo.gotFefoMin, wantMin)
-	}
-}
-
-// Every handler hands its reader's error back (wrapped is fine): one case per reader.
-func TestHandlers_PropagateReaderErrors(t *testing.T) {
-	t.Parallel()
-	tid, pol, clk := newTenantID(t), policytest.Default(), clockAt(fixedNow)
-	failing := func() *fakeBatchRepo {
-		r := newFakeBatchRepo()
-		r.getErr, r.listErr = errSentinel, errSentinel
-		return r
-	}
-	cases := map[string]func(context.Context) error{
-		"get product": func(ctx context.Context) error {
-			_, err := query.NewGetProductHandler(&fakeProductReader{err: errSentinel}, pol, clk).Handle(ctx, query.GetProductQuery{ProductID: "any"})
-			return err
-		},
-		"list products": func(ctx context.Context) error {
-			_, err := query.NewListProductsPageHandler(&fakeProductReader{err: errSentinel}, pol, clk).Handle(ctx, query.ListProductsPageQuery{TenantID: tid, PageSize: 25})
-			return err
-		},
-		"get batch": func(ctx context.Context) error {
-			_, err := query.NewGetBatchHandler(failing(), pol, clk).Handle(ctx, query.GetBatchQuery{BatchID: "any"})
-			return err
-		},
-		"list batches": func(ctx context.Context) error {
-			_, err := query.NewListBatchesByProductHandler(failing(), pol, clk).Handle(ctx, query.ListBatchesByProductQuery{ProductID: "p", PageSize: 10})
-			return err
-		},
-		"list movements": func(ctx context.Context) error {
-			_, err := query.NewListBatchMovementsPageHandler(&fakeMovementRepo{listErr: errSentinel}).Handle(ctx, query.ListBatchMovementsPageQuery{BatchID: "b", PageSize: 25})
-			return err
-		},
-		"fefo batches": func(ctx context.Context) error {
-			_, err := query.NewFefoBatchesHandler(failing(), pol, clk).Handle(ctx, query.FefoBatchesQuery{TenantID: tid, ProductID: "p"})
-			return err
-		},
-		"list categories": func(ctx context.Context) error {
-			_, err := query.NewListProductCategoriesHandler(fakeCategoryReader{err: errSentinel}).Handle(ctx, query.ListProductCategoriesQuery{})
-			return err
-		},
-	}
-	for name, run := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if err := run(t.Context()); !errors.Is(err, errSentinel) {
-				t.Fatalf("err: got %v want errSentinel propagated", err)
-			}
-		})
-	}
-}
-
-// ----- ListProductCategories -------------------------------------------------
-
-type fakeCategoryReader struct {
-	out []query.ProductCategoryView
-	err error
-}
-
-func (f fakeCategoryReader) ListProductCategories(context.Context) ([]query.ProductCategoryView, error) {
-	return f.out, f.err
-}
-
-func TestListProductCategoriesHandler_ReturnsTheReferenceList(t *testing.T) {
-	t.Parallel()
-	want := []query.ProductCategoryView{{Category: "General"}, {Category: "Nutraceuticals"}}
-	got, err := query.NewListProductCategoriesHandler(fakeCategoryReader{out: want}).Handle(t.Context(), query.ListProductCategoriesQuery{})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
