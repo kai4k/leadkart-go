@@ -36,6 +36,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// SQL-contract: one layout per member, kind and company; a stale version conflicts; RLS hides it elsewhere.
 func TestLayoutRepository_StoresOneLayoutPerMemberAndCompany(t *testing.T) {
 	t.Parallel()
 	repo := adapters.NewLayoutRepository(pg.NewTransactor(sharedPG.Pool(t)))

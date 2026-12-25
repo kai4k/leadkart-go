@@ -422,6 +422,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"people.attendance_days":            {"SELECT", "INSERT", "UPDATE"},
 		"people.holidays":                   {"SELECT", "INSERT", "UPDATE"},
 		"analytics.activity_targets":        {"SELECT", "INSERT", "UPDATE"},
+		"home.member_layouts":               {"SELECT", "INSERT", "UPDATE"},
 		// Corrections are decided, never deleted; the sign-in log is append-only (PBI-29).
 		"people.attendance_corrections": {"SELECT", "INSERT", "UPDATE"},
 		"people.leave_entries":          {"SELECT", "INSERT"},
@@ -854,7 +855,7 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	for _, name := range append([]string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
 		"20261130060002_purchase_grants.sql", "20261207020003_imports_grants.sql",
 		"20261231700002_exports_grants.sql", "20261231900012_people_grants.sql",
-		"20261231900201_analytics_grants.sql"}, pg.PrivilegeRevokingMigrations()...) {
+		"20261231900201_analytics_grants.sql", "20261231900801_home_grants.sql"}, pg.PrivilegeRevokingMigrations()...) {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)
