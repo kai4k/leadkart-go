@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/host/listregistry"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	peopleports "github.com/leadkart/leadkart-go/internal/people/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
@@ -59,6 +60,8 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
 	files = append(files, purchaseports.ExportBuilders(reports,
 		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
+	files = append(files, peopleports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		workerPeople(deps), deps.Log)...)
 	module := exportsservice.NewWorker(deps.Tx, deps.ExportFiles, builds, exportsbuilders.From(files...), deps.Now, deps.Log)
 	if err := river.AddWorkerSafely(workers, module.Build); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export build worker: %w", err)

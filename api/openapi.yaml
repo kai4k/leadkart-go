@@ -17004,7 +17004,6 @@ paths:
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListReportsResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -17029,13 +17028,55 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: 'report_date_out_of_range, validation_failed' }
+  /api/v1/people/daily-reports/export:
+    post:
+      tags: [people]
+      summary: Export the daily reports
+      x-required-permissions: [people.reports.export]
+      description: |
+        Asks for every row `GET /people/daily-reports` would show for these filters and this caller's scope,
+        as a CSV or XLSX file built by a job (ADR 0094): poll `GET /api/v1/exports/{id}`, then
+        `GET /api/v1/exports/{id}/file`. Columns: member, date, status, submitted on, calls, connected,
+        follow-ups due, follow-ups on time, quotations, orders, orders value, collected, tasks completed,
+        notes, plan. Takes the list's own query parameters (not `cursor` or `page_size`) with the same errors; `sort` is taken too.
+        The caller's own company only (`403 tenant_scope_not_supported` inside an operator scope), never an
+        impersonation session (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row
+        (ADR 0092). The same ask while it is pending answers the pending id.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, all, to_review] } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [draft, submitted, approved, returned] } }
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429':
+          description: "`export_pending_limit` (10 exports of the member are pending; `Retry-After`) or the rate limit"
+          headers:
+            Retry-After:
+              schema: { type: integer, example: 60 }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/people/daily-reports/{dailyReportId}:
     get:
       tags: [people]
       summary: One daily report
       parameters:
         - { name: dailyReportId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DailyReportDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -17142,7 +17183,6 @@ paths:
         - { name: month, in: query, required: false, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' } }
         - { name: state, in: query, required: false, schema: { type: string, enum: [draft, shared, acknowledged] } }
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListReviewsResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -17200,7 +17240,6 @@ paths:
         The member sees it once shared, without `manager_note`. A draft is 404 to everyone but its reviewer.
       parameters:
         - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -17277,7 +17316,6 @@ paths:
       parameters:
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: month, in: query, required: true, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewMonthSummaryDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }

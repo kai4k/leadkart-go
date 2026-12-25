@@ -79,6 +79,12 @@ var selfServiceRoutes = map[string]string{
 	"PUT /api/v1/saved-view-defaults":             "self: the caller's own default for a list",
 	// The Home (REJECT scope): every member's landing page (web review RW1-I1, controller ruling).
 	"GET /api/v1/home/summary": "handler-inline authority: each widget is gated by its own app's permission (authn.Satisfies) and absent otherwise; a member who may see none gets 200 with no widget",
+	// Own people records (REJECT scope).
+	"GET /api/v1/people/daily-reports":                 "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
+	"GET /api/v1/people/daily-reports/{dailyReportId}": "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
+	"GET /api/v1/people/month-summary":                 "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
+	"GET /api/v1/people/reviews":                       "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
+	"GET /api/v1/people/reviews/{reviewId}":            "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
 	// Own figures (REJECT scope).
 	"GET /api/v1/analytics/activity-targets":              "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
 	"GET /api/v1/analytics/leaderboards":                  "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",

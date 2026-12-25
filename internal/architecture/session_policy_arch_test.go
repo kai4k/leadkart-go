@@ -139,7 +139,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	ordersports.AddRoutes(mux, log, orders, verifier, validator, nil, nil)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
-	peopleports.AddRoutes(mux, log, peopleapp.Application{}, verifier, validator)
+	peopleports.AddRoutes(mux, log, peopleapp.Application{}, verifier, validator, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})
 	analyticsports.AddRoutes(mux, log, analyticsapp.Application{}, verifier, validator, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})
 	// Purchase serves its workbook import only when wired (cmd/api): mounted wired, as in production
 	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
@@ -380,6 +380,11 @@ var impersonationOpenSelfService = []string{
 	"GET /api/v1/email-change-requests",
 	"GET /api/v1/email-change-requests/{requestId}",
 	"GET /api/v1/home/summary",
+	"GET /api/v1/people/daily-reports",
+	"GET /api/v1/people/daily-reports/{dailyReportId}",
+	"GET /api/v1/people/month-summary",
+	"GET /api/v1/people/reviews",
+	"GET /api/v1/people/reviews/{reviewId}",
 	"GET /api/v1/permission-requests",
 	"GET /api/v1/permission-requests/{requestId}",
 	"GET /api/v1/saved-views",

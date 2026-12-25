@@ -47,5 +47,5 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 	}()
 
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
+	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{}, nil, nil)
 }
