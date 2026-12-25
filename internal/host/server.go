@@ -128,7 +128,7 @@ func NewServer(
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter, asks)
 	}
 	if cfg.analytics != nil {
-		analyticsports.AddRoutes(mux, log, *cfg.analytics, verifier, validator)
+		analyticsports.AddRoutes(mux, log, *cfg.analytics, verifier, validator, exporter, asks)
 	}
 	if cfg.people != nil {
 		peopleports.AddRoutes(mux, log, *cfg.people, verifier, validator)

@@ -156,6 +156,10 @@ func DefaultRoleCatalog() []RoleSpec {
 	// every rep reads their own activity; whoever leads a team also reads the team's
 	activityOwn := []string{p.Reports.Performance.View}
 	activityTeam := []string{p.Reports.Performance.View, p.Reports.Performance.ViewTeam}
+	// managers see the leaderboard with names, take the activity reports out and read what bought leads returned
+	reportsPerformanceManager := []string{
+		p.Reports.Performance.Export, p.Reports.Leaderboard.View, p.Reports.Marketplace.View, p.Reports.Marketplace.Export,
+	}
 	// accountsRead: the accounts function sees every order, payment and invoice (V2).
 	accountsRead := []string{
 		p.Orders.Orders.Read, p.Orders.Orders.ReadAll,
@@ -260,13 +264,13 @@ func DefaultRoleCatalog() []RoleSpec {
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
 				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discountApprover, purchaseView, marketplaceRead,
-				reportsSalesFull, exportsSalesChain, activityTeam, reportsDispatchFull, reportsCRMFull),
+				reportsSalesFull, exportsSalesChain, activityTeam, reportsPerformanceManager, reportsDispatchFull, reportsCRMFull),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discountApprover, marketplaceRead,
-				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage}, activityTeam, reportsCRMFull),
+				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage}, activityTeam, reportsPerformanceManager, reportsCRMFull),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,
@@ -302,7 +306,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			// a team lead also sells, and manages at least what its reports can (ADR 0076 section 3.2)
 			Name:           role.SystemRoles.Tenant.TeamLead,
 			HierarchyLevel: role.HierarchyLevelTeamLead,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discountApprover, reportsSalesView, activityTeam, reportsCRMView),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discountApprover, reportsSalesView, activityTeam, []string{p.Reports.Leaderboard.View}, reportsCRMView),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.OfficeExecutive,

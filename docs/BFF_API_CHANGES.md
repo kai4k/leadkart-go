@@ -2,6 +2,17 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Scorecards, leaderboard and growth (PBI-36)
+
+All under `/api/v1/analytics/`; tenant callers only. Shapes are in `api/openapi.yaml`.
+
+- New: `GET scorecards?from&to[&compare=previous_period|previous_year][&root]` and `GET scorecards/{membershipId}` (`reports.performance.view` sees the caller, `view_team` their tree, `tenant.admin` the company). A manager's `team` totals are the sum a drill into each member shows. 404 `member_not_found` outside that reach.
+- New: `GET leaderboards?metric=sales|collections|conversions|calls&from&to[&board=company|team][&limit=1..20]`. `entries` are empty without `reports.leaderboard.view`; `me` is the caller's own place.
+- New: `GET growth?from_month&to_month[&compare=previous_year]` or `?fy=YYYY-YY[&compare_fy]` (`reports.growth.view`), at most 36 months; `mom_bps`/`yoy_bps` are null against a zero base.
+- New reports on report contract v1, each with `POST .../export`: `reports/follow-up-compliances`, `reports/rep-activities` (export `reports.performance.export`), `reports/lead-source-rois` (`view_team`), `reports/marketplace-rois` (`reports.marketplace.view`, export `reports.marketplace.export`). Saved-view keys are `reports.<the same name>`.
+- New permissions: `reports.performance.export`, `reports.leaderboard.view`, `reports.growth.view`, `reports.marketplace.{view,export}`. Existing companies' roles are not rewritten: re-seed dev data.
+- Not in the figures yet: state, district and list value in the ROI reports; sales targets are whole months (not prorated); the current month is compared as it stands.
+
 ## Stock, dispatch and CRM reports (PBI-35)
 
 - New, on report contract v1 (below), each with `POST .../export`: `GET /api/v1/inventory/reports/stock-summaries`, `stock-positions`, `near-expiries`; `GET /api/v1/purchase/reports/msme-outstandings`; `GET /api/v1/dispatch/reports/dispatch-registers`; `GET /api/v1/crm/reports/funnels`, `lost-reasons`, `lead-ageings`, `hourly-calls`.

@@ -3,7 +3,7 @@
 -- they are, their status and manager; the company's members by idx_memberships_tenant. tenant_id is
 -- bound explicitly on top of RLS. The rank is NOT computed here: the adapter hands each member's
 -- live roles to authority.RankOf, the one rule (ADR 0069).
-SELECT m.id, m.person_id, p.first_name, p.last_name, m.status, m.reports_to
+SELECT m.id, m.person_id, p.first_name, p.last_name, m.status, m.reports_to, m.joined_at, m.left_at, m.joined_on
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
@@ -15,9 +15,9 @@ ORDER  BY m.id;
 -- statement for both, `all_members OR id = ANY(ids)`, could not probe the ids under a generic plan:
 -- it read the company's members (idx_memberships_tenant) beside a long tail of small companies
 -- (lane ST), so the whole company is a statement of its own.
-SELECT m.id, m.person_id, p.first_name, p.last_name, m.status, m.reports_to
+SELECT m.id, m.person_id, p.first_name, p.last_name, m.status, m.reports_to, m.joined_at, m.left_at, m.joined_on
 FROM   (SELECT DISTINCT unnest(sqlc.arg(ids)::uuid[]) AS id) x
-CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.person_id, y.status, y.reports_to
+CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.person_id, y.status, y.reports_to, y.joined_at, y.left_at, y.joined_on
                      FROM   identity.tenant_memberships y
                      WHERE  y.id = x.id
                      LIMIT  1) m

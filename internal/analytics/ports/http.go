@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
@@ -35,11 +36,17 @@ const (
 	errCodeTooManyPlans      = "too_many_plans"
 )
 
-// AddRoutes registers the activity-target routes:
+// AddRoutes registers the activity-target, performance and report routes:
 //
 //	GET /api/v1/analytics/activity-targets?period=   the grid (reports.performance.view or view_team)
 //	PUT /api/v1/analytics/activity-targets/{periodId}  the grid save of one month (analytics.activity_targets.manage)
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+//	GET /api/v1/analytics/scorecards[/{membershipId}]  the reporting tree and one member (view or view_team)
+//	GET /api/v1/analytics/leaderboards                 the ranking (leaderboard.view; view sees only its own place)
+//	GET /api/v1/analytics/growth                       the company's months (growth.view)
+//	GET, POST .../export /api/v1/analytics/reports/{follow-up-compliances,rep-activities,lead-source-rois,marketplace-rois}
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator,
+	exporter *tablehttp.Exporter, requests tablehttp.Requester,
+) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -48,6 +55,30 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	manage := authn.RequirePermission(verifier, stampValidator, p.Analytics.ActivityTargets.Manage)
 	mux.Handle("GET /api/v1/analytics/activity-targets", read(handleGetActivityTargets(log, a)))
 	mux.Handle("PUT /api/v1/analytics/activity-targets/{periodId}", manage(handleSetActivityTargets(log, a)))
+
+	board := authn.RequireAnyPermission(verifier, stampValidator, p.Reports.Leaderboard.View, p.Reports.Performance.View)
+	growth := authn.RequirePermission(verifier, stampValidator, p.Reports.Growth.View)
+	mux.Handle("GET /api/v1/analytics/scorecards", authn.RejectTenantScope(read(handleScorecards(log, a))))
+	mux.Handle("GET /api/v1/analytics/scorecards/{membershipId}", authn.RejectTenantScope(read(handleMemberScorecard(log, a))))
+	mux.Handle("GET /api/v1/analytics/leaderboards", authn.RejectTenantScope(board(handleLeaderboard(log, a))))
+	mux.Handle("GET /api/v1/analytics/growth", authn.RejectTenantScope(growth(handleGrowth(log, a))))
+
+	export := authn.RequirePermission(verifier, stampValidator, p.Reports.Performance.Export)
+	team := authn.RequirePermission(verifier, stampValidator, p.Reports.Performance.ViewTeam)
+	marketView := authn.RequirePermission(verifier, stampValidator, p.Reports.Marketplace.View)
+	marketExport := authn.RequirePermission(verifier, stampValidator, p.Reports.Marketplace.Export)
+	compliance := complianceReport(log, a)
+	mux.Handle("GET /api/v1/analytics/reports/follow-up-compliances", authn.RejectTenantScope(read(compliance.Screen(exporter))))
+	mux.Handle("POST /api/v1/analytics/reports/follow-up-compliances/export", authn.RejectTenantScope(read(export(compliance.ExportHandler(exporter, requests)))))
+	activity := repActivityReport(log, a)
+	mux.Handle("GET /api/v1/analytics/reports/rep-activities", authn.RejectTenantScope(read(activity.Screen(exporter))))
+	mux.Handle("POST /api/v1/analytics/reports/rep-activities/export", authn.RejectTenantScope(read(export(activity.ExportHandler(exporter, requests)))))
+	sources := leadSourceReport(log, a)
+	mux.Handle("GET /api/v1/analytics/reports/lead-source-rois", authn.RejectTenantScope(team(sources.Screen(exporter))))
+	mux.Handle("POST /api/v1/analytics/reports/lead-source-rois/export", authn.RejectTenantScope(team(export(sources.ExportHandler(exporter, requests)))))
+	market := marketplaceReport(log, a)
+	mux.Handle("GET /api/v1/analytics/reports/marketplace-rois", authn.RejectTenantScope(marketView(market.Screen(exporter))))
+	mux.Handle("POST /api/v1/analytics/reports/marketplace-rois/export", authn.RejectTenantScope(marketView(marketExport(market.ExportHandler(exporter, requests)))))
 }
 
 func tenantOf(w http.ResponseWriter, r *http.Request) (tenancy.ID, bool) {

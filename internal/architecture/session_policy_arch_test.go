@@ -140,7 +140,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	peopleports.AddRoutes(mux, log, peopleapp.Application{}, verifier, validator)
-	analyticsports.AddRoutes(mux, log, analyticsapp.Application{}, verifier, validator)
+	analyticsports.AddRoutes(mux, log, analyticsapp.Application{}, verifier, validator, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})
 	// Purchase serves its workbook import only when wired (cmd/api): mounted wired, as in production
 	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})

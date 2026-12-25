@@ -342,6 +342,7 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"month-summary": true, "board": true, // one month's figures and one month's review board, not collections
 		"reschedule": true, // verb: move a pending reminder to a later time (crm), like assign and cancel
 		"dashboard":  true,
+		"growth":     true, // the company's one growth read-model (GET /analytics/growth), uncountable
 		// Dispatch consignment-note state-transition sub-actions per Stripe
 		// canon (POST /consignment-notes/{id}/dispatch). BRD §6.6 state
 		// machine (pending → dispatched → in_transit → delivered | failed).

@@ -8,11 +8,15 @@ package ports_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/analytics/app"
 	"github.com/leadkart/leadkart-go/internal/analytics/ports"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	exportsports "github.com/leadkart/leadkart-go/internal/exports/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 )
 
@@ -47,5 +51,5 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 	}()
 
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
+	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{}, tablehttp.NewExporter(slog.New(slog.DiscardHandler), time.Now), exportsports.Requests{})
 }

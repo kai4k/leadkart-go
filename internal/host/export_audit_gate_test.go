@@ -59,7 +59,7 @@ func exportTreeAsMain(t *testing.T, rows *hosttest.SyncWriterFake, verifier auth
 	srv := host.NewServer(hosttest.SilentLogger(), app.Application{}, host.WirePlatform(deps), importing.Inventory, host.WireCrm(deps), host.WireTasks(deps),
 		host.WireDispatch(deps), importing.Orders, host.WireNotifications(deps), host.WireCompanySettings(deps), verifier, validator,
 		host.WithAudit(rows, hosttest.SilentLogger(), noop.NewMeterProvider(), time.Now), host.WithRouteIndex(&host.RouteIndex{}),
-		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithImports(importing.Imports), host.WithBulkImports(hosttest.AllowEveryChunk{}),
+		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithAnalytics(host.WireAnalytics(deps)), host.WithImports(importing.Imports), host.WithBulkImports(hosttest.AllowEveryChunk{}),
 		host.WithExports(host.WireExports(deps, objectstore.Unconfigured{}, nil)),
 		host.WithEmployeeDocuments(host.WireEmployeeDocuments(deps, documentsapp.Application{})))
 	return httpmw.Recover(hosttest.SilentLogger())(srv)
@@ -138,6 +138,8 @@ func TestExportAudit_TheExportsArePinned(t *testing.T) {
 		"crm/reports/lost-reasons",
 		"crm/reports/lead-ageings",
 		"crm/reports/hourly-calls",
+		"analytics/reports/follow-up-compliances", "analytics/reports/rep-activities",
+		"analytics/reports/lead-source-rois", "analytics/reports/marketplace-rois",
 	} {
 		want = append(want, http.MethodPost+" /api/v1/"+list+"/export")
 	}

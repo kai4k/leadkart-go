@@ -360,11 +360,17 @@ type reportsPermissions struct {
 	Sales, GST, Purchase reportsGroupPermissions
 	Stock, Dispatch, CRM reportsGroupPermissions
 	Performance          performanceReportsPermissions
+	Leaderboard, Growth  viewReportPermissions
+	// Marketplace is the return on leads bought.
+	Marketplace reportsGroupPermissions
 }
 
+// viewReportPermissions is a report with a screen and no file.
+type viewReportPermissions struct{ View string }
+
 // performanceReportsPermissions: View reads the caller's own activity and targets, ViewTeam also
-// those of everyone under them in the reporting tree.
-type performanceReportsPermissions struct{ View, ViewTeam string }
+// those of everyone under them in the reporting tree; Export takes the activity reports out as files.
+type performanceReportsPermissions struct{ View, ViewTeam, Export string }
 
 // analyticsPermissions: Manage sets the monthly activity targets of the members under the caller.
 type analyticsPermissions struct{ ActivityTargets activityTargetsPermissions }
@@ -662,7 +668,10 @@ var IdentityPermissions = struct {
 		Stock:       reportsGroupPermissions{View: "reports.stock.view", Export: "reports.stock.export"},
 		Dispatch:    reportsGroupPermissions{View: "reports.dispatch.view", Export: "reports.dispatch.export"},
 		CRM:         reportsGroupPermissions{View: "reports.crm.view", Export: "reports.crm.export"},
-		Performance: performanceReportsPermissions{View: "reports.performance.view", ViewTeam: "reports.performance.view_team"},
+		Performance: performanceReportsPermissions{View: "reports.performance.view", ViewTeam: "reports.performance.view_team", Export: "reports.performance.export"},
+		Leaderboard: viewReportPermissions{View: "reports.leaderboard.view"},
+		Growth:      viewReportPermissions{View: "reports.growth.view"},
+		Marketplace: reportsGroupPermissions{View: "reports.marketplace.view", Export: "reports.marketplace.export"},
 	},
 
 	Analytics: analyticsPermissions{ActivityTargets: activityTargetsPermissions{Manage: "analytics.activity_targets.manage"}},
@@ -765,7 +774,8 @@ func allNames() []string {
 		p.Reports.Purchase.View, p.Reports.Purchase.Export,
 		p.Reports.Stock.View, p.Reports.Stock.Export, p.Reports.Dispatch.View, p.Reports.Dispatch.Export,
 		p.Reports.CRM.View, p.Reports.CRM.Export,
-		p.Reports.Performance.View, p.Reports.Performance.ViewTeam, p.Analytics.ActivityTargets.Manage,
+		p.Reports.Performance.View, p.Reports.Performance.ViewTeam, p.Reports.Performance.Export, p.Analytics.ActivityTargets.Manage,
+		p.Reports.Leaderboard.View, p.Reports.Growth.View, p.Reports.Marketplace.View, p.Reports.Marketplace.Export,
 		p.Orders.Quotations.Export, p.Orders.Orders.Export, p.Orders.Payments.Export, p.Orders.Invoices.Export,
 		p.Purchase.Suppliers.Export, p.Purchase.Orders.Export, p.Purchase.Bills.Export, p.Purchase.Payments.Export,
 		p.Purchase.Materials.Export, p.Purchase.JobWork.Export,

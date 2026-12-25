@@ -31,11 +31,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/analytics/ports"
 	"github.com/leadkart/leadkart-go/internal/analytics/service"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
+	exportsports "github.com/leadkart/leadkart-go/internal/exports/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -118,6 +121,7 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 		"owner":   claims(owner, p.Meta.TenantAdmin),
 		"manager": claims(manager, p.Reports.Performance.ViewTeam, p.Analytics.ActivityTargets.Manage),
 		"rep":     claims(rep.String(), p.Reports.Performance.View),
+		"peer":    claims(peer, p.Reports.Leaderboard.View),
 	}
 	application := service.NewApplication(pool, tx, service.Neighbours{
 		Team: reports{manager: {rep.String()}},
@@ -127,7 +131,22 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 			{MembershipID: peer, Name: "Zoya", Active: true, Rank: 1},
 		},
 		Offset: func(context.Context, tenancy.ID) (int, error) { return 330, nil },
-		Now:    func() time.Time { return time.Date(2027, 1, 20, 5, 0, 0, 0, time.UTC) },
+		Sellers: func(_ context.Context, _ tenancy.ID, ids []string) (map[string]bool, error) {
+			out := map[string]bool{}
+			for _, id := range ids {
+				out[id] = true
+			}
+			return out, nil
+		},
+		Basis: func(context.Context, tenancy.ID) (string, error) { return "billed", nil },
+		SalesTargets: func(_ context.Context, _ tenancy.ID, scope leadscope.Scope, _, _ time.Time) (map[string]int64, error) {
+			out := map[string]int64{}
+			if scope.Allows(rep.String()) {
+				out[rep.String()] = 200_00
+			}
+			return out, nil
+		},
+		Now: func() time.Time { return time.Date(2027, 1, 20, 5, 0, 0, 0, time.UTC) },
 	})
 
 	day := func(d int) time.Time { return time.Date(2027, 1, d, 6, 0, 0, 0, time.UTC) }
@@ -166,7 +185,8 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	}
 
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), application, verifier, freshStamps{})
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ports.AddRoutes(mux, log, application, verifier, freshStamps{}, tablehttp.NewExporter(log, time.Now), exportsports.Requests{})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	do := func(token, method, path, body string, want int) ports.ActivityTargetsResponse {
@@ -214,6 +234,68 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	require.EqualValues(t, 40, quarter.Targets[activitytarget.Calls])
 	require.False(t, quarter.CanSet)
 	require.Equal(t, []string{rep.String()}, memberIDs(do("rep", http.MethodGet, "?period=2027-01", "", http.StatusOK)))
+
+	get := func(token, path string, want int) map[string]any {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/analytics/"+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer func() { _ = res.Body.Close() }()
+		raw, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.Equalf(t, want, res.StatusCode, "%s as %s: %s", path, token, raw)
+		out := map[string]any{}
+		require.NoError(t, json.Unmarshal(raw, &out))
+		return out
+	}
+	ids := func(list any, key string) []string {
+		var out []string
+		rows, _ := list.([]any)
+		for _, r := range rows {
+			out = append(out, fmt.Sprint(r.(map[string]any)[key]))
+		}
+		return out
+	}
+	const jan = "from=2027-01-01&to=2027-01-31"
+
+	// the manager's team totals are the rep's own, and drilling into the rep answers the same figures
+	board := get("manager", "scorecards?"+jan+"&compare=previous_period", http.StatusOK)
+	require.Equal(t, []string{manager, rep.String()}, ids(board["nodes"], "membership_id"))
+	nodes := board["nodes"].([]any)
+	top, below := nodes[0].(map[string]any), nodes[1].(map[string]any)
+	require.Equal(t, below["own"], top["team"])
+	require.EqualValues(t, 1, below["own"].(map[string]any)["calls"])
+	require.EqualValues(t, 200_00, below["sales_target_paise"])
+	require.Equal(t, below["own"], get("manager", "scorecards/"+rep.String()+"?"+jan, http.StatusOK)["metrics"])
+	require.Len(t, get("owner", "scorecards?"+jan, http.StatusOK)["nodes"], 3)
+
+	// nobody reads beyond their scope, in the tree, the drill, a root or a report
+	require.Equal(t, []string{rep.String()}, ids(get("rep", "scorecards?"+jan, http.StatusOK)["nodes"], "membership_id"))
+	get("rep", "scorecards/"+manager+"?"+jan, http.StatusNotFound)
+	get("manager", "scorecards/"+peer+"?"+jan, http.StatusNotFound)
+	get("manager", "scorecards?"+jan+"&root="+peer, http.StatusNotFound)
+	require.Equal(t, []string{"Ravi"}, ids(get("rep", "reports/rep-activities?"+jan, http.StatusOK)["rows"], "member"))
+	require.Empty(t, get("rep", "reports/lead-source-rois?"+jan+"&member="+manager, http.StatusForbidden)["rows"])
+
+	// the company board names people only to leaderboard.view; others see their own place
+	ranked := get("peer", "leaderboards?metric=calls&"+jan, http.StatusOK)
+	require.Len(t, ranked["entries"], 3)
+	require.EqualValues(t, 2, ranked["me"].(map[string]any)["rank"])
+	own := get("rep", "leaderboards?metric=calls&"+jan, http.StatusOK)
+	require.Empty(t, own["entries"])
+	require.EqualValues(t, 1, own["me"].(map[string]any)["rank"])
+	get("rep", "leaderboards?metric=calls&board=team&"+jan, http.StatusBadRequest)
+
+	// growth is the company's, for those holding growth.view; a change against nothing is null
+	get("manager", "growth?from_month=2027-01&to_month=2027-01", http.StatusForbidden)
+	growth := get("owner", "growth?from_month=2027-01&to_month=2027-03&compare=previous_year", http.StatusOK)
+	month := growth["rows"].([]any)[0].(map[string]any)["metrics"].(map[string]any)
+	require.EqualValues(t, 100_00, month["sales_paise"])
+	require.EqualValues(t, 3, month["team_size"])
+	require.Nil(t, growth["mom_bps"].(map[string]any)["sales_paise"])
+	require.Len(t, growth["compare_months"], 3)
 }
 
 func memberIDs(v ports.ActivityTargetsResponse) []string {
