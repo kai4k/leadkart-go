@@ -54,7 +54,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 	browse := adapters.NewBrowseReader(pool, tx)
 	catalogue := adapters.NewCatalogueReader(pool, tx)
 
-	requestPurchase := command.NewRequestPurchaseHandler(leads, now, newPurchaseID)
+	requestPurchase := command.NewRequestPurchaseHandler(leads, adapters.NewCustomerPhones(pool, tx), now, newPurchaseID)
 	getAccount := query.NewGetLeadAccountHandler(accounts, now)
 	return app.Application{
 		// the buyer's reach judges who a purchase may be assigned to (ADR 0076 W5), as the CRM's own assign does

@@ -113,9 +113,13 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	if now.IsZero() {
 		return false, fmt.Errorf("%w: now required", ErrInvalid)
 	}
+	phoneChanged := next.PhoneE164 != l.profile.PhoneE164
 	l.profile = next
 	l.profileUpdatedAt = now
 	l.profileUpdatedByMembershipID = by
+	if phoneChanged {
+		l.recordCustomerPhone(now)
+	}
 	return true, nil
 }
 

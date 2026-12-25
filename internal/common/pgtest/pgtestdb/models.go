@@ -2158,6 +2158,14 @@ type PlatformPlatformLead struct {
 	DncOn                  bool
 }
 
+// no-author: event-fed read model (PBI-19), phones of each company's customers, hidden from that company in the marketplace.
+type PlatformTenantCustomerPhone struct {
+	TenantID   pgtype.UUID
+	CrmLeadID  pgtype.UUID
+	MobileE164 string
+	OccurredAt pgtype.Timestamptz
+}
+
 // Lead Agent work queue. Platform-only (no tenant). State machine: new → in_call → verified | rejected | busy. On verified, a platform_leads row is created in the same tx.
 type PlatformUnverifiedContact struct {
 	ID                     pgtype.UUID

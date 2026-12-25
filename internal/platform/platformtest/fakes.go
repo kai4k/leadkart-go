@@ -338,3 +338,11 @@ func NewFakeContactUploadRepository() *FakeContactUploadRepository {
 
 // DBError is the driver's error for a SQLSTATE, for app tests, which may not import the driver.
 func DBError(code string) error { return &pgconn.PgError{Code: code} }
+
+// FakeOwnCustomers is an in-memory [command.OwnCustomerChecker]: it hides the leads it names.
+type FakeOwnCustomers map[platformlead.ID]bool
+
+// HidesLead answers whether the lead is named.
+func (f FakeOwnCustomers) HidesLead(_ context.Context, _ platformlead.TenantID, lead platformlead.ID) (bool, error) {
+	return f[lead], nil
+}

@@ -80,7 +80,7 @@ func NewPlatformHTTP(t *testing.T) PlatformHTTP {
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 	uploads := platformadapters.NewContactUploadRepository(pool, tx)
 
-	requestPurchase := platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
+	requestPurchase := platformcommand.NewRequestPurchaseHandler(leads, platformadapters.NewCustomerPhones(pool, tx), now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
 	getAccount := platformquery.NewGetLeadAccountHandler(accounts, now)
 	platformApp := platformapp.Application{
 		LeadTeam: host.NewProductionHierarchyReader(tx),
