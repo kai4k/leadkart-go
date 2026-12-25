@@ -396,9 +396,12 @@ func callHours(slots []CallSlot) []CallHourRow {
 // ListCallsQuery asks for one page of the company's calls made on the days From to To. Loggers is
 // the caller's lead scope, nil for the whole company.
 type ListCallsQuery struct {
-	TenantID        tenancy.ID
-	From, To        time.Time
-	Loggers         []string
+	TenantID tenancy.ID
+	From, To time.Time
+	Loggers  []string
+	// LeadScope is the assignees whose leads the caller may read, nil for every lead; a call on
+	// another lead is answered without the lead and its note.
+	LeadScope       []string
 	Outcome, LeadID string
 	OldestFirst     bool
 	Cursor          pagination.Cursor

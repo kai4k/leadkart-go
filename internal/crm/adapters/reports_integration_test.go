@@ -101,6 +101,20 @@ func TestCRMReports_TieOutWithLeadsAndCalls(t *testing.T) {
 		require.Equal(t, oldest, first.Items[0].LoggedAt.Before(first.Items[1].LoggedAt))
 	}
 
+	// a caller who may not read the lead sees the calls, not the lead or the notes
+	for _, c := range []struct {
+		scope []string
+		name  string
+	}{{[]string{uuid.NewString()}, ""}, {[]string{rep.String()}, "Asha Medicals"}} {
+		for _, oldest := range []bool{false, true} {
+			page, err := reports.Calls(ctx, query.ListCallsQuery{TenantID: company, From: period.From, To: period.To, PageSize: 3, OldestFirst: oldest, LeadScope: c.scope})
+			require.NoError(t, err)
+			require.Len(t, page.Items, 3)
+			require.Equal(t, c.name, page.Items[0].LeadName)
+			require.Equal(t, c.name == "", page.Items[0].LeadID == "")
+		}
+	}
+
 	// another member's scope reads none of them
 	calls.Loggers = []string{uuid.NewString()}
 	hours, err = reports.CallsByHour(ctx, query.CallsByHourQuery{Period: period, Filter: calls})

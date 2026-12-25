@@ -36,9 +36,13 @@ GROUP  BY 1, 2, 3
 ORDER  BY 1, 2, 3;
 
 -- name: ListCompanyCallsNewest :many
-SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at
+SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at,
+       -- the caller may read the lead the call is on now: the survivor, if it was merged
+       COALESCE(NOT @scoped::bool OR s.assignee_membership_id = ANY (@lead_members::uuid[])
+                OR (@lead_pool::bool AND s.assignee_membership_id IS NULL), false)::bool AS lead_visible
 FROM   crm.call_logs c
 JOIN   crm.crm_leads l ON l.tenant_id = c.tenant_id AND l.id = c.lead_id
+JOIN   crm.crm_leads s ON s.tenant_id = l.tenant_id AND s.id = COALESCE(l.merged_into_id, l.id)
 WHERE  c.tenant_id = @tenant_id
   AND  c.logged_at >= @logged_from AND c.logged_at < @logged_before
   AND  (sqlc.narg('loggers')::uuid[] IS NULL OR c.logged_by_membership_id = ANY (sqlc.narg('loggers')::uuid[]))
@@ -50,9 +54,13 @@ ORDER  BY c.logged_at DESC, c.id DESC
 LIMIT  sqlc.arg('page_size');
 
 -- name: ListCompanyCallsOldest :many
-SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at
+SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at,
+       -- the caller may read the lead the call is on now: the survivor, if it was merged
+       COALESCE(NOT @scoped::bool OR s.assignee_membership_id = ANY (@lead_members::uuid[])
+                OR (@lead_pool::bool AND s.assignee_membership_id IS NULL), false)::bool AS lead_visible
 FROM   crm.call_logs c
 JOIN   crm.crm_leads l ON l.tenant_id = c.tenant_id AND l.id = c.lead_id
+JOIN   crm.crm_leads s ON s.tenant_id = l.tenant_id AND s.id = COALESCE(l.merged_into_id, l.id)
 WHERE  c.tenant_id = @tenant_id
   AND  c.logged_at >= @logged_from AND c.logged_at < @logged_before
   AND  (sqlc.narg('loggers')::uuid[] IS NULL OR c.logged_by_membership_id = ANY (sqlc.narg('loggers')::uuid[]))

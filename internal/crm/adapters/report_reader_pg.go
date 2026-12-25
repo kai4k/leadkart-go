@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -13,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
 var _ query.ReportReader = (*ReportReader)(nil)
@@ -117,6 +119,10 @@ func (r *ReportReader) CompanyCalls(ctx context.Context, q query.ListCallsQuery)
 	if err != nil {
 		return none, fmt.Errorf("crm reports: %w", err)
 	}
+	members, err := pgconv.ParseUUIDs("lead assignee id", slices.DeleteFunc(slices.Clone(q.LeadScope), func(s string) bool { return s == crmlead.UnassignedPool }))
+	if err != nil {
+		return none, fmt.Errorf("crm reports: %w", err)
+	}
 	list := pagination.ListCrmCalls
 	if q.OldestFirst {
 		list = pagination.ListCrmCallsOldest
@@ -124,6 +130,7 @@ func (r *ReportReader) CompanyCalls(ctx context.Context, q query.ListCallsQuery)
 	return pg.KeysetPage(ctx, r.tx, q.TenantID, q.PageSize, list,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.ListCompanyCallsNewestRow, error) {
 			p := db.ListCompanyCallsNewestParams{
+				Scoped: len(q.LeadScope) > 0, LeadMembers: members, LeadPool: slices.Contains(q.LeadScope, crmlead.UnassignedPool),
 				TenantID: tid, LoggedFrom: pgconv.PgTimestamp(q.Since), LoggedBefore: pgconv.PgTimestamp(q.Before),
 				Loggers: loggers, Outcome: pgconv.ZeroToNil(q.Outcome), LeadID: uuidParamOpt(q.LeadID),
 				CursorLoggedAt: pgconv.PgTimestamp(q.Cursor.SortValue), CursorID: uuidParamOpt(q.Cursor.ID), PageSize: limit,
@@ -139,10 +146,14 @@ func (r *ReportReader) CompanyCalls(ctx context.Context, q query.ListCallsQuery)
 			return out, err
 		},
 		func(v db.ListCompanyCallsNewestRow) query.CompanyCall {
-			return query.CompanyCall{
-				ID: uuidStringOrEmpty(v.ID), LeadID: uuidStringOrEmpty(v.LeadID), LeadName: v.LeadName, Outcome: v.Outcome,
-				Notes: v.Notes, LoggedBy: uuidStringOrEmpty(v.LoggedByMembershipID), LoggedAt: pgconv.TimeFromPg(v.LoggedAt),
+			c := query.CompanyCall{
+				ID: uuidStringOrEmpty(v.ID), Outcome: v.Outcome,
+				LoggedBy: uuidStringOrEmpty(v.LoggedByMembershipID), LoggedAt: pgconv.TimeFromPg(v.LoggedAt),
 			}
+			if v.LeadVisible {
+				c.LeadID, c.LeadName, c.Notes = uuidStringOrEmpty(v.LeadID), v.LeadName, v.Notes
+			}
+			return c
 		},
 		func(c query.CompanyCall) pagination.Cursor {
 			return pagination.Cursor{SortValue: c.LoggedAt, ID: c.ID}

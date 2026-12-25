@@ -76,21 +76,28 @@ func (q *Queries) CountCallsByHour(ctx context.Context, arg CountCallsByHourPara
 }
 
 const listCompanyCallsNewest = `-- name: ListCompanyCallsNewest :many
-SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at
+SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at,
+       -- the caller may read the lead the call is on now: the survivor, if it was merged
+       COALESCE(NOT $1::bool OR s.assignee_membership_id = ANY ($2::uuid[])
+                OR ($3::bool AND s.assignee_membership_id IS NULL), false)::bool AS lead_visible
 FROM   crm.call_logs c
 JOIN   crm.crm_leads l ON l.tenant_id = c.tenant_id AND l.id = c.lead_id
-WHERE  c.tenant_id = $1
-  AND  c.logged_at >= $2 AND c.logged_at < $3
-  AND  ($4::uuid[] IS NULL OR c.logged_by_membership_id = ANY ($4::uuid[]))
-  AND  ($5::text IS NULL OR c.outcome = $5::text)
-  AND  ($6::uuid IS NULL OR c.lead_id = $6::uuid)
-  AND  ($7::timestamptz IS NULL
-        OR (c.logged_at, c.id) < ($7::timestamptz, $8::uuid))
+JOIN   crm.crm_leads s ON s.tenant_id = l.tenant_id AND s.id = COALESCE(l.merged_into_id, l.id)
+WHERE  c.tenant_id = $4
+  AND  c.logged_at >= $5 AND c.logged_at < $6
+  AND  ($7::uuid[] IS NULL OR c.logged_by_membership_id = ANY ($7::uuid[]))
+  AND  ($8::text IS NULL OR c.outcome = $8::text)
+  AND  ($9::uuid IS NULL OR c.lead_id = $9::uuid)
+  AND  ($10::timestamptz IS NULL
+        OR (c.logged_at, c.id) < ($10::timestamptz, $11::uuid))
 ORDER  BY c.logged_at DESC, c.id DESC
-LIMIT  $9
+LIMIT  $12
 `
 
 type ListCompanyCallsNewestParams struct {
+	Scoped         bool
+	LeadMembers    []pgtype.UUID
+	LeadPool       bool
 	TenantID       pgtype.UUID
 	LoggedFrom     pgtype.Timestamptz
 	LoggedBefore   pgtype.Timestamptz
@@ -110,10 +117,14 @@ type ListCompanyCallsNewestRow struct {
 	Notes                string
 	LoggedByMembershipID pgtype.UUID
 	LoggedAt             pgtype.Timestamptz
+	LeadVisible          bool
 }
 
 func (q *Queries) ListCompanyCallsNewest(ctx context.Context, arg ListCompanyCallsNewestParams) ([]ListCompanyCallsNewestRow, error) {
 	rows, err := q.db.Query(ctx, listCompanyCallsNewest,
+		arg.Scoped,
+		arg.LeadMembers,
+		arg.LeadPool,
 		arg.TenantID,
 		arg.LoggedFrom,
 		arg.LoggedBefore,
@@ -139,6 +150,7 @@ func (q *Queries) ListCompanyCallsNewest(ctx context.Context, arg ListCompanyCal
 			&i.Notes,
 			&i.LoggedByMembershipID,
 			&i.LoggedAt,
+			&i.LeadVisible,
 		); err != nil {
 			return nil, err
 		}
@@ -151,21 +163,28 @@ func (q *Queries) ListCompanyCallsNewest(ctx context.Context, arg ListCompanyCal
 }
 
 const listCompanyCallsOldest = `-- name: ListCompanyCallsOldest :many
-SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at
+SELECT c.id, c.lead_id, l.contact_name AS lead_name, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at,
+       -- the caller may read the lead the call is on now: the survivor, if it was merged
+       COALESCE(NOT $1::bool OR s.assignee_membership_id = ANY ($2::uuid[])
+                OR ($3::bool AND s.assignee_membership_id IS NULL), false)::bool AS lead_visible
 FROM   crm.call_logs c
 JOIN   crm.crm_leads l ON l.tenant_id = c.tenant_id AND l.id = c.lead_id
-WHERE  c.tenant_id = $1
-  AND  c.logged_at >= $2 AND c.logged_at < $3
-  AND  ($4::uuid[] IS NULL OR c.logged_by_membership_id = ANY ($4::uuid[]))
-  AND  ($5::text IS NULL OR c.outcome = $5::text)
-  AND  ($6::uuid IS NULL OR c.lead_id = $6::uuid)
-  AND  ($7::timestamptz IS NULL
-        OR (c.logged_at, c.id) > ($7::timestamptz, $8::uuid))
+JOIN   crm.crm_leads s ON s.tenant_id = l.tenant_id AND s.id = COALESCE(l.merged_into_id, l.id)
+WHERE  c.tenant_id = $4
+  AND  c.logged_at >= $5 AND c.logged_at < $6
+  AND  ($7::uuid[] IS NULL OR c.logged_by_membership_id = ANY ($7::uuid[]))
+  AND  ($8::text IS NULL OR c.outcome = $8::text)
+  AND  ($9::uuid IS NULL OR c.lead_id = $9::uuid)
+  AND  ($10::timestamptz IS NULL
+        OR (c.logged_at, c.id) > ($10::timestamptz, $11::uuid))
 ORDER  BY c.logged_at, c.id
-LIMIT  $9
+LIMIT  $12
 `
 
 type ListCompanyCallsOldestParams struct {
+	Scoped         bool
+	LeadMembers    []pgtype.UUID
+	LeadPool       bool
 	TenantID       pgtype.UUID
 	LoggedFrom     pgtype.Timestamptz
 	LoggedBefore   pgtype.Timestamptz
@@ -185,10 +204,14 @@ type ListCompanyCallsOldestRow struct {
 	Notes                string
 	LoggedByMembershipID pgtype.UUID
 	LoggedAt             pgtype.Timestamptz
+	LeadVisible          bool
 }
 
 func (q *Queries) ListCompanyCallsOldest(ctx context.Context, arg ListCompanyCallsOldestParams) ([]ListCompanyCallsOldestRow, error) {
 	rows, err := q.db.Query(ctx, listCompanyCallsOldest,
+		arg.Scoped,
+		arg.LeadMembers,
+		arg.LeadPool,
 		arg.TenantID,
 		arg.LoggedFrom,
 		arg.LoggedBefore,
@@ -214,6 +237,7 @@ func (q *Queries) ListCompanyCallsOldest(ctx context.Context, arg ListCompanyCal
 			&i.Notes,
 			&i.LoggedByMembershipID,
 			&i.LoggedAt,
+			&i.LeadVisible,
 		); err != nil {
 			return nil, err
 		}

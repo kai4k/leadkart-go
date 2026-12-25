@@ -7350,7 +7350,8 @@ paths:
       x-required-permissions: [crm.leads.read]
       description: |
         The calls logged on the days asked by members in the caller's lead scope. Calls on merged leads
-        are included, under the lead they now belong to.
+        are included, under the lead they now belong to. lead_id, lead_name and notes are empty for a lead outside the caller's
+        scope, and a lead_id filter naming such a lead is 404 lead_not_found.
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }

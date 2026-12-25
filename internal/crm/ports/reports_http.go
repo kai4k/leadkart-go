@@ -375,7 +375,8 @@ func handleListCalls(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		q := query.ListCallsQuery{TenantID: tid, From: period.From, To: period.To, Loggers: scope.loggers(), PageSize: pageSize}
+		q := query.ListCallsQuery{TenantID: tid, From: period.From, To: period.To, Loggers: scope.loggers(), PageSize: pageSize,
+			LeadScope: scopeAssignees(scope.Scope)}
 		var err error
 		if q.Outcome, err = oneValue(callsSpec, params, "outcome", func(s string) bool { return calllog.Outcome(s).IsValid() }); err != nil {
 			refuseReport(w, log, r, err)
@@ -384,6 +385,14 @@ func handleListCalls(log *slog.Logger, a app.Application) http.Handler {
 		if raw := params.Get("lead_id"); raw != "" {
 			if q.LeadID, ok = authn.CanonicalID(raw); !ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidLeadID, "lead_id must be a UUID")
+				return
+			}
+			// as GET leads/{leadId}/calls: a lead the caller cannot see is 404
+			if _, err := readLeadDto(r.Context(), a, tid, crmlead.ID(q.LeadID)); errors.Is(err, query.ErrLeadNotFound) {
+				httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
+				return
+			} else if err != nil {
+				reportFail(log, "crm: list calls")(w, r, fmt.Errorf("lead scope check: %w", err))
 				return
 			}
 		}
