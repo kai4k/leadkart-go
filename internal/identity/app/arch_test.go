@@ -78,7 +78,7 @@ func TestArch_AppDoesNotImportForbidden(t *testing.T) {
 			return nil
 		}
 		// Test files are exempt — fixtures may import adapters to wire
-		// real repository implementations against testcontainers. The
+		// real repository implementations against a real database. The
 		// production code path is what the rule guards.
 		if strings.HasSuffix(path, "_test.go") {
 			return nil

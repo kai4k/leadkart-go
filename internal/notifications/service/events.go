@@ -31,6 +31,7 @@ type Neighbours struct {
 	ActiveMembers        command.ActiveMemberChecker
 	CompanyClock         command.CompanyOffsetReader
 	LeadConverted        command.LeadConvertedRecipientResolver
+	PeopleApprovers      command.PeopleApproverResolver
 }
 
 // NewEventHandlers builds every subscriber of the module over its application.
@@ -90,5 +91,10 @@ func NewEventHandlers(application app.Application, n Neighbours, log *slog.Logge
 	// Exports (ADR 0094): the member who asked is told the file is ready or failed.
 	handlers = append(handlers, notificationssubscribers.ExportHandlers(
 		notificationssubscribers.NewExportSubscriber(create))...)
+	// People (PBI-31): leave, corrections, daily reports, reviews, and task review and reminders.
+	handlers = append(handlers, notificationssubscribers.PeopleHandlers(
+		notificationssubscribers.NewPeopleSubscriber(create, n.PeopleApprovers, log))...)
+	handlers = append(handlers, notificationssubscribers.TaskReviewHandlers(
+		notificationssubscribers.NewTaskReviewSubscriber(create))...)
 	return handlers
 }

@@ -294,3 +294,21 @@ func TestCachedSearch_CacheDoesNotCrossCategories(t *testing.T) {
 		hc.L1.Wait()
 	}
 }
+
+// A timed-out search answers what it has but is not cached.
+func TestCachedSearch_PartialResultIsNotCached(t *testing.T) {
+	t.Parallel()
+	idx := &fakeSearchIndex{personsErr: context.DeadlineExceeded}
+	h := query.NewCachedSearchHandler(query.NewSearchHandler(idx), newHybridCacheForTest(t))
+
+	q := query.SearchQuery{Q: "acme", IncludePersons: true}
+	for range 2 {
+		view, err := h.Handle(t.Context(), q)
+		if err != nil || !view.HasPartial {
+			t.Fatalf("view = %+v, err = %v; want partial, nil", view, err)
+		}
+	}
+	if got := idx.personsCalls.Load(); got != 2 {
+		t.Errorf("personsCalls = %d, want 2", got)
+	}
+}

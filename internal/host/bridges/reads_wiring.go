@@ -64,7 +64,7 @@ func NewMemberNames(tx *pg.Transactor) MemberNames {
 
 // NewTaskMembers binds Tasks' membership probe to Identity's current-member probe over the shared tree.
 func NewTaskMembers(tree *identityadapters.ReportingTreePG) TaskMembers {
-	return TaskMembers{Query: identityquery.NewIsCurrentMemberHandler(tree)}
+	return TaskMembers{Query: identityquery.NewIsCurrentMemberHandler(tree), Tree: tree}
 }
 
 func activeHolders(tx *pg.Transactor) identityquery.ActiveHoldersOfHandler {
@@ -84,6 +84,15 @@ func NewReceivableAlertRecipients(tx *pg.Transactor) ReceivableAlertRecipients {
 // NewPurchaseAlertRecipients binds the purchase alert addressees to Identity's holders.
 func NewPurchaseAlertRecipients(tx *pg.Transactor) PurchaseAlertRecipients {
 	return PurchaseAlertRecipients{Holders: activeHolders(tx)}
+}
+
+// NewPeopleApprovers binds who is told of a request with no manager to Identity's ranked holders.
+func NewPeopleApprovers(tx *pg.Transactor) PeopleApprovers {
+	pool := tx.Pool()
+	return PeopleApprovers{
+		Holders: identityquery.NewRankedHoldersHandler(identityadapters.NewPermissionHolderReader(pool, tx)),
+		People:  identityquery.NewTargetPeopleHandler(identityadapters.NewMemberRolesPG(pool, tx)),
+	}
 }
 
 // NewLeadOwner binds the lead owner question to CRM's lead reads.

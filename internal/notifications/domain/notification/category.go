@@ -122,6 +122,18 @@ const (
 	// CategoryExport — a file the recipient asked for is ready to download, or could not be built
 	// (exports.export_ready.v1 and exports.export_failed.v1, ADR 0094).
 	CategoryExport Category = "export"
+
+	// People (PBI-31): requests go to who decides them, outcomes and reminders to the member.
+	CategoryLeaveRequest                Category = "leave_request"
+	CategoryLeaveDecided                Category = "leave_decided"
+	CategoryAttendanceCorrection        Category = "attendance_correction"
+	CategoryAttendanceCorrectionDecided Category = "attendance_correction_decided"
+	CategoryDailyReportDue              Category = "daily_report_due"
+	CategoryDailyReportReturned         Category = "daily_report_returned"
+	CategoryPerformanceReviewShared     Category = "performance_review_shared"
+	CategoryWorkItemReview              Category = "work_item_review"
+	CategoryWorkItemReturned            Category = "work_item_returned"
+	CategoryWorkItemDueSoon             Category = "work_item_due_soon"
 )
 
 // String returns the wire form.
@@ -136,7 +148,10 @@ func (c Category) IsValid() bool {
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
 		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryPurchaseJobWorkReturnDue, CategoryEmailChange, CategoryMembersAdded,
-		CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance, CategoryExport:
+		CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance, CategoryExport,
+		CategoryLeaveRequest, CategoryLeaveDecided, CategoryAttendanceCorrection, CategoryAttendanceCorrectionDecided,
+		CategoryDailyReportDue, CategoryDailyReportReturned, CategoryPerformanceReviewShared,
+		CategoryWorkItemReview, CategoryWorkItemReturned, CategoryWorkItemDueSoon:
 		return true
 	}
 	return false

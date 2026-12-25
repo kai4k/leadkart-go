@@ -26,7 +26,7 @@ const (
 // openingMigrationDB migrates a fresh database up to version and answers it.
 func openingMigrationDB(t *testing.T, version int64) (context.Context, *sql.DB, string) {
 	t.Helper()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

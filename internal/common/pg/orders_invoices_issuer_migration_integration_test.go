@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
+// arch-test:no-timeout-needed — every call uses t.Context() against a database of its own on the permanent test server.
 // arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put invoice rows under the
 // issuer CHECK under test.
 package pg_test
@@ -32,7 +32,7 @@ var insertIssuedInvoice = strings.NewReplacer(
 // invoice stores the person with no membership, a member's the membership with no person.
 func TestOrdersInvoicesMigration_IssuerPair(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

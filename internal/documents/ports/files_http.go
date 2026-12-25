@@ -25,17 +25,32 @@ const (
 	UploadBodyLimit = file.MaxBytes + 64<<10
 )
 
+// EmployeeUploadRoute uploads an employee document, the other route over the chain's cap.
+const (
+	EmployeeUploadRoute     = "POST /api/v1/files/employee-documents"
+	EmployeeUploadBodyLimit = file.EmployeeMaxBytes + 64<<10
+)
+
+const (
+	pictureTooLarge  = "the picture is larger than 1 MB"
+	documentTooLarge = "the file is larger than 5 MB"
+)
+
 // AnswerOversized writes the 413 of an upload that the chain refuses before the handler (a request
-// with X-Command-Id over [UploadBodyLimit]) and reports true; false for any other route.
+// with X-Command-Id over its route's body limit) and reports true; false for any other route.
 func AnswerOversized(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method+" "+r.URL.Path != UploadRoute {
+	switch r.Method + " " + r.URL.Path {
+	case UploadRoute:
+		tooLarge(w, pictureTooLarge)
+	case EmployeeUploadRoute:
+		tooLarge(w, documentTooLarge)
+	default:
 		return false
 	}
-	httpanswer.WriteProblem(w, http.StatusRequestEntityTooLarge, ErrCodeFileTooLarge, "the picture is larger than 1 MB")
 	return true
 }
 
-// fileErrors is the field and code of each way an uploaded picture is refused with 422.
+// fileErrors is the field and code of each way an uploaded file is refused with 422.
 var fileErrors = []struct {
 	err  error
 	code string
@@ -49,8 +64,8 @@ func fieldRefused(w http.ResponseWriter, field, code string) {
 	httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, map[string][]string{field: {code}})
 }
 
-func tooLarge(w http.ResponseWriter) {
-	httpanswer.WriteProblem(w, http.StatusRequestEntityTooLarge, ErrCodeFileTooLarge, "the picture is larger than 1 MB")
+func tooLarge(w http.ResponseWriter, detail string) {
+	httpanswer.WriteProblem(w, http.StatusRequestEntityTooLarge, ErrCodeFileTooLarge, detail)
 }
 
 // writeFileError answers the refusals of the file handlers; anything else is logged and answers 500.
@@ -60,7 +75,11 @@ func writeFileError(w http.ResponseWriter, r *http.Request, log *slog.Logger, er
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeFileNotFound, "")
 		return
 	case errors.Is(err, file.ErrTooLarge):
-		tooLarge(w)
+		detail := pictureTooLarge
+		if r.Method+" "+r.URL.Path == EmployeeUploadRoute {
+			detail = documentTooLarge
+		}
+		tooLarge(w, detail)
 		return
 	}
 	for _, f := range fileErrors {
@@ -75,14 +94,14 @@ func writeFileError(w http.ResponseWriter, r *http.Request, log *slog.Logger, er
 
 // readUpload reads the multipart body: the purpose field and the file part. It answers the refusal
 // itself and reports false.
-func readUpload(w http.ResponseWriter, r *http.Request) (command.UploadFileCommand, bool) {
+func readUpload(w http.ResponseWriter, r *http.Request, limit int64, oversize string) (command.UploadFileCommand, bool) {
 	var cmd command.UploadFileCommand
-	r.Body = http.MaxBytesReader(w, r.Body, UploadBodyLimit)
-	form, err := readForm(r)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	form, err := readForm(r, limit)
 	if err != nil {
 		var over *http.MaxBytesError
 		if errors.As(err, &over) {
-			tooLarge(w)
+			tooLarge(w, oversize)
 			return cmd, false
 		}
 		fieldRefused(w, "file", "required")
@@ -106,12 +125,12 @@ func readUpload(w http.ResponseWriter, r *http.Request) (command.UploadFileComma
 }
 
 // readForm reads the whole form; the caller has capped the body.
-func readForm(r *http.Request) (*multipart.Form, error) {
+func readForm(r *http.Request, limit int64) (*multipart.Form, error) {
 	parts, err := r.MultipartReader()
 	if err != nil {
 		return nil, fmt.Errorf("multipart body: %w", err)
 	}
-	form, err := parts.ReadForm(UploadBodyLimit)
+	form, err := parts.ReadForm(limit)
 	if err != nil {
 		return nil, fmt.Errorf("multipart form: %w", err)
 	}
@@ -131,36 +150,55 @@ func readPart(header *multipart.FileHeader) ([]byte, error) {
 	return raw, nil
 }
 
+// handleUploadFile takes a letterhead picture, named by the purpose field.
 func handleUploadFile(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		actor, actorOK := authn.ImportActor(r.Context())
-		if !ok || !actorOK {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
-			return
-		}
-		cmd, ok := readUpload(w, r)
+		cmd, ok := readUpload(w, r, UploadBodyLimit, pictureTooLarge)
 		if !ok {
 			return
 		}
 		rule, known := file.Purposes[cmd.Purpose]
-		if !known {
+		switch {
+		case !known:
 			fieldRefused(w, "purpose", "invalid")
-			return
-		}
-		if !authn.Satisfies(r.Context(), rule.WritePermission) {
+		case cmd.Purpose == file.PurposeEmployee:
+			fieldRefused(w, "purpose", "use_employee_document_upload")
+		case !authn.Satisfies(r.Context(), rule.WritePermission):
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "")
-			return
+		default:
+			keepUpload(w, r, log, a, cmd)
 		}
-		cmd.TenantID = tenancy.ID(effTenant)
-		cmd.Author = authorOf(actor)
-		id, err := a.Commands.UploadFile.Handle(r.Context(), cmd)
-		if err != nil {
-			writeFileError(w, r, log, err)
-			return
-		}
-		httpanswer.WriteJSON(w, http.StatusCreated, CreatedDto{ID: string(id)})
 	})
+}
+
+// handleUploadEmployeeDocument takes an employee document; the gate holds its write permission.
+func handleUploadEmployeeDocument(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cmd, ok := readUpload(w, r, EmployeeUploadBodyLimit, documentTooLarge)
+		if !ok {
+			return
+		}
+		cmd.Purpose = file.PurposeEmployee
+		keepUpload(w, r, log, a, cmd)
+	})
+}
+
+// keepUpload keeps the file for the effective company under the caller's name.
+func keepUpload(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, cmd command.UploadFileCommand) {
+	effTenant, ok := authn.EffectiveTenantID(r.Context())
+	actor, actorOK := authn.ImportActor(r.Context())
+	if !ok || !actorOK {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+		return
+	}
+	cmd.TenantID = tenancy.ID(effTenant)
+	cmd.Author = authorOf(actor)
+	id, err := a.Commands.UploadFile.Handle(r.Context(), cmd)
+	if err != nil {
+		writeFileError(w, r, log, err)
+		return
+	}
+	httpanswer.WriteJSON(w, http.StatusCreated, CreatedDto{ID: string(id)})
 }
 
 // fileQuery names the path's file in the effective company; it answers the refusal itself.
@@ -177,9 +215,15 @@ func fileQuery(w http.ResponseWriter, r *http.Request) (query.GetFileQuery, bool
 	return query.GetFileQuery{TenantID: tenancy.ID(effTenant), ID: file.ID(id)}, true
 }
 
-// mayRead holds the read permission of the file's purpose, answering 403 when the caller lacks it.
+// mayRead answers 404 for a file these routes do not serve, and 403 when the caller lacks the read
+// permission of its purpose.
 func mayRead(w http.ResponseWriter, r *http.Request, purpose file.Purpose) bool {
-	if authn.Satisfies(r.Context(), file.Purposes[purpose].ReadPermission) {
+	rule := file.Purposes[purpose]
+	if !rule.Served {
+		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeFileNotFound, "")
+		return false
+	}
+	if authn.Satisfies(r.Context(), rule.ReadPermission) {
 		return true
 	}
 	httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "")

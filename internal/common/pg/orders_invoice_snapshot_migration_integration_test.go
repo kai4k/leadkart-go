@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
+// arch-test:no-timeout-needed — every call uses t.Context() against a database of its own on the permanent test server.
 // arch-test:raw-sql-reason — goose schema-migration test: a raw insert is the only way to put a row under the Down guard.
 package pg_test
 
@@ -17,7 +17,7 @@ const invoiceSnapshotMigration = 20261231600001
 // Rolling the snapshot blocks back would lose what issued invoices printed, so the Down refuses while any exists.
 func TestOrdersInvoiceSnapshotMigration_DownKeepsSnapshots(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

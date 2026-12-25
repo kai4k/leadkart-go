@@ -38,6 +38,8 @@ var scopeWritableRoutes = []string{
 	// scope (platform.users.create or platform.users.manage), reason required like every scoped write.
 	"POST /api/v1/users/bulk",
 	"POST /api/v1/users/{userId}/departures",
+	"POST /api/v1/users/{userId}/documents",
+	"POST /api/v1/users/{userId}/documents/{documentId}/archivals",
 	"POST /api/v1/users/{userId}/reactivate",
 	// ADR 0076 L8: the bulk form of PUT/DELETE .../manager above; identity administration, decided member
 	// by member by the same authority policy, so it is writable wherever a single manager change is.

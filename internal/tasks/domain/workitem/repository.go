@@ -102,6 +102,13 @@ type OpenCounts struct {
 	Overdue    int
 }
 
+// MemberCounts is one member's open tasks for a dashboard; the three are disjoint.
+type MemberCounts struct {
+	Open     int64 // pending or in progress
+	Overdue  int64
+	InReview int64
+}
+
 // ListFilter narrows the work-item-list result set. All fields are
 // optional (zero value disables the filter).
 type ListFilter struct {
@@ -112,7 +119,11 @@ type ListFilter struct {
 	BatchID                string
 	// LeadID keeps the tasks raised for this CRM lead (ADR 0076 W7).
 	LeadID string
-	// OpenOnly keeps tasks that are not terminal: pending, in progress or overdue.
+	// Reviewer keeps tasks this member reviews (sorted list only).
+	Reviewer string
+	// ToReview is the to_review box: what waits on Reviewer, past the caller's scope, by due date.
+	ToReview bool
+	// OpenOnly keeps tasks that are not terminal: pending, in progress, in review or overdue.
 	OpenOnly bool
 	// WithoutLead keeps only tasks that belong to no CRM lead: a lead's tasks follow the lead
 	// (crm.lead_assigned.v1), so a leaver's handover leaves them to that event (ADR 0077).

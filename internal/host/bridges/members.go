@@ -3,6 +3,7 @@ package bridges
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -12,6 +13,25 @@ import (
 // not Left, ADR 0079) to Identity's IsCurrentMemberHandler: the one probe CRM and Tasks ask too.
 type TaskMembers struct {
 	Query identityquery.IsCurrentMemberHandler
+	Tree  reportingAncestors
+}
+
+type reportingAncestors interface {
+	Ancestors(ctx context.Context, tenantID tenancy.ID, memberID string) ([]hierarchy.Node, error)
+}
+
+// ManagerOf satisfies the Tasks command.MembershipReader: the direct manager, unless that one has left.
+func (m TaskMembers) ManagerOf(ctx context.Context, tenantID tenancy.ID, membershipID string) (string, error) {
+	nodes, err := m.Tree.Ancestors(ctx, tenantID, membershipID)
+	if err != nil {
+		return "", err
+	}
+	for _, n := range nodes {
+		if n.Depth == 1 && !n.Left {
+			return n.ID, nil
+		}
+	}
+	return "", nil
 }
 
 // ExistsCurrentInTenant satisfies the Tasks command.MembershipReader.

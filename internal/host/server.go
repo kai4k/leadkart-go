@@ -118,6 +118,9 @@ func NewServer(
 	if cfg.documents != nil {
 		documentsports.AddRoutes(mux, log, *cfg.documents, verifier, validator)
 	}
+	if cfg.employeeDocuments != nil {
+		ports.AddEmployeeDocumentRoutes(mux, log, *cfg.employeeDocuments, verifier, validator)
+	}
 	if cfg.exports != nil {
 		exportsports.AddRoutes(mux, log, *cfg.exports, verifier, validator)
 	}
@@ -191,8 +194,10 @@ type serverConfig struct {
 	analytics   *analyticsapp.Application
 	documents   *documentsapp.Application
 	exports     *exportsapp.Application
-	bulkBudget  bulkimporthttp.Limiter
-	routes      *RouteIndex
+	// employeeDocuments needs the documents module's files
+	employeeDocuments *app.EmployeeDocuments
+	bulkBudget        bulkimporthttp.Limiter
+	routes            *RouteIndex
 	// stepUp is the scope gate of the staff two-step sign-in (nil: off, the test trees).
 	stepUp *bool
 	// holdsFactor reads whether an operator holds a live factor (the session guard), with stepUp.
@@ -218,6 +223,11 @@ func WithPurchase(a purchaseapp.Application) ServerOption {
 // Purchase, so the test servers that build the tree without it stay as they are.
 func WithDocuments(a documentsapp.Application) ServerOption {
 	return func(c *serverConfig) { c.documents = &a }
+}
+
+// WithEmployeeDocuments serves the members' documents. An option, like Purchase.
+func WithEmployeeDocuments(a app.EmployeeDocuments) ServerOption {
+	return func(c *serverConfig) { c.employeeDocuments = &a }
 }
 
 // WithExports serves the status and file of the built exports (ADR 0094). An option, like Purchase.

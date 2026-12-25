@@ -4,6 +4,7 @@ package pgtest_test
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,26 +25,22 @@ func writeMigration(t *testing.T, dir, name, body string) {
 	}
 }
 
-// permanentServer boots a throwaway server and returns the URL that stands for a permanent one.
-func permanentServer(t *testing.T) string {
+// ownNames returns a name prefix no other test or run uses, and drops what was made under it when t ends.
+func ownNames(t *testing.T) string {
 	t.Helper()
-	host := pgtest.NewThrowawayServer()
+	ns := "lkt_" + strings.ToLower(rand.Text()[:8]) + "_"
 	t.Cleanup(func() {
-		if err := host.Close(); err != nil {
-			t.Errorf("close: %v", err)
+		if err := pgtest.DropNamespace(ns); err != nil {
+			t.Errorf("drop %s*: %v", ns, err)
 		}
 	})
-	url, err := host.URL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return url
+	return ns
 }
 
-// run is one test binary's use of the permanent server: its own [pgtest.Server] on the same URL.
-func run(t *testing.T, url, migrations string) *pgtest.Server {
+// run is one test binary's use of the permanent server: its own [pgtest.Server] under the test's names.
+func run(t *testing.T, ns, migrations string) *pgtest.Server {
 	t.Helper()
-	s := pgtest.NewServerAt(url, migrations)
+	s := pgtest.NewServerAt("", migrations).Isolate(ns)
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
 			t.Errorf("close: %v", err)
@@ -56,10 +53,10 @@ func TestServer_KeepsTheTemplateUntilAnEarlierMigrationChanges(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	url, dir := permanentServer(t), t.TempDir()
+	ns, dir := ownNames(t), t.TempDir()
 	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 	builtAt := func() string {
-		return queryOne(ctx, t, run(t, url, dir).Database(t).OwnerDSN, (*pgtestdb.Queries).BuiltAt)
+		return queryOne(ctx, t, run(t, ns, dir).Database(t).OwnerDSN, (*pgtestdb.Queries).BuiltAt)
 	}
 
 	first := builtAt()
@@ -68,7 +65,7 @@ func TestServer_KeepsTheTemplateUntilAnEarlierMigrationChanges(t *testing.T) {
 	}
 
 	writeMigration(t, dir, "00002_more.sql", fixtureText(t, "more_migration"))
-	db := run(t, url, dir).Database(t)
+	db := run(t, ns, dir).Database(t)
 	if got := queryOne(ctx, t, db.OwnerDSN, (*pgtestdb.Queries).BuiltAt); got != first {
 		t.Fatalf("an added migration rebuilt the template from scratch: %s then %s", first, got)
 	}
@@ -86,17 +83,17 @@ func TestServer_DropsOnlyTheClonesOfRunsThatDied(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	url, dir := permanentServer(t), t.TempDir()
+	ns, dir := ownNames(t), t.TempDir()
 	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 
-	live, killed := run(t, url, dir), run(t, url, dir)
+	live, killed := run(t, ns, dir), run(t, ns, dir)
 	kept := live.Database(t)
 	abandoned, err := killed.Abandon()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	watcher := run(t, url, dir).Database(t)
+	watcher := run(t, ns, dir).Database(t)
 	exists := func(name string) bool {
 		return databaseExists(ctx, t, watcher.OwnerDSN, name)
 	}
@@ -108,18 +105,15 @@ func TestServer_DropsOnlyTheClonesOfRunsThatDied(t *testing.T) {
 	}
 }
 
-func TestServer_APermanentServerRefusesEmptyDatabases(t *testing.T) {
+func TestServer_TheAppURLConnectsAsTheAppRole(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	url, dir := permanentServer(t), t.TempDir()
+	ns, dir := ownNames(t), t.TempDir()
 	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
-	db := run(t, url, dir).Database(t)
+	db := run(t, ns, dir).Database(t)
 	if !queryOne(ctx, t, db.AppDSN, (*pgtestdb.Queries).CurrentUserIsAppRole) {
 		t.Fatal("the app URL does not connect as leadkart_app")
-	}
-	if err := run(t, url, dir).StartEmpty(); err == nil {
-		t.Fatal("a permanent server handed out an empty database for role-changing tests")
 	}
 }
 
@@ -128,7 +122,7 @@ func TestServer_RunsStartingTogetherBuildOneTemplate(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	url, dir := permanentServer(t), t.TempDir()
+	ns, dir := ownNames(t), t.TempDir()
 	writeMigration(t, dir, "00001_built.sql", stampMigration(t))
 
 	stamps := make(chan string, 4)
@@ -136,7 +130,7 @@ func TestServer_RunsStartingTogetherBuildOneTemplate(t *testing.T) {
 		for _, name := range []string{"a", "b", "c", "d"} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				stamps <- queryOne(ctx, t, run(t, url, dir).Database(t).OwnerDSN, (*pgtestdb.Queries).BuiltAt)
+				stamps <- queryOne(ctx, t, run(t, ns, dir).Database(t).OwnerDSN, (*pgtestdb.Queries).BuiltAt)
 			})
 		}
 	})
@@ -152,23 +146,22 @@ func TestServer_RunsStartingTogetherBuildOneTemplate(t *testing.T) {
 // Every branch with its own migrations adds a template; the server keeps only the latest used.
 func TestServer_KeepsABoundedNumberOfTemplates(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
-	url, dir := permanentServer(t), t.TempDir()
-	var last pgtest.Database
+	ns, dir := ownNames(t), t.TempDir()
+	var last *pgtest.Server
 	for i := range pgtest.MaxTemplates + 2 {
 		writeMigration(t, dir, "00001_built.sql", stampMigration(t)+strings.Repeat("-- branch\n", i))
-		s := pgtest.NewServerAt(url, dir)
-		last = s.Database(t)
+		last = run(t, ns, dir)
+		last.Database(t)
 		if i < pgtest.MaxTemplates+1 {
-			if err := s.Close(); err != nil {
+			if err := last.Close(); err != nil {
 				t.Fatal(err)
 			}
-			continue
 		}
-		t.Cleanup(func() { _ = s.Close() })
 	}
-	got := int(queryOne(ctx, t, last.OwnerDSN, (*pgtestdb.Queries).CountTemplateDatabases))
+	got, err := last.CountTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got != pgtest.MaxTemplates {
 		t.Fatalf("%d templates kept, want %d", got, pgtest.MaxTemplates)
 	}

@@ -154,6 +154,18 @@ func today(w wanted, clk clock, g gathered, nm resolved) *Today {
 // are); a kind with nothing to do answers false. Keyed, so a new kind is one entry.
 var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resolved) (Row, bool){
 	todayFollowUps: followUpRow,
+	todayLeaveToDecide: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return countRow(kind, g.decisions.Leave)
+	},
+	todayCorrectionsToDecide: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return countRow(kind, g.decisions.Corrections)
+	},
+	todayReportsToReview: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return countRow(kind, g.decisions.Reports)
+	},
+	todayTasksToReview: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
+		return countRow(kind, g.toReview)
+	},
 	todayOrdersToPack: func(kind string, clk clock, g gathered, nm resolved) (Row, bool) {
 		return queueRow(kind, g.queues[orderStateConfirmed], clk, nm)
 	},
@@ -183,10 +195,7 @@ var todayBuilders = map[string]func(kind string, clk clock, g gathered, nm resol
 		return approvalKindRow(kind, homefacts.ApprovalKindWriteOff, g)
 	},
 	todayTargetsToSet: func(kind string, _ clock, g gathered, _ resolved) (Row, bool) {
-		if g.toSet == 0 {
-			return Row{}, false
-		}
-		return Row{ID: kind, Kind: kind, Subject: Subject{Items: &g.toSet}}, true
+		return countRow(kind, g.toSet)
 	},
 	todayChequesToDeposit: chequeToDepositRow,
 	todayChequeNotices:    chequeNoticeRow,
@@ -247,6 +256,14 @@ func chequeNoticeRow(kind string, clk clock, g gathered, nm resolved) (Row, bool
 		row.Flag = new(flagLate)
 	}
 	return row, true
+}
+
+// countRow is a row that only says how many there are.
+func countRow(kind string, n int64) (Row, bool) {
+	if n == 0 {
+		return Row{}, false
+	}
+	return Row{ID: kind, Kind: kind, Subject: Subject{Items: &n}}, true
 }
 
 func todayRow(kind string, clk clock, g gathered, nm resolved) (Row, bool) {

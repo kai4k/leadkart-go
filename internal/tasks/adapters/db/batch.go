@@ -19,55 +19,57 @@ var (
 
 const walkAssigneeWorkItemsByCreatedBatch = `-- name: WalkAssigneeWorkItemsByCreatedBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_to_membership_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_to_membership_id = $17::uuid
              AND    priority_rank > 0
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_to_membership_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_to_membership_id = $17::uuid
              AND    priority_rank > 0
                  AND    (created_at, id) < (w.created_at, w.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -89,6 +91,7 @@ type WalkAssigneeWorkItemsByCreatedBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -120,6 +123,13 @@ type WalkAssigneeWorkItemsByCreatedBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -142,6 +152,7 @@ func (q *Queries) WalkAssigneeWorkItemsByCreatedBatch(ctx context.Context, arg [
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -196,6 +207,13 @@ func (b *WalkAssigneeWorkItemsByCreatedBatchBatchResults) Query(f func(int, []Wa
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -220,59 +238,61 @@ func (b *WalkAssigneeWorkItemsByCreatedBatchBatchResults) Close() error {
 
 const walkAssigneeWorkItemsByDueBatch = `-- name: WalkAssigneeWorkItemsByDueBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS due_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_to_membership_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_to_membership_id = $17::uuid
              AND    priority_rank > 0
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (c.due_at, c.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_to_membership_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_to_membership_id = $17::uuid
              AND    priority_rank > 0
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (w.due_at, w.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -294,6 +314,7 @@ type WalkAssigneeWorkItemsByDueBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -325,6 +346,13 @@ type WalkAssigneeWorkItemsByDueBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -347,6 +375,7 @@ func (q *Queries) WalkAssigneeWorkItemsByDueBatch(ctx context.Context, arg []Wal
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -401,6 +430,13 @@ func (b *WalkAssigneeWorkItemsByDueBatchBatchResults) Query(f func(int, []WalkAs
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -425,55 +461,57 @@ func (b *WalkAssigneeWorkItemsByDueBatchBatchResults) Close() error {
 
 const walkAssigneeWorkItemsByPriorityBatch = `-- name: WalkAssigneeWorkItemsByPriorityBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::bigint AS priority_rank, $3::timestamptz AS due_at, $4::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
-             AND    assigned_to_membership_id = $17::uuid
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
+             AND    assigned_to_membership_id = $18::uuid
              AND    priority_rank > 0
                  AND    (priority_rank, due_at, id) < (c.priority_rank, c.due_at, c.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
-             AND    assigned_to_membership_id = $17::uuid
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
+             AND    assigned_to_membership_id = $18::uuid
              AND    priority_rank > 0
                  AND    (priority_rank, due_at, id) < (w.priority_rank, w.due_at, w.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
-    AND    w.m < $19::int
+    WHERE  w.n < CASE WHEN $19::boolean THEN $1::int + 1 ELSE $20::int END
+    AND    w.m < $20::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -496,6 +534,7 @@ type WalkAssigneeWorkItemsByPriorityBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -527,6 +566,13 @@ type WalkAssigneeWorkItemsByPriorityBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -550,6 +596,7 @@ func (q *Queries) WalkAssigneeWorkItemsByPriorityBatch(ctx context.Context, arg 
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -604,6 +651,13 @@ func (b *WalkAssigneeWorkItemsByPriorityBatchBatchResults) Query(f func(int, []W
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -628,53 +682,55 @@ func (b *WalkAssigneeWorkItemsByPriorityBatchBatchResults) Close() error {
 
 const walkAssignerWorkItemsByCreatedBatch = `-- name: WalkAssignerWorkItemsByCreatedBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_by_membership_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_by_membership_id = $17::uuid
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_by_membership_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_by_membership_id = $17::uuid
                  AND    (created_at, id) < (w.created_at, w.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -696,6 +752,7 @@ type WalkAssignerWorkItemsByCreatedBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -727,6 +784,13 @@ type WalkAssignerWorkItemsByCreatedBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -749,6 +813,7 @@ func (q *Queries) WalkAssignerWorkItemsByCreatedBatch(ctx context.Context, arg [
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -803,6 +868,13 @@ func (b *WalkAssignerWorkItemsByCreatedBatchBatchResults) Query(f func(int, []Wa
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -827,57 +899,59 @@ func (b *WalkAssignerWorkItemsByCreatedBatchBatchResults) Close() error {
 
 const walkAssignerWorkItemsByDueBatch = `-- name: WalkAssignerWorkItemsByDueBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS due_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_by_membership_id = $16::uuid
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_by_membership_id = $17::uuid
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (c.due_at, c.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    assigned_by_membership_id = $16::uuid
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    assigned_by_membership_id = $17::uuid
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (w.due_at, w.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -899,6 +973,7 @@ type WalkAssignerWorkItemsByDueBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -930,6 +1005,13 @@ type WalkAssignerWorkItemsByDueBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -952,6 +1034,7 @@ func (q *Queries) WalkAssignerWorkItemsByDueBatch(ctx context.Context, arg []Wal
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -1006,6 +1089,13 @@ func (b *WalkAssignerWorkItemsByDueBatchBatchResults) Query(f func(int, []WalkAs
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -1030,53 +1120,55 @@ func (b *WalkAssignerWorkItemsByDueBatchBatchResults) Close() error {
 
 const walkAssignerWorkItemsByPriorityBatch = `-- name: WalkAssignerWorkItemsByPriorityBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::bigint AS priority_rank, $3::timestamptz AS due_at, $4::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
-             AND    assigned_by_membership_id = $17::uuid
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
+             AND    assigned_by_membership_id = $18::uuid
                  AND    (priority_rank, due_at, id) < (c.priority_rank, c.due_at, c.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
-             AND    assigned_by_membership_id = $17::uuid
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
+             AND    assigned_by_membership_id = $18::uuid
                  AND    (priority_rank, due_at, id) < (w.priority_rank, w.due_at, w.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
-    AND    w.m < $19::int
+    WHERE  w.n < CASE WHEN $19::boolean THEN $1::int + 1 ELSE $20::int END
+    AND    w.m < $20::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -1099,6 +1191,7 @@ type WalkAssignerWorkItemsByPriorityBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -1130,6 +1223,13 @@ type WalkAssignerWorkItemsByPriorityBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -1153,6 +1253,7 @@ func (q *Queries) WalkAssignerWorkItemsByPriorityBatch(ctx context.Context, arg 
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -1207,6 +1308,13 @@ func (b *WalkAssignerWorkItemsByPriorityBatchBatchResults) Query(f func(int, []W
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -1231,51 +1339,53 @@ func (b *WalkAssignerWorkItemsByPriorityBatchBatchResults) Close() error {
 
 const walkCompanyWorkItemsByCreatedBatch = `-- name: WalkCompanyWorkItemsByCreatedBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
                  AND    (created_at, id) < (w.created_at, w.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $16::boolean THEN $1::int + 1 ELSE $17::int END
-    AND    w.m < $17::int
+    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
+    AND    w.m < $18::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -1297,6 +1407,7 @@ type WalkCompanyWorkItemsByCreatedBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -1327,6 +1438,13 @@ type WalkCompanyWorkItemsByCreatedBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -1349,6 +1467,7 @@ func (q *Queries) WalkCompanyWorkItemsByCreatedBatch(ctx context.Context, arg []
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -1402,6 +1521,13 @@ func (b *WalkCompanyWorkItemsByCreatedBatchBatchResults) Query(f func(int, []Wal
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -1426,55 +1552,57 @@ func (b *WalkCompanyWorkItemsByCreatedBatchBatchResults) Close() error {
 
 const walkCompanyWorkItemsByDueBatch = `-- name: WalkCompanyWorkItemsByDueBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS due_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (c.due_at, c.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (w.due_at, w.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $16::boolean THEN $1::int + 1 ELSE $17::int END
-    AND    w.m < $17::int
+    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
+    AND    w.m < $18::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -1496,6 +1624,7 @@ type WalkCompanyWorkItemsByDueBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -1526,6 +1655,13 @@ type WalkCompanyWorkItemsByDueBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -1549,6 +1685,7 @@ func (q *Queries) WalkCompanyWorkItemsByDueBatch(ctx context.Context, arg []Walk
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -1602,6 +1739,13 @@ func (b *WalkCompanyWorkItemsByDueBatchBatchResults) Query(f func(int, []WalkCom
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -1626,51 +1770,53 @@ func (b *WalkCompanyWorkItemsByDueBatchBatchResults) Close() error {
 
 const walkCompanyWorkItemsByPriorityBatch = `-- name: WalkCompanyWorkItemsByPriorityBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::bigint AS priority_rank, $3::timestamptz AS due_at, $4::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
                  AND    (priority_rank, due_at, id) < (c.priority_rank, c.due_at, c.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
                  AND    (priority_rank, due_at, id) < (w.priority_rank, w.due_at, w.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -1693,6 +1839,7 @@ type WalkCompanyWorkItemsByPriorityBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -1723,6 +1870,13 @@ type WalkCompanyWorkItemsByPriorityBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -1746,6 +1900,7 @@ func (q *Queries) WalkCompanyWorkItemsByPriorityBatch(ctx context.Context, arg [
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -1799,6 +1954,13 @@ func (b *WalkCompanyWorkItemsByPriorityBatchBatchResults) Query(f func(int, []Wa
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -1823,53 +1985,55 @@ func (b *WalkCompanyWorkItemsByPriorityBatchBatchResults) Close() error {
 
 const walkLeadWorkItemsByCreatedBatch = `-- name: WalkLeadWorkItemsByCreatedBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    lead_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    lead_id = $17::uuid
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    lead_id = $16::uuid
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    lead_id = $17::uuid
                  AND    (created_at, id) < (w.created_at, w.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -1891,6 +2055,7 @@ type WalkLeadWorkItemsByCreatedBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -1922,6 +2087,13 @@ type WalkLeadWorkItemsByCreatedBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -1944,6 +2116,7 @@ func (q *Queries) WalkLeadWorkItemsByCreatedBatch(ctx context.Context, arg []Wal
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -1998,6 +2171,13 @@ func (b *WalkLeadWorkItemsByCreatedBatchBatchResults) Query(f func(int, []WalkLe
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -2022,57 +2202,59 @@ func (b *WalkLeadWorkItemsByCreatedBatchBatchResults) Close() error {
 
 const walkLeadWorkItemsByDueBatch = `-- name: WalkLeadWorkItemsByDueBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS due_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    lead_id = $16::uuid
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    lead_id = $17::uuid
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (c.due_at, c.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($4::text[]) = 0 OR s.state = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.type = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.priority = ANY($6::text[]))
             AND (cardinality($7::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($7::uuid[]))
             AND (NOT $8::boolean OR s.assigned_to_membership_id = ANY($9::uuid[])
                  OR s.assigned_by_membership_id = $10::uuid)
             AND ($11::uuid IS NULL OR s.batch_id = $11::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($12::uuid[]))
-            AND s.due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($12::uuid IS NULL OR s.reviewer_membership_id = $12::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
+            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $15::uuid AND NOT is_deleted
-             AND    lead_id = $16::uuid
-             AND    due_at >= coalesce($13::timestamptz, '-infinity'::timestamptz)
-             AND    due_at < coalesce($14::timestamptz, 'infinity'::timestamptz)
+                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
+             AND    lead_id = $17::uuid
+             AND    due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz)
+             AND    due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)
                  AND    (due_at, id) > (w.due_at, w.id)
                  ORDER  BY due_at ASC, id ASC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $17::boolean THEN $1::int + 1 ELSE $18::int END
-    AND    w.m < $18::int
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -2094,6 +2276,7 @@ type WalkLeadWorkItemsByDueBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -2125,6 +2308,13 @@ type WalkLeadWorkItemsByDueBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -2147,6 +2337,7 @@ func (q *Queries) WalkLeadWorkItemsByDueBatch(ctx context.Context, arg []WalkLea
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -2201,6 +2392,13 @@ func (b *WalkLeadWorkItemsByDueBatchBatchResults) Query(f func(int, []WalkLeadWo
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,
@@ -2225,53 +2423,55 @@ func (b *WalkLeadWorkItemsByDueBatchBatchResults) Close() error {
 
 const walkLeadWorkItemsByPriorityBatch = `-- name: WalkLeadWorkItemsByPriorityBatch :batchmany
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::bigint AS priority_rank, $3::timestamptz AS due_at, $4::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
-             AND    lead_id = $17::uuid
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
+             AND    lead_id = $18::uuid
                  AND    (priority_rank, due_at, id) < (c.priority_rank, c.due_at, c.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.tenant_id, x.type, x.priority, x.priority_rank, x.state, x.title, x.description, x.assigned_to_membership_id, x.assigned_by_membership_id, x.due_at, x.completed_at, x.cancelled_at, x.cancellation_reason, x.batch_id, x.source_module, x.source_entity_type, x.source_entity_id, x.lead_id, x.created_at, x.created_by_membership_id, x.review_required, x.reviewer_membership_id, x.reviews, x.remind_before_minutes, x.reminded_at, x.series_id, x.series_occurrence_date, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
+             SELECT s.id, s.tenant_id, s.type, s.priority, s.priority_rank, s.state, s.title, s.description, s.assigned_to_membership_id, s.assigned_by_membership_id, s.due_at, s.completed_at, s.cancelled_at, s.cancellation_reason, s.batch_id, s.source_module, s.source_entity_type, s.source_entity_id, s.lead_id, s.created_at, s.created_by_membership_id, s.review_required, s.reviewer_membership_id, s.reviews, s.remind_before_minutes, s.reminded_at, s.series_id, s.series_occurrence_date, COALESCE(((cardinality($5::text[]) = 0 OR s.state = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.type = ANY($6::text[]))
             AND (cardinality($7::text[]) = 0 OR s.priority = ANY($7::text[]))
             AND (cardinality($8::uuid[]) = 0 OR s.assigned_to_membership_id = ANY($8::uuid[]))
             AND (NOT $9::boolean OR s.assigned_to_membership_id = ANY($10::uuid[])
                  OR s.assigned_by_membership_id = $11::uuid)
             AND ($12::uuid IS NULL OR s.batch_id = $12::uuid)
-            AND NOT (s.assigned_to_membership_id = ANY($13::uuid[]))
-            AND s.due_at >= coalesce($14::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($15::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
+            AND ($13::uuid IS NULL OR s.reviewer_membership_id = $13::uuid)
+            AND NOT (s.assigned_to_membership_id = ANY($14::uuid[]))
+            AND s.due_at >= coalesce($15::timestamptz, '-infinity'::timestamptz) AND s.due_at < coalesce($16::timestamptz, 'infinity'::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id
+                 SELECT id, tenant_id, type, priority, priority_rank, state, title, description, assigned_to_membership_id, assigned_by_membership_id, due_at, completed_at, cancelled_at, cancellation_reason, batch_id, source_module, source_entity_type, source_entity_id, lead_id, created_at, created_by_membership_id, review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
                  FROM   tasks.work_items
-                 WHERE  tenant_id = $16::uuid AND NOT is_deleted
-             AND    lead_id = $17::uuid
+                 WHERE  tenant_id = $17::uuid AND NOT is_deleted
+             AND    lead_id = $18::uuid
                  AND    (priority_rank, due_at, id) < (w.priority_rank, w.due_at, w.id)
                  ORDER  BY priority_rank DESC, due_at DESC, id DESC
                  LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
-    AND    w.m < $19::int
+    WHERE  w.n < CASE WHEN $19::boolean THEN $1::int + 1 ELSE $20::int END
+    AND    w.m < $20::int
 )
-SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id,
+SELECT t.id, t.tenant_id, t.type, t.priority, t.priority_rank, t.state, t.title, t.description, t.assigned_to_membership_id, t.assigned_by_membership_id, t.due_at, t.completed_at, t.cancelled_at, t.cancellation_reason, t.batch_id, t.source_module, t.source_entity_type, t.source_entity_id, t.lead_id, t.created_at, t.created_by_membership_id, t.review_required, t.reviewer_membership_id, t.reviews, t.remind_before_minutes, t.reminded_at, t.series_id, t.series_occurrence_date,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.tenant_id, w.type, w.priority, w.priority_rank, w.state, w.title, w.description, w.assigned_to_membership_id, w.assigned_by_membership_id, w.due_at, w.completed_at, w.cancelled_at, w.cancellation_reason, w.batch_id, w.source_module, w.source_entity_type, w.source_entity_id, w.lead_id, w.created_at, w.created_by_membership_id, w.review_required, w.reviewer_membership_id, w.reviews, w.remind_before_minutes, w.reminded_at, w.series_id, w.series_occurrence_date, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -2294,6 +2494,7 @@ type WalkLeadWorkItemsByPriorityBatchParams struct {
 	ScopeMembers []pgtype.UUID
 	AlsoBy       pgtype.UUID
 	BatchID      pgtype.UUID
+	Reviewer     pgtype.UUID
 	SkipMembers  []pgtype.UUID
 	FromAt       pgtype.Timestamptz
 	ToAt         pgtype.Timestamptz
@@ -2325,6 +2526,13 @@ type WalkLeadWorkItemsByPriorityBatchRow struct {
 	LeadID                 pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	CreatedByMembershipID  pgtype.UUID
+	ReviewRequired         bool
+	ReviewerMembershipID   pgtype.UUID
+	Reviews                []byte
+	RemindBeforeMinutes    int32
+	RemindedAt             pgtype.Timestamptz
+	SeriesID               pgtype.UUID
+	SeriesOccurrenceDate   pgtype.Date
 	Matched                bool
 	IsLast                 bool
 	Scanned                int64
@@ -2348,6 +2556,7 @@ func (q *Queries) WalkLeadWorkItemsByPriorityBatch(ctx context.Context, arg []Wa
 			a.ScopeMembers,
 			a.AlsoBy,
 			a.BatchID,
+			a.Reviewer,
 			a.SkipMembers,
 			a.FromAt,
 			a.ToAt,
@@ -2402,6 +2611,13 @@ func (b *WalkLeadWorkItemsByPriorityBatchBatchResults) Query(f func(int, []WalkL
 					&i.LeadID,
 					&i.CreatedAt,
 					&i.CreatedByMembershipID,
+					&i.ReviewRequired,
+					&i.ReviewerMembershipID,
+					&i.Reviews,
+					&i.RemindBeforeMinutes,
+					&i.RemindedAt,
+					&i.SeriesID,
+					&i.SeriesOccurrenceDate,
 					&i.Matched,
 					&i.IsLast,
 					&i.Scanned,

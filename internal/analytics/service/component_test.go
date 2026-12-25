@@ -40,7 +40,7 @@ import (
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-var sharedPG *pgtest.Container //nolint:gochecknoglobals // testcontainers pattern, one per test binary
+var sharedPG *pgtest.Container //nolint:gochecknoglobals // one per test binary
 
 func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) { sharedPG = c })

@@ -239,9 +239,8 @@ type PostgresConfig struct {
 	DSN string `koanf:"dsn" secret:"connection_string"`
 }
 
-// RedisConfig — go-redis/v9 connection. Required: HybridCache L2 +
-// JWT blacklist + (future) ITicketStore + idempotency store all share
-// this client per ADR 0015 (revised).
+// RedisConfig — go-redis/v9 connection. Required: the HybridCache L2 and
+// the short-lived claim keys share this client (ADR 0015).
 type RedisConfig struct {
 	Addr     string `koanf:"addr"`                   // "localhost:6379"
 	Password string `koanf:"password" secret:"weak"` // optional

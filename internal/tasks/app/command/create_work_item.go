@@ -22,6 +22,12 @@ type CreateWorkItemCommand struct {
 	AssignedByMembershipID string // the actor; the HTTP layer pulls from JWT
 	BatchID                string
 	DueAt                  time.Time
+	ReviewRequired         bool
+	ReviewerMembershipID   string // optional: defaults to the assigner, else the assignee's manager
+	RemindBeforeMinutes    int
+	// SeriesID and OccurrenceDate are set only for a task a recurring series raises.
+	SeriesID       string
+	OccurrenceDate time.Time
 }
 
 // CreateWorkItemResult returns the new work-item ID.
@@ -86,6 +92,12 @@ func (h CreateWorkItemHandler) Handle(ctx context.Context, cmd CreateWorkItemCom
 		return CreateWorkItemResult{}, ErrInvalidAssignee
 	}
 
+	reviewer, err := resolveReviewer(ctx, h.memberships, cmd.TenantID, cmd.ReviewRequired,
+		cmd.ReviewerMembershipID, cmd.AssignedByMembershipID, cmd.AssignedToMembershipID)
+	if err != nil {
+		return CreateWorkItemResult{}, err
+	}
+
 	now := h.now()
 	w, err := workitem.NewManual(workitem.NewParams{
 		ID:                     h.newWorkItemID(),
@@ -99,6 +111,11 @@ func (h CreateWorkItemHandler) Handle(ctx context.Context, cmd CreateWorkItemCom
 		CreatedByMembershipID:  cmd.AssignedByMembershipID, // creator = the actor
 		DueAt:                  cmd.DueAt,
 		BatchID:                cmd.BatchID,
+		ReviewRequired:         cmd.ReviewRequired,
+		ReviewerID:             reviewer,
+		RemindBeforeMinutes:    cmd.RemindBeforeMinutes,
+		SeriesID:               cmd.SeriesID,
+		OccurrenceDate:         cmd.OccurrenceDate,
 		Now:                    now,
 	})
 	if err != nil {
@@ -108,4 +125,33 @@ func (h CreateWorkItemHandler) Handle(ctx context.Context, cmd CreateWorkItemCom
 		return CreateWorkItemResult{}, fmt.Errorf("tasks create: persist: %w", err)
 	}
 	return CreateWorkItemResult{WorkItemID: w.ID()}, nil
+}
+
+// resolveReviewer picks the reviewer of a task that needs one: the named member, else the assigner, else
+// (on a self-assigned task) the assignee's manager.
+func resolveReviewer(ctx context.Context, members MembershipReader, tenantID tenancy.ID, required bool, named, assigner, assignee string) (string, error) {
+	if !required {
+		return "", nil
+	}
+	if named == "" && assigner != assignee {
+		return assigner, nil
+	}
+	if named == "" {
+		manager, err := members.ManagerOf(ctx, tenantID, assignee)
+		if err != nil {
+			return "", fmt.Errorf("tasks reviewer: manager: %w", err)
+		}
+		if manager == "" {
+			return "", workitem.ErrReviewerRequired
+		}
+		return manager, nil
+	}
+	ok, err := members.ExistsCurrentInTenant(ctx, tenantID, named)
+	if err != nil {
+		return "", fmt.Errorf("tasks reviewer: probe: %w", err)
+	}
+	if !ok {
+		return "", workitem.ErrReviewerRequired
+	}
+	return named, nil
 }

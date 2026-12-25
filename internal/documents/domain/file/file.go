@@ -1,5 +1,6 @@
-// Package file is an uploaded letterhead image (a logo or a signature): re-encoded as PNG, kept in
-// the object store and never rewritten or deleted (ADR 0091). Pure rules, no infrastructure.
+// Package file is an uploaded file: a letterhead picture or an employee document. A picture is
+// re-encoded as PNG, a PDF is kept as sent; neither is rewritten or deleted (ADR 0091). Pure rules,
+// no infrastructure.
 package file
 
 import (
@@ -19,8 +20,11 @@ var ErrInvalid = errors.New("file: invalid")
 // ErrNotFound is the answer for no file with that id in the caller's company. Map to HTTP 404.
 var ErrNotFound = errors.New("file: not found")
 
-// ContentType is the type every kept file has.
-const ContentType = "image/png"
+// The content types a kept file has.
+const (
+	ContentTypePNG = "image/png"
+	ContentTypePDF = "application/pdf"
+)
 
 const maxNameRunes = 200
 
@@ -41,6 +45,7 @@ type File struct {
 	id           ID
 	tenantID     tenancy.ID
 	purpose      Purpose
+	contentType  string
 	sizeBytes    int64
 	width        int
 	height       int
@@ -50,8 +55,8 @@ type File struct {
 	createdAt    time.Time
 }
 
-// New describes the normalised picture png of width×height pixels.
-func New(id ID, tenantID tenancy.ID, purpose Purpose, png []byte, width, height int, originalName string, author Author, now time.Time) (*File, error) {
+// New describes the kept bytes: a PNG of width×height pixels, or a PDF with neither.
+func New(id ID, tenantID tenancy.ID, purpose Purpose, kept Kept, originalName string, author Author, now time.Time) (*File, error) {
 	rule, known := Purposes[purpose]
 	switch {
 	case id == "" || tenantID == "" || now.IsZero():
@@ -60,14 +65,18 @@ func New(id ID, tenantID tenancy.ID, purpose Purpose, png []byte, width, height 
 		return nil, fmt.Errorf("%w: unknown purpose", ErrInvalid)
 	case (author.MembershipID == "") == (author.OperatorPersonID == ""):
 		return nil, fmt.Errorf("%w: exactly one author required", ErrInvalid)
-	case len(png) == 0 || int64(len(png)) > rule.MaxBytes:
+	case len(kept.Bytes) == 0 || int64(len(kept.Bytes)) > rule.MaxBytes:
 		return nil, fmt.Errorf("%w: size", ErrInvalid)
-	case width < 1 || height < 1 || width > rule.MaxSide || height > rule.MaxSide:
-		return nil, fmt.Errorf("%w: dimensions", ErrInvalid)
+	case kept.ContentType == ContentTypePDF && rule.accepts(KindPDF) && kept.Width == 0 && kept.Height == 0:
+	case kept.ContentType == ContentTypePNG && rule.accepts(KindImage) &&
+		kept.Width >= 1 && kept.Height >= 1 && kept.Width <= rule.MaxSide && kept.Height <= rule.MaxSide:
+	default:
+		return nil, fmt.Errorf("%w: content", ErrInvalid)
 	}
 	return &File{
-		id: id, tenantID: tenantID, purpose: purpose, sizeBytes: int64(len(png)), width: width, height: height,
-		sha256: sha256.Sum256(png), originalName: shortName(originalName), author: author, createdAt: now.UTC(),
+		id: id, tenantID: tenantID, purpose: purpose, contentType: kept.ContentType, sizeBytes: int64(len(kept.Bytes)),
+		width: kept.Width, height: kept.Height, sha256: sha256.Sum256(kept.Bytes), originalName: shortName(originalName),
+		author: author, createdAt: now.UTC(),
 	}, nil
 }
 
@@ -85,6 +94,7 @@ type Stored struct {
 	ID           ID
 	TenantID     tenancy.ID
 	Purpose      Purpose
+	ContentType  string
 	SizeBytes    int64
 	Width        int
 	Height       int
@@ -97,7 +107,7 @@ type Stored struct {
 // UnmarshalFromDB rebuilds a stored file; it does not validate.
 func UnmarshalFromDB(s Stored) *File {
 	f := &File{
-		id: s.ID, tenantID: s.TenantID, purpose: s.Purpose, sizeBytes: s.SizeBytes, width: s.Width, height: s.Height,
+		id: s.ID, tenantID: s.TenantID, purpose: s.Purpose, contentType: s.ContentType, sizeBytes: s.SizeBytes, width: s.Width, height: s.Height,
 		originalName: s.OriginalName, author: s.Author, createdAt: s.CreatedAt.UTC(),
 	}
 	copy(f.sha256[:], s.SHA256)
@@ -113,16 +123,19 @@ func (f *File) TenantID() tenancy.ID { return f.tenantID }
 // Purpose is what it is for.
 func (f *File) Purpose() Purpose { return f.purpose }
 
-// SizeBytes is the size of the kept PNG.
+// ContentType is the type of the kept bytes.
+func (f *File) ContentType() string { return f.contentType }
+
+// SizeBytes is the size of the kept bytes.
 func (f *File) SizeBytes() int64 { return f.sizeBytes }
 
-// Width in pixels.
+// Width in pixels; 0 for a PDF.
 func (f *File) Width() int { return f.width }
 
-// Height in pixels.
+// Height in pixels; 0 for a PDF.
 func (f *File) Height() int { return f.height }
 
-// SHA256 is the hash of the kept PNG.
+// SHA256 is the hash of the kept bytes.
 func (f *File) SHA256() []byte { return f.sha256[:] }
 
 // OriginalName is the uploaded file's name, at most 200 characters.
@@ -136,5 +149,9 @@ func (f *File) CreatedAt() time.Time { return f.createdAt }
 
 // ObjectKey is where its bytes are in the store.
 func (f *File) ObjectKey() string {
-	return "t/" + f.tenantID.String() + "/files/" + f.id.String() + ".png"
+	ext := ".png"
+	if f.contentType == ContentTypePDF {
+		ext = ".pdf"
+	}
+	return "t/" + f.tenantID.String() + "/files/" + f.id.String() + ext
 }

@@ -42,7 +42,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/service"
 )
 
-var sharedPG *pgtest.Container //nolint:gochecknoglobals // testcontainers pattern, one per test binary
+var sharedPG *pgtest.Container //nolint:gochecknoglobals // one per test binary
 
 func TestMain(m *testing.M) {
 	for _, s := range ports.ListSpecs() {
@@ -129,6 +129,9 @@ func TestNotifications_AnEventReachesItsRecipientsInbox(t *testing.T) {
 			command.StockAlertRecipientResolver
 		}{},
 		Approvers: struct{ command.ApproverResolver }{},
+		PeopleApprovers: struct {
+			command.PeopleApproverResolver
+		}{},
 		EmailChangeApprovers: struct {
 			command.EmailChangeApproverResolver
 		}{},

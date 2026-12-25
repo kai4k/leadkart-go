@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // Licence is one drug licence of a customer. ValidTo is YYYY-MM-DD; empty when not known.
@@ -40,7 +41,16 @@ var ErrExpired = errors.New("orders: the customer's drug licences have expired")
 
 // Required reports whether goods of the schedule may only be sold to a licensed buyer.
 func Required(s drugschedule.Schedule) bool {
-	return s == drugschedule.ScheduleH || s == drugschedule.ScheduleH1
+	return s == drugschedule.ScheduleH || s == drugschedule.ScheduleH1 || s == drugschedule.ScheduleX
+}
+
+// RequiredFor reports whether any line needs a licensed buyer, as quoted or as the product master (current, by
+// product id) says now. A product missing from current cannot be judged, so it needs one.
+func RequiredFor(items []quotation.LineItem, current map[string]quotation.CatalogPrice) bool {
+	return slices.ContainsFunc(items, func(it quotation.LineItem) bool {
+		p, ok := current[it.ProductID]
+		return !ok || Required(it.Schedule) || Required(p.Schedule)
+	})
 }
 
 // Judge is the standing of the active licences on day: the best licence decides.

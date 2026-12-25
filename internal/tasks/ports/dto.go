@@ -33,6 +33,10 @@ type WorkItemDto struct {
 	SourceEntityID         string    `json:"source_entity_id,omitzero"`
 	CreatedAt              time.Time `json:"created_at"`
 	CreatedByMembershipID  string    `json:"created_by_membership_id"`
+	ReviewRequired         bool      `json:"review_required"`
+	ReviewerMembershipID   string    `json:"reviewer_membership_id,omitzero"`
+	RemindBeforeMinutes    int       `json:"remind_before_minutes,omitzero"`
+	SeriesID               string    `json:"series_id,omitzero"`
 }
 
 // ListWorkItemsResponse is the wire shape returned by GET /api/v1/tasks/work-items.
@@ -55,6 +59,33 @@ type CreateWorkItemRequest struct {
 	AssignedToMembershipID string    `json:"assigned_to_membership_id"`
 	BatchID                string    `json:"batch_id,omitzero"`
 	DueAt                  time.Time `json:"due_at"`
+	ReviewRequired         bool      `json:"review_required,omitzero"`
+	// ReviewerMembershipID defaults to the caller, or to the assignee's manager for a task given to oneself.
+	ReviewerMembershipID string `json:"reviewer_membership_id,omitzero"`
+	RemindBeforeMinutes  int    `json:"remind_before_minutes,omitzero"`
+}
+
+// SubmitWorkItemRequest is the optional body of POST /api/v1/tasks/work-items/{id}/submit.
+type SubmitWorkItemRequest struct {
+	Note string `json:"note,omitzero"`
+}
+
+// ReviewDecisionRequest is the body of POST …/approve (optional) and …/return (comment required).
+type ReviewDecisionRequest struct {
+	Comment string `json:"comment,omitzero"`
+}
+
+// WorkItemReviewDto is one entry of GET /api/v1/tasks/work-items/{id}/reviews.
+type WorkItemReviewDto struct {
+	Decision       string    `json:"decision"`
+	ByMembershipID string    `json:"by_membership_id"`
+	Comment        string    `json:"comment,omitzero"`
+	At             time.Time `json:"at"`
+}
+
+// ListWorkItemReviewsResponse is a task's review history, oldest first.
+type ListWorkItemReviewsResponse struct {
+	Items []WorkItemReviewDto `json:"items"`
 }
 
 // BulkReassignWorkItemsRequest is the body for POST /api/v1/tasks/work-items/bulk-reassign (ADR 0076

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -531,5 +533,52 @@ func TestFacade_Set_FencesInFlightFactory(t *testing.T) {
 	if got.Email != "explicit@source.test" {
 		t.Fatalf("Set was overwritten by stale factory: got %q want %q",
 			got.Email, "explicit@source.test")
+	}
+}
+
+func TestNew_L1BudgetIsBytesNotEntries(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("a", 20<<10)
+	fx := newFixture(t, okFactory(person{ID: "p1", Email: big}))
+
+	if _, err := fx.facade.Get(t.Context(), "p1"); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	fx.cache.L1.Wait()
+
+	// The fixture's L1MaxItems is 1000: as a byte budget it would refuse this.
+	if _, ok := fx.cache.L1.Get("test:facade:p1"); !ok {
+		t.Fatal("a 20KB value was not kept in L1")
+	}
+}
+
+func TestRedisOptions_HungRedisFallsBackQuickly(t *testing.T) {
+	t.Parallel()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	// Never accepted from: the connection opens and nothing ever answers.
+	t.Cleanup(func() { _ = l.Close() })
+
+	cli := redis.NewClient(cache.RedisOptions(l.Addr().String(), "", 0))
+	t.Cleanup(func() { _ = cli.Close() })
+	hc, err := cache.New(cache.Config{L1MaxItems: 100, L2: cli, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatalf("cache.New: %v", err)
+	}
+	t.Cleanup(hc.Close)
+	f := cache.NewFacade(hc, "test", func(k string) string { return "test:down:" + k }, okFactory(person{ID: "p1"}))
+
+	start := time.Now() // arch-test:wall-clock — real socket timeouts are what is measured
+	got, err := f.Get(t.Context(), "p1")
+	if err != nil || got.ID != "p1" {
+		t.Fatalf("Get with redis hung: %+v, %v", got, err)
+	}
+	// One failed read and one failed write; go-redis's defaults take over 20s.
+	d := time.Since(start)
+	t.Logf("fallback took %s", d)
+	if d > 2*time.Second {
+		t.Fatalf("fallback took %s", d)
 	}
 }

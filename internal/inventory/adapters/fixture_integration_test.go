@@ -61,8 +61,8 @@ func TestMain(m *testing.M) {
 		sharedPG = c
 	})
 
-	// Leak check after container cleanup; library-owned goroutines
-	// (testcontainers reaper, pgxpool health-check) are filtered by
+	// Leak check after database cleanup; library-owned goroutines
+	// (pgxpool health-check) are filtered by
 	// pgtest.GoleakOptions.
 	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil {
 		fmt.Fprintf(os.Stderr, "goleak: %v\n", err)

@@ -45,6 +45,15 @@ func pngHeader(w, h uint32) []byte {
 	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(ihdr))
 }
 
+// kept is a PNG of w×h as Normalise would answer it.
+func kept(body []byte, w, h int) file.Kept {
+	return file.Kept{Bytes: body, ContentType: file.ContentTypePNG, Width: w, Height: h}
+}
+
+func letterhead(raw []byte) (file.Kept, error) {
+	return file.Normalise(raw, file.Purposes[file.PurposeSignature])
+}
+
 func TestNormalise_PNGAndJPEGBecomePNG(t *testing.T) {
 	t.Parallel()
 	var j bytes.Buffer
@@ -52,11 +61,11 @@ func TestNormalise_PNGAndJPEGBecomePNG(t *testing.T) {
 	for name, raw := range map[string][]byte{"png": pngOf(t, 30, 20), "jpeg": j.Bytes()} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, w, h, err := file.Normalise(raw)
+			got, err := letterhead(raw)
 			require.NoError(t, err)
-			require.Equal(t, 30, w)
-			require.Equal(t, 20, h)
-			_, format, err := image.Decode(bytes.NewReader(got))
+			require.Equal(t, 30, got.Width)
+			require.Equal(t, 20, got.Height)
+			_, format, err := image.Decode(bytes.NewReader(got.Bytes))
 			require.NoError(t, err)
 			require.Equal(t, "png", format)
 		})
@@ -65,9 +74,9 @@ func TestNormalise_PNGAndJPEGBecomePNG(t *testing.T) {
 
 func TestNormalise_DropsWhatFollowsThePicture(t *testing.T) {
 	t.Parallel()
-	got, _, _, err := file.Normalise(append(pngOf(t, 8, 8), []byte("PK\x03\x04smuggled")...))
+	got, err := letterhead(append(pngOf(t, 8, 8), []byte("PK\x03\x04smuggled")...))
 	require.NoError(t, err)
-	require.NotContains(t, string(got), "smuggled")
+	require.NotContains(t, string(got.Bytes), "smuggled")
 }
 
 func TestNormalise_RefusesOthers(t *testing.T) {
@@ -83,7 +92,7 @@ func TestNormalise_RefusesOthers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, _, _, err := file.Normalise(raw)
+			_, err := letterhead(raw)
 			require.ErrorIs(t, err, file.ErrUnsupportedType)
 		})
 	}
@@ -93,7 +102,7 @@ func TestNormalise_RefusesHugeSidesWithoutDecoding(t *testing.T) {
 	t.Parallel()
 	// no pixel data: decoding would answer "unsupported", so too-many-pixels proves the header alone refused
 	for _, side := range [][2]uint32{{5000, 10}, {10, 5000}, {4097, 4097}} {
-		_, _, _, err := file.Normalise(pngHeader(side[0], side[1]))
+		_, err := letterhead(pngHeader(side[0], side[1]))
 		require.ErrorIs(t, err, file.ErrTooManyPixels, "%v", side)
 	}
 }
@@ -109,7 +118,7 @@ func TestNormalise_RefusesAPictureThatGrowsPastTheCap(t *testing.T) {
 	var j bytes.Buffer
 	require.NoError(t, jpeg.Encode(&j, img, &jpeg.Options{Quality: 60}))
 	require.Less(t, int64(j.Len()), file.MaxBytes)
-	_, _, _, err := file.Normalise(j.Bytes())
+	_, err := letterhead(j.Bytes())
 	require.ErrorIs(t, err, file.ErrTooLarge)
 }
 
@@ -120,7 +129,7 @@ func TestFile_NewNeedsExactlyOneAuthor(t *testing.T) {
 	member, operator := memberid.ID(uuid.NewString()), uuid.NewString()
 	body := pngOf(t, 4, 3)
 	build := func(a file.Author) (*file.File, error) {
-		return file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, body, 4, 3, "sign.png", a, now)
+		return file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, kept(body, 4, 3), "sign.png", a, now)
 	}
 	_, err := build(file.Author{})
 	require.ErrorIs(t, err, file.ErrInvalid)
@@ -137,9 +146,38 @@ func TestFile_NewKeepsTheNameShortAndKnownPurposes(t *testing.T) {
 	author := file.Author{MembershipID: memberid.ID(uuid.NewString())}
 	tid := tenancy.ID(uuid.NewString())
 	long := "C:\\photos\\" + string(bytes.Repeat([]byte("é"), 300)) + ".png"
-	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, pngOf(t, 2, 2), 2, 2, long, author, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
+	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, kept(pngOf(t, 2, 2), 2, 2), long, author, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.Len(t, []rune(f.OriginalName()), 200)
-	_, err = file.New(file.ID(uuid.NewString()), tid, "avatar", pngOf(t, 2, 2), 2, 2, "a.png", author, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
+	_, err = file.New(file.ID(uuid.NewString()), tid, "avatar", kept(pngOf(t, 2, 2), 2, 2), "a.png", author, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
+	require.ErrorIs(t, err, file.ErrInvalid)
+}
+
+func TestNormalise_KeepsAWholePDFOfAnEmployeeAsSent(t *testing.T) {
+	t.Parallel()
+	rule := file.Purposes[file.PurposeEmployee]
+	raw := []byte("%PDF-1.7\nbody\n%%EOF\n")
+	got, err := file.Normalise(raw, rule)
+	require.NoError(t, err)
+	require.Equal(t, file.Kept{Bytes: raw, ContentType: file.ContentTypePDF}, got)
+
+	for name, bad := range map[string][]byte{
+		"cut short":         []byte("%PDF-1.7\nbody"),
+		"marker not at end": append([]byte("%PDF-1.7\n%%EOF\n"), make([]byte, 2000)...),
+		"not at the start":  []byte("x%PDF-1.7\n%%EOF"),
+	} {
+		_, err := file.Normalise(bad, rule)
+		require.ErrorIs(t, err, file.ErrUnsupportedType, name)
+	}
+	big := append(append([]byte("%PDF-"), make([]byte, file.EmployeeMaxBytes)...), "%%EOF"...)
+	_, err = file.Normalise(big, rule)
+	require.ErrorIs(t, err, file.ErrTooLarge)
+
+	author := file.Author{MembershipID: memberid.ID(uuid.NewString())}
+	tid := tenancy.ID(uuid.NewString())
+	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeEmployee, got, "pan.pdf", author, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, "t/"+tid.String()+"/files/"+f.ID().String()+".pdf", f.ObjectKey())
+	_, err = file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, got, "s.pdf", author, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC))
 	require.ErrorIs(t, err, file.ErrInvalid)
 }

@@ -1,8 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — newHTTPFixture* → startWiredPostgresForHTTP uses
-// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
-// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context() (auto-canceled on test end).
 //
 // arch-test:no-synctest — HTTP round trips, Postgres and the outbox on the real clock.
 

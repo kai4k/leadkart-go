@@ -332,9 +332,14 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"revoke":      true,
 		// Tasks work-item state-transition sub-actions per Stripe canon
 		// (POST /work-items/{id}/start). BRD §6.8 state machine.
-		"start":      true,
-		"complete":   true,
-		"reassign":   true,
+		"start":    true,
+		"complete": true,
+		"reassign": true,
+		"submit":   true, "return": true, // verbs: task review, like approve
+		"pause": true, "resume": true, // verbs: recurring tasks
+		"share": true, "acknowledge": true, // verbs: a performance review, like approve
+		"today": true, "team-today": true, // singleton reads of the current day (plan T17, T20)
+		"month-summary": true, "board": true, // one month's figures and one month's review board, not collections
 		"reschedule": true, // verb: move a pending reminder to a later time (crm), like assign and cancel
 		"dashboard":  true,
 		// Dispatch consignment-note state-transition sub-actions per Stripe

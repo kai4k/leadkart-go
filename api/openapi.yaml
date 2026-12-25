@@ -2776,6 +2776,133 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /api/v1/users/{userId}/documents:
+    get:
+      tags: [users]
+      summary: A member's employee documents, newest first
+      description: |
+        Own documents, or anyone's within reach with `identity.users.employment.manage`. One page of the newest 200;
+        `has_more` says the archive is longer.
+      x-required-permissions: [identity.users.employment.manage]
+      parameters:
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: archived, in: query, required: false, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: The active, or with `archived=true` the archived, documents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_more]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/EmployeeDocument' } }
+                  has_more: { type: boolean }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { description: "`user_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.archived` is `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [users]
+      summary: Attach an uploaded file to a member
+      description: |
+        `file_id` comes from `POST /api/v1/files/employee-documents`. A member keeps at most 50 active documents.
+      x-required-permissions: [identity.users.employment.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_id, kind, title]
+              properties:
+                file_id: { type: string, format: uuid }
+                kind: { type: string, enum: [id_proof, address_proof, pan, offer_letter, other] }
+                title: { type: string, maxLength: 120 }
+      responses:
+        '201':
+          description: The new document
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { description: "`user_not_found` or `file_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`file_already_attached`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`too_many_documents`, or `validation_failed` (`errors.file_id` is `wrong_purpose`, or `errors.kind`, `errors.title`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{userId}/documents/{documentId}/archivals:
+    post:
+      tags: [users]
+      summary: Archive a member's document (reason required)
+      description: The record and the file are kept. Archiving an archived document changes nothing.
+      x-required-permissions: [identity.users.employment.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: The archived document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeDocument' }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { description: "`user_not_found` or `document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.reason`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{userId}/documents/{documentId}/export:
+    post:
+      tags: [users]
+      summary: Download a member's document
+      description: |
+        Own documents, or anyone's within reach with `identity.users.employment.manage`. The download is audited.
+        Refused under a tenant scope.
+      x-required-permissions: [identity.users.employment.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The file, as an attachment
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`user_not_found` or `document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/users/{userId}/password-resets:
     post:
       tags: [users]
@@ -8693,6 +8820,9 @@ paths:
         `open` that is not `true` or `false` is 400. A `page_size` that is not a positive integer is
         400 `invalid_page_size`.
 
+        `box=to_review` lists the tasks waiting on the caller's review, `due:asc` only (another sort is 400
+        `sort_not_offered`); `state` and `open` are ignored there. `reviewer` keeps the tasks that member reviews.
+
         `sort` is `due:asc` (default, soonest due first), `created:desc` or `priority:desc` (urgent first; within a
         priority the latest due first). The page answers it, and `cursor` belongs to it (another sort's cursor is 400
         `invalid_cursor`). A read that stops at its scan budget answers a short, even empty, page with `has_more`:
@@ -8708,6 +8838,8 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['due:asc', 'created:desc', 'priority:desc']
             default: 'due:asc'
+          x-view-sorts:
+            to_review: ['due:asc']
         - name: lead_id
           in: query
           required: false
@@ -8717,7 +8849,9 @@ paths:
           required: false
           description: "`true` keeps only open tasks (pending, in_progress, overdue)."
           schema: { type: boolean }
-        - { name: state, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [pending, in_progress, completed, overdue, cancelled] } } }
+        - { name: box, in: query, required: false, schema: { type: string, enum: [to_review] } }
+        - { name: reviewer, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: state, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [pending, in_progress, in_review, completed, overdue, cancelled] } } }
         - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [manual, follow_up, custom] } } }
         - { name: priority, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [low, medium, high, urgent] } } }
         - { name: assignee, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, format: uuid } } }
@@ -8949,6 +9083,276 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/tasks/work-items/{workItemId}/submit:
+    post:
+      tags: [tasks]
+      summary: Send a work item to its reviewer
+      description: |
+        Assignee only (403 `not_assignee`), from pending, in_progress or overdue. 409 `review_not_required`. Submitting a task already in review changes nothing.
+      parameters:
+        - { $ref: '#/components/parameters/WorkItemId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitWorkItemRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated work item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
+        '204': { description: "The write committed but the caller may not read it back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/work-items/{workItemId}/approve:
+    post:
+      tags: [tasks]
+      summary: Approve submitted work
+      description: |
+        The reviewer, or `tasks.work_items.reassign` reach over the assignee (403 `not_reviewer`); never the assignee (403 `self_decision`). 409 `not_in_review`. Completes the task.
+      parameters:
+        - { $ref: '#/components/parameters/WorkItemId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDecisionRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated work item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
+        '204': { description: "The write committed but the caller may not read it back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/work-items/{workItemId}/return:
+    post:
+      tags: [tasks]
+      summary: Send submitted work back
+      description: |
+        Same callers as approve. `comment` is required (1 to 1000 characters). The task goes back to in_progress.
+      parameters:
+        - { $ref: '#/components/parameters/WorkItemId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDecisionRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated work item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemDto' }
+        '204': { description: "The write committed but the caller may not read it back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/work-items/{workItemId}/reviews:
+    get:
+      tags: [tasks]
+      summary: Review history of a work item, oldest first
+      parameters:
+        - { $ref: '#/components/parameters/WorkItemId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListWorkItemReviewsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/series:
+    post:
+      tags: [tasks]
+      summary: Create a recurring task
+      description: |
+        Required: title, assigned_to_membership_id, recurrence, due_minute, starts_on; type is manual (default) or custom.
+        422 `invalid_type`, `no_weekdays`, `invalid_month_day`, `invalid_recurrence`, `end_before_start`, `assignee_not_eligible`, `assignee_inactive`, `reviewer_required`; 403 `self_decision`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskSeriesRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Series created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateTaskSeriesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [tasks]
+      summary: List recurring tasks (cursor-paginated)
+      x-list-key: tasks.series
+      description: |
+        The series the caller's scope reaches, and the ones the caller made.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: sort, in: query, required: false, schema: { allOf: [ { $ref: '#/components/schemas/ListSort' }, { enum: ['next:asc', 'title:asc'] } ], default: 'next:asc' } }
+        - { name: active, in: query, required: false, schema: { type: boolean } }
+        - { name: assignee, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, format: uuid } } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: A page of series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListTaskSeriesResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/series/{seriesId}:
+    get:
+      tags: [tasks]
+      summary: Read a recurring task
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskSeriesDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [tasks]
+      summary: Change a recurring task
+      description: |
+        An absent field is left as it is. Tasks already raised do not change. 404 `series_not_found`.
+        Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskSeriesRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskSeriesDto' }
+        '204': { description: "The write committed but the caller may not read it back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/series/{seriesId}/pause:
+    post:
+      tags: [tasks]
+      summary: Pause a recurring task
+      description: |
+        Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The paused series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskSeriesDto' }
+        '204': { description: "The write committed but the caller may not read it back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/tasks/series/{seriesId}/resume:
+    post:
+      tags: [tasks]
+      summary: Resume a recurring task from the current business day
+      description: |
+        Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
+      parameters:
+        - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The resumed series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskSeriesDto' }
+        '204': { description: "The write committed but the caller may not read it back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/tasks/work-items/{workItemId}/complete:
     post:
@@ -13514,7 +13918,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CreditHoldProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '422': { description: "`licence_missing` or `licence_expired` — the order has Schedule H/H1 goods and the customer has no drug licence on record, or only expired ones (PBI-26). Otherwise validation. Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`licence_missing` or `licence_expired` — the order has Schedule H, H1 or X goods and the customer has no drug licence on record, or only expired ones (PBI-26). Otherwise validation. Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/orders/orders/{orderId}/pack:
     post:
@@ -15115,7 +15519,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -16512,6 +16916,337 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveBalanceRegisterResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/people/daily-reports/today:
+    get:
+      tags: [people]
+      summary: The caller's business day and report
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReportTodayDto' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/daily-reports:
+    get:
+      tags: [people]
+      summary: Daily reports (cursor-paginated)
+      x-list-key: people.daily_reports
+      description: |
+        `box`: `mine` (default) is the caller's own, `all` is the caller's read scope, `to_review` is the
+        submitted ones the caller may decide.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: sort, in: query, required: false, schema: { allOf: [{ $ref: '#/components/schemas/ListSort' }, { enum: ['date:desc', 'date:asc', 'submitted:desc'] }], default: 'date:desc' } }
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, all, to_review] } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [draft, submitted, approved, returned] } }
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListReportsResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [people]
+      summary: Start the caller's report of a day
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateReportRequest' } } }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedReportResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'report_date_out_of_range, validation_failed' }
+  /api/v1/people/daily-reports/{dailyReportId}:
+    get:
+      tags: [people]
+      summary: One daily report
+      parameters:
+        - { name: dailyReportId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DailyReportDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [people]
+      summary: Replace the text of the caller's draft or returned report
+      parameters:
+        - { name: dailyReportId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EditReportRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DailyReportDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'validation_failed' }
+  /api/v1/people/daily-reports/{dailyReportId}/submit:
+    post:
+      tags: [people]
+      summary: Submit the caller's report and freeze the day's figures
+      parameters:
+        - { name: dailyReportId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DailyReportDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '503': { description: 'counts_unavailable' }
+  /api/v1/people/daily-reports/{dailyReportId}/approve:
+    post:
+      tags: [people]
+      summary: Approve a submitted report of another member
+      description: |
+        `403 self_decision` on the own report.
+      parameters:
+        - { name: dailyReportId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionCommentRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DailyReportDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'validation_failed' }
+  /api/v1/people/daily-reports/{dailyReportId}/return:
+    post:
+      tags: [people]
+      summary: Return a submitted report with a comment
+      description: |
+        `403 self_decision` on the own report.
+      parameters:
+        - { name: dailyReportId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionCommentRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DailyReportDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'validation_failed' }
+  /api/v1/people/reviews:
+    get:
+      tags: [people]
+      summary: Monthly reviews (cursor-paginated)
+      x-list-key: people.reviews
+      description: |
+        `box`: `mine` (default) is the caller's own shared reviews, `team` is the read scope without the caller. A draft is listed only for its reviewer.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: sort, in: query, required: false, schema: { allOf: [{ $ref: '#/components/schemas/ListSort' }, { enum: ['period:desc'] }], default: 'period:desc' } }
+        - { name: box, in: query, required: false, schema: { type: string, enum: [mine, team] } }
+        - { name: month, in: query, required: false, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [draft, shared, acknowledged] } }
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListReviewsResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [people]
+      summary: Start a member's review of a month
+      description: |
+        `403 self_decision` on the own month; `404 member_not_found` out of reach.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateReviewRequest' } } }
+      responses:
+        '201': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedReviewResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'period_in_future, validation_failed' }
+  /api/v1/people/reviews/board:
+    get:
+      tags: [people]
+      summary: Members and their review of one month (cursor-paginated)
+      description: |
+        Another reviewer's draft shows `state: draft` without `review_id` or `rating`.
+      x-list-key: people.review_board
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: sort, in: query, required: false, schema: { allOf: [{ $ref: '#/components/schemas/ListSort' }, { enum: ['name:asc', 'state:asc'] }], default: 'name:asc' } }
+        - { name: month, in: query, required: true, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [none, draft, shared, acknowledged] } }
+        - { name: department, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewBoardResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/reviews/{reviewId}:
+    get:
+      tags: [people]
+      summary: One review
+      description: |
+        The member sees it once shared, without `manager_note`. A draft is 404 to everyone but its reviewer.
+      parameters:
+        - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [people]
+      summary: Change a review's content
+      description: |
+        Only its reviewer (403 `not_reviewer`; another's draft is 404).
+      parameters:
+        - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReviewContentRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'validation_failed' }
+  /api/v1/people/reviews/{reviewId}/share:
+    post:
+      tags: [people]
+      summary: Share a review with its member
+      description: |
+        Only its reviewer (403 `not_reviewer`; another's draft is 404).
+      parameters:
+        - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/reviews/{reviewId}/acknowledge:
+    post:
+      tags: [people]
+      summary: Acknowledge the caller's own shared review
+      parameters:
+        - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecisionCommentRequest' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '422': { description: 'validation_failed' }
+  /api/v1/people/month-summary:
+    get:
+      tags: [people]
+      summary: "One member's month: attendance, reports and work figures"
+      parameters:
+        - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: month, in: query, required: true, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewMonthSummaryDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/people/team-today:
+    get:
+      tags: [people]
+      summary: The team's day (cursor-paginated)
+      x-list-key: people.team_today
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: sort, in: query, required: false, schema: { allOf: [{ $ref: '#/components/schemas/ListSort' }, { enum: ['name:asc', 'started:asc', 'calls:desc', 'overdue:desc'] }], default: 'name:asc' } }
+        - { name: date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: status, in: query, required: false, schema: { type: string } }
+        - { name: department, in: query, required: false, schema: { type: string } }
+        - { name: manager, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TeamTodayResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -19336,7 +20071,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '413': { description: "`file_too_large`: the picture, or its PNG copy, is over 1 MB", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed`: `errors.purpose` is `invalid`; `errors.file` is `required`, `unsupported_type`, `too_many_pixels` or `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.purpose` is `invalid` or `use_employee_document_upload`; `errors.file` is `required`, `unsupported_type`, `too_many_pixels` or `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/files/employee-documents:
+    post:
+      tags: [documents]
+      summary: Upload an employee document
+      description: |
+        Keeps one employee document for `POST /api/v1/users/{userId}/documents` to attach. `file` is a PDF,
+        PNG or JPEG of at most 5 MB (5,242,880 bytes). A PDF is kept as sent; a picture (at most 8000 px a
+        side) is re-encoded as PNG. The files routes do not serve it: it is downloaded through the employee's
+        export route. Requires `identity.users.employment.manage`. The body may be 5 MB plus 64 KB of
+        multipart envelope.
+      x-required-permissions: [identity.users.employment.manage]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: The new file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '413': { description: "`file_too_large`: the file, or a picture's PNG copy, is over 5 MB", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.file` is `required`, `unsupported_type`, `too_many_pixels` or `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -20179,9 +20951,27 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    EmployeeDocument:
+      type: object
+      required: [id, kind, title, content_type, size_bytes, uploaded_by, uploaded_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [id_proof, address_proof, pan, offer_letter, other] }
+        title: { type: string }
+        content_type: { type: string, enum: [application/pdf, image/png, image/jpeg] }
+        size_bytes: { type: integer, format: int64 }
+        uploaded_by:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string, description: "membership id; empty for LeadKart staff" }
+            name: { type: string }
+        uploaded_at: { type: string, format: date-time }
+        archived_at: { type: string, format: date-time }
+        archive_reason: { type: string }
     WorkdayPolicyDto:
       type: object
-      required: [version, work_start_minute, late_grace_minutes, half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, leave_year_start_month]
+      required: [version, work_start_minute, late_grace_minutes, half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, leave_year_start_month, report_mode, report_due_minute]
       properties:
         version: { type: integer, format: int64 }
         work_start_minute: { type: integer }
@@ -20191,6 +20981,8 @@ components:
         weekly_off_weekdays: { type: array, items: { type: integer } }
         saturday_off_weeks: { type: array, items: { type: integer } }
         leave_year_start_month: { type: integer, minimum: 1, maximum: 12 }
+        report_mode: { type: string, enum: [off, optional, required] }
+        report_due_minute: { type: integer, minimum: 0, maximum: 1439 }
         updated_at: { type: string, format: date-time }
     PatchWorkdayPolicyRequest:
       type: object
@@ -20204,6 +20996,8 @@ components:
         weekly_off_weekdays: { type: array, items: { type: integer } }
         saturday_off_weeks: { type: array, items: { type: integer } }
         leave_year_start_month: { type: integer, minimum: 1, maximum: 12 }
+        report_mode: { type: string, enum: [off, optional, required] }
+        report_due_minute: { type: integer, minimum: 0, maximum: 1439 }
     HolidayDto:
       type: object
       required: [id, on_date, name, kind, active]
@@ -20317,6 +21111,216 @@ components:
           properties:
             corrections: { type: array, items: { $ref: '#/components/schemas/CorrectionDto' } }
             sign_ins: { type: array, items: { $ref: '#/components/schemas/SignInDto' } }
+    PeopleDayCounts:
+      type: object
+      required: [calls, calls_connected, leads_touched, leads_converted, follow_ups_due, follow_ups_on_time, follow_ups_late, follow_ups_missed, open_overdue_follow_ups, quotations, orders, orders_paise, collected_paise, tasks_completed]
+      properties:
+        calls: { type: integer, format: int64 }
+        calls_connected: { type: integer, format: int64 }
+        leads_touched: { type: integer, format: int64 }
+        leads_converted: { type: integer, format: int64 }
+        follow_ups_due: { type: integer, format: int64 }
+        follow_ups_on_time: { type: integer, format: int64 }
+        follow_ups_late: { type: integer, format: int64 }
+        follow_ups_missed: { type: integer, format: int64 }
+        open_overdue_follow_ups: { type: integer, format: int64 }
+        quotations: { type: integer, format: int64 }
+        orders: { type: integer, format: int64 }
+        orders_paise: { type: integer, format: int64 }
+        collected_paise: { type: integer, format: int64 }
+        tasks_completed: { type: integer, format: int64 }
+    ReportDecisionDto:
+      type: object
+      required: [outcome, comment, by, by_name, at]
+      properties:
+        outcome: { type: string }
+        comment: { type: string }
+        by: { type: string, format: uuid }
+        by_name: { type: string }
+        at: { type: string, format: date-time }
+    DailyReportDto:
+      type: object
+      required: [id, membership_id, member_name, business_date, notes, plan, state, counts, reviews, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: string, format: uuid }
+        member_name: { type: string }
+        business_date: { type: string, format: date }
+        notes: { type: string }
+        plan: { type: string }
+        state: { type: string }
+        submitted_at: { type: string, format: date-time, nullable: true }
+        counts: { nullable: true, allOf: [{ $ref: '#/components/schemas/PeopleDayCounts' }] }
+        counts_unavailable: { type: boolean }
+        reviews: { type: array, items: { $ref: '#/components/schemas/ReportDecisionDto' } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ReportTodayDto:
+      type: object
+      required: [business_date, report_mode, report, counts]
+      properties:
+        business_date: { type: string, format: date }
+        report_mode: { type: string }
+        due_at: { type: string, format: date-time, nullable: true }
+        report: { nullable: true, allOf: [{ $ref: '#/components/schemas/DailyReportDto' }] }
+        counts: { nullable: true, allOf: [{ $ref: '#/components/schemas/PeopleDayCounts' }] }
+        counts_unavailable: { type: boolean }
+    CreateReportRequest:
+      type: object
+      required: [date]
+      properties:
+        date: { type: string, format: date }
+        notes: { type: string }
+        plan: { type: string }
+    EditReportRequest:
+      type: object
+      properties:
+        notes: { type: string }
+        plan: { type: string }
+    DecisionCommentRequest:
+      type: object
+      properties:
+        comment: { type: string }
+    CreatedReportResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    ListReportsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DailyReportDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    ReviewDto:
+      type: object
+      required: [id, membership_id, member_name, month, reviewer_membership_id, reviewer_name, rating, strengths, improvements, goals, state, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        membership_id: { type: string, format: uuid }
+        member_name: { type: string }
+        month: { type: string }
+        reviewer_membership_id: { type: string, format: uuid }
+        reviewer_name: { type: string }
+        rating: { type: integer, nullable: true }
+        strengths: { type: string }
+        improvements: { type: string }
+        goals: { type: string }
+        manager_note: { type: string }
+        state: { type: string }
+        shared_at: { type: string, format: date-time, nullable: true }
+        amended_at: { type: string, format: date-time, nullable: true }
+        acknowledged_at: { type: string, format: date-time, nullable: true }
+        acknowledgement_comment: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ReviewContentRequest:
+      type: object
+      properties:
+        rating: { type: integer, nullable: true }
+        strengths: { type: string }
+        improvements: { type: string }
+        goals: { type: string }
+        manager_note: { type: string }
+    CreateReviewRequest:
+      type: object
+      required: [member, month]
+      properties:
+        member: { type: string, format: uuid }
+        month: { type: string }
+        rating: { type: integer, nullable: true }
+        strengths: { type: string }
+        improvements: { type: string }
+        goals: { type: string }
+        manager_note: { type: string }
+    CreatedReviewResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    ListReviewsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ReviewDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    ReviewBoardRowDto:
+      type: object
+      required: [member, state]
+      properties:
+        member: { $ref: '#/components/schemas/RegisterMemberDto' }
+        state: { type: string }
+        review_id: { type: string, format: uuid }
+        rating: { type: integer, nullable: true }
+    ReviewBoardResponse:
+      type: object
+      required: [month, items, has_more]
+      properties:
+        month: { type: string }
+        items: { type: array, items: { $ref: '#/components/schemas/ReviewBoardRowDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    ReportTallyDto:
+      type: object
+      required: [submitted, approved, returned, missing]
+      properties:
+        submitted: { type: integer }
+        approved: { type: integer }
+        returned: { type: integer }
+        missing: { type: integer }
+    ReviewMonthSummaryDto:
+      type: object
+      required: [month, attendance, reports, counts]
+      properties:
+        month: { type: string }
+        attendance: { $ref: '#/components/schemas/MonthTotalsDto' }
+        reports: { $ref: '#/components/schemas/ReportTallyDto' }
+        counts: { nullable: true, allOf: [{ $ref: '#/components/schemas/PeopleDayCounts' }] }
+        counts_unavailable: { type: boolean }
+    TeamSummaryDto:
+      type: object
+      required: [working, not_started, on_leave, late, absent, reports_to_review, leave_to_decide, corrections_to_decide, tasks_to_review]
+      properties:
+        working: { type: integer }
+        not_started: { type: integer }
+        on_leave: { type: integer }
+        late: { type: integer }
+        absent: { type: integer }
+        reports_to_review: { type: integer, format: int64 }
+        leave_to_decide: { type: integer, format: int64 }
+        corrections_to_decide: { type: integer, format: int64 }
+        tasks_to_review: { type: integer, format: int64 }
+    TeamTasksDto:
+      type: object
+      required: [open, overdue, in_review]
+      properties:
+        open: { type: integer }
+        overdue: { type: integer }
+        in_review: { type: integer }
+    TeamRowDto:
+      type: object
+      required: [member, status, worked_minutes, counts, tasks]
+      properties:
+        member: { $ref: '#/components/schemas/RegisterMemberDto' }
+        status: { type: string }
+        started_at: { type: string, format: date-time, nullable: true }
+        ended_at: { type: string, format: date-time, nullable: true }
+        worked_minutes: { type: integer }
+        report_state: { type: string }
+        counts: { nullable: true, allOf: [{ $ref: '#/components/schemas/PeopleDayCounts' }] }
+        tasks: { $ref: '#/components/schemas/TeamTasksDto' }
+    TeamTodayResponse:
+      type: object
+      required: [date, summary, items, has_more]
+      properties:
+        date: { type: string, format: date }
+        summary: { $ref: '#/components/schemas/TeamSummaryDto' }
+        items: { type: array, items: { $ref: '#/components/schemas/TeamRowDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+        counts_unavailable: { type: boolean }
     RegisterMemberDto:
       type: object
       required: [id, name, designation, department]
@@ -20329,6 +21333,7 @@ components:
       type: object
       required: [member, status, late_minutes, worked_minutes]
       properties:
+        report_state: { type: string }
         member: { $ref: '#/components/schemas/RegisterMemberDto' }
         status: { type: string, enum: [present, late, half_day, absent, on_leave, half_day_leave, holiday, weekly_off, working, not_started, not_ended, not_joined, left] }
         started_at: { type: string, format: date-time }
@@ -20365,6 +21370,16 @@ components:
       properties:
         member: { $ref: '#/components/schemas/RegisterMemberDto' }
         days: { type: array, items: { $ref: '#/components/schemas/MonthDayDto' } }
+        present: { type: integer }
+        late: { type: integer }
+        half_days: { type: integer }
+        absent: { type: integer }
+        leave_days: { type: number }
+        worked_minutes: { type: integer }
+    MonthTotalsDto:
+      type: object
+      required: [present, late, half_days, absent, leave_days, worked_minutes]
+      properties:
         present: { type: integer }
         late: { type: integer }
         half_days: { type: integer }
@@ -25111,7 +26126,7 @@ components:
         tenant_id:                 { type: string, format: uuid }
         type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
-        state:                     { type: string, enum: [pending, in_progress, completed, overdue, cancelled] }
+        state:                     { type: string, enum: [pending, in_progress, in_review, completed, overdue, cancelled] }
         title:                     { type: string }
         description:               { type: string }
         assigned_to_membership_id: { type: string, format: uuid }
@@ -25127,6 +26142,10 @@ components:
         source_entity_id:          { type: string }
         created_at:                { type: string, format: date-time }
         created_by_membership_id:  { type: string, format: uuid }
+        review_required:           { type: boolean }
+        reviewer_membership_id:    { type: string, format: uuid }
+        remind_before_minutes:     { type: integer, enum: [15, 60, 1440], description: 'Absent for no reminder.' }
+        series_id:                 { type: string, format: uuid, description: 'The recurring task that raised this one.' }
 
     ListWorkItemsResponse:
       type: object
@@ -25150,6 +26169,95 @@ components:
         assigned_to_membership_id: { type: string, format: uuid }
         batch_id:                  { type: string, format: uuid }
         due_at:                    { type: string, format: date-time }
+        review_required:           { type: boolean }
+        reviewer_membership_id:    { type: string, format: uuid, description: 'Defaults to the caller, or to the assignee''s manager for a task given to oneself; else 422 reviewer_required. Never the assignee (403 self_decision).' }
+        remind_before_minutes:     { type: integer, enum: [0, 15, 60, 1440], description: 'Manual and custom tasks with no lead only (422 remind_not_allowed).' }
+
+    SubmitWorkItemRequest:
+      type: object
+      properties:
+        note: { type: string, maxLength: 1000 }
+
+    ReviewDecisionRequest:
+      type: object
+      properties:
+        comment: { type: string, maxLength: 1000 }
+
+    WorkItemReviewDto:
+      type: object
+      required: [decision, by_membership_id, at]
+      properties:
+        decision:         { type: string, enum: [submitted, approved, returned] }
+        by_membership_id: { type: string, format: uuid }
+        comment:          { type: string }
+        at:               { type: string, format: date-time }
+
+    ListWorkItemReviewsResponse:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WorkItemReviewDto' } }
+
+    TaskRecurrenceDto:
+      type: object
+      required: [kind]
+      properties:
+        kind:      { type: string, enum: [daily, weekly, monthly] }
+        weekdays:  { type: array, items: { type: integer, minimum: 0, maximum: 6 }, description: 'Weekly only; 0 is Sunday.' }
+        month_day: { type: integer, minimum: 1, maximum: 31, description: 'Monthly only; past the month end, its last day.' }
+
+    TaskSeriesRequest:
+      type: object
+      properties:
+        title:                     { type: string, minLength: 1, maxLength: 200 }
+        description:               { type: string }
+        type:                      { type: string, enum: [manual, custom] }
+        priority:                  { type: string, enum: [low, medium, high, urgent] }
+        assigned_to_membership_id: { type: string, format: uuid }
+        review_required:           { type: boolean }
+        reviewer_membership_id:    { type: string, format: uuid }
+        recurrence:                { $ref: '#/components/schemas/TaskRecurrenceDto' }
+        due_minute:                { type: integer, minimum: 0, maximum: 1439, description: 'Minutes after the business day starts.' }
+        starts_on:                 { type: string, format: date }
+        ends_on:                   { type: string, description: 'YYYY-MM-DD; empty for no end.' }
+
+    TaskSeriesDto:
+      type: object
+      required: [series_id, title, type, priority, assigned_to_membership_id, review_required, recurrence, due_minute, starts_on, next_on, active, created_by_membership_id, created_at]
+      properties:
+        series_id:                 { type: string, format: uuid }
+        title:                     { type: string, minLength: 1, maxLength: 200 }
+        description:               { type: string }
+        type:                      { type: string, enum: [manual, custom] }
+        priority:                  { type: string, enum: [low, medium, high, urgent] }
+        assigned_to_membership_id: { type: string, format: uuid }
+        review_required:           { type: boolean }
+        reviewer_membership_id:    { type: string, format: uuid }
+        recurrence:                { $ref: '#/components/schemas/TaskRecurrenceDto' }
+        due_minute:                { type: integer, minimum: 0, maximum: 1439, description: 'Minutes after the business day starts.' }
+        starts_on:                 { type: string, format: date }
+        ends_on:                   { type: string, description: 'YYYY-MM-DD; empty for no end.' }
+        next_on:                   { type: string, format: date }
+        active:                    { type: boolean }
+        created_by_membership_id:  { type: string, format: uuid }
+        created_at:                { type: string, format: date-time }
+        paused_at:                 { type: string, format: date-time }
+        paused_by_membership_id:   { type: string, format: uuid }
+
+    CreateTaskSeriesResponse:
+      type: object
+      required: [series_id]
+      properties:
+        series_id: { type: string, format: uuid }
+
+    ListTaskSeriesResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/TaskSeriesDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, enum: ['next:asc', 'title:asc'] }
 
     CreateWorkItemResponse:
       type: object
@@ -25680,7 +26788,7 @@ components:
       type: object
       required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
-        licence_warning:  { type: string, enum: [none, expired, expiring_soon, unknown_expiry, missing], description: 'PBI-26: the drug licence standing of the customer, on the single read and every write answer of a quotation with Schedule H/H1 goods; absent otherwise. `missing` and `expired` refuse the order confirm.' }
+        licence_warning:  { type: string, enum: [none, expired, expiring_soon, unknown_expiry, missing], description: 'PBI-26: the drug licence standing of the customer, on the single read and every write answer of a quotation with Schedule H, H1 or X goods; absent otherwise. `missing` and `expired` refuse the order confirm.' }
         subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (PUR-I26: GST by head, see `place_of_supply`)' }
         tax_paise:         { type: integer, format: int64, description: 'cgst + sgst + igst' }
         grand_total_paise: { type: integer, format: int64, description: 'subtotal + tax + round-off' }
@@ -25889,9 +26997,21 @@ components:
                           type: array
                           maxItems: 3
                           items: { $ref: '#/components/schemas/HomePeekRow' }
+            workday:
+              type: object
+              description: 'Every Home, `people.attendance.record`. The caller''s own day: `state` as on `GET /people/attendance/today`, `report_mode` off, optional or required, and `report_state` once a report exists for today.'
+              required: [state, worked_minutes, late, report_mode]
+              properties:
+                state: { type: string }
+                started_at: { type: string, format: date-time }
+                ended_at: { type: string, format: date-time }
+                worked_minutes: { type: integer }
+                late: { type: boolean }
+                report_state: { type: string }
+                report_mode: { type: string, enum: ['off', optional, required] }
             today:
               type: object
-              description: 'All four Homes. The rows come **most urgent first**, a fixed order (the same facts always give the same list): rows flagged `overdue` or `expired` first (red: already past), then the at-risk ones (`late`, `over_24h`, `expiring`), then rows with no flag that carry an `amount_paise` (cheques to deposit, bounced cheques), then the rest; inside a tier the larger `amount_paise` first, and on equal amounts the order the Home lists its kinds in. `count` is how many rows there are, all of them returned: the web shows the first five and opens the rest in a sheet. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `discount_requests`, `write_off_requests` (the approver queue, one row per kind of request, each counting only its own kind; `subject.ref` is the quotation or order number), `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`, `targets_to_set` (`orders.targets.manage`, from day 25 of the month: the members in the caller''s scope with no target for next month; `id` is the kind), `cheques_to_deposit`, `cheque_notices_due`, `cheques_bounced`); `subject.items` is how many there are. `cheques_bounced` (Owner Home, `orders.payments.read`): the open bounced cheque with the latest date, `subject.items` how many bounced cheques are open and `amount_paise` what they add up to; no flag (a count is neutral). A cheque stale (more than three months past its date) is not counted in `cheques_to_deposit`, a settled bounce is not open, and a notice whose 30 days have run out is not in `cheque_notices_due`. `overdue_to_collect` / `reminders_to_send` leave out an invoice that cheques in hand or at the bank already cover. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` (Owner and Accounts Homes, `orders.payments.read`): the in-hand cheque that has waited longest since its date and how many are due to deposit (`amount_paise` is their total); `flag` is `late` (amber) once its date is more than 2 days past and `overdue` (red) within 7 days of going stale (three months from its date). `cheque_notices_due`: the bounced cheque whose Section 138 demand notice has waited longest and how many wait; `subject.days` is the days left to send it (negative once the 30 days after the bank''s return memo have passed), `flag` `late` within 5 days and `overdue` once past.'
+              description: 'All four Homes. The rows come **most urgent first**, a fixed order (the same facts always give the same list): rows flagged `overdue` or `expired` first (red: already past), then the at-risk ones (`late`, `over_24h`, `expiring`), then rows with no flag that carry an `amount_paise` (cheques to deposit, bounced cheques), then the rest; inside a tier the larger `amount_paise` first, and on equal amounts the order the Home lists its kinds in. `count` is how many rows there are, all of them returned: the web shows the first five and opens the rest in a sheet. One row per kind the caller may see and that has something to do (`follow_ups_to_call`, `orders_to_pack`, `parcels_need_note` (consignment notes waiting to be sent), `overdue_to_collect`, `batch_expiring`, `permission_requests`, `discount_requests`, `write_off_requests` (the approver queue, one row per kind of request, each counting only its own kind; `subject.ref` is the quotation or order number), `late_deliveries`, `orders_wait_for_invoice`, `batches_held`, `invoices_to_raise`, `reminders_to_send`, `targets_to_set` (`orders.targets.manage`, from day 25 of the month: the members in the caller''s scope with no target for next month; `id` is the kind), `cheques_to_deposit`, `cheque_notices_due`, `cheques_bounced`); `subject.items` is how many there are. `cheques_bounced` (Owner Home, `orders.payments.read`): the open bounced cheque with the latest date, `subject.items` how many bounced cheques are open and `amount_paise` what they add up to; no flag (a count is neutral). A cheque stale (more than three months past its date) is not counted in `cheques_to_deposit`, a settled bounce is not open, and a notice whose 30 days have run out is not in `cheque_notices_due`. `overdue_to_collect` / `reminders_to_send` leave out an invoice that cheques in hand or at the bank already cover. `parcels_need_note` and `late_deliveries` are counted inside the caller''s orders lead scope. `cheques_to_deposit` (Owner and Accounts Homes, `orders.payments.read`): the in-hand cheque that has waited longest since its date and how many are due to deposit (`amount_paise` is their total); `flag` is `late` (amber) once its date is more than 2 days past and `overdue` (red) within 7 days of going stale (three months from its date). `cheque_notices_due`: the bounced cheque whose Section 138 demand notice has waited longest and how many wait; `subject.days` is the days left to send it (negative once the 30 days after the bank''s return memo have passed), `flag` `late` within 5 days and `overdue` once past. Every Home also carries what waits on the caller''s decision, only when there is something, with `subject.items` how many, ranked with the at-risk rows: `leave_requests_to_decide` (`people.leave.approve` or `approve_all`), `attendance_corrections_to_decide` (`people.attendance.manage` or `manage_all`), `daily_reports_to_review` (`people.reports.review` or `read_all`) and `tasks_to_review` (`tasks.work_items.read`).'
               required: [items, count]
               properties:
                 items: { type: array, items: { $ref: '#/components/schemas/HomeRow' } }
@@ -27739,7 +28859,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }
@@ -27771,7 +28891,7 @@ components:
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan, export] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan, export, leave_request, attendance_correction, daily_report, performance_review, my_day] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }

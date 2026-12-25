@@ -130,15 +130,12 @@ tasks:
     desc: Integration tests on the permanent test server (docker/compose.testdb.yml; requires Docker)
     env:
       LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
-    # Packages run in parallel (Go's default -p = GOMAXPROCS). This was -p 1
-    # while each package started its own Postgres container, so one container
-    # boot was serviced at a time on Docker Desktop. Every package now shares
+    # Packages run in parallel (Go's default -p = GOMAXPROCS): every package shares
     # the permanent server (internal/common/pgtest), which is built for
     # concurrent binaries: template builds serialize on an advisory lock and
     # the server's max_connections=1000 covers the pools of the packages in
     # flight. A shared DB is also why the whole run is not one -p.
     cmds:
-      - task: test:prune
       - task: testdb:up
       - go test -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
 
@@ -171,7 +168,6 @@ tasks:
     cmds:
       # No -race: CI's shards carry it (ci:test:int:shard), the local box has no
       # gcc, and the race pass has its own target (ci:race).
-      - task: test:prune
       - task: testdb:up
       - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
 
@@ -224,7 +220,7 @@ tasks:
       - go test -count=1 -tags=integration -timeout=15m {{.ARGS}} {{.PKG}}
 
   test:int:compile:
-    desc: 'Compile-only check for //go:build integration files. Catches broken integration tests without spinning testcontainers; runs in pre-push gate per ADR 0049 (Wave 7 surfaced an integration-tagged build failure that local `task ci` missed).'
+    desc: 'Compile-only check for //go:build integration files. Catches broken integration tests without a database; runs in pre-push gate per ADR 0049 (Wave 7 surfaced an integration-tagged build failure that local `task ci` missed).'
     cmds:
       - go build -tags=integration ./...
       # vet under the integration tag too — surfaces tagged-file mistakes
@@ -240,20 +236,15 @@ tasks:
       - go test -count=1 -tags=integration -timeout=10m -p 1 ./cmd/bootstrap/...
 
   testdb:up:
-    desc: 'Start the permanent Postgres test server (lk-testdb, 127.0.0.1:5433) and wait until it is healthy. It stays up between runs; integration tests use it unless LK_TEST_DATABASE_URL names another.'
+    desc: 'Start the permanent test services (Postgres lk-testdb on 127.0.0.1:5433, MinIO, Gotenberg) and wait until they are healthy. They stay up between runs; integration tests use it unless LK_TEST_DATABASE_URL names another.'
     cmds:
       - docker compose -f {{.TESTDB_COMPOSE_FILE}} up -d --wait
 
   testdb:reset:
-    desc: 'Wipe the permanent Postgres test server (templates and clones) and start it empty. Not while a test run is using it.'
+    desc: 'Wipe the permanent test services (templates, clones, objects) and start them empty. Not while a test run is using it.'
     cmds:
       - docker compose -f {{.TESTDB_COMPOSE_FILE}} down -v
       - task: testdb:up
-
-  test:prune:
-    desc: 'Remove STOPPED testcontainers containers (label org.testcontainers=true) left by an integration run whose process died while Docker went down, so neither TestMain nor the Ryuk reaper removed them. Never touches a running container (a live test run is safe) or the compose stack (unlabelled).'
-    cmds:
-      - docker container prune --force --filter label=org.testcontainers=true
 
   test:smoke:
     desc: Container-level smoke against running compose stack (requires `docker:up:full`)

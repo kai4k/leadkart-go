@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
+// arch-test:no-timeout-needed — every call uses t.Context() against a database of its own on the permanent test server.
 // arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put rows under the
 // constraints, the guards and the privileges under test, and the plan gate reads the shipped body of
 // orders.customer_credit_to_apply_paise from the catalogue to plan it.
@@ -30,13 +30,12 @@ const (
 // the migrations so the grants and the _kept revokes reach it.
 func receiptsDB(t *testing.T) (context.Context, *sql.DB, *pgx.Conn) {
 	t.Helper()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	return t.Context(), db, appRoleConn(t, dsn)
 }
@@ -710,13 +709,12 @@ func TestOrdersCreditToApply_SumsReceiptsAndCredits(t *testing.T) {
 // read fixes the company and the customer; no Seq Scan, no Sort. No hints, no enable_* switch.
 func TestOrdersCreditToApply_ReadsThePartialIndexes(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, dsn)

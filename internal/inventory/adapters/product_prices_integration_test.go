@@ -2,19 +2,21 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:no-synctest — a real Postgres can't be virtualised by synctest.
 // owner and plans the SHIPPED statement text (read out of the sqlc file); the repositories insert one
 // aggregate at a time.
 
 package adapters_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -68,6 +70,29 @@ func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
 	require.Equal(t, "3004", p.HSN, "PUR-I26: the sales line carries the product's HSN")
 	require.Zero(t, got[byID[bare.String()]].MrpPaise, "no batch that can ship: no MRP")
 	require.False(t, got[byID[inactive.String()]].Active)
+}
+
+// Orders asks for prices from inside its own transaction (a confirm holds row locks): the read runs on that
+// connection, so a pool with none to spare still answers.
+func TestProductPrices_JoinsTheCallersTransaction(t *testing.T) {
+	t.Parallel()
+	r := newStockRig(t)
+	id := r.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 1000})
+	cfg := repoFixture(t).Config()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	tx := pg.NewTransactor(pool)
+	reader := adapters.NewProductReader(pool, tx)
+	ctx, cancel := context.WithTimeout(tenancy.WithID(t.Context(), r.tid), 10*time.Second)
+	defer cancel()
+
+	require.NoError(t, tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		got, err := reader.ProductPrices(ctx, r.tid, []string{id.String()}, fixedNow)
+		require.Len(t, got, 1)
+		return err
+	}))
 }
 
 // The price read is one indexed read per quote line under a custom and a generic plan, whatever the

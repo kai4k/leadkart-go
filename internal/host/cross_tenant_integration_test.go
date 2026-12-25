@@ -1,11 +1,10 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — newHTTPFixture → startWiredPostgresForHTTP uses
-// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
-// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context() (auto-canceled on test end).
 
 // Cross-tenant + platform-gate end-to-end tests for the post-A.3 HTTP
-// surface. Wires the FULL Identity Application against testcontainers
+// surface. Wires the FULL Identity Application against a real
 // Postgres + the real ServeMux via httptest, then exercises the
 // security-critical paths that pure-unit tests cannot prove:
 //
@@ -18,10 +17,7 @@
 //   - Impersonation session lifecycle + reason-too-short rejection.
 //   - Stats endpoint reflects real DB state.
 //
-// Pattern follows http_flow_integration_test's testcontainers fixture
-// + httptest.Server. One Postgres container per test (testcontainers-
-// go default — fast enough at ~3s per fixture; isolation > shared-
-// container speedup at this volume).
+// Each test gets its own database on the permanent test server.
 
 package host_test
 

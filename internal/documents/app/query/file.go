@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
 )
 
-// FileView is one uploaded image's metadata.
+// FileView is one uploaded file's metadata.
 type FileView struct {
 	ID          file.ID
 	Purpose     file.Purpose
@@ -26,7 +26,7 @@ type FileView struct {
 
 func viewOf(f *file.File) FileView {
 	return FileView{
-		ID: f.ID(), Purpose: f.Purpose(), ContentType: file.ContentType, SizeBytes: f.SizeBytes(),
+		ID: f.ID(), Purpose: f.Purpose(), ContentType: f.ContentType(), SizeBytes: f.SizeBytes(),
 		Width: f.Width(), Height: f.Height(), SHA256: hex.EncodeToString(f.SHA256()), CreatedAt: f.CreatedAt(),
 	}
 }
@@ -70,8 +70,10 @@ type FileInfoQuery struct {
 
 // FileInfo is the answer; Found is false when the company has no such file.
 type FileInfo struct {
-	Purpose string
-	Found   bool
+	Purpose     string
+	ContentType string
+	SizeBytes   int64
+	Found       bool
 }
 
 // FileInfoHandler answers [FileInfo].
@@ -94,5 +96,5 @@ func (h FileInfoHandler) Handle(ctx context.Context, q FileInfoQuery) (FileInfo,
 	if err != nil {
 		return FileInfo{}, fmt.Errorf("file info: %w", err)
 	}
-	return FileInfo{Purpose: string(f.Purpose()), Found: true}, nil
+	return FileInfo{Purpose: string(f.Purpose()), ContentType: f.ContentType(), SizeBytes: f.SizeBytes(), Found: true}, nil
 }

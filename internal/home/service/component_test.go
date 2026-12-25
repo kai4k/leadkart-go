@@ -225,7 +225,7 @@ func serve(t *testing.T) (*neighbours, func(token, path string, headers ...strin
 	}
 	n := &neighbours{}
 	application := service.NewApplication(service.Neighbours{
-		Orders: n, Leads: n, Companies: n, Assigned: n, Dispatch: n, Inventory: n, Reminders: n, Identity: n, Targets: n, Team: n,
+		Orders: n, Leads: n, Companies: n, Assigned: n, Dispatch: n, Inventory: n, Reminders: n, Identity: n, Targets: n, Team: n, People: n, Tasks: n,
 		PermissionRequests: noPermissionRequests{}, OrderApprovals: noOrderApprovals{}, EmailChanges: noEmailChanges{},
 		ProductGaps:           gaps{completeness.KindProduct, completeness.KindBatch},
 		SupplierGaps:          gaps{completeness.KindSupplier},
@@ -356,3 +356,13 @@ func TestComponent_DataCompleteness_AnswersEveryModulesCountsInOrder_ForStaffIns
 	status, _ = get("rep", "/api/v1/data-completeness")
 	require.Equal(t, http.StatusForbidden, status)
 }
+
+func (*neighbours) Workday(context.Context, tenancy.ID, string) (homefacts.Workday, error) {
+	return homefacts.Workday{State: "not_started", ReportMode: "optional"}, nil
+}
+
+func (*neighbours) PendingDecisions(context.Context, tenancy.ID) (homefacts.PeopleDecisions, error) {
+	return homefacts.PeopleDecisions{}, nil
+}
+
+func (*neighbours) ToReview(context.Context, tenancy.ID, string) (int64, error) { return 0, nil }

@@ -37,12 +37,13 @@ import (
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/tasks/ports"
 	"github.com/leadkart/leadkart-go/internal/tasks/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/tasks/service"
 )
 
-var sharedPG *pgtest.Container //nolint:gochecknoglobals // testcontainers pattern, one per test binary
+var sharedPG *pgtest.Container //nolint:gochecknoglobals // one per test binary
 
 func TestMain(m *testing.M) {
 	// the host's registry seals the list specs before it serves (ADR 0089)
@@ -81,6 +82,10 @@ func (freshStamps) IsFresh(context.Context, string, string, string) (bool, bool,
 // company is the neighbours' answers: who is still in the company and who may work tasks.
 type company map[string]bool
 
+func (company) ManagerOf(context.Context, tenancy.ID, string) (string, error) {
+	return "", nil
+}
+
 func (c company) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, m string) (bool, error) {
 	return c[m], nil
 }
@@ -106,28 +111,37 @@ func newWorld(t *testing.T) *world {
 	w := &world{pool: sharedPG.Pool(t), tid: uuid.New(), owner: uuid.NewString(), rep: uuid.NewString(), gone: uuid.NewString()}
 	tx := pg.NewTransactor(w.pool)
 	members := company{w.owner: true, w.rep: true}
-	n := service.Neighbours{Members: members, Team: members, Perms: members}
+	n := service.Neighbours{Members: members, Team: members, Perms: members, Offsets: indiaOffset{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	p := permission.IdentityPermissions.Tasks.WorkItems
 	tokens := fakeTokens{"owner": {
 		RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
 		TenantID:         w.tid.String(), TenantSlug: "acme", MembershipID: w.owner, SecurityStamp: "stamp", FamilyID: "f",
 		Permissions: []string{p.Read, p.Manage, p.Reassign, p.ReadAll},
+	}, "rep": {
+		RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
+		TenantID:         w.tid.String(), TenantSlug: "acme", MembershipID: w.rep, SecurityStamp: "stamp", FamilyID: "f",
+		Permissions: []string{p.Read, p.Manage},
 	}}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, log, service.NewApplication(w.pool, tx, n, time.Now), tokens, freshStamps{})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	w.url = srv.URL
-	w.handlers = service.NewEventHandlers(w.pool, tx, service.NewMemberHandover(w.pool, tx, n), log)
+	w.handlers = service.NewEventHandlers(w.pool, tx, service.NewMemberHandover(w.pool, tx, n), members, log)
 	return w
 }
 
 func (w *world) call(t *testing.T, method, path, body string, want int) map[string]any {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, w.url+"/api/v1/tasks/work-items"+path, strings.NewReader(body))
+	return w.callAs(t, "owner", method, "/work-items"+path, body, want)
+}
+
+func (w *world) callAs(t *testing.T, token, method, path, body string, want int) map[string]any {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, w.url+"/api/v1/tasks"+path, strings.NewReader(body))
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer owner")
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -216,3 +230,52 @@ func TestTasks_ALeaversTasksMoveToTheReceiver(t *testing.T) {
 	})
 	require.Equal(t, w.owner, w.call(t, http.MethodGet, "/"+id, "", http.StatusOK)["assigned_to_membership_id"])
 }
+
+func TestTasks_ReviewSubmitReturnSubmitApproveReplays(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.call(t, http.MethodPost, "", `{"type":"manual","title":"Count stock","assigned_to_membership_id":"`+w.rep+`","due_at":"2027-03-10T06:30:00Z","review_required":true}`, http.StatusCreated)["work_item_id"].(string)
+	item := "/work-items/" + id
+	require.Equal(t, "review_required", w.callAs(t, "rep", http.MethodPost, item+"/complete", "", http.StatusConflict)["error"])
+
+	w.callAs(t, "rep", http.MethodPost, item+"/submit", `{"note":"done"}`, http.StatusOK)
+	w.callAs(t, "rep", http.MethodPost, item+"/submit", `{}`, http.StatusOK) // replay
+	require.Len(t, w.tasks(t, "box=to_review"), 1)
+	w.callAs(t, "owner", http.MethodPost, item+"/return", `{}`, http.StatusUnprocessableEntity)
+	w.callAs(t, "owner", http.MethodPost, item+"/return", `{"comment":"add the batch number"}`, http.StatusOK)
+	require.Empty(t, w.tasks(t, "box=to_review"))
+
+	w.callAs(t, "rep", http.MethodPost, item+"/submit", `{}`, http.StatusOK)
+	got := w.callAs(t, "owner", http.MethodPost, item+"/approve", `{}`, http.StatusOK)
+	require.Equal(t, "completed", got["state"])
+	require.Equal(t, "not_in_review", w.callAs(t, "owner", http.MethodPost, item+"/approve", `{}`, http.StatusConflict)["error"])
+	require.Len(t, w.callAs(t, "owner", http.MethodGet, item+"/reviews", "", http.StatusOK)["items"], 4)
+}
+
+func TestTasks_SeriesCreatePauseResumeAndOccurrenceReplays(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	body := `{"title":"Count stock","type":"manual","assigned_to_membership_id":"` + w.rep + `","recurrence":{"kind":"daily"},"due_minute":600,"starts_on":"2020-01-01"}`
+	id := w.callAs(t, "owner", http.MethodPost, "/series", body, http.StatusCreated)["series_id"].(string)
+	series := "/series/" + id
+	require.Equal(t, false, w.callAs(t, "owner", http.MethodPost, series+"/pause", "", http.StatusOK)["active"])
+	require.Equal(t, true, w.callAs(t, "owner", http.MethodPost, series+"/resume", "", http.StatusOK)["active"])
+	require.Equal(t, "Count shelves", w.callAs(t, "owner", http.MethodPatch, series, `{"title":"Count shelves"}`, http.StatusOK)["title"])
+	require.Len(t, w.callAs(t, "owner", http.MethodGet, "/series?sort=title:asc", "", http.StatusOK)["items"], 1)
+
+	occurred := &tasksevents.TaskSeriesOccurredV1{
+		SeriesID: uuid.MustParse(id), TenantIDClaim: w.tid, OccurrenceDate: "2027-03-10", DueAtUTC: time.Date(2027, 3, 10, 4, 30, 0, 0, time.UTC),
+		Title: "Count shelves", Type: "manual", Priority: "medium",
+		AssignedToMembershipID: uuid.MustParse(w.rep), AssignedByMembershipID: uuid.MustParse(w.owner),
+	}
+	w.deliver(t, subscribers.HandlerSeriesOccurred, occurred)
+	w.deliver(t, subscribers.HandlerSeriesOccurred, occurred)
+	raised := w.tasks(t, "open=true")
+	require.Len(t, raised, 1)
+	require.Equal(t, id, raised[0]["series_id"])
+}
+
+// indiaOffset is the business-day bridge's default.
+type indiaOffset struct{}
+
+func (indiaOffset) OffsetMinutes(context.Context, tenancy.ID) (int, error) { return 330, nil }

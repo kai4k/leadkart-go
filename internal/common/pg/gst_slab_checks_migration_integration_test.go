@@ -25,7 +25,7 @@ const gstSlabChecksMigration = 20261130080007
 // the Up runs again.
 func TestMigration_GSTRateColumnsTakeOnlyTheSlabs(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

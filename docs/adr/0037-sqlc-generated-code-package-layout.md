@@ -93,7 +93,7 @@ This pattern applies to every module that adopts sqlc going forward — Platform
 
 2. **Generated code in a top-level `internal/dbsqlc/` package shared across modules.** Rejected. Violates ADR 0001 (modular monolith — each module owns its schema; no cross-module DB types). Each module's `db` subpackage is private to that module's adapter.
 
-3. **`emit_interface: true` to expose `Querier` interface for test doubles.** Rejected. The hand-written repository is itself the test seam — domain tests use fakes that satisfy `domain.Repository`, integration tests hit a real testcontainers Postgres. Adding a third indirection between repo and `*Queries` doesn't pay rent.
+3. **`emit_interface: true` to expose `Querier` interface for test doubles.** Rejected. The hand-written repository is itself the test seam — domain tests use fakes that satisfy `domain.Repository`, integration tests hit a real Postgres. Adding a third indirection between repo and `*Queries` doesn't pay rent.
 
 4. **Generated code under `internal/identity/adapters/sql/` to mirror the queries directory** (which already lives at `internal/identity/adapters/sql/`). Rejected. Confusing — `sql/` already means "the .sql input files for sqlc"; reusing it for output would conflate input and output. `db/` is unambiguous and matches Brandur's `dbsqlc` convention (shortened since the `db/` is already nested under `adapters/`).
 

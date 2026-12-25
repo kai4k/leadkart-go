@@ -24,7 +24,7 @@ const (
 // the version and state it follows; its Down restores the contact columns and refuses while a mark is stored.
 func TestMigration_DoNotContactRegisterMovesTheMarkToTheNumber(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

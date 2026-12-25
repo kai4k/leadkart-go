@@ -147,10 +147,14 @@ func (s *FactsSubscriber) ReminderRescheduled(ctx context.Context, e *crmevents.
 		At: e.ToDueAt, MemberID: id(e.By), RefID: id(e.ReminderID), Amount: e.OccurredAtUTC.UnixMicro()})
 }
 
-// TaskCompleted records a task done.
+// TaskCompleted records a task done, for the assignee when a reviewer completed it.
 func (s *FactsSubscriber) TaskCompleted(ctx context.Context, e *tasksevents.WorkItemCompletedV1) error {
+	member := e.CreditedMembershipID
+	if member == uuid.Nil {
+		member = e.ActorID
+	}
 	return s.save(ctx, e.TenantIDClaim, activity.Fact{Kind: activity.KindTaskDone, Key: e.WorkItemID.String(), At: e.OccurredAtUTC,
-		MemberID: id(e.ActorID), RefID: id(e.WorkItemID)})
+		MemberID: id(member), RefID: id(e.WorkItemID)})
 }
 
 // QuotationCreated records a quotation.

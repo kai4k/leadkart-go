@@ -20,16 +20,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/domain/signin"
 )
 
-// manageReach is whom the caller may mark and decide for.
-func manageReach(ctx context.Context, a app.Application) (leadscope.Reach, error) {
-	p := permission.IdentityPermissions.People.Attendance
-	return authn.ResolveReach(ctx, a.Queries.Team, authn.ReachPerms{Company: p.ManageAll, Team: p.Manage})
-}
-
 // covered answers which of the members the caller may mark or decide for; an id that is no member of
 // the company is never covered.
 func covered(ctx context.Context, a app.Application, tid tenancy.ID, members []string) ([]string, error) {
-	reach, err := manageReach(ctx, a)
+	p := permission.IdentityPermissions.People.Attendance
+	return coveredBy(ctx, a, tid, members, authn.ReachPerms{Company: p.ManageAll, Team: p.Manage})
+}
+
+// coveredBy is covered for any decision tier; never the caller.
+func coveredBy(ctx context.Context, a app.Application, tid tenancy.ID, members []string, perms authn.ReachPerms) ([]string, error) {
+	reach, err := authn.ResolveReach(ctx, a.Queries.Team, perms)
 	out := []string{}
 	if err != nil || !reach.Any() {
 		return out, err
@@ -253,10 +253,15 @@ func mayReadCorrection(w http.ResponseWriter, r *http.Request, log *slog.Logger,
 	return false
 }
 
-// readable is the members the caller's read scope covers; nil means everyone.
+// readable is the members the caller's attendance read scope covers; nil means everyone.
 func readable(ctx context.Context, a app.Application) ([]string, error) {
 	p := permission.IdentityPermissions.People.Attendance
-	scope, err := authn.ResolveLeadScope(ctx, a.Queries.Team, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+	return scoped(ctx, a, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+}
+
+// scoped is the members a read scope covers; nil means everyone.
+func scoped(ctx context.Context, a app.Application, perms leadscope.Perms) ([]string, error) {
+	scope, err := authn.ResolveLeadScope(ctx, a.Queries.Team, perms)
 	if err != nil {
 		return nil, err
 	}

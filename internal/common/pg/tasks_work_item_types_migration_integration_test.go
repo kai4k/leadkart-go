@@ -2,7 +2,7 @@
 
 // arch-test:raw-sql-reason — goose migration test: seeds a work item of a retired type and reads the
 // constraint from the catalog around a migration that must refuse, which no typed helper does.
-// arch-test:no-synctest — the migration runs against a real Postgres container; the test waits for its lock request on the database, which synctest cannot virtualise.
+// arch-test:no-synctest — the migration runs against a real Postgres; the test waits for its lock request on the database, which synctest cannot virtualise.
 package pg_test
 
 import (
@@ -27,7 +27,7 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 	for _, retired := range []string{"callback_reminder", "reorder_reminder"} {
 		t.Run(retired, func(t *testing.T) {
 			t.Parallel()
-			dsn := startPostgres(t)
+			dsn := emptyDatabase(t)
 			db, err := sql.Open("pgx", dsn)
 			if err != nil {
 				t.Fatalf("open: %v", err)
@@ -82,7 +82,7 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 // and end on the bare constraint error of the ADD.)
 func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

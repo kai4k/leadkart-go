@@ -35,7 +35,7 @@ import (
 )
 
 // platformHTTP wires the Identity Application AND the Platform
-// Application against the same testcontainers Postgres.
+// Application against the same Postgres.
 type PlatformHTTP struct {
 	URL    string
 	Pool   *pgxpool.Pool
