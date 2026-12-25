@@ -10,7 +10,7 @@ import (
 // Review G2c N7: the dead-letter replay job is registered with the worker (a river
 // worker for its kind) AND scheduled (a periodic job). Either one missing and every
 // timed-out dead letter waits for a person. The composition root is read, as
-// cmd/api/argon_gate_wiring_test.go reads its own.
+// internal/identity/service/argon_gate_wiring_test.go reads its own.
 func TestWiring_TheDeadLetterReplayJobIsRegisteredAndScheduled(t *testing.T) {
 	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
