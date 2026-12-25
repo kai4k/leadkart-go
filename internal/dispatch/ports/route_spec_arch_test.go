@@ -36,6 +36,11 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extract code routes: %v", err)
 	}
+	reportRoutes, err := extractCodeRoutes("reports_http.go")
+	if err != nil {
+		t.Fatalf("extract report routes: %v", err)
+	}
+	codeRoutes = append(codeRoutes, reportRoutes...)
 	specRoutes, err := extractSpecRoutes(specPath)
 	if err != nil {
 		t.Fatalf("extract spec routes: %v", err)

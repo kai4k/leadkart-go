@@ -43,6 +43,9 @@ type Application struct {
 
 	// EwayRule tells the note's read how its company treats a missing e-way bill.
 	EwayRule command.EwayRuleReader
+
+	// BusinessDay dates a report's file in the company's civil time.
+	BusinessDay query.BusinessDayReader
 }
 
 // Commands aggregates all Dispatch command handlers.
@@ -62,4 +65,6 @@ type Queries struct {
 	GetConsignmentNoteByOrder query.GetConsignmentNoteByOrderHandler
 	// ListConsignmentNotes is the keyset list of notes under the orders' lead scope (C-3).
 	ListConsignmentNotes query.ListConsignmentNotesPageHandler
+	// DispatchRegister is the dispatch register report (PBI-35).
+	DispatchRegister query.DispatchRegisterHandler
 }

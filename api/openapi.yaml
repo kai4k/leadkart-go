@@ -8746,6 +8746,72 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/dispatch/reports/dispatch-registers:
+    get:
+      x-list-key: reports.dispatch-registers
+      tags: [Dispatch]
+      summary: Dispatch register
+      x-required-permissions: [reports.dispatch.view, dispatch.consignment_notes.read]
+      description: |
+        One row per consignment note created in the period (company business days), within the caller's orders lead scope. `late` is a note that arrived after its expected day, or has not arrived and that day has passed. Withdrawn notes are listed without boxes and weight, so they stay out of the totals.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: carrier, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] } }
+        - { name: late_only, in: query, required: false, schema: { type: boolean } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['created:asc', 'created:desc', 'order_number:asc', 'order_number:desc', 'customer:asc', 'customer:desc', 'city:asc', 'city:desc', 'carrier:asc', 'carrier:desc', 'docket:asc', 'docket:desc', 'boxes:asc', 'boxes:desc', 'weight_grams:asc', 'weight_grams:desc', 'packed:asc', 'packed:desc', 'dispatched:asc', 'dispatched:desc', 'expected:asc', 'expected:desc', 'delivered:asc', 'delivered:desc', 'days_in_transit:asc', 'days_in_transit:desc', 'late:asc', 'late:desc', 'status:asc', 'status:desc'] }
+            default: 'created:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [carrier, customer, status] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/dispatch/reports/dispatch-registers/export:
+    post:
+      tags: [Dispatch]
+      summary: Export Dispatch register
+      x-required-permissions: [reports.dispatch.view, reports.dispatch.export, dispatch.consignment_notes.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: carrier, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] } }
+        - { name: late_only, in: query, required: false, schema: { type: boolean } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [carrier, customer, status] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/dispatch/consignment-notes:
     post:
       tags: [dispatch]

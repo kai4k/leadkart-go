@@ -111,7 +111,7 @@ func NewServer(
 	inventoryports.AddRoutes(mux, log, inventoryAppInstance, verifier, validator, exporter, asks)
 	crmports.AddRoutes(mux, log, crmApp, verifier, validator, exporter, asks)
 	tasksports.AddRoutes(mux, log, tasksApp, verifier, validator)
-	dispatchports.AddRoutes(mux, log, dispatchApp, verifier, validator)
+	dispatchports.AddRoutes(mux, log, dispatchApp, verifier, validator, exporter, asks)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator, exporter, asks)

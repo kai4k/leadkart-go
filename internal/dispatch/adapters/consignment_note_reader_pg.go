@@ -260,3 +260,42 @@ func docketFits(ctx context.Context, q *db.Queries, b noteBounds) error {
 	}
 	return nil
 }
+
+var _ query.RegisterReader = (*ConsignmentNoteReader)(nil)
+
+// RegisterNotes satisfies [query.RegisterReader].
+func (r *ConsignmentNoteReader) RegisterNotes(ctx context.Context, tenantID tenancy.ID, f query.RegisterFilter) ([]query.RegisterNote, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("dispatch register: parse tenant id: %w", err)
+	}
+	leadIDs, err := leadIDsParam(f.Leads)
+	if err != nil {
+		return nil, fmt.Errorf("dispatch register: %w", err)
+	}
+	var out []query.RegisterNote
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListDispatchRegister(ctx, db.ListDispatchRegisterParams{
+			TenantID: pgconv.PgUUID(tid), CreatedFrom: pgconv.PgRequiredTimestamp(f.From), CreatedBefore: pgconv.PgRequiredTimestamp(f.Before),
+			Restricted: f.Leads.Restricted, LeadIds: leadIDs, Carrier: f.Carrier, Status: f.Status, LateOnly: f.LateOnly,
+			Now: pgconv.PgRequiredTimestamp(f.Now), RowLimit: int32(f.Limit), //nolint:gosec // the report's row cap + 1
+		})
+		if err != nil {
+			return err
+		}
+		for _, n := range rows {
+			out = append(out, query.RegisterNote{
+				ID: uuid.UUID(n.ID.Bytes).String(), OrderID: uuid.UUID(n.OrderID.Bytes).String(),
+				CustomerLeadID: uuid.UUID(n.CustomerLeadID.Bytes).String(), Status: n.Status, Carrier: n.CarrierName,
+				Docket: n.DocketNumber, Boxes: int(n.BoxCount), WeightGrams: n.WeightGrams, CreatedAt: n.CreatedAt.Time,
+				PackedAt: pgconv.TimePtrFromPg(n.PackedAt), DispatchedAt: pgconv.TimePtrFromPg(n.DispatchedAt),
+				DeliveredAt: pgconv.TimePtrFromPg(n.DeliveredAt), ExpectedAt: pgconv.TimePtrFromPg(n.ExpectedDeliveryAt),
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("dispatch register: %w", err)
+	}
+	return out, nil
+}
