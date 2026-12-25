@@ -179,7 +179,6 @@ func validateCaptchaKeyUnshared(cfg AppConfig, key string) error {
 	others := []secret{
 		{"JWT.SigningKey", cfg.JWT.SigningKey},
 		{"Identity.LockoutKey", cfg.Identity.LockoutKey},
-		{"ObjectStore.SecretAccessKey", cfg.ObjectStore.SecretAccessKey},
 	}
 	for i, p := range cfg.JWT.PreviousKeys {
 		others = append(others, secret{fmt.Sprintf("JWT.PreviousKeys[%d].SigningKey", i), p.SigningKey})
@@ -321,48 +320,13 @@ func validateRefresh(r RefreshConfig) error {
 	return nil
 }
 
-// MinRetentionYears is the least Object Lock period production accepts for documents.
-const MinRetentionYears = 8
-
 // maxShareLinkDays is the longest a share link may live.
 const maxShareLinkDays = 30
 
-// validateDocuments gates the object store and the renderer (ADR 0091), which both binaries use.
+// validateDocuments gates the share links (ADR 0091).
 func validateDocuments(cfg AppConfig) error {
-	if err := validateWeakSecret(cfg.ObjectStore.SecretAccessKey, "ObjectStore.SecretAccessKey"); err != nil {
-		return err
-	}
-	if cfg.Documents.RenderTimeout <= 0 {
-		return fmt.Errorf("config: documents.render_timeout must be positive (got %v)", cfg.Documents.RenderTimeout)
-	}
 	if d := cfg.Documents.ShareLinkDefaultDays; d < 1 || d > maxShareLinkDays {
 		return fmt.Errorf("config: documents.share_link_default_days must be in [1,%d] (got %d)", maxShareLinkDays, d)
-	}
-	if !cfg.ProductionLike() {
-		return nil
-	}
-	s := cfg.ObjectStore
-	for _, f := range []struct{ name, value string }{
-		{"object_store.endpoint", s.Endpoint},
-		{"object_store.region", s.Region},
-		{"object_store.bucket", s.Bucket},
-		{"object_store.exports_bucket", s.ExportsBucket},
-		{"object_store.access_key_id", s.AccessKeyID},
-		{"object_store.secret_access_key", s.SecretAccessKey},
-		{"documents.gotenberg_url", cfg.Documents.GotenbergURL},
-	} {
-		if strings.TrimSpace(f.value) == "" {
-			return fmt.Errorf("config: %s is required in staging and production", f.name)
-		}
-	}
-	if s.ExportsBucket == s.Bucket {
-		return errors.New("config: object_store.exports_bucket must differ from object_store.bucket, whose objects cannot be deleted")
-	}
-	if !s.UseTLS {
-		return errors.New("config: object_store.use_tls must be true in staging and production")
-	}
-	if s.RetentionYears < MinRetentionYears {
-		return fmt.Errorf("config: object_store.retention_years must be at least %d in staging and production (got %d)", MinRetentionYears, s.RetentionYears)
 	}
 	return nil
 }

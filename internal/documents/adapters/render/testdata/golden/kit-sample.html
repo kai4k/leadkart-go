@@ -2,12 +2,54 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tax Invoice INV/26-27/1</title>
-<link rel="stylesheet" href="a4.css">
+<style>@page { size: A4; margin: 12mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; } }
+
+* { box-sizing: border-box; }
+body { margin: 0; font: 9.5pt/1.35 "Noto Sans", "DejaVu Sans", sans-serif; color: #111; }
+h1 { font-size: 14pt; margin: 0; }
+h2 { font-size: 9.5pt; margin: 0 0 2pt; text-transform: uppercase; }
+img { max-width: 100%; }
+.copy + .copy { break-before: page; }
+.running { display: flex; justify-content: space-between; gap: 10pt; font-size: 8pt; margin-bottom: 4pt; }
+@media screen { body { max-width: 210mm; margin: 12mm auto; padding: 0 4mm; } .copy + .copy { margin-top: 24mm; } }
+@media screen { .hint { font: 10pt sans-serif; color: #555; } }
+@media print { .hint { display: none; } }
+
+.letterhead { display: flex; gap: 10pt; border-bottom: 1pt solid #111; padding-bottom: 6pt; margin-bottom: 8pt; }
+.logo { max-height: 60pt; max-width: 120pt; object-fit: contain; }
+.parties { display: flex; gap: 12pt; margin-bottom: 8pt; }
+.parties > * { flex: 1; }
+.party .name { font-weight: 700; }
+
+table { width: 100%; border-collapse: collapse; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { border: 0.5pt solid #666; padding: 2pt 3pt; text-align: left; vertical-align: top; }
+.num { text-align: right; white-space: nowrap; }
+
+.lines, .tax { margin-bottom: 8pt; font-size: 8.5pt; }
+.totals { break-inside: avoid; margin-bottom: 8pt; }
+.totals table { width: 50%; margin-left: auto; }
+.totals .grand { font-weight: 700; }
+.words { margin-top: 3pt; font-weight: 700; }
+.payment { display: flex; justify-content: space-between; break-inside: avoid; margin-bottom: 8pt; }
+.qr { width: 80pt; height: 80pt; }
+.terms { font-size: 8pt; margin-bottom: 8pt; }
+.signature { break-inside: avoid; margin-left: auto; width: max-content; text-align: center; }
+.signature img { max-height: 45pt; max-width: 140pt; }
+.facts { margin-bottom: 8pt; }
+.band { border: 1.5pt solid #111; text-align: center; font-size: 16pt; font-weight: 700; text-transform: uppercase; margin-bottom: 8pt; }
+.signature .rule { border-top: 0.5pt solid #111; margin-top: 40pt; padding: 2pt 20pt 0; }
+</style>
 </head>
 <body>
+<p class="hint">To print or save as a PDF, use your browser's Print.</p>
+<article class="copy">
+<div class="running"><span>Acme Pharma</span><span>Tax Invoice INV/26-27/1</span><span>Original for recipient</span></div>
 <header class="letterhead">
-<img class="logo" src="logo.png" alt="">
+<img class="logo" src="file:logo-id" alt="">
 <div>
 <h1>Acme Pharma Private Limited</h1>
 <div>12 Industrial Area</div>
@@ -120,7 +162,7 @@
 <div>HDFC Bank, A/c 123456</div>
 <div>UPI: acme@hdfc</div>
 </div>
-<img class="qr" src="upi-qr.png" alt="UPI QR code">
+<img class="qr" src="data:image/png;base64,cXI=" alt="UPI QR code">
 </section>
 <section class="terms">
 <div>Goods once sold are not taken back.</div>
@@ -129,10 +171,144 @@
 </section>
 <section class="signature">
 <div>For Acme Pharma Private Limited</div>
-<img src="signature.png" alt="">
+<img src="file:signature-id" alt="">
 <div>R. Sharma</div>
 <div>Authorised signatory</div>
 </section>
 
+<div class="running">This is a computer-generated document.</div>
+</article>
+<article class="copy">
+<div class="running"><span>Acme Pharma</span><span>Tax Invoice INV/26-27/1</span><span>Duplicate for supplier</span></div>
+<header class="letterhead">
+<img class="logo" src="file:logo-id" alt="">
+<div>
+<h1>Acme Pharma Private Limited</h1>
+<div>12 Industrial Area</div>
+<div>Baddi 173205</div>
+<div>State: Himachal Pradesh (02)</div>
+<div>GSTIN: 02AAACA1234A1Z5</div>
+<div>PAN: AAACA1234A</div>
+<div>Drug licence 20B, 21B: HP-123 (valid to 31 Mar 2029)</div>
+<div>Phone: 9800000000</div>
+<div>Email: accounts@acme.example</div>
+
+</div>
+</header>
+<div class="parties">
+<section class="party">
+<h2>Bill to</h2>
+<div class="name">City Medicos</div>
+
+<div>Main Bazaar</div>
+<div>State: Himachal Pradesh (02)</div>
+<div>GSTIN: 02BBBCB1234B1Z5</div>
+
+
+
+
+</section>
+<section class="party">
+<h2>Ship to</h2>
+<div class="name">City Medicos godown</div>
+<div>Attn: Meena</div>
+
+
+
+
+<div>Phone: 9811111111</div>
+
+</section>
+</div>
+<table class="lines">
+<thead>
+<tr><th>#</th><th>Item</th><th>HSN</th><th>Batch</th><th>Exp.</th><th class="num">Qty</th><th class="num">MRP</th><th class="num">Rate</th><th class="num">Disc.</th><th class="num">GST</th><th class="num">Taxable</th><th class="num">Amount</th></tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Paracetamol 500</td>
+<td>3004</td>
+<td><div>B1</div><div>B2</div></td>
+<td><div>03/27</div><div>08/27</div></td>
+<td class="num">10 PAC</td>
+<td class="num">₹0.00</td>
+<td class="num">₹120.00</td>
+<td class="num">0%</td>
+<td class="num">12%</td>
+<td class="num">₹1,200.00</td>
+<td class="num">₹1,344.00</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Cetirizine</td>
+<td>3004</td>
+<td></td>
+<td></td>
+<td class="num">5 PAC</td>
+<td class="num">₹0.00</td>
+<td class="num">₹40.00</td>
+<td class="num">2.5%</td>
+<td class="num">12%</td>
+<td class="num">₹195.00</td>
+<td class="num">₹218.40</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Syrup</td>
+<td>3004</td>
+<td></td>
+<td></td>
+<td class="num">2 BTL</td>
+<td class="num">₹0.00</td>
+<td class="num">₹60.00</td>
+<td class="num">0%</td>
+<td class="num">18%</td>
+<td class="num">₹120.00</td>
+<td class="num">₹141.60</td>
+</tr>
+</tbody>
+</table>
+<table class="tax">
+<thead>
+<tr><th>HSN</th><th class="num">Rate</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Tax</th></tr>
+</thead>
+<tbody>
+<tr><td>3004</td><td class="num">12%</td><td class="num">₹1,395.00</td><td class="num">₹83.70</td><td class="num">₹83.70</td><td class="num">₹0.00</td><td class="num">₹167.40</td></tr>
+<tr><td>3004</td><td class="num">18%</td><td class="num">₹120.00</td><td class="num">₹10.80</td><td class="num">₹10.80</td><td class="num">₹0.00</td><td class="num">₹21.60</td></tr>
+</tbody>
+</table>
+<section class="totals">
+<table>
+<tr><th>Subtotal</th><td class="num">₹1,515.00</td></tr>
+<tr><th>CGST</th><td class="num">₹94.50</td></tr>
+<tr><th>SGST</th><td class="num">₹94.50</td></tr>
+
+
+<tr class="grand"><th>Total</th><td class="num">₹1,704.00</td></tr>
+</table>
+<div class="words">Rupees One Thousand Seven Hundred Four Only</div>
+</section>
+<section class="payment">
+<div>
+<div>HDFC Bank, A/c 123456</div>
+<div>UPI: acme@hdfc</div>
+</div>
+<img class="qr" src="data:image/png;base64,cXI=" alt="UPI QR code">
+</section>
+<section class="terms">
+<div>Goods once sold are not taken back.</div>
+<div>Particulars are true.</div>
+<div>Subject to Solan jurisdiction.</div>
+</section>
+<section class="signature">
+<div>For Acme Pharma Private Limited</div>
+<img src="file:signature-id" alt="">
+<div>R. Sharma</div>
+<div>Authorised signatory</div>
+</section>
+
+<div class="running">This is a computer-generated document.</div>
+</article>
 </body>
 </html>

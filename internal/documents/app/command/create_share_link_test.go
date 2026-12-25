@@ -9,13 +9,9 @@ import (
 	"time"
 )
 
-type noStore struct{}
-
-func (noStore) Put(context.Context, string, []byte, string) error { return nil }
-
 func TestUploadFile_WaitsForADecodeSlot(t *testing.T) {
 	t.Parallel()
-	h := NewUploadFileHandler(filetest.NewFakeRepository(), noStore{}, time.Now, func() file.ID { return "f" })
+	h := NewUploadFileHandler(filetest.NewFakeRepository(), time.Now, func() file.ID { return "f" })
 	for range cap(h.decodes) {
 		h.decodes <- struct{}{}
 	}

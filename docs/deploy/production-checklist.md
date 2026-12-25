@@ -128,14 +128,9 @@ their inbox, and the deciders of a request in theirs.
   against staging before launch, with the runbook's own commands.
 
 ## Before the deploy
-- [ ] **Documents bucket (ADR 0091).** An S3 bucket in an Indian region, created with Object Lock enabled, default retention in compliance mode of at
-    least 8 years, versioning on and server-side encryption on. The application's key may only `s3:PutObject`, `s3:GetObject`,
-    `s3:GetObjectLockConfiguration` and `s3:GetBucketObjectLockConfiguration` on it. Set `LEADKART_OBJECT_STORE__*` for both `api` and `worker`
-    (`docker/.env.example` lists them). In production both refuse to start when the retention is missing or shorter. Compliance retention cannot be
-    shortened afterwards, so try the setup in a staging bucket with no default retention first.
-- [ ] **Exports bucket (ADR 0094).** A second bucket in the same region, **without** Object Lock or versioning, server-side encryption on, and a
-    lifecycle rule that expires objects after 1 day. The same key may `s3:PutObject` and `s3:GetObject` on it. Set
-    `LEADKART_OBJECT_STORE__EXPORTS_BUCKET` for both `api` and `worker`.
+- [ ] **Files live in the database (ADR 0097).** Uploaded pictures, printed documents and export files are
+    rows in Postgres: the database backup is their only copy, and its size grows with them. There is no object
+    store and no PDF renderer to run.
 
 
 1. **Deploy order: `migrate`, then the worker, then the api.** `compose.prod.yml`

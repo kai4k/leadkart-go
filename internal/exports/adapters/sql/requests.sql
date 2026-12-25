@@ -6,7 +6,7 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('membership_id')::text, 0
 
 -- name: ListPendingByMember :many
 SELECT tenant_id, id, membership_id, route, name, format, query, claims, status, row_count, file_name,
-       object_key, created_at, ready_at
+       created_at, ready_at
 FROM   exports.requests
 WHERE  tenant_id     = sqlc.arg('tenant_id')
 AND    membership_id = sqlc.arg('membership_id')
@@ -22,14 +22,14 @@ INSERT INTO exports.requests (
 
 -- name: GetRequest :one
 SELECT tenant_id, id, membership_id, route, name, format, query, claims, status, row_count, file_name,
-       object_key, created_at, ready_at
+       created_at, ready_at
 FROM   exports.requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
 -- name: GetRequestForUpdate :one
 SELECT tenant_id, id, membership_id, route, name, format, query, claims, status, row_count, file_name,
-       object_key, created_at, ready_at
+       created_at, ready_at
 FROM   exports.requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
@@ -40,7 +40,6 @@ UPDATE exports.requests
 SET    status     = sqlc.arg('status'),
        row_count  = sqlc.arg('row_count'),
        file_name  = sqlc.arg('file_name'),
-       object_key = sqlc.arg('object_key'),
        ready_at   = sqlc.narg('ready_at')
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    id         = sqlc.arg('id');
@@ -49,6 +48,25 @@ AND    id         = sqlc.arg('id');
 SELECT DISTINCT tenant_id
 FROM   exports.requests
 WHERE  created_at < sqlc.arg('before');
+
+-- name: SetRequestFile :exec
+UPDATE exports.requests
+SET    content   = sqlc.arg('content')
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id');
+
+-- name: GetRequestFile :one
+SELECT content
+FROM   exports.requests
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id');
+
+-- name: ClearFilesReadyBefore :exec
+UPDATE exports.requests
+SET    content   = NULL
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    ready_at  < sqlc.arg('ready_before')
+AND    content IS NOT NULL;
 
 -- name: DeleteRequestsBefore :exec
 DELETE FROM exports.requests

@@ -1,5 +1,5 @@
 // wire_exports.go — the worker side of the exports module (ADR 0094): the build of each asked export
-// and the daily purge of old requests.
+// and the hourly purge of old files and requests.
 package main
 
 import (
@@ -7,9 +7,7 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
@@ -26,15 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
-// wireExportStore builds the exports bucket's store; with no object store configured, uploads fail.
-func wireExportStore(cfg config.ObjectStoreConfig) (exportsjobs.FilePutter, error) {
-	if cfg.Endpoint == "" {
-		return objectstore.Unconfigured{}, nil
-	}
-	cfg.Bucket = cfg.ExportsBucket
-	return objectstore.NewS3(cfg)
-}
-
 func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	builds := exportsadapters.NewBuildEnqueuer()
 	returns := purchasequery.NewItc04Handler(purchaseadapters.JobWorkReader{Reader: purchaseadapters.NewReader(deps.Pool, deps.Tx)},
@@ -44,12 +33,7 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		return moduleWiring{}, fmt.Errorf("seal list specs: %w", err)
 	}
 	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
-	documents, err := workerDocuments(deps)
-	if err != nil {
-		return moduleWiring{}, err
-	}
-	// the reports' exporter also prints PDF
-	reports := tablehttp.NewExporter(deps.Log, deps.Now).WithPrinter(bridges.ReportPrinter(documents.Queries.RenderUnarchived))
+	reports := tablehttp.NewExporter(deps.Log, deps.Now)
 	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
 		ordersports.ExportBuilders(reports, lists, deps.Log)...)
 	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)
@@ -59,7 +43,7 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
 	files = append(files, purchaseports.ExportBuilders(reports,
 		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
-	module := exportsservice.NewWorker(deps.Tx, deps.ExportFiles, builds, exportsbuilders.From(files...), deps.Now, deps.Log)
+	module := exportsservice.NewWorker(deps.Tx, builds, exportsbuilders.From(files...), deps.Now, deps.Log)
 	if err := river.AddWorkerSafely(workers, module.Build); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export build worker: %w", err)
 	}

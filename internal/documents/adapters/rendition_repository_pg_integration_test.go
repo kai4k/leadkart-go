@@ -10,8 +10,6 @@ package adapters_test
 
 import (
 	"context"
-	"io"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -37,7 +35,7 @@ func TestRenditionRepository_RoundTripAndFirstWins(t *testing.T) {
 	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	key := rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 3, Variant: rendition.VariantShare, ParamsKey: "a..b"}
 	build := func() *rendition.Rendition {
-		r, err := rendition.New(rendition.ID(uuid.NewString()), tid, key, "INV/1", 2, []byte("%PDF"), 4, rendition.TriggerRequested,
+		r, err := rendition.New(rendition.ID(uuid.NewString()), tid, key, "INV/1", 2, []byte("<p>"), rendition.TriggerRequested,
 			rendition.Author{MembershipID: memberid.ID(uuid.NewString())}, time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC))
 		require.NoError(t, err)
 		return r
@@ -52,7 +50,6 @@ func TestRenditionRepository_RoundTripAndFirstWins(t *testing.T) {
 	byID, err := repo.GetByID(t.Context(), tid, first.ID())
 	require.NoError(t, err)
 	assert.Equal(t, first, byID)
-
 	_, err = repo.GetByKey(t.Context(), other, key)
 	require.ErrorIs(t, err, rendition.ErrNotFound)
 	_, err = repo.GetByID(t.Context(), other, first.ID())
@@ -72,34 +69,12 @@ func (raceWorld) Load(context.Context, printdoc.LoadQuery) (printdoc.Document, e
 func (raceWorld) CopyLabels(context.Context, tenancy.ID, kind.Slug) ([]string, error) {
 	return nil, nil
 }
-func (raceWorld) Render(string, printdoc.Picturer, string) (printdoc.Page, error) {
-	return printdoc.Page{}, nil
-}
 
-// Convert waits for the other print, so both miss the archive before either records.
-func (w raceWorld) Convert(context.Context, printdoc.Page) ([]byte, error) {
+// Render waits for the other print, so both miss the archive before either records.
+func (w raceWorld) Render(string, printdoc.Picturer, []string) ([]byte, error) {
 	w.arrived.Done()
 	w.arrived.Wait()
 	return []byte(uuid.NewString()), nil
-}
-func (raceWorld) Merge(context.Context, [][]byte) ([]byte, error) { return nil, nil }
-
-type sharedObjects struct {
-	mu    sync.Mutex
-	bytes map[string]string
-}
-
-func (s *sharedObjects) Put(_ context.Context, key string, body []byte, _ string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.bytes[key] = string(body)
-	return nil
-}
-
-func (s *sharedObjects) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return io.NopCloser(strings.NewReader(s.bytes[key])), int64(len(s.bytes[key])), nil
 }
 
 func TestRender_TwoRacersShareOneRendition(t *testing.T) {
@@ -112,8 +87,7 @@ func TestRender_TwoRacersShareOneRendition(t *testing.T) {
 		Loaders:    printdoc.Loaders{kind.Invoice: world},
 		Labels:     world,
 		Pages:      world,
-		Renderer:   world,
-		Store:      &sharedObjects{bytes: map[string]string{}},
+		Files:      adapters.NewFileRepository(pg.NewTransactor(sharedPG.Pool(t))),
 		Renditions: adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool(t))),
 		Now:        time.Now,
 		NewID:      func() rendition.ID { return rendition.ID(uuid.NewString()) },
@@ -133,9 +107,7 @@ func TestRender_TwoRacersShareOneRendition(t *testing.T) {
 			if errs[i] = err; err != nil {
 				return
 			}
-			defer func() { _ = res.Body.Close() }()
-			body, err := io.ReadAll(res.Body)
-			ids[i], bodies[i], errs[i] = res.Rendition.ID().String(), string(body), err
+			ids[i], bodies[i] = res.Rendition.ID().String(), string(res.HTML)
 		})
 	}
 	wg.Wait()

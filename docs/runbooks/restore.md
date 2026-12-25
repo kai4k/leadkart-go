@@ -24,7 +24,7 @@ docker exec leadkart-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_
 
 The dump is every company's data: encrypt it and limit who holds it. It does not include roles. Also keep a copy
 of `/etc/leadkart/.env` in a secrets store: without its keys a restored database is partly unreadable (second
-factors need `LEADKART_IDENTITY__MFA_KEYS`). Uploaded files and documents are in the S3 bucket, not on the host.
+factors need `LEADKART_IDENTITY__MFA_KEYS`). Uploaded files, documents and export files are in the database, so its backup holds them.
 
 Restoring a dump onto an **empty** volume (standard Postgres; **never rehearsed here**, so try it on a spare
 machine before you need it):

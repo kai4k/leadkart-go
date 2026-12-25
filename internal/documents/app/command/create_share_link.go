@@ -74,7 +74,6 @@ func (h CreateShareLinkHandler) Handle(ctx context.Context, cmd CreateShareLinkC
 	if err != nil {
 		return none, fmt.Errorf("create share link: %w", err)
 	}
-	_ = res.Body.Close()
 	token, err := sharelink.NewToken(h.random)
 	if err != nil {
 		return none, fmt.Errorf("create share link: %w", err)

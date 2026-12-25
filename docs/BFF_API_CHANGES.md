@@ -7,7 +7,7 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 - Reports: `GET /api/v1/orders/reports/sales-registers`, `GET /api/v1/purchase/reports/purchase-registers`, `GET /api/v1/purchase/reports/purchase-lines`. Same permissions and member scope as before.
 - New query: `group` (the report's `dimensions[].key`), `compare=previous_period|previous_year` (needs `group`), `sort=<column key>:asc|desc`. Groups: sales register `customer`, `seller`, `place_of_supply`, `document`; purchase register `supplier`, `document`, `rate`; purchase lines `item`, `hsn`.
 - Response adds `dimensions[{key,label}]`, `columns[].sortable`, and when asked `group`, `sort{key,dir}`, `compare_period{from,to}`, `compare_totals`, `columns[].compare`. A grouped row has `key` and `ids` (drill-down ids `customer_lead_id` for the `customer_id` filter, `membership_id` for `seller_id`, `supplier_id`) and only the group and totalled columns. A compared row has `compare`, `delta`, `delta_bps` (null when the earlier value is 0).
-- `POST .../export` takes the same query and `format=csv|xlsx|pdf`. PDF holds at most 2000 rows; grouped, sorted or PDF files hold at most 5000 source rows.
+- `POST .../export` takes the same query and `format=csv|xlsx`. Grouped or sorted files hold at most 5000 source rows.
 - Saved views: list keys `reports.sales-register`, `reports.purchase-register`, `reports.purchase-lines`.
 - Codes: `invalid_period`, `invalid_filter`, `invalid_sort`, `invalid_group`, `invalid_compare`, `compare_not_supported`, `invalid_format` (400); `member_not_found` (404); `period_too_long`, `report_too_large`, `export_too_large` (422).
 
@@ -2723,3 +2723,15 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 - `PATCH tasks/series/{id}` and `.../pause|resume`: 403 `forbidden` unless the caller created the series, or holds reassign reach over an assignee other than themselves.
 - A task approve or return by whoever submitted it is 403 `self_decision`; reassigning an `in_review` task puts it back to `in_progress`.
 - Performance reviews: a draft is visible only to its reviewer (list, one review; the board keeps `state: draft` without `review_id`/`rating`); edit and share by anyone else are 403 `not_reviewer`.
+
+## 6a. Documents are web pages, not PDFs (branch `feat/print-in-browser`, ADR 0097)
+
+This replaces what earlier sections say about PDFs.
+
+| Endpoint | Change | What the BFF must do |
+|---|---|---|
+| `GET /documents/{kindId}/{sourceId}` | Answers `text/html` (a self-contained A4 page, pictures inline) with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:`. `disposition` and `503 renderer_unavailable` are gone. | Serve the page through `/open/...` with that CSP; the person prints or saves it from the browser. |
+| `GET /shared-documents/{shareTokenId}` | Answers the same HTML page. Token, expiry and revocation are unchanged. | Serve it on `/d/{token}` with the same CSP. |
+| `POST .../share-links` | No `503 renderer_unavailable`. | Drop the case. |
+| `POST .../export` (lists and reports) | `format` is `csv` or `xlsx` (`json` for the data export); `pdf` is refused. | Remove the PDF choice; a report page is printed with the browser. |
+

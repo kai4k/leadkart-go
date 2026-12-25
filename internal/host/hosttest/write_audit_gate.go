@@ -11,8 +11,6 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
-	"github.com/leadkart/leadkart-go/internal/common/config"
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 )
@@ -61,7 +59,7 @@ func FullAuditedServer(t *testing.T, rows *SyncWriterFake) (http.Handler, *host.
 	deps := LazyHostDeps(t)
 	importing := host.WireImporting(deps)
 	routes := &host.RouteIndex{}
-	documents, err := host.WireDocuments(config.DocumentsConfig{}, deps, objectstore.Unconfigured{})
+	documents, err := host.WireDocuments(deps)
 	if err != nil {
 		t.Fatalf("wireDocuments: %v", err)
 	}

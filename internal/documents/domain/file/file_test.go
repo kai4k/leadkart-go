@@ -137,7 +137,6 @@ func TestFile_NewNeedsExactlyOneAuthor(t *testing.T) {
 	require.ErrorIs(t, err, file.ErrInvalid)
 	f, err := build(file.Author{OperatorPersonID: operator})
 	require.NoError(t, err)
-	require.Equal(t, "t/"+tid.String()+"/files/"+f.ID().String()+".png", f.ObjectKey())
 	require.Equal(t, int64(len(body)), f.SizeBytes())
 }
 
@@ -177,7 +176,7 @@ func TestNormalise_KeepsAWholePDFOfAnEmployeeAsSent(t *testing.T) {
 	tid := tenancy.ID(uuid.NewString())
 	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeEmployee, got, "pan.pdf", author, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.Equal(t, "t/"+tid.String()+"/files/"+f.ID().String()+".pdf", f.ObjectKey())
+	require.Equal(t, file.ContentTypePDF, f.ContentType())
 	_, err = file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, got, "s.pdf", author, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC))
 	require.ErrorIs(t, err, file.ErrInvalid)
 }

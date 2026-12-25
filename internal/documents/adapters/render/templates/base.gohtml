@@ -3,11 +3,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Data.Meta.Title}} {{.Data.Meta.Number}}</title>
-<link rel="stylesheet" href="{{.StyleSheet}}">
+<style>{{.Style}}</style>
 </head>
 <body>
+<p class="hint">To print or save as a PDF, use your browser's Print.</p>
+{{range .Copies -}}
+<article class="copy">
+<div class="running"><span>{{.Data.Letterhead.DisplayName}}</span><span>{{.Data.Meta.Title}} {{.Data.Meta.Number}}</span><span>{{.CopyLabel}}</span></div>
 {{template "content" .}}
+<div class="running">This is a computer-generated document.</div>
+</article>
+{{end -}}
 </body>
 </html>
 {{end}}

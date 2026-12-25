@@ -28,7 +28,7 @@ const documentSettingsPath = "/api/v1/company/document-settings"
 // permission neither reads nor writes them.
 func TestHTTP_DocumentSettings_SaveReadReplay(t *testing.T) {
 	t.Parallel()
-	f, _ := hosttest.NewFilesFixture(t)
+	f := hosttest.NewFilesFixture(t)
 	owner := f.RegisterAndLogin(t, "docsettings")
 
 	read := func(token string) companysettingsports.DocumentSettingsDto {
@@ -96,7 +96,7 @@ func TestHTTP_DocumentSettings_SaveReadReplay(t *testing.T) {
 // impersonation session, as for the commerce policy.
 func TestHTTP_DocumentSettings_OperatorInScope(t *testing.T) {
 	t.Parallel()
-	f, _ := hosttest.NewFilesFixture(t)
+	f := hosttest.NewFilesFixture(t)
 	p := permission.IdentityPermissions.Platform
 	company := f.RegisterAndLogin(t, "docscope")
 	operator := hosttest.MintOperatorJWTExact(t, f, "", []string{p.TenantsView, p.ImpersonationManage}, false)

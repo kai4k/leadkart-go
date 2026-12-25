@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
@@ -17,9 +17,6 @@ import (
 // ErrSharedDocumentNotFound is the one answer for a token that opens nothing: malformed, unknown,
 // expired and revoked are not told apart.
 var ErrSharedDocumentNotFound = errors.New("documents: shared document not found")
-
-// ErrObjectNotFound is the store port's answer for a key that holds no object.
-var ErrObjectNotFound = objectstore.ErrObjectNotFound
 
 // SharedDocumentQuery asks for what a token opens at Now.
 type SharedDocumentQuery struct {
@@ -37,30 +34,28 @@ type sharedFileReadModel interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id rendition.ID) (*rendition.Rendition, error)
 }
 
-// SharedDocumentView is the file a token opens; the caller closes Body.
+// SharedDocumentView is the page a token opens.
 type SharedDocumentView struct {
-	Body   io.ReadCloser
-	Number string
-	Kind   string
-	Size   int64
+	HTML []byte
+	Kind string
 }
 
-// SharedDocumentHandler opens the file of a share link for a caller who has only its token.
+// SharedDocumentHandler opens the page of a share link for a caller who has only its token.
 type SharedDocumentHandler struct {
 	links      sharedLinkReadModel
 	renditions sharedFileReadModel
-	store      objectGetter
+	files      printdoc.ContentGetter
 }
 
 // NewSharedDocumentHandler wires the handler.
-func NewSharedDocumentHandler(links sharedLinkReadModel, renditions sharedFileReadModel, store objectGetter) SharedDocumentHandler {
-	if links == nil || renditions == nil || store == nil {
+func NewSharedDocumentHandler(links sharedLinkReadModel, renditions sharedFileReadModel, files printdoc.ContentGetter) SharedDocumentHandler {
+	if links == nil || renditions == nil || files == nil {
 		panic("query: NewSharedDocumentHandler needs every dependency")
 	}
-	return SharedDocumentHandler{links: links, renditions: renditions, store: store}
+	return SharedDocumentHandler{links: links, renditions: renditions, files: files}
 }
 
-// Handle answers the file.
+// Handle answers the page.
 func (h SharedDocumentHandler) Handle(ctx context.Context, q SharedDocumentQuery) (SharedDocumentView, error) {
 	var none SharedDocumentView
 	// A malformed token is looked up too (the hash of nothing), so it costs what an unknown one does.
@@ -76,17 +71,17 @@ func (h SharedDocumentHandler) Handle(ctx context.Context, q SharedDocumentQuery
 	if err != nil {
 		return none, linkFailure(link, err)
 	}
-	body, _, err := h.store.Get(ctx, r.ObjectKey())
+	page, err := printdoc.Inline(ctx, h.files, link.TenantID(), r.Content())
 	if err != nil {
 		return none, linkFailure(link, err)
 	}
-	return SharedDocumentView{Body: body, Number: r.Number(), Kind: string(link.Kind()), Size: r.SizeBytes()}, nil
+	return SharedDocumentView{HTML: page, Kind: string(link.Kind())}, nil
 }
 
-// linkFailure names the link, never the token. A file that is gone is for good, so it also reads as
+// linkFailure names the link, never the token. A page or picture that is gone is for good, so it also reads as
 // ErrSharedDocumentNotFound; anything else is a fault.
 func linkFailure(link *sharelink.ShareLink, err error) error {
-	if errors.Is(err, rendition.ErrNotFound) || errors.Is(err, ErrObjectNotFound) {
+	if errors.Is(err, rendition.ErrNotFound) || errors.Is(err, file.ErrNotFound) {
 		return fmt.Errorf("shared document: link %s: %w: %w", link.ID(), ErrSharedDocumentNotFound, err)
 	}
 	return fmt.Errorf("shared document: link %s: %w", link.ID(), err)

@@ -10,11 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
 )
 
-// objectPutter writes one object under a key that holds nothing yet.
-type objectPutter interface {
-	Put(ctx context.Context, key string, body []byte, contentType string) error
-}
-
 // UploadFileCommand keeps one uploaded file.
 type UploadFileCommand struct {
 	TenantID     tenancy.ID
@@ -24,11 +19,9 @@ type UploadFileCommand struct {
 	Author       file.Author
 }
 
-// UploadFileHandler re-encodes the image, stores its bytes and then records it: a record never
-// points at bytes that are not there; bytes whose record failed stay unreferenced in the store.
+// UploadFileHandler re-encodes a picture and keeps the file.
 type UploadFileHandler struct {
 	files     file.Repository
-	store     objectPutter
 	now       func() time.Time
 	idFactory func() file.ID
 	// decodes bounds the pictures decoded at once: one at the pixel limit is over 64 MB in memory.
@@ -36,11 +29,11 @@ type UploadFileHandler struct {
 }
 
 // NewUploadFileHandler wires the handler.
-func NewUploadFileHandler(files file.Repository, store objectPutter, now func() time.Time, idFactory func() file.ID) UploadFileHandler {
-	if files == nil || store == nil || now == nil || idFactory == nil {
-		panic("command: NewUploadFileHandler files, store, clock and id factory required")
+func NewUploadFileHandler(files file.Repository, now func() time.Time, idFactory func() file.ID) UploadFileHandler {
+	if files == nil || now == nil || idFactory == nil {
+		panic("command: NewUploadFileHandler files, clock and id factory required")
 	}
-	return UploadFileHandler{files: files, store: store, now: now, idFactory: idFactory, decodes: make(chan struct{}, 2)}
+	return UploadFileHandler{files: files, now: now, idFactory: idFactory, decodes: make(chan struct{}, 2)}
 }
 
 // Handle answers the new file's id; file.ErrUnsupportedType, file.ErrTooManyPixels and
@@ -58,10 +51,7 @@ func (h UploadFileHandler) Handle(ctx context.Context, cmd UploadFileCommand) (f
 	if err != nil {
 		return "", fmt.Errorf("upload file: %w", err)
 	}
-	if err := h.store.Put(ctx, f.ObjectKey(), kept.Bytes, kept.ContentType); err != nil {
-		return "", fmt.Errorf("upload file: store: %w", err)
-	}
-	if err := h.files.Add(ctx, f); err != nil {
+	if err := h.files.Add(ctx, f, kept.Bytes); err != nil {
 		return "", fmt.Errorf("upload file: record: %w", err)
 	}
 	return f.ID(), nil

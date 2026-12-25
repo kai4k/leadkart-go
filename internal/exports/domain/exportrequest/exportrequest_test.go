@@ -51,7 +51,7 @@ func TestExportRequest_ServesTheFileOnlyWhileReadyAndFresh(t *testing.T) {
 	if err := r.Downloadable(at); !errors.Is(err, exportrequest.ErrNotReady) {
 		t.Errorf("pending: %v", err)
 	}
-	if err := r.MarkReady("things.csv", "key", 3, at); err != nil {
+	if err := r.MarkReady("things.csv", 3, at); err != nil {
 		t.Fatalf("MarkReady: %v", err)
 	}
 	if err := r.Downloadable(at.Add(exportrequest.TTL - time.Second)); err != nil {

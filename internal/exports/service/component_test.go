@@ -18,7 +18,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -62,19 +61,6 @@ func (signedIn) IsFresh(context.Context, string, string, string) (bool, bool, er
 	return true, true, nil
 }
 
-// bucket is the object store the worker writes and the API reads.
-type bucket map[string]string
-
-func (b bucket) PutFile(_ context.Context, key, path, _ string) error {
-	body, err := os.ReadFile(path) //nolint:gosec // the job's own temp file
-	b[key] = string(body)
-	return err
-}
-
-func (b bucket) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
-	return io.NopCloser(strings.NewReader(b[key])), int64(len(b[key])), nil
-}
-
 // queued stands in for river: it keeps what the subscriber asks to build.
 type queued []jobs.BuildJob
 
@@ -96,9 +82,9 @@ func TestExports_AnAskedFileIsBuiltAndDownloaded(t *testing.T) {
 		_, err := io.WriteString(w, "a,b\n1,2\n")
 		return app.Built{FileName: "things.csv", ContentType: "text/csv", Rows: 1}, err
 	}}}
-	store, builds := bucket{}, &queued{}
-	a := service.NewApplication(tx, store, builders, time.Now)
-	worker := service.NewWorker(tx, store, builds, builders, time.Now, log)
+	builds := &queued{}
+	a := service.NewApplication(tx, builders, time.Now)
+	worker := service.NewWorker(tx, builds, builders, time.Now, log)
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, log, a, signedIn{claims}, signedIn{claims})
 	get := func(path string) *httptest.ResponseRecorder {

@@ -11,6 +11,9 @@ package adapters_test
 
 import (
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -60,18 +63,33 @@ func TestExportRequestRepository_RoundTripsWithinItsCompany(t *testing.T) {
 
 	boom := errors.New("boom")
 	err = repo.UpdateByID(t.Context(), tenant, id, func(r *exportrequest.ExportRequest) error {
-		require.NoError(t, r.MarkReady("lost.csv", "lost", 1, at))
+		require.NoError(t, r.MarkReady("lost.csv", 1, at))
 		return boom
 	})
 	require.ErrorIs(t, err, boom)
 	require.NoError(t, repo.UpdateByID(t.Context(), tenant, id, func(r *exportrequest.ExportRequest) error {
-		return r.MarkReady("things.csv", "key", 3, at)
+		return r.MarkReady("things.csv", 3, at)
 	}), "the refused update left it pending")
 	got, err = repo.GetByID(t.Context(), tenant, id)
 	require.NoError(t, err)
-	assert.Equal(t, []any{exportrequest.StatusReady, "things.csv", "key", 3}, // arch-test:bare-any-generic — four fields at once
-		[]any{got.Status(), got.FileName(), got.ObjectKey(), got.RowCount()}) // arch-test:bare-any-generic — four fields at once
+	assert.Equal(t, []any{exportrequest.StatusReady, "things.csv", 3}, // arch-test:bare-any-generic — three fields at once
+		[]any{got.Status(), got.FileName(), got.RowCount()}) // arch-test:bare-any-generic — three fields at once
 	assert.True(t, at.Equal(got.ReadyAt()))
+
+	// ADR 0097: the file lives on the row until it expires.
+	path := filepath.Join(t.TempDir(), "things.csv")
+	require.NoError(t, os.WriteFile(path, []byte("a,b"), 0o600))
+	require.NoError(t, repo.PutFile(t.Context(), tenant, id, path))
+	body, err := repo.OpenFile(t.Context(), tenant, id)
+	require.NoError(t, err)
+	stored, err := io.ReadAll(body)
+	require.NoError(t, err)
+	assert.Equal(t, "a,b", string(stored))
+	_, err = repo.OpenFile(t.Context(), other, id)
+	require.ErrorIs(t, err, exportrequest.ErrNotFound, "another company's")
+	require.NoError(t, repo.Expire(t.Context(), uuid.MustParse(tenant.String()), at.Add(-time.Hour), at.Add(time.Hour)))
+	_, err = repo.OpenFile(t.Context(), tenant, id)
+	require.ErrorIs(t, err, exportrequest.ErrExpired)
 
 	for name, ask := range map[string]struct {
 		tenant tenancy.ID
@@ -141,7 +159,7 @@ func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T
 	slices.Sort(want)
 	require.Equal(t, want, got)
 
-	require.NoError(t, repo.DeleteBefore(t.Context(), uuid.MustParse(a.String()), at))
+	require.NoError(t, repo.Expire(t.Context(), uuid.MustParse(a.String()), at, at))
 	_, err = repo.GetByID(t.Context(), a, old)
 	require.ErrorIs(t, err, exportrequest.ErrNotFound)
 	_, err = repo.GetByID(t.Context(), a, young)

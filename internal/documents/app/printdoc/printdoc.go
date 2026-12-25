@@ -4,15 +4,12 @@ package printdoc
 
 import "github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 
-// The file names a template refers to its pictures by: only files sent with the page are readable.
+// The file names a template refers to its pictures by.
 const (
 	LogoFile      = "logo.png"
 	SignatureFile = "signature.png"
 	UPIQRFile     = "upi-qr.png"
 )
-
-// Image is one PNG picture.
-type Image struct{ PNG []byte }
 
 // Licence is one drug licence as printed.
 type Licence struct {
@@ -23,19 +20,20 @@ type Licence struct {
 
 // Letterhead is the issuing company as printed.
 type Letterhead struct {
-	LegalName      string
-	DisplayName    string
-	AddressLines   []string
-	StateCode      string
-	StateName      string
-	GSTIN          string
-	PAN            string
-	Phone          string
-	Email          string
-	Website        string
-	Licences       []Licence
-	Logo           *Image
-	Signature      *Image
+	LegalName    string
+	DisplayName  string
+	AddressLines []string
+	StateCode    string
+	StateName    string
+	GSTIN        string
+	PAN          string
+	Phone        string
+	Email        string
+	Website      string
+	Licences     []Licence
+	// Logo and Signature are uploaded file ids, "" when none is set.
+	Logo           string
+	Signature      string
 	SignatoryName  string
 	SignatoryTitle string
 }
@@ -133,7 +131,7 @@ type Meta struct {
 	CopyLabels    []string
 }
 
-// Sheet is what every document has; each document's data embeds it, so that the running header and
+// Sheet is what every document has; each document's data embeds it, so that the copy heading and
 // the pictures are the same on all of them.
 type Sheet struct {
 	Meta       Meta
@@ -141,17 +139,17 @@ type Sheet struct {
 	Payment    *Payment
 }
 
-// Pictures answers the files a page of this sheet refers to.
-func (s Sheet) Pictures() map[string][]byte {
-	pictures := map[string][]byte{}
-	if logo := s.Letterhead.Logo; logo != nil {
-		pictures[LogoFile] = logo.PNG
+// Pictures answers the src of each file a page of this sheet refers to.
+func (s Sheet) Pictures() map[string]string {
+	pictures := map[string]string{}
+	if id := s.Letterhead.Logo; id != "" {
+		pictures[LogoFile] = fileScheme + id
 	}
-	if signature := s.Letterhead.Signature; signature != nil {
-		pictures[SignatureFile] = signature.PNG
+	if id := s.Letterhead.Signature; id != "" {
+		pictures[SignatureFile] = fileScheme + id
 	}
 	if s.Payment != nil && len(s.Payment.UPIQR) > 0 {
-		pictures[UPIQRFile] = s.Payment.UPIQR
+		pictures[UPIQRFile] = DataURI(s.Payment.UPIQR)
 	}
 	return pictures
 }

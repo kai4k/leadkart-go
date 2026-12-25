@@ -51,7 +51,7 @@ func TestInvoiceSource_PrintsTheSellerSnapshotAndAsksInScope(t *testing.T) {
 	}
 	src := sources.Invoice{
 		Sales:       salesRecords{invoice: facts, seen: &seen},
-		Letterheads: sources.NewLetterheads(records{}, stored{}),
+		Letterheads: sources.NewLetterheads(records{}),
 		QR: func(_, _ string, paise int64, note string) ([]byte, error) {
 			asked = note
 			assert.EqualValues(t, 11200, paise)
@@ -75,7 +75,7 @@ func TestInvoiceSource_PrintsTheSellerSnapshotAndAsksInScope(t *testing.T) {
 func TestReceiptSource_EveryPrintedChangeIsAnotherFile(t *testing.T) {
 	t.Parallel()
 	version := func(f query.ReceiptFacts) int64 {
-		src := sources.Receipt{Sales: salesRecords{receipt: f}, Letterheads: sources.NewLetterheads(records{}, stored{})}
+		src := sources.Receipt{Sales: salesRecords{receipt: f}, Letterheads: sources.NewLetterheads(records{})}
 		doc, err := src.Load(t.Context(), printdoc.LoadQuery{})
 		require.NoError(t, err)
 		return doc.Meta().SourceVersion
@@ -93,7 +93,7 @@ func TestReceiptSource_EveryPrintedChangeIsAnotherFile(t *testing.T) {
 
 func TestSalesSources_AnUnreachableOrUnbilledRecordSaysSo(t *testing.T) {
 	t.Parallel()
-	head := sources.NewLetterheads(records{}, stored{})
+	head := sources.NewLetterheads(records{})
 	for _, want := range []struct{ read, loaded error }{
 		{query.ErrFactsNotFound, printdoc.ErrSourceNotFound},
 		{query.ErrFactsNotReady, printdoc.ErrSourceNotReady},

@@ -78,12 +78,13 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0088 | Staff two-step sign-in: one TOTP factor per person (sealed, recovery codes as HMACs), asked after the password and before the company choice, enrolment forced for staff in `required`; step-up (5 min impersonation, 8 h every request into another company); wrong codes signed in are 403; support reset; no replay capture | Accepted |
 | 0089 | List sort and filter: `sort=key:dir` from a closed per-list set, one statement and index per sort, nulls a cursor state, cursor v2, the shared `listquery` grammar and error codes, prefix search over stored keys, `Scope.Narrow`, `pgtest.SortGate`, one list-key registry (amends 0038, 0040) | Accepted |
 | 0090 | The lead marketplace: purchase saga, lead account and allowance, `lead_sold_out` opacity exception, catalogue and tiers, checkout, distribution rules, allowance alerts (amends 0065) | Accepted |
-| 0091 | The documents module: A4 renditions archived once, S3 storage with Object Lock, expiring share links, locked-down Gotenberg renderer | Accepted |
+| 0091 | The documents module: A4 renditions archived once, S3 storage with Object Lock, expiring share links, locked-down Gotenberg renderer | Accepted (rendering and storage superseded by 0097) |
 | 0092 | Exports and reports are audited reads: a `/export` route is recorded as `api.export`, own company only, probe then stream; the report envelope v0; report and export permissions (amends 0087, 0051) | Accepted |
 | 0093 | Sign-in captcha: ALTCHA proof of work, checked before any account lookup, single use, `off` until the web widget ships (amends 0068 D11) | Accepted |
-| 0094 | Exports are built by a River job and announced by a notification: `POST …/export` answers 202, the file lives 24 h in its own unlocked bucket, download is requester-only and audited (amends 0092) | Accepted |
+| 0094 | Exports are built by a River job and announced by a notification: `POST …/export` answers 202, the file lives 24 h in its own unlocked bucket, download is requester-only and audited (amends 0092) | Accepted (storage place superseded by 0097) |
 | 0095 | People (workdays, holidays, attendance) is its own module and schema | Accepted |
 | 0096 | Rep activity is an insert-only fact table folded at read time | Accepted |
+| 0097 | No PDF renderer and no object store: documents are HTML pages the browser prints; pages, uploads and export files live in Postgres (supersedes 0091 and 0094 in part) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

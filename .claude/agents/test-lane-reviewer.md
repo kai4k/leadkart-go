@@ -49,8 +49,8 @@ to leave.
    `integration` suffix opens a connection. Anything needing Postgres is
    tagged `integration` and runs against the ONE shared test Postgres
    (`docker/compose.testdb.yml`, container `lk-testdb`, `127.0.0.1:5433`),
-   never a container a test starts. No test starts any container (Postgres,
-   MinIO, Gotenberg or other): use the services of `docker/compose.testdb.yml`.
+   never a container a test starts. No test starts any container: use the
+   services of `docker/compose.testdb.yml`.
 
 5. **HTTP means few real flows.** `TestHTTP_*` proves a user-visible journey
    end to end. A test named HTTP that pokes one handler, or that exists to

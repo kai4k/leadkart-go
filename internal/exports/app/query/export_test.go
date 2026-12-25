@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/exports/app/query"
 	"github.com/leadkart/leadkart-go/internal/exports/domain/exportrequest"
 	"github.com/leadkart/leadkart-go/internal/exports/domain/exportrequest/exportrequesttest"
@@ -21,11 +21,11 @@ func clock() time.Time { return time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC) }
 
 type object struct{ err error }
 
-func (o object) Get(context.Context, string) (io.ReadCloser, int64, error) {
+func (o object) OpenFile(context.Context, tenancy.ID, exportrequest.ID) (io.ReadCloser, error) {
 	if o.err != nil {
-		return nil, 0, o.err
+		return nil, o.err
 	}
-	return io.NopCloser(strings.NewReader("a,b")), 3, nil
+	return io.NopCloser(strings.NewReader("a,b")), nil
 }
 
 // ready is a repository holding member's finished export "id".
@@ -41,7 +41,7 @@ func ready(t *testing.T, claims string) *exportrequesttest.FakeRepository {
 		t.Fatalf("Add: %v", err)
 	}
 	if err := repo.UpdateByID(t.Context(), "company", "id", func(r *exportrequest.ExportRequest) error {
-		return r.MarkReady("things.csv", "key", 1, clock())
+		return r.MarkReady("things.csv", 1, clock())
 	}); err != nil {
 		t.Fatalf("MarkReady: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestOpenExportFileHandler_RefusesWhatItCannotVouchFor(t *testing.T) {
 		"held":           {permissions: map[string][]string{route: {"p"}}, can: true},
 		"revoked":        {permissions: map[string][]string{route: {"p"}}, want: query.ErrForbidden},
 		"unknown export": {can: true, want: exportrequest.ErrNotFound},
-		"object is gone": {permissions: map[string][]string{route: {"p"}}, can: true, store: object{objectstore.ErrObjectNotFound}, want: exportrequest.ErrExpired},
+		"object is gone": {permissions: map[string][]string{route: {"p"}}, can: true, store: object{exportrequest.ErrExpired}, want: exportrequest.ErrExpired},
 		"built wider than now held": {permissions: map[string][]string{route: nil}, ifHeld: map[string][]string{route: {"purchase.bills.read"}},
 			claims: `{"tenant_id":"0198c000-0000-7000-8000-000000000001","permission":["purchase.bills.read"]}`, want: query.ErrForbidden},
 		"never held the wider": {permissions: map[string][]string{route: nil}, ifHeld: map[string][]string{route: {"purchase.bills.read"}}},

@@ -12,13 +12,9 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
-	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
@@ -35,11 +31,6 @@ type hostDeps struct {
 	Tree  *identityadapters.ReportingTreePG
 	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
 	HeldRows bridges.HeldRows
-	// ExportFiles is the exports bucket; only the worker process sets a real one.
-	ExportFiles exportsjobs.FilePutter
-	// Documents and Files are what the documents pre-render prints with; unset, its calls fail.
-	Documents config.DocumentsConfig
-	Files     documentsapp.ObjectStore
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
@@ -49,7 +40,7 @@ func newHostDeps(pool *pg.Pool, hybridCache *cache.HybridCache, log *slog.Logger
 	return hostDeps{
 		Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache,
 		Tree:     identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
-		HeldRows: bridges.NewHeldRows(tx), ExportFiles: objectstore.Unconfigured{},
+		HeldRows: bridges.NewHeldRows(tx),
 	}
 }
 

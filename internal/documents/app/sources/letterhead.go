@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
 )
 
 // LetterheadReader reads what the issuing company prints at the head of a document.
@@ -26,23 +24,17 @@ type LetterheadReader interface {
 	PrintSettings(ctx context.Context, tenantID tenancy.ID) (query.PrintFacts, error)
 }
 
-// FileOpener opens a stored file's bytes.
-type FileOpener interface {
-	Handle(ctx context.Context, q query.GetFileQuery) (query.FileContent, error)
-}
-
 // Letterheads builds a company's letterhead.
 type Letterheads struct {
 	reader LetterheadReader
-	files  FileOpener
 }
 
 // NewLetterheads wires the letterhead.
-func NewLetterheads(r LetterheadReader, files FileOpener) Letterheads {
-	if r == nil || files == nil {
-		panic("sources: NewLetterheads reader and files required")
+func NewLetterheads(r LetterheadReader) Letterheads {
+	if r == nil {
+		panic("sources: NewLetterheads reader required")
 	}
-	return Letterheads{reader: r, files: files}
+	return Letterheads{reader: r}
 }
 
 // Letterhead merges the company's profile, the licences valid on day and its print settings, with
@@ -60,15 +52,15 @@ func (l Letterheads) Letterhead(ctx context.Context, tenantID tenancy.ID, day ti
 	if err != nil {
 		return printdoc.Letterhead{}, fmt.Errorf("print settings: %w", err)
 	}
-	return l.build(ctx, tenantID, company, licences, settings)
+	return letterheadOf(company, licences, settings), nil
 }
 
 // Snapshot is the letterhead of a seller as a document recorded it at issue.
-func (l Letterheads) Snapshot(ctx context.Context, tenantID tenancy.ID, s query.SellerFacts) (printdoc.Letterhead, error) {
-	return l.build(ctx, tenantID, s.Company, s.Licences, s.Print)
+func (l Letterheads) Snapshot(_ context.Context, _ tenancy.ID, s query.SellerFacts) (printdoc.Letterhead, error) {
+	return letterheadOf(s.Company, s.Licences, s.Print), nil
 }
 
-func (l Letterheads) build(ctx context.Context, tenantID tenancy.ID, company query.CompanyFacts, licences []query.LicenceFacts, settings query.PrintFacts) (_ printdoc.Letterhead, err error) {
+func letterheadOf(company query.CompanyFacts, licences []query.LicenceFacts, settings query.PrintFacts) printdoc.Letterhead {
 	head := printdoc.Letterhead{
 		LegalName: company.LegalName, DisplayName: company.DisplayName,
 		AddressLines: companyAddress(company),
@@ -76,33 +68,12 @@ func (l Letterheads) build(ctx context.Context, tenantID tenancy.ID, company que
 		GSTIN: company.GSTIN, PAN: company.PAN,
 		Phone: settings.Phone, Email: settings.Email, Website: settings.Website,
 		SignatoryName: settings.SignatoryName, SignatoryTitle: settings.SignatoryTitle,
+		Logo: settings.LogoFileID, Signature: settings.SignatureFileID,
 	}
 	for _, licence := range licences {
 		head.Licences = append(head.Licences, printdoc.Licence{Forms: licence.Forms, Number: licence.Number, ValidTo: licence.ValidTo})
 	}
-	if head.Logo, err = l.picture(ctx, tenantID, settings.LogoFileID); err != nil {
-		return printdoc.Letterhead{}, fmt.Errorf("logo: %w", err)
-	}
-	if head.Signature, err = l.picture(ctx, tenantID, settings.SignatureFileID); err != nil {
-		return printdoc.Letterhead{}, fmt.Errorf("signature: %w", err)
-	}
-	return head, nil
-}
-
-func (l Letterheads) picture(ctx context.Context, tenantID tenancy.ID, id string) (_ *printdoc.Image, err error) {
-	if id == "" {
-		return nil, nil //nolint:nilnil // no picture set is a letterhead without one
-	}
-	content, err := l.files.Handle(ctx, query.GetFileQuery{TenantID: tenantID, ID: file.ID(id)})
-	if err != nil {
-		return nil, fmt.Errorf("open: %w", err)
-	}
-	defer func() { err = errors.Join(err, content.Body.Close()) }()
-	body, err := io.ReadAll(content.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read: %w", err)
-	}
-	return &printdoc.Image{PNG: body}, nil
+	return head
 }
 
 func companyAddress(c query.CompanyFacts) []string {

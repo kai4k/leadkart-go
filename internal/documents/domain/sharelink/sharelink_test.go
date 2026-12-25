@@ -22,7 +22,7 @@ var (
 func aRendition(t *testing.T) *rendition.Rendition {
 	t.Helper()
 	r, err := rendition.New("r1", "t1", rendition.Key{Kind: "invoice", SourceID: "s1", Variant: rendition.VariantShare},
-		"INV-1", 1, []byte("%PDF"), 1, rendition.TriggerRequested, by, now)
+		"INV-1", 1, []byte("<html>"), rendition.TriggerRequested, by, now)
 	if err != nil {
 		t.Fatalf("rendition: %v", err)
 	}

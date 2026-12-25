@@ -12,13 +12,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/exports/adapters"
 	"github.com/leadkart/leadkart-go/internal/exports/app"
 	"github.com/leadkart/leadkart-go/internal/exports/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/exports/app/query"
 	"github.com/leadkart/leadkart-go/internal/exports/ports/subscribers"
 )
 
 // NewApplication builds the API side.
-func NewApplication(tx *pg.Transactor, store query.ObjectReader, builders []app.Builder, now func() time.Time) app.Application {
-	return app.New(adapters.NewExportRequestRepository(tx), store, builders, now)
+func NewApplication(tx *pg.Transactor, builders []app.Builder, now func() time.Time) app.Application {
+	requests := adapters.NewExportRequestRepository(tx)
+	return app.New(requests, requests, builders, now)
 }
 
 // Worker is the worker side: the jobs river runs and the handlers the router runs.
@@ -30,10 +30,10 @@ type Worker struct {
 }
 
 // NewWorker builds the worker side. builders are the other modules' files.
-func NewWorker(tx *pg.Transactor, files jobs.FilePutter, builds jobs.BuildEnqueuer, builders []app.Builder, now func() time.Time, log *slog.Logger) Worker {
+func NewWorker(tx *pg.Transactor, builds jobs.BuildEnqueuer, builders []app.Builder, now func() time.Time, log *slog.Logger) Worker {
 	requests := adapters.NewExportRequestRepository(tx)
 	return Worker{
-		Build:     jobs.NewBuildWorker(requests, files, builders, now, log),
+		Build:     jobs.NewBuildWorker(requests, requests, builders, now, log),
 		Purge:     jobs.NewPurgeWorker(requests, now, log),
 		Handlers:  subscribers.Handlers(subscribers.NewExportRequestedSubscriber(builds)),
 		Periodics: []*river.PeriodicJob{jobs.PeriodicJob()},

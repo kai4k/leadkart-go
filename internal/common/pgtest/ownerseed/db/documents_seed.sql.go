@@ -28,9 +28,9 @@ func (q *Queries) AnyShareLinkOfCompany(ctx context.Context, tenantID string) (A
 const seedShareLinkRenditions = `-- name: SeedShareLinkRenditions :exec
 
 INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, params_key,
-        number, template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
+        number, template_version, content, sha256, size_bytes, trigger, rendered_at)
 SELECT md5($1::text || CASE WHEN g < 3000 THEN g % 5 ELSE g - 2995 END)::uuid, md5($1::text || 'r' || g)::uuid, 'invoice', md5($1::text || 's' || g)::uuid, 1,
-       'share', '', 'INV/' || g, 1, 'k' || g, sha256('x'), 100, 1, 'requested', now()
+       'share', '', 'INV/' || g, 1, convert_to('x', 'UTF8'), sha256('x'), 100, 'requested', now()
 FROM generate_series(0, 7999) g
 `
 

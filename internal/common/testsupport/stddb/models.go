@@ -495,11 +495,11 @@ type DocumentsFile struct {
 	Width                     *int32
 	Height                    *int32
 	Sha256                    []byte
-	ObjectKey                 string
 	OriginalName              string
 	CreatedByMembershipID     pgtype.UUID
 	CreatedByOperatorPersonID pgtype.UUID
 	CreatedAt                 pgtype.Timestamptz
+	Content                   []byte
 }
 
 type DocumentsRendition struct {
@@ -512,14 +512,13 @@ type DocumentsRendition struct {
 	ParamsKey                 string
 	Number                    string
 	TemplateVersion           int32
-	ObjectKey                 string
 	Sha256                    []byte
 	SizeBytes                 int64
-	PageCount                 int32
 	Trigger                   string
 	RenderedAt                pgtype.Timestamptz
 	CreatedByMembershipID     pgtype.UUID
 	CreatedByOperatorPersonID pgtype.UUID
+	Content                   []byte
 }
 
 type DocumentsShareLink struct {
@@ -553,9 +552,9 @@ type ExportsRequest struct {
 	Status       string
 	RowCount     int32
 	FileName     string
-	ObjectKey    string
 	CreatedAt    pgtype.Timestamptz
 	ReadyAt      pgtype.Timestamptz
+	Content      []byte
 }
 
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.

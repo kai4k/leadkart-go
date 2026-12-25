@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
@@ -28,24 +29,24 @@ import (
 
 type filesRig struct {
 	mux    *http.ServeMux
-	stored archive
+	stored *filetest.FakeRepository
 	tenant string
 }
 
 // newFilesRig serves the file routes to a caller holding permissions, over the files already in shared.
-func newFilesRig(shared *filetest.FakeRepository, store archive, tenant string, permissions ...string) filesRig {
+func newFilesRig(shared *filetest.FakeRepository, tenant string, permissions ...string) filesRig {
 	a := app.Application{}
 	rank := permission.AdminTierRank
-	a.Commands.UploadFile = command.NewUploadFileHandler(shared, store, time.Now,
+	a.Commands.UploadFile = command.NewUploadFileHandler(shared, time.Now,
 		func() file.ID { return file.ID(uuid.NewString()) })
 	a.Queries.GetFile = query.NewGetFileHandler(shared)
-	a.Queries.FileContent = query.NewFileContentHandler(shared, store)
+	a.Queries.FileContent = query.NewFileContentHandler(shared)
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.DiscardHandler), a, claimsVerifier{claims: &jwt.Claims{
 		TenantID: tenant, MembershipID: uuid.NewString(), FamilyID: uuid.NewString(),
 		Permissions: permissions, SecurityStamp: "s", Rank: &rank, RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
 	}}, stubStampValidator{})
-	return filesRig{mux: mux, stored: store, tenant: tenant}
+	return filesRig{mux: mux, stored: shared, tenant: tenant}
 }
 
 func (r filesRig) upload(t *testing.T, raw []byte) *httptest.ResponseRecorder {
@@ -81,7 +82,7 @@ func smallPNG(t *testing.T) []byte {
 func TestFiles_RefusesAnOversizedOrUnsupportedPictureAndKeepsNothing(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
-	rig := newFilesRig(filetest.NewFakeRepository(), archive{objects: map[string][]byte{}}, uuid.NewString(), p.CompanySettings.Manage)
+	rig := newFilesRig(filetest.NewFakeRepository(), uuid.NewString(), p.CompanySettings.Manage)
 
 	big := rig.upload(t, make([]byte, ports.UploadBodyLimit+1))
 	require.Equal(t, http.StatusRequestEntityTooLarge, big.Code, big.Body.String())
@@ -90,7 +91,7 @@ func TestFiles_RefusesAnOversizedOrUnsupportedPictureAndKeepsNothing(t *testing.
 	gif := rig.upload(t, []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"))
 	require.Equal(t, http.StatusUnprocessableEntity, gif.Code, gif.Body.String())
 	require.Contains(t, gif.Body.String(), `"file":["unsupported_type"]`)
-	require.Empty(t, rig.stored.objects)
+	require.Zero(t, rig.stored.Count(tenancy.ID(rig.tenant)))
 }
 
 // The idempotency inbox refuses an over-limit body before the handler and asks for this answer.
@@ -110,15 +111,15 @@ func TestFiles_AnswerOversizedSpeaksOnlyForTheUploadRoute(t *testing.T) {
 func TestFiles_ReadingSettingsShowsAPictureButDoesNotUpload(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
-	files, store, tenant := filetest.NewFakeRepository(), archive{objects: map[string][]byte{}}, uuid.NewString()
-	manager := newFilesRig(files, store, tenant, p.CompanySettings.Manage)
+	files, tenant := filetest.NewFakeRepository(), uuid.NewString()
+	manager := newFilesRig(files, tenant, p.CompanySettings.Manage)
 	created := manager.upload(t, smallPNG(t))
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 
 	var id ports.CreatedDto
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &id))
 
-	reader := newFilesRig(files, store, tenant, p.CompanySettings.Read)
+	reader := newFilesRig(files, tenant, p.CompanySettings.Read)
 	refused := reader.upload(t, smallPNG(t))
 	require.Equal(t, http.StatusForbidden, refused.Code, refused.Body.String())
 
@@ -133,7 +134,7 @@ func TestFiles_ReadingSettingsShowsAPictureButDoesNotUpload(t *testing.T) {
 func TestFiles_AnEmployeeDocumentHasItsOwnUploadAndIsNotServed(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
-	rig := newFilesRig(filetest.NewFakeRepository(), archive{objects: map[string][]byte{}}, uuid.NewString(),
+	rig := newFilesRig(filetest.NewFakeRepository(), uuid.NewString(),
 		p.CompanySettings.Manage, p.Users.Employment.Manage)
 	pdf := []byte("%PDF-1.7\n%%EOF")
 

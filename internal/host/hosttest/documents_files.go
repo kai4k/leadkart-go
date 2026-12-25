@@ -4,14 +4,12 @@ package hosttest
 
 import (
 	"bytes"
-	"context"
 	"image"
 	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,44 +19,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
-	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/host"
 )
 
 const FilesURL = "/api/v1/files"
 
-// memoryObjects is the object store of the http: the real one needs a bucket, and what is proven here
-// is the HTTP surface.
-type MemoryObjects struct {
-	mu      sync.Mutex
-	Objects map[string][]byte
-}
-
-func (m *MemoryObjects) Put(_ context.Context, key string, body []byte, _ string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.Objects[key]; ok {
-		return documentsapp.ErrObjectExists
-	}
-	m.Objects[key] = bytes.Clone(body)
-	return nil
-}
-
-func (m *MemoryObjects) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	body, ok := m.Objects[key]
-	if !ok {
-		return nil, 0, documentsapp.ErrObjectNotFound
-	}
-	return io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
-}
-
-func (m *MemoryObjects) CheckRetention(context.Context, int) error { return nil }
-
 // newFilesFixture serves the tree behind the real public chain (the body cap and the idempotency
-// inbox are what an upload passes), with the documents module on an in-memory object store.
-func NewFilesFixture(t *testing.T) (HTTPFixture, *MemoryObjects) {
+// inbox are what an upload passes), with the documents module.
+func NewFilesFixture(t *testing.T) HTTPFixture {
 	t.Helper()
 	pool := StartWiredPostgresForHTTP(t)
 	cfg := config.Defaults()
@@ -74,8 +42,7 @@ func NewFilesFixture(t *testing.T) (HTTPFixture, *MemoryObjects) {
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
-	store := &MemoryObjects{Objects: map[string][]byte{}}
-	documents, err := host.WireDocuments(config.DocumentsConfig{}, DepsOf(pool, time.Now), store)
+	documents, err := host.WireDocuments(DepsOf(pool, time.Now))
 	require.NoError(t, err)
 	srv := httptest.NewServer(mw(host.NewServer(SilentLogger(), wiring.App, host.WirePlatform(DepsOf(pool, time.Now)), host.WireInventory(DepsOf(pool, nil)), host.WireCrm(DepsOf(pool, time.Now)),
 		host.WireTasks(DepsOf(pool, nil)), host.WireDispatch(DepsOf(pool, nil)), host.WireOrders(DepsOf(pool, nil)), host.WireNotifications(DepsOf(pool, nil)), host.WireCompanySettings(DepsOf(pool, nil)),
@@ -83,7 +50,7 @@ func NewFilesFixture(t *testing.T) (HTTPFixture, *MemoryObjects) {
 		host.WithAudit(audit.NewWriter(pool, SilentLogger(), time.Now), SilentLogger(), otel.GetMeterProvider(), time.Now),
 		host.WithDocuments(documents), host.WithPeople(host.WirePeople(DepsOf(pool, time.Now))))))
 	t.Cleanup(srv.Close)
-	return HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}, store
+	return HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}
 }
 
 // uploadForm is one multipart upload; reusing it sends the same bytes, boundary included.

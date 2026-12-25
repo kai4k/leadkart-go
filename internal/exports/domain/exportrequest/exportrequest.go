@@ -14,6 +14,8 @@ const (
 	MaxPending = 10
 	// TTL is how long a ready file can be downloaded.
 	TTL = 24 * time.Hour
+	// MaxFileBytes caps a stored file, which lives in Postgres; the row caps keep files far below it.
+	MaxFileBytes = 32 << 20
 )
 
 // ErrNotFound is returned for a request that is missing or another member's.
@@ -26,6 +28,8 @@ var (
 	ErrNotReady = errors.New("exportrequest: file is not ready")
 	// ErrExpired is returned once a ready file has outlived TTL.
 	ErrExpired = errors.New("exportrequest: file has expired")
+	// ErrFileTooLarge is returned for a built file over MaxFileBytes.
+	ErrFileTooLarge = errors.New("exportrequest: file is too large")
 	// ErrNotPending is returned when a finished request is finished again.
 	ErrNotPending = errors.New("exportrequest: not pending")
 	// ErrInvalid is returned when a request lacks a required part.
@@ -66,7 +70,6 @@ type ExportRequest struct {
 	status       Status
 	rowCount     int
 	fileName     string
-	objectKey    string
 	createdAt    time.Time
 	readyAt      time.Time
 	events       []Event
@@ -101,14 +104,14 @@ func Admit(pending []*ExportRequest, r *ExportRequest) (existing ID, err error) 
 }
 
 // MarkReady records the built file.
-func (r *ExportRequest) MarkReady(fileName, objectKey string, rows int, at time.Time) error {
+func (r *ExportRequest) MarkReady(fileName string, rows int, at time.Time) error {
 	if r.status != StatusPending {
 		return ErrNotPending
 	}
-	if fileName == "" || objectKey == "" || rows < 0 {
-		return fmt.Errorf("%w: a ready file needs a name, an object key and a row count", ErrInvalid)
+	if fileName == "" || rows < 0 {
+		return fmt.Errorf("%w: a ready file needs a name and a row count", ErrInvalid)
 	}
-	r.status, r.fileName, r.objectKey, r.rowCount, r.readyAt = StatusReady, fileName, objectKey, rows, at
+	r.status, r.fileName, r.rowCount, r.readyAt = StatusReady, fileName, rows, at
 	r.events = append(r.events, ReadyEvent{
 		ExportID: r.id, TenantID: r.tenantID, MembershipID: r.membershipID, Name: r.spec.Name,
 		Format: r.spec.Format, FileName: fileName, Rows: rows, At: at,
@@ -184,9 +187,6 @@ func (r *ExportRequest) RowCount() int { return r.rowCount }
 // FileName returns the ready file's download name.
 func (r *ExportRequest) FileName() string { return r.fileName }
 
-// ObjectKey returns where the ready file is stored.
-func (r *ExportRequest) ObjectKey() string { return r.objectKey }
-
 // CreatedAt returns when it was asked.
 func (r *ExportRequest) CreatedAt() time.Time { return r.createdAt }
 
@@ -203,7 +203,6 @@ type Snapshot struct {
 	Status       Status
 	RowCount     int
 	FileName     string
-	ObjectKey    string
 	CreatedAt    time.Time
 	ReadyAt      time.Time
 }
@@ -212,7 +211,7 @@ type Snapshot struct {
 func UnmarshalExportRequestFromDB(s Snapshot) *ExportRequest {
 	return &ExportRequest{
 		id: s.ID, tenantID: s.TenantID, membershipID: s.MembershipID, spec: s.Spec, claims: s.Claims,
-		status: s.Status, rowCount: s.RowCount, fileName: s.FileName, objectKey: s.ObjectKey,
+		status: s.Status, rowCount: s.RowCount, fileName: s.FileName,
 		createdAt: s.CreatedAt, readyAt: s.ReadyAt,
 	}
 }

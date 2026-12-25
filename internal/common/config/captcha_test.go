@@ -82,7 +82,6 @@ func TestConfig_CaptchaKeyIsNoOtherSecret(t *testing.T) {
 			other := base64.StdEncoding.EncodeToString([]byte("Qw7-another-ring-key-9xYbN3mKpLs"))
 			c.Identity.MfaKeys = "m1:" + other + ",m2:" + b64
 		},
-		"the object store secret": func(c *config.AppConfig) { c.ObjectStore.SecretAccessKey = key },
 	}
 	for name, set := range cases {
 		t.Run(name, func(t *testing.T) {

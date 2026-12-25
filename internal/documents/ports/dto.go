@@ -29,9 +29,8 @@ const (
 	ErrCodeFileTooLarge     = "file_too_large"
 	ErrCodeInternalError    = "internal_error"
 
-	ErrCodeDocumentNotFound    = "document_not_found"
-	ErrCodeDocumentNotReady    = "document_not_ready"
-	ErrCodeRendererUnavailable = "renderer_unavailable"
+	ErrCodeDocumentNotFound = "document_not_found"
+	ErrCodeDocumentNotReady = "document_not_ready"
 
 	ErrCodeInvalidBody            = "invalid_body"
 	ErrCodeShareLinkNotFound      = "share_link_not_found"

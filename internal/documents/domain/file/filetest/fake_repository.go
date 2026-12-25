@@ -11,6 +11,7 @@ import (
 // FakeRepository keeps files in memory, per company.
 type FakeRepository struct {
 	files map[tenancy.ID]map[file.ID]*file.File
+	bytes map[file.ID][]byte
 	// AddErr, when set, is what Add answers.
 	AddErr error
 }
@@ -19,11 +20,11 @@ var _ file.Repository = (*FakeRepository)(nil)
 
 // NewFakeRepository returns an empty fake.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{files: map[tenancy.ID]map[file.ID]*file.File{}}
+	return &FakeRepository{files: map[tenancy.ID]map[file.ID]*file.File{}, bytes: map[file.ID][]byte{}}
 }
 
 // Add implements file.Repository.
-func (r *FakeRepository) Add(_ context.Context, f *file.File) error {
+func (r *FakeRepository) Add(_ context.Context, f *file.File, content []byte) error {
 	if r.AddErr != nil {
 		return r.AddErr
 	}
@@ -31,6 +32,7 @@ func (r *FakeRepository) Add(_ context.Context, f *file.File) error {
 		r.files[f.TenantID()] = map[file.ID]*file.File{}
 	}
 	r.files[f.TenantID()][f.ID()] = f
+	r.bytes[f.ID()] = content
 	return nil
 }
 
@@ -41,6 +43,14 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id file
 		return nil, file.ErrNotFound
 	}
 	return f, nil
+}
+
+// GetContent implements file.Repository.
+func (r *FakeRepository) GetContent(ctx context.Context, tenantID tenancy.ID, id file.ID) ([]byte, error) {
+	if _, err := r.GetByID(ctx, tenantID, id); err != nil {
+		return nil, err
+	}
+	return r.bytes[id], nil
 }
 
 // Count is how many files the company holds.

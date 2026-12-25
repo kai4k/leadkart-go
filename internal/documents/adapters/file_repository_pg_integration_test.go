@@ -32,13 +32,19 @@ func TestFileRepository_RoundTripsPerCompany(t *testing.T) {
 		f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeLetterheadLogo, file.Kept{Bytes: []byte("pixels"), ContentType: file.ContentTypePNG, Width: 30, Height: 20}, "logo.png",
 			author, time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
 		require.NoError(t, err)
-		require.NoError(t, repo.Add(t.Context(), f))
+		require.NoError(t, repo.Add(t.Context(), f, []byte("pixels")))
 
 		got, err := repo.GetByID(t.Context(), tid, f.ID())
 		require.NoError(t, err)
 		require.Equal(t, f, got)
 
 		_, err = repo.GetByID(t.Context(), other, f.ID())
+		require.ErrorIs(t, err, file.ErrNotFound)
+
+		content, err := repo.GetContent(t.Context(), tid, f.ID())
+		require.NoError(t, err)
+		require.Equal(t, "pixels", string(content))
+		_, err = repo.GetContent(t.Context(), other, f.ID())
 		require.ErrorIs(t, err, file.ErrNotFound)
 	}
 }

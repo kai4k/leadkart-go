@@ -1,4 +1,4 @@
-// Package rendition is one archived PDF of one version of one business document. The first rendition
+// Package rendition is one archived page of one version of one business document. The first rendition
 // of a key is served ever after: it is never changed or deleted (ADR 0091).
 package rendition
 
@@ -35,7 +35,7 @@ type ID string
 // String returns the UUID text.
 func (id ID) String() string { return string(id) }
 
-// Variant is which copies a PDF holds.
+// Variant is which copies a page holds.
 type Variant string
 
 // The variants: print holds every labelled copy, share the first one.
@@ -59,7 +59,7 @@ type Author struct {
 	OperatorPersonID string
 }
 
-// Key is what one archived PDF is of.
+// Key is what one archived page is of.
 type Key struct {
 	Kind          kind.Slug
 	SourceID      string
@@ -77,14 +77,14 @@ type Rendition struct {
 	templateVersion int
 	sha256          [sha256.Size]byte
 	sizeBytes       int64
-	pages           int
+	content         []byte
 	trigger         Trigger
 	author          Author
 	renderedAt      time.Time
 }
 
-// New describes the archived copy of pdf.
-func New(id ID, tenantID tenancy.ID, key Key, number string, templateVersion int, pdf []byte, pages int, trigger Trigger, by Author, now time.Time) (*Rendition, error) {
+// New describes the archived page.
+func New(id ID, tenantID tenancy.ID, key Key, number string, templateVersion int, page []byte, trigger Trigger, by Author, now time.Time) (*Rendition, error) {
 	switch {
 	case id == "" || tenantID == "" || now.IsZero():
 		return nil, fmt.Errorf("%w: id, tenant and time required", ErrInvalid)
@@ -94,7 +94,7 @@ func New(id ID, tenantID tenancy.ID, key Key, number string, templateVersion int
 		return nil, fmt.Errorf("%w: variant", ErrInvalid)
 	case utf8.RuneCountInString(key.ParamsKey) > maxParamsRunes || utf8.RuneCountInString(number) > maxNumberRunes:
 		return nil, fmt.Errorf("%w: text too long", ErrInvalid)
-	case templateVersion < 1 || len(pdf) == 0 || pages < 1:
+	case templateVersion < 1 || len(page) == 0:
 		return nil, fmt.Errorf("%w: content", ErrInvalid)
 	case trigger != TriggerIssued && trigger != TriggerRequested:
 		return nil, fmt.Errorf("%w: trigger", ErrInvalid)
@@ -103,7 +103,7 @@ func New(id ID, tenantID tenancy.ID, key Key, number string, templateVersion int
 	}
 	return &Rendition{
 		id: id, tenantID: tenantID, key: key, number: number, templateVersion: templateVersion,
-		sha256: sha256.Sum256(pdf), sizeBytes: int64(len(pdf)), pages: pages, trigger: trigger, author: by, renderedAt: now.UTC(),
+		sha256: sha256.Sum256(page), sizeBytes: int64(len(page)), content: page, trigger: trigger, author: by, renderedAt: now.UTC(),
 	}, nil
 }
 
@@ -116,7 +116,7 @@ type Stored struct {
 	TemplateVersion int
 	SHA256          []byte
 	SizeBytes       int64
-	Pages           int
+	Content         []byte
 	Trigger         Trigger
 	Author          Author
 	RenderedAt      time.Time
@@ -126,7 +126,7 @@ type Stored struct {
 func UnmarshalFromDB(s Stored) *Rendition {
 	r := &Rendition{
 		id: s.ID, tenantID: s.TenantID, key: s.Key, number: s.Number, templateVersion: s.TemplateVersion,
-		sizeBytes: s.SizeBytes, pages: s.Pages, trigger: s.Trigger, author: s.Author, renderedAt: s.RenderedAt.UTC(),
+		sizeBytes: s.SizeBytes, content: s.Content, trigger: s.Trigger, author: s.Author, renderedAt: s.RenderedAt.UTC(),
 	}
 	copy(r.sha256[:], s.SHA256)
 	return r
@@ -147,14 +147,14 @@ func (r *Rendition) Number() string { return r.number }
 // TemplateVersion is the template it was printed with.
 func (r *Rendition) TemplateVersion() int { return r.templateVersion }
 
-// SHA256 is the hash of the PDF.
+// SHA256 is the hash of the page.
 func (r *Rendition) SHA256() []byte { return r.sha256[:] }
 
-// SizeBytes is the size of the PDF.
+// SizeBytes is the size of the page.
 func (r *Rendition) SizeBytes() int64 { return r.sizeBytes }
 
-// Pages is how many pages it has.
-func (r *Rendition) Pages() int { return r.pages }
+// Content is the page's HTML, its pictures still referred to by file id.
+func (r *Rendition) Content() []byte { return r.content }
 
 // Trigger is why it was made.
 func (r *Rendition) Trigger() Trigger { return r.trigger }
@@ -164,8 +164,3 @@ func (r *Rendition) Author() Author { return r.author }
 
 // RenderedAt is when it was made.
 func (r *Rendition) RenderedAt() time.Time { return r.renderedAt }
-
-// ObjectKey is where its bytes are in the store.
-func (r *Rendition) ObjectKey() string {
-	return "t/" + r.tenantID.String() + "/renditions/" + r.id.String() + ".pdf"
-}

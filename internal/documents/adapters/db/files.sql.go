@@ -12,7 +12,7 @@ import (
 )
 
 const getFile = `-- name: GetFile :one
-SELECT tenant_id, id, purpose, content_type, size_bytes, width, height, sha256, object_key, original_name,
+SELECT tenant_id, id, purpose, content_type, size_bytes, width, height, sha256, original_name,
        created_by_membership_id, created_by_operator_person_id, created_at
 FROM   documents.files
 WHERE  tenant_id = $1
@@ -24,9 +24,24 @@ type GetFileParams struct {
 	ID       pgtype.UUID
 }
 
-func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (DocumentsFile, error) {
+type GetFileRow struct {
+	TenantID                  pgtype.UUID
+	ID                        pgtype.UUID
+	Purpose                   string
+	ContentType               string
+	SizeBytes                 int64
+	Width                     *int32
+	Height                    *int32
+	Sha256                    []byte
+	OriginalName              string
+	CreatedByMembershipID     pgtype.UUID
+	CreatedByOperatorPersonID pgtype.UUID
+	CreatedAt                 pgtype.Timestamptz
+}
+
+func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error) {
 	row := q.db.QueryRow(ctx, getFile, arg.TenantID, arg.ID)
-	var i DocumentsFile
+	var i GetFileRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
@@ -36,7 +51,6 @@ func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (DocumentsFile
 		&i.Width,
 		&i.Height,
 		&i.Sha256,
-		&i.ObjectKey,
 		&i.OriginalName,
 		&i.CreatedByMembershipID,
 		&i.CreatedByOperatorPersonID,
@@ -45,10 +59,29 @@ func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (DocumentsFile
 	return i, err
 }
 
+const getFileContent = `-- name: GetFileContent :one
+SELECT content
+FROM   documents.files
+WHERE  tenant_id = $1
+AND    id        = $2
+`
+
+type GetFileContentParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) GetFileContent(ctx context.Context, arg GetFileContentParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getFileContent, arg.TenantID, arg.ID)
+	var content []byte
+	err := row.Scan(&content)
+	return content, err
+}
+
 const insertFile = `-- name: InsertFile :exec
 
 INSERT INTO documents.files (
-    tenant_id, id, purpose, content_type, size_bytes, width, height, sha256, object_key, original_name,
+    tenant_id, id, purpose, content_type, size_bytes, width, height, sha256, content, original_name,
     created_by_membership_id, created_by_operator_person_id, created_at
 ) VALUES (
     $1, $2, $3, $4, $5,
@@ -66,14 +99,14 @@ type InsertFileParams struct {
 	Width                     *int32
 	Height                    *int32
 	Sha256                    []byte
-	ObjectKey                 string
+	Content                   []byte
 	OriginalName              string
 	CreatedByMembershipID     pgtype.UUID
 	CreatedByOperatorPersonID pgtype.UUID
 	CreatedAt                 pgtype.Timestamptz
 }
 
-// documents module — uploaded files (ADR 0091). A row is inserted once and never
+// documents module — uploaded files (ADR 0097). A row is inserted once and never
 // changed. Tenant scoping is enforced by RLS; every WHERE keys on tenant_id anyway.
 func (q *Queries) InsertFile(ctx context.Context, arg InsertFileParams) error {
 	_, err := q.db.Exec(ctx, insertFile,
@@ -85,7 +118,7 @@ func (q *Queries) InsertFile(ctx context.Context, arg InsertFileParams) error {
 		arg.Width,
 		arg.Height,
 		arg.Sha256,
-		arg.ObjectKey,
+		arg.Content,
 		arg.OriginalName,
 		arg.CreatedByMembershipID,
 		arg.CreatedByOperatorPersonID,

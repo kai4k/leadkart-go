@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"flag"
 	"os"
 	"regexp"
@@ -12,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
@@ -40,7 +38,7 @@ func sampleData() sample {
 				AddressLines: []string{"12 Industrial Area", "Baddi 173205"}, StateCode: "02", StateName: "Himachal Pradesh",
 				GSTIN: "02AAACA1234A1Z5", PAN: "AAACA1234A", Phone: "9800000000", Email: "accounts@acme.example",
 				Licences: []printdoc.Licence{{Forms: []string{"20B", "21B"}, Number: "HP-123", ValidTo: "2029-03-31"}},
-				Logo:     &printdoc.Image{PNG: []byte("logo")}, Signature: &printdoc.Image{PNG: []byte("signature")},
+				Logo:     "logo-id", Signature: "signature-id",
 				SignatoryName: "R. Sharma", SignatoryTitle: "Authorised signatory",
 			},
 			Payment: &printdoc.Payment{BankLines: []string{"HDFC Bank, A/c 123456"}, UPIID: "acme@hdfc", UPIQR: []byte("qr")},
@@ -66,80 +64,66 @@ func sampleData() sample {
 
 func sampleKit(t *testing.T) *Kit {
 	t.Helper()
-	kit, err := newKit(os.DirFS("testdata"), map[string]sheetTemplate{
-		"kit-sample": {file: "kit-sample.gohtml"},
-		"kit-wide":   {file: "kit-sample.gohtml", orientation: printdoc.OrientationLandscape},
-	})
+	kit, err := newKit(os.DirFS("testdata"), map[string]string{"kit-sample": "kit-sample.gohtml"})
 	require.NoError(t, err)
 	return kit
 }
 
 func TestNew_ParsesTheShippedTemplates(t *testing.T) {
 	t.Parallel()
-	kit, err := New()
+	_, err := New()
 	require.NoError(t, err)
-	assert.Len(t, kit.styles, 2)
 }
 
 func TestKit_EscapesEverySourceString(t *testing.T) {
 	t.Parallel()
 	data := sampleData()
-	data.Parties[0].Name = "<script>x</script>"
+	data.Parties[0].Name = `<script>x</script><img src="logo.png">`
 	data.Letterhead.DisplayName = "<script>y</script>"
 
-	page, err := sampleKit(t).Render("kit-sample", data, "<script>z</script>")
+	page, err := sampleKit(t).Render("kit-sample", data, []string{"<script>z</script>"})
 	require.NoError(t, err)
-	for _, html := range [][]byte{page.Index, page.Header, page.Footer} {
-		assert.NotContains(t, string(html), "<script")
-	}
-	assert.Contains(t, string(page.Index), "&lt;script&gt;x")
+	assert.NotContains(t, string(page), "<script")
+	assert.Contains(t, string(page), "&lt;script&gt;x")
+	assert.Equal(t, 1, strings.Count(string(page), `src="file:logo-id"`), "typed text is never read as a tag")
 }
 
 func TestKit_PartialsGolden(t *testing.T) {
 	t.Parallel()
-	page, err := sampleKit(t).Render("kit-sample", sampleData(), "Original for recipient")
+	page, err := sampleKit(t).Render("kit-sample", sampleData(), []string{"Original for recipient", "Duplicate for supplier"})
 	require.NoError(t, err)
-	const golden = "testdata/golden/kit-sample.html"
+	golden(t, "kit-sample", page)
+	assert.Contains(t, string(page), "Original for recipient")
+	assert.Contains(t, string(page), "Duplicate for supplier")
+}
+
+func golden(t *testing.T, name string, page []byte) {
+	t.Helper()
+	path := "testdata/golden/" + name + ".html"
+	got := strings.ReplaceAll(string(page), "\r\n", "\n")
 	if *update {
-		require.NoError(t, os.WriteFile(golden, page.Index, 0o600))
+		require.NoError(t, os.WriteFile(path, []byte(got), 0o600))
 	}
-	want, err := os.ReadFile(golden)
+	want, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, strings.ReplaceAll(string(want), "\r\n", "\n"), strings.ReplaceAll(string(page.Index), "\r\n", "\n"))
-	assert.Contains(t, string(page.Header), "Original for recipient")
-	assert.Contains(t, string(page.Footer), `class="totalPages"`)
+	assert.Equal(t, strings.ReplaceAll(string(want), "\r\n", "\n"), got)
 }
 
-func TestKit_ImagesAreLocalFiles(t *testing.T) {
+// The page loads nothing: every src is inline or a stored picture the server inlines before serving.
+func TestKit_ThePageLoadsNothing(t *testing.T) {
 	t.Parallel()
-	page, err := sampleKit(t).Render("kit-sample", sampleData(), "")
+	page, err := sampleKit(t).Render("kit-sample", sampleData(), nil)
 	require.NoError(t, err)
-	assert.Contains(t, string(page.Index), `src="logo.png"`)
-	assert.Equal(t, []byte("logo"), page.Images["logo.png"])
-	for _, src := range regexp.MustCompile(`(?:src|href)="([^"]*)"`).FindAllSubmatch(page.Index, -1) {
-		name := string(src[1])
-		if _, isStyle := page.Styles[name]; !isStyle {
-			assert.Contains(t, page.Images, name)
-		}
+	assert.Contains(t, string(page), `src="file:logo-id"`)
+	assert.NotContains(t, string(page), "href=")
+	for _, src := range regexp.MustCompile(`src="([^"]*)"`).FindAllSubmatch(page, -1) {
+		assert.Regexp(t, `^(file:|data:image/png;base64,)`, string(src[1]))
 	}
-}
-
-func TestKit_LandscapeTemplateLinksTheLandscapeCSS(t *testing.T) {
-	t.Parallel()
-	kit := sampleKit(t)
-	wide, err := kit.Render("kit-wide", sampleData(), "")
-	require.NoError(t, err)
-	upright, err := kit.Render("kit-sample", sampleData(), "")
-	require.NoError(t, err)
-
-	assert.Equal(t, printdoc.OrientationLandscape, wide.Orientation)
-	assert.True(t, bytes.Contains(wide.Index, []byte(`href="a4-landscape.css"`)))
-	assert.True(t, bytes.Contains(upright.Index, []byte(`href="a4.css"`)))
 }
 
 func TestKit_UnknownTemplate(t *testing.T) {
 	t.Parallel()
-	_, err := sampleKit(t).Render("nothing", sampleData(), "")
+	_, err := sampleKit(t).Render("nothing", sampleData(), nil)
 	assert.ErrorContains(t, err, `no template "nothing"`)
 }
 
@@ -202,18 +186,11 @@ func TestTemplates_PurchaseGolden(t *testing.T) {
 	for name, data := range purchaseSamples() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			page, err := kit.Render(name, data, "Original for consignee")
+			page, err := kit.Render(name, data, []string{"Original for consignee"})
 			require.NoError(t, err)
-			got := strings.ReplaceAll(string(page.Index), "\r\n", "\n")
-			golden := "testdata/golden/" + name + ".html"
-			if *update {
-				require.NoError(t, os.WriteFile(golden, []byte(got), 0o600))
-			}
-			want, err := os.ReadFile(golden)
-			require.NoError(t, err)
-			assert.Equal(t, strings.ReplaceAll(string(want), "\r\n", "\n"), got)
+			golden(t, name, page)
 			for _, line := range mustSay[name] {
-				assert.Contains(t, got, line)
+				assert.Contains(t, string(page), line)
 			}
 		})
 	}
@@ -279,35 +256,12 @@ func TestTemplates_SalesGolden(t *testing.T) {
 	for name, data := range salesSamples() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			page, err := kit.Render(name, data, "Original")
+			page, err := kit.Render(name, data, []string{"Original"})
 			require.NoError(t, err)
-			got := strings.ReplaceAll(string(page.Index), "\r\n", "\n")
-			golden := "testdata/golden/" + name + ".html"
-			if *update {
-				require.NoError(t, os.WriteFile(golden, []byte(got), 0o600))
-			}
-			want, err := os.ReadFile(golden)
-			require.NoError(t, err)
-			assert.Equal(t, strings.ReplaceAll(string(want), "\r\n", "\n"), got)
+			golden(t, name, page)
 			for _, line := range mustSay[name] {
-				assert.Contains(t, got, line)
+				assert.Contains(t, string(page), line)
 			}
 		})
 	}
-}
-
-func TestTemplates_ReportTable(t *testing.T) {
-	t.Parallel()
-	kit, err := New()
-	require.NoError(t, err)
-	page, err := kit.Render("report", query.NewReportData(reportperiod.Printout{
-		Title:   "Sales register",
-		From:    time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
-		To:      time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
-		Columns: []reportperiod.PrintColumn{{Label: "Customer"}, {Label: "Value", Number: true}},
-		Rows:    [][]string{{"<Asha>", "5.20"}},
-		Totals:  []string{"Total", "5.20"},
-	}), "")
-	require.NoError(t, err)
-	assert.Contains(t, string(page.Index), "&lt;Asha&gt;")
 }

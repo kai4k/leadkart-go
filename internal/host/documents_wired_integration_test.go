@@ -11,7 +11,6 @@ package host_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,10 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
-	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
-	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
@@ -37,37 +33,8 @@ import (
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
 
-// echoRenderer stands in for Gotenberg: a converted page is one PDF page object followed by the HTML
-// it was given, and a merge is its files one after another, so a test reads what was printed.
-func echoRenderer(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseMultipartForm(8 << 20); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		merge := strings.HasSuffix(r.URL.Path, "/merge")
-		if !merge {
-			_, _ = io.WriteString(w, "%PDF-1.7\n1 0 obj<</Type /Page>>\n")
-		}
-		for _, header := range r.MultipartForm.File["files"] {
-			if !merge && header.Filename != "index.html" {
-				continue
-			}
-			file, err := header.Open()
-			if err != nil {
-				return
-			}
-			_, _ = io.Copy(w, file)
-			_ = file.Close()
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 // newSourcesFixture is the server with the documents module composed as production composes it, with
-// Purchase beside it and the echo renderer.
+// Purchase beside it.
 func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 	t.Helper()
 	pool := hosttest.StartWiredPostgresForHTTP(t)
@@ -81,8 +48,7 @@ func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 	require.NoError(t, err)
 	mw, err := host.BuildPublicChain(cfg, hosttest.SilentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now, nil)
 	require.NoError(t, err)
-	documents, err := host.WireDocuments(config.DocumentsConfig{GotenbergURL: echoRenderer(t).URL, RenderTimeout: 5 * time.Second},
-		hosttest.DepsOf(pool, time.Now), &hosttest.MemoryObjects{Objects: map[string][]byte{}})
+	documents, err := host.WireDocuments(hosttest.DepsOf(pool, time.Now))
 	require.NoError(t, err)
 	srv := httptest.NewServer(mw(host.NewServer(hosttest.SilentLogger(), wiring.App, host.WirePlatform(hosttest.DepsOf(pool, time.Now)), host.WireInventory(hosttest.DepsOf(pool, nil)), host.WireCrm(hosttest.DepsOf(pool, time.Now)),
 		host.WireTasks(hosttest.DepsOf(pool, nil)), host.WireDispatch(hosttest.DepsOf(pool, nil)), host.WireOrders(hosttest.DepsOf(pool, nil)), host.WireNotifications(hosttest.DepsOf(pool, nil)), host.WireCompanySettings(hosttest.DepsOf(pool, nil)),
@@ -94,7 +60,7 @@ func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 	return hosttest.HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}
 }
 
-const pageObjectMark = "/Type /Page"
+const pageObjectMark = `<article class="copy">`
 
 func TestHTTP_PurchaseDocuments(t *testing.T) {
 	t.Parallel()
@@ -211,25 +177,6 @@ func TestHTTP_DebitNoteDocument(t *testing.T) {
 	_, nobody := f.CreateMemberAndLogin(t, r.Reg, "clerk")
 	denied := f.AuthedJSON(t, http.MethodGet, "/api/v1/documents/debit-note/"+note, nobody, nil)
 	f.WantStatus(t, "without purchase read", denied, http.StatusForbidden)
-}
-
-// A statement or report is printed with the company's letterhead and not kept.
-func TestHTTP_RenderUnarchivedIsComposed(t *testing.T) {
-	t.Parallel()
-	f := newSourcesFixture(t)
-	owner := f.RegisterAndLogin(t, "unarchived-co")
-	documents, err := host.WireDocuments(config.DocumentsConfig{GotenbergURL: echoRenderer(t).URL, RenderTimeout: 5 * time.Second},
-		hosttest.DepsOf(f.Pool, time.Now), &hosttest.MemoryObjects{Objects: map[string][]byte{}})
-	require.NoError(t, err)
-	data := &sources.PurchaseOrderData{ExpectedOn: "31-12-2026"}
-
-	pdf, err := documents.Queries.RenderUnarchived.Handle(t.Context(), documentsquery.RenderUnarchivedQuery{
-		TenantID: tenancy.ID(owner.TenantID), Template: "purchase-order", Data: data, Day: time.Now(),
-	})
-
-	require.NoError(t, err)
-	assert.NotEmpty(t, data.Letterhead.LegalName)
-	assert.Contains(t, string(pdf), "31-12-2026")
 }
 
 // Each sales record prints from the facts the bridges read, and not for a member without its permission.

@@ -28,9 +28,9 @@ func TestRenditions_KeyReadUsesItsIndex(t *testing.T) {
 	tid := pgtest.Company(seed, 0)
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: tid}
 	_, err = owner.Exec(ctx, `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, params_key,
-	        number, template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
+	        number, template_version, content, sha256, size_bytes, trigger, rendered_at)
 	   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'r' || g)::uuid, 'invoice', md5($1::text || 's' || (g / 2))::uuid, 1,
-	          (ARRAY['print', 'share'])[1 + g % 2], '', 'INV/' || g, 1, 'k' || g, sha256('x'), 100, 1, 'requested', now()
+	          (ARRAY['print', 'share'])[1 + g % 2], '', 'INV/' || g, 1, 'x'::bytea, sha256('x'), 100, 'requested', now()
 	   FROM generate_series(0, 2999) g`, seed)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, tail, table)

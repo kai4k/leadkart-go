@@ -102,9 +102,8 @@ jobs:
       # off, autovacuum off, max_connections=1000 — the harness's own contract
       # on a permanent server, and the reason this is not a `services:` block,
       # which cannot pass postgres arguments). Every test binary in the job then
-      # copies one migrated template instead of replaying every migration. The
-      # same file starts the object store and the PDF renderer: no test starts a
-      # container of its own. --wait blocks on the healthchecks.
+      # copies one migrated template instead of replaying every migration. No
+      # test starts a container of its own. --wait blocks on the healthchecks.
       - name: Start the permanent test services
         if: inputs.needs-postgres
         run: docker compose -f docker/compose.testdb.yml up -d --wait

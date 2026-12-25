@@ -5,7 +5,6 @@ package bridges
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
@@ -13,11 +12,9 @@ import (
 	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
-	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
 	documentsrender "github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
-	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	documentsservice "github.com/leadkart/leadkart-go/internal/documents/service"
@@ -31,30 +28,21 @@ import (
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
-// NewDocuments composes the documents module over store: the API's and the worker's pre-render's, so
-// both print the same page.
-func NewDocuments(cfg config.DocumentsConfig, tx *pg.Transactor, tree *identityadapters.ReportingTreePG,
-	store documentsapp.ObjectStore, now func() time.Time,
-) (documentsapp.Application, error) {
+// NewDocuments composes the documents module: the API's and the worker's pre-render's, so both print
+// the same page.
+func NewDocuments(tx *pg.Transactor, tree *identityadapters.ReportingTreePG, now func() time.Time) (documentsapp.Application, error) {
 	pool := tx.Pool()
-	var renderer documentsapp.PDFRenderer = documentsadapters.UnconfiguredRenderer{}
-	if cfg.GotenbergURL != "" {
-		renderer = documentsadapters.NewGotenberg(cfg.GotenbergURL, cfg.RenderTimeout, documentsadapters.NewRendererClient())
-	}
-	letterheads := newDocumentLetterheads(tx, store)
+	letterheads := newDocumentLetterheads(tx)
 	return documentsservice.NewApplication(tx, now, documentsservice.Neighbours{
-		Store:       store,
-		Renderer:    renderer,
-		Names:       NewMemberNames(tx),
-		Loaders:     documentLoaders(tx, letterheads, now),
-		Letterheads: letterheads,
+		Names:   NewMemberNames(tx),
+		Loaders: documentLoaders(tx, letterheads, now),
 		Labels: CopyLabels{Labels: companysettingsquery.NewCopyLabelsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(pool, tx))},
 		LeadTeam: tree,
 	})
 }
 
-func newDocumentLetterheads(tx *pg.Transactor, store documentsapp.ObjectStore) sources.Letterheads {
+func newDocumentLetterheads(tx *pg.Transactor) sources.Letterheads {
 	pool := tx.Pool()
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
 	return sources.NewLetterheads(DocumentLetterhead{
@@ -62,7 +50,7 @@ func newDocumentLetterheads(tx *pg.Transactor, store documentsapp.ObjectStore) s
 		Licences: identityquery.NewValidLicencesHandler(identityadapters.NewCompanyLicenceRepository(tx)),
 		Settings: companysettingsquery.NewPrintSettingsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(pool, tx), bankAccounts),
-	}, documentsquery.NewFileContentHandler(documentsadapters.NewFileRepository(tx), store))
+	})
 }
 
 // documentLoaders binds each printed kind to its loader, which reads the record and the company's

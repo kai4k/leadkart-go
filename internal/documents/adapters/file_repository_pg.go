@@ -1,5 +1,4 @@
-// file_repository_pg.go — the uploaded files (migrations 20261230010001, 20261231900505).
-
+// Package adapters holds the documents module's outbound implementations (ADR 0091, 0097).
 package adapters
 
 import (
@@ -86,8 +85,8 @@ func pixels(v *int32) int {
 	return int(*v)
 }
 
-// Add stores a new file's record.
-func (r *FileRepository) Add(ctx context.Context, f *file.File) error {
+// Add stores a new file.
+func (r *FileRepository) Add(ctx context.Context, f *file.File, content []byte) error {
 	tid, fid, err := fileKey(f.TenantID(), f.ID())
 	if err != nil {
 		return err
@@ -104,7 +103,7 @@ func (r *FileRepository) Add(ctx context.Context, f *file.File) error {
 		err := q.InsertFile(ctx, db.InsertFileParams{
 			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(fid), Purpose: string(f.Purpose()), ContentType: f.ContentType(),
 			SizeBytes: f.SizeBytes(), Width: side(f.Width()), Height: side(f.Height()),
-			Sha256: f.SHA256(), ObjectKey: f.ObjectKey(), OriginalName: f.OriginalName(),
+			Sha256: f.SHA256(), Content: content, OriginalName: f.OriginalName(),
 			CreatedByMembershipID: pgconv.PgUUIDOrNull(member), CreatedByOperatorPersonID: pgconv.PgUUIDOrNull(operator),
 			CreatedAt: pgconv.PgRequiredTimestamp(f.CreatedAt()),
 		})
@@ -136,7 +135,27 @@ func (r *FileRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id fi
 	return out, err
 }
 
-func rowToFile(row db.DocumentsFile) *file.File {
+// GetContent answers the file's bytes or [file.ErrNotFound].
+func (r *FileRepository) GetContent(ctx context.Context, tenantID tenancy.ID, id file.ID) ([]byte, error) {
+	tid, fid, err := fileKey(tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	var out []byte
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
+		out, err = q.GetFileContent(ctx, db.GetFileContentParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(fid)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return file.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("file repo: content: %w", err)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func rowToFile(row db.GetFileRow) *file.File {
 	var author file.Author
 	if row.CreatedByMembershipID.Valid {
 		author.MembershipID = memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())

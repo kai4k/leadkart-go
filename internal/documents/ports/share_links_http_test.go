@@ -70,9 +70,8 @@ func TestShareLinks_CreateOpenListRevoke(t *testing.T) {
 
 	opened := rig.open(t, created.Token)
 	require.Equal(t, http.StatusOK, opened.Code, opened.Body.String())
-	assert.Equal(t, "%PDF-1", opened.Body.String())
-	assert.Equal(t, "application/pdf", opened.Header().Get("Content-Type"))
-	assert.Equal(t, `inline; filename="INV-24-25-1.pdf"`, opened.Header().Get("Content-Disposition"))
+	assert.Equal(t, "<p>INV/24-25/1", opened.Body.String())
+	assert.Equal(t, "text/html; charset=utf-8", opened.Header().Get("Content-Type"))
 	assert.Equal(t, "private, no-store", opened.Header().Get("Cache-Control"))
 	assert.Equal(t, "no-referrer", opened.Header().Get("Referrer-Policy"))
 	assert.Equal(t, "noindex", opened.Header().Get("X-Robots-Tag"))

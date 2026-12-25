@@ -6,6 +6,8 @@ package host_test
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 func TestExportFile_LeavesOneExportRow(t *testing.T) {
 	t.Parallel()
 	const route = "POST /api/v1/open/export"
-	f, store := hosttest.NewExportsFixture(t, []exportsapp.Builder{{Name: "open", Route: route}})
+	f := hosttest.NewExportsFixture(t, []exportsapp.Builder{{Name: "open", Route: route}})
 	owner := f.RegisterAndLogin(t, "exports")
 	repo := exportsadapters.NewExportRequestRepository(hosttest.DepsOf(f.Pool, time.Now).Tx)
 	tenant := tenancy.ID(owner.TenantID)
@@ -33,9 +35,11 @@ func TestExportFile_LeavesOneExportRow(t *testing.T) {
 	require.NoError(t, err)
 	id, err := repo.Add(t.Context(), e)
 	require.NoError(t, err)
-	require.NoError(t, store.Put(t.Context(), id.String(), []byte("a,b\n1,2\n"), "text/csv"))
+	path := filepath.Join(t.TempDir(), "things.csv")
+	require.NoError(t, os.WriteFile(path, []byte("a,b\n1,2\n"), 0o600))
+	require.NoError(t, repo.PutFile(t.Context(), tenant, id, path))
 	require.NoError(t, repo.UpdateByID(t.Context(), tenant, id, func(e *exportrequest.ExportRequest) error {
-		return e.MarkReady("things.csv", id.String(), 1, time.Now())
+		return e.MarkReady("things.csv", 1, time.Now())
 	}))
 
 	got := f.AuthedJSON(t, http.MethodGet, "/api/v1/exports/"+id.String()+"/file", owner.AccessToken, nil)

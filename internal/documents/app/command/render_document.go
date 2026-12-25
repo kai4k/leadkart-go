@@ -1,12 +1,9 @@
 package command
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"regexp"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -19,27 +16,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 )
 
-const pdfType = "application/pdf"
-
-// pageKit lays one labelled copy out as a page to print.
+// pageKit lays a document out as the page a browser prints, one copy for each label.
 type pageKit interface {
-	Render(name string, data printdoc.Picturer, copyLabel string) (printdoc.Page, error)
+	Render(name string, data printdoc.Picturer, labels []string) ([]byte, error)
 }
 
-// pdfPrinter turns pages into PDFs and joins them.
-type pdfPrinter interface {
-	Convert(ctx context.Context, page printdoc.Page) ([]byte, error)
-	Merge(ctx context.Context, pdfs [][]byte) ([]byte, error)
-}
-
-// objectArchive writes rendered bytes and reads them back.
-type objectArchive interface {
-	objectPutter
-	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
-}
-
-// RenderDocumentCommand asks for the archived PDF of one business document, printing it first when
-// none is archived.
+// RenderDocumentCommand asks for the archived page of one business document, laying it out first
+// when none is archived.
 type RenderDocumentCommand struct {
 	TenantID tenancy.ID
 	Kind     kind.Slug
@@ -52,10 +35,11 @@ type RenderDocumentCommand struct {
 	Trigger rendition.Trigger
 }
 
-// RenderResult is the PDF to serve; the caller closes Body.
+// RenderResult is the page to serve.
 type RenderResult struct {
 	Rendition *rendition.Rendition
-	Body      io.ReadCloser
+	// HTML is the archived page with its pictures in it.
+	HTML []byte
 	// Rendered is false when the archive already had it.
 	Rendered bool
 }
@@ -66,17 +50,15 @@ type RenderDocumentDeps struct {
 	Loaders    printdoc.Loaders
 	Labels     printdoc.LabelReader
 	Pages      pageKit
-	Renderer   pdfPrinter
-	Store      objectArchive
+	Files      printdoc.ContentGetter
 	Renditions rendition.Repository
 	Now        func() time.Time
 	NewID      func() rendition.ID
 	Meter      metric.Meter
 }
 
-// RenderDocumentHandler prints a document once and serves that file ever after. The renderer and
-// the store are called outside any database transaction; each file is stored before its row, so a
-// row never points at bytes that are not there.
+// RenderDocumentHandler lays a document out once and serves that page ever after, so it reprints as
+// it was first made.
 type RenderDocumentHandler struct {
 	deps     RenderDocumentDeps
 	duration metric.Float64Histogram
@@ -85,8 +67,7 @@ type RenderDocumentHandler struct {
 
 // NewRenderDocumentHandler wires the handler.
 func NewRenderDocumentHandler(d RenderDocumentDeps) RenderDocumentHandler {
-	if d.Kinds == nil || d.Loaders == nil || d.Labels == nil || d.Pages == nil || d.Renderer == nil ||
-		d.Store == nil || d.Renditions == nil || d.Now == nil || d.NewID == nil || d.Meter == nil {
+	if d.Kinds == nil || d.Loaders == nil || d.Labels == nil || d.Pages == nil || d.Files == nil || d.Renditions == nil || d.Now == nil || d.NewID == nil || d.Meter == nil {
 		panic("command: NewRenderDocumentHandler needs every dependency")
 	}
 	duration, err := d.Meter.Float64Histogram("documents.render.duration_ms")
@@ -100,8 +81,8 @@ func NewRenderDocumentHandler(d RenderDocumentDeps) RenderDocumentHandler {
 	return RenderDocumentHandler{deps: d, duration: duration, failures: failures}
 }
 
-// Handle answers the PDF: kind.ErrUnknown, printdoc.ErrSourceNotFound, printdoc.ErrSourceNotReady
-// and printdoc.ErrRendererUnavailable refuse it.
+// Handle answers the page: kind.ErrUnknown, printdoc.ErrSourceNotFound and printdoc.ErrSourceNotReady
+// refuse it.
 func (h RenderDocumentHandler) Handle(ctx context.Context, cmd RenderDocumentCommand) (RenderResult, error) {
 	start := h.deps.Now()
 	res, err := h.serve(ctx, cmd)
@@ -183,70 +164,45 @@ func (h RenderDocumentHandler) archived(ctx context.Context, tenantID tenancy.ID
 	if err != nil {
 		return RenderResult{}, false, fmt.Errorf("find rendition: %w", err)
 	}
-	body, _, err := h.deps.Store.Get(ctx, r.ObjectKey())
-	if err != nil {
-		return RenderResult{}, false, fmt.Errorf("open rendition: %w", err)
-	}
-	return RenderResult{Rendition: r, Body: body}, true, nil
+	res, err := h.result(ctx, r, false)
+	return res, true, err
 }
 
-// print renders every copy in one pass, so both variants are archived from it: the first copy as the
-// share file, all of them joined as the print file.
-func (h RenderDocumentHandler) print(ctx context.Context, job printJob, labels []string) (RenderResult, error) {
-	if len(labels) == 0 {
-		labels = []string{""}
+func (h RenderDocumentHandler) result(ctx context.Context, r *rendition.Rendition, rendered bool) (RenderResult, error) {
+	page, err := printdoc.Inline(ctx, h.deps.Files, r.TenantID(), r.Content())
+	if err != nil {
+		return RenderResult{}, err
 	}
-	copies := make([][]byte, 0, len(labels))
-	pages := 0
-	for _, label := range labels {
-		page, err := h.deps.Pages.Render(job.entry.Template, job.doc.Data(), label)
-		if err != nil {
-			return RenderResult{}, fmt.Errorf("lay out: %w", err)
-		}
-		pdf, err := h.deps.Renderer.Convert(ctx, page)
-		if err != nil {
-			return RenderResult{}, fmt.Errorf("convert: %w", err)
-		}
-		copies = append(copies, pdf)
-		pages += pageCount(pdf)
-	}
-	var joined []byte
-	if len(copies) > 1 {
-		var err error
-		if joined, err = h.deps.Renderer.Merge(ctx, copies); err != nil {
-			return RenderResult{}, fmt.Errorf("merge: %w", err)
-		}
-	}
+	return RenderResult{Rendition: r, HTML: page, Rendered: rendered}, nil
+}
 
-	share, err := h.archive(ctx, job, rendition.VariantShare, copies[0], pageCount(copies[0]))
-	if err != nil || joined == nil {
+// print lays out both variants at once, the share page (first copy) and the print page (all copies),
+// so they say the same.
+func (h RenderDocumentHandler) print(ctx context.Context, job printJob, labels []string) (RenderResult, error) {
+	share, err := h.archive(ctx, job, rendition.VariantShare, labels[:min(1, len(labels))])
+	if err != nil || len(labels) <= 1 {
 		return share, err
 	}
-	printed, err := h.archive(ctx, job, rendition.VariantPrint, joined, pages)
-	if err != nil {
-		_ = share.Body.Close()
-		return RenderResult{}, err
+	printed, err := h.archive(ctx, job, rendition.VariantPrint, labels)
+	if err != nil || job.key.Variant == rendition.VariantPrint {
+		return printed, err
 	}
-	if job.key.Variant == rendition.VariantShare {
-		_ = printed.Body.Close()
-		return share, nil
-	}
-	_ = share.Body.Close()
-	return printed, nil
+	return share, nil
 }
 
-// archive stores pdf and records it; when another request recorded the key first, its file is the
-// answer and pdf stays unreferenced in the store.
-func (h RenderDocumentHandler) archive(ctx context.Context, job printJob, variant rendition.Variant, pdf []byte, pages int) (RenderResult, error) {
+// archive lays the copies out and records them; when another request recorded the key first, its page
+// is the answer.
+func (h RenderDocumentHandler) archive(ctx context.Context, job printJob, variant rendition.Variant, labels []string) (RenderResult, error) {
 	key := job.key
 	key.Variant = variant
+	page, err := h.deps.Pages.Render(job.entry.Template, job.doc.Data(), labels)
+	if err != nil {
+		return RenderResult{}, fmt.Errorf("lay out: %w", err)
+	}
 	r, err := rendition.New(h.deps.NewID(), job.cmd.TenantID, key, job.doc.Meta().Number,
-		job.entry.TemplateVersion, pdf, pages, job.cmd.Trigger, job.cmd.By, h.deps.Now())
+		job.entry.TemplateVersion, page, job.cmd.Trigger, job.cmd.By, h.deps.Now())
 	if err != nil {
 		return RenderResult{}, err
-	}
-	if err := h.deps.Store.Put(ctx, r.ObjectKey(), pdf, pdfType); err != nil {
-		return RenderResult{}, fmt.Errorf("store: %w", err)
 	}
 	err = h.deps.Renditions.Add(ctx, r)
 	if errors.Is(err, rendition.ErrKeyTaken) {
@@ -258,7 +214,7 @@ func (h RenderDocumentHandler) archive(ctx context.Context, job printJob, varian
 	if err != nil {
 		return RenderResult{}, fmt.Errorf("record: %w", err)
 	}
-	return RenderResult{Rendition: r, Body: io.NopCloser(bytes.NewReader(pdf)), Rendered: true}, nil
+	return h.result(ctx, r, true)
 }
 
 func (h RenderDocumentHandler) observe(ctx context.Context, k kind.Slug, start time.Time, rendered bool, err error) {
@@ -266,8 +222,6 @@ func (h RenderDocumentHandler) observe(ctx context.Context, k kind.Slug, start t
 	switch {
 	case errors.Is(err, printdoc.ErrSourceNotFound) || errors.Is(err, printdoc.ErrSourceNotReady) || errors.Is(err, kind.ErrUnknown):
 		return
-	case errors.Is(err, printdoc.ErrRendererUnavailable):
-		outcome, reason = "failed", "renderer_unavailable"
 	case err != nil:
 		outcome, reason = "failed", "internal"
 	case rendered:
@@ -279,11 +233,4 @@ func (h RenderDocumentHandler) observe(ctx context.Context, k kind.Slug, start t
 	if reason != "" {
 		h.failures.Add(ctx, 1, metric.WithAttributes(of, attribute.String("reason", reason)))
 	}
-}
-
-var pageObject = regexp.MustCompile(`/Type\s*/Page\b`)
-
-// pageCount counts the page objects the renderer wrote; a file it cannot be read from counts one.
-func pageCount(pdf []byte) int {
-	return max(1, len(pageObject.FindAll(pdf, -1)))
 }

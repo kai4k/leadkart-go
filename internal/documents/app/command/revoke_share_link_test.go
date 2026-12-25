@@ -58,7 +58,7 @@ func TestCreateShareLink_BadTTLPrintsNothing(t *testing.T) {
 
 	_, err := r.create.Handle(t.Context(), shareCommand(31))
 	require.ErrorIs(t, err, sharelink.ErrInvalid)
-	assert.Zero(t, r.printer.converted)
+	assert.Zero(t, r.pages.passes)
 }
 
 func TestCreateShareLink_UnreachableDocumentMakesNoLink(t *testing.T) {

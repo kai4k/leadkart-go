@@ -1,5 +1,5 @@
 // Package jobs holds the exports module's River workers (ADR 0094): the build of one export and the
-// daily purge of old requests.
+// hourly purge of old files and requests.
 package jobs
 
 import (
@@ -57,7 +57,7 @@ type BuildEnqueuer interface {
 
 // FilePutter stores a built file.
 type FilePutter interface {
-	PutFile(ctx context.Context, key, path, contentType string) error
+	PutFile(ctx context.Context, tenantID tenancy.ID, id exportrequest.ID, path string) error
 }
 
 // BuildWorker runs [BuildJob].
@@ -138,12 +138,11 @@ func (w *BuildWorker) build(ctx context.Context, e *exportrequest.ExportRequest)
 	if err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
-	key := e.TenantID().String() + "/" + e.ID().String()
-	if err := w.files.PutFile(ctx, key, file.Name(), built.ContentType); err != nil {
-		return fmt.Errorf("upload: %w", err)
+	if err := w.files.PutFile(ctx, e.TenantID(), e.ID(), file.Name()); err != nil {
+		return fmt.Errorf("store: %w", err)
 	}
 	return w.requests.UpdateByID(ctx, e.TenantID(), e.ID(), func(e *exportrequest.ExportRequest) error {
-		return e.MarkReady(built.FileName, key, built.Rows, w.now())
+		return e.MarkReady(built.FileName, built.Rows, w.now())
 	})
 }
 

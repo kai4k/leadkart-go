@@ -1,7 +1,6 @@
 package sources_test
 
 import (
-	"bytes"
 	"context"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
@@ -10,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"io"
 	"testing"
 	"time"
 )
@@ -62,19 +60,12 @@ func (r records) DepositSlip(context.Context, tenancy.ID, string) (query.Deposit
 	return r.slip, r.err
 }
 
-// stored is a fake file store: a file's bytes are its id.
-type stored struct{}
-
-func (stored) Handle(_ context.Context, q query.GetFileQuery) (query.FileContent, error) {
-	return query.FileContent{Body: io.NopCloser(bytes.NewBufferString(string(q.ID)))}, nil
-}
-
 func TestLetterhead_MergesProfileLicencesAndSettings(t *testing.T) {
 	t.Parallel()
 	var asOf []time.Time
 	r := records{asOf: &asOf, settings: query.PrintFacts{LogoFileID: "logo-file", Phone: "9800000000", SignatoryTitle: "Partner"}}
 
-	head, err := sources.NewLetterheads(r, stored{}).Letterhead(t.Context(), "t1", day)
+	head, err := sources.NewLetterheads(r).Letterhead(t.Context(), "t1", day)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"12 Industrial Area", "Baddi, Solan 173205"}, head.AddressLines)
@@ -83,13 +74,12 @@ func TestLetterhead_MergesProfileLicencesAndSettings(t *testing.T) {
 	assert.Equal(t, "Partner", head.SignatoryTitle)
 	assert.Equal(t, []printdoc.Licence{{Forms: []string{"20B"}, Number: "HP-1", ValidTo: "2029-03-31"}}, head.Licences)
 	assert.Equal(t, []time.Time{day}, asOf, "licences are those valid on the day")
-	require.NotNil(t, head.Logo)
-	assert.Equal(t, []byte("logo-file"), head.Logo.PNG)
-	assert.Nil(t, head.Signature, "none set")
+	assert.Equal(t, "logo-file", head.Logo)
+	assert.Empty(t, head.Signature, "none set")
 }
 
 func loaders(r records) printdoc.Loaders {
-	heads := sources.NewLetterheads(r, stored{})
+	heads := sources.NewLetterheads(r)
 	return printdoc.Loaders{
 		kind.PurchaseOrder:  sources.PurchaseOrder{Orders: r, Letterheads: heads},
 		kind.DebitNote:      sources.DebitNote{Notes: r, Letterheads: heads},

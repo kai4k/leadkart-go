@@ -2,12 +2,54 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Receipt RCT-0001</title>
-<link rel="stylesheet" href="a4.css">
+<style>@page { size: A4; margin: 12mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; } }
+
+* { box-sizing: border-box; }
+body { margin: 0; font: 9.5pt/1.35 "Noto Sans", "DejaVu Sans", sans-serif; color: #111; }
+h1 { font-size: 14pt; margin: 0; }
+h2 { font-size: 9.5pt; margin: 0 0 2pt; text-transform: uppercase; }
+img { max-width: 100%; }
+.copy + .copy { break-before: page; }
+.running { display: flex; justify-content: space-between; gap: 10pt; font-size: 8pt; margin-bottom: 4pt; }
+@media screen { body { max-width: 210mm; margin: 12mm auto; padding: 0 4mm; } .copy + .copy { margin-top: 24mm; } }
+@media screen { .hint { font: 10pt sans-serif; color: #555; } }
+@media print { .hint { display: none; } }
+
+.letterhead { display: flex; gap: 10pt; border-bottom: 1pt solid #111; padding-bottom: 6pt; margin-bottom: 8pt; }
+.logo { max-height: 60pt; max-width: 120pt; object-fit: contain; }
+.parties { display: flex; gap: 12pt; margin-bottom: 8pt; }
+.parties > * { flex: 1; }
+.party .name { font-weight: 700; }
+
+table { width: 100%; border-collapse: collapse; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { border: 0.5pt solid #666; padding: 2pt 3pt; text-align: left; vertical-align: top; }
+.num { text-align: right; white-space: nowrap; }
+
+.lines, .tax { margin-bottom: 8pt; font-size: 8.5pt; }
+.totals { break-inside: avoid; margin-bottom: 8pt; }
+.totals table { width: 50%; margin-left: auto; }
+.totals .grand { font-weight: 700; }
+.words { margin-top: 3pt; font-weight: 700; }
+.payment { display: flex; justify-content: space-between; break-inside: avoid; margin-bottom: 8pt; }
+.qr { width: 80pt; height: 80pt; }
+.terms { font-size: 8pt; margin-bottom: 8pt; }
+.signature { break-inside: avoid; margin-left: auto; width: max-content; text-align: center; }
+.signature img { max-height: 45pt; max-width: 140pt; }
+.facts { margin-bottom: 8pt; }
+.band { border: 1.5pt solid #111; text-align: center; font-size: 16pt; font-weight: 700; text-transform: uppercase; margin-bottom: 8pt; }
+.signature .rule { border-top: 0.5pt solid #111; margin-top: 40pt; padding: 2pt 20pt 0; }
+</style>
 </head>
 <body>
+<p class="hint">To print or save as a PDF, use your browser's Print.</p>
+<article class="copy">
+<div class="running"><span>Acme Pharma</span><span>Receipt RCT-0001</span><span>Original</span></div>
 <header class="letterhead">
-<img class="logo" src="logo.png" alt="">
+<img class="logo" src="file:logo-id" alt="">
 <div>
 <h1>Acme Pharma Private Limited</h1>
 <div>12 Industrial Area</div>
@@ -55,9 +97,11 @@
 </table>
 <section class="signature">
 <div>For Acme Pharma Private Limited</div>
-<img src="signature.png" alt="">
+<img src="file:signature-id" alt="">
 <div>R. Sharma</div>
 <div>Authorised signatory</div>
 </section>
+<div class="running">This is a computer-generated document.</div>
+</article>
 </body>
 </html>

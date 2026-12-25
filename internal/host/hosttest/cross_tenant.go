@@ -173,8 +173,7 @@ func NewHTTPFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade b
 		host.WithHome(host.WireHome(DepsOf(pool, homeNow))),
 		host.WithPurchase(purchase),
 		host.WithPeople(host.WirePeople(DepsOf(pool, now))),
-		host.WithExports(host.WireExports(DepsOf(pool, time.Now), &MemoryObjects{Objects: map[string][]byte{}},
-			exportsbuilders.From(exportfiles.ITC04(purchase.Queries.Itc04)))))))
+		host.WithExports(host.WireExports(DepsOf(pool, time.Now), exportsbuilders.From(exportfiles.ITC04(purchase.Queries.Itc04)))))))
 	t.Cleanup(srv.Close)
 	return HTTPFixture{
 		URL:     srv.URL,

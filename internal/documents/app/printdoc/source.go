@@ -15,8 +15,6 @@ var (
 	ErrSourceNotFound = errors.New("documents: source not found")
 	// ErrSourceNotReady means the document exists but is not in a state that is printed.
 	ErrSourceNotReady = errors.New("documents: source not ready")
-	// ErrRendererUnavailable means the renderer could not be reached, took too long or failed on its side.
-	ErrRendererUnavailable = errors.New("documents: the renderer is unavailable")
 )
 
 // Params narrows a document that covers a period; both are "2006-01-02" or empty.

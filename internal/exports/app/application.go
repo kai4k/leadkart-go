@@ -28,7 +28,7 @@ type Queries struct {
 }
 
 // New composes the module.
-func New(requests exportrequest.Repository, store query.ObjectReader, builders []Builder, now func() time.Time) Application {
+func New(requests exportrequest.Repository, store query.FileReader, builders []Builder, now func() time.Time) Application {
 	permissions := make(map[string][]string, len(builders))
 	ifHeld := make(map[string][]string, len(builders))
 	for _, b := range builders {

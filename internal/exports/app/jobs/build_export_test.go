@@ -42,7 +42,9 @@ func (r *repo) UpdateByID(ctx context.Context, tenantID tenancy.ID, id exportreq
 
 type putter func(key string) error
 
-func (p putter) PutFile(_ context.Context, key, _, _ string) error { return p(key) }
+func (p putter) PutFile(_ context.Context, tenantID tenancy.ID, id exportrequest.ID, _ string) error {
+	return p(tenantID.String() + "/" + id.String())
+}
 
 // run builds one stored request on the given attempt of 3.
 func run(t *testing.T, attempt int, files putter, build func(context.Context, url.Values, io.Writer) error) (*repo, *exportrequest.ExportRequest, error) {
@@ -75,16 +77,16 @@ func run(t *testing.T, attempt int, files putter, build func(context.Context, ur
 
 func ok(context.Context, url.Values, io.Writer) error { return nil }
 
-func TestBuildExport_ReadyOnlyAfterTheWholeFileIsUploaded(t *testing.T) {
+func TestBuildExport_ReadyOnlyAfterTheWholeFileIsStored(t *testing.T) {
 	t.Parallel()
-	r, got, err := run(t, 1, func(string) error { return errors.New("bucket down") }, ok)
+	r, got, err := run(t, 1, func(string) error { return errors.New("database down") }, ok)
 	if err == nil || got.Status() != exportrequest.StatusPending || len(r.events) != 0 {
-		t.Fatalf("failed upload: err = %v, status = %s, events = %v; want an error and a pending request", err, got.Status(), r.events)
+		t.Fatalf("failed store: err = %v, status = %s, events = %v; want an error and a pending request", err, got.Status(), r.events)
 	}
 
 	r, got, err = run(t, 1, func(string) error { return nil }, ok)
-	if err != nil || got.Status() != exportrequest.StatusReady || got.ObjectKey() != "t1/e1" || len(r.events) != 1 {
-		t.Fatalf("err = %v, status = %s, key = %q, events = %v", err, got.Status(), got.ObjectKey(), r.events)
+	if err != nil || got.Status() != exportrequest.StatusReady || len(r.events) != 1 {
+		t.Fatalf("err = %v, status = %s, events = %v", err, got.Status(), r.events)
 	}
 }
 

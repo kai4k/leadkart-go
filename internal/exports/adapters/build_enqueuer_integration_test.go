@@ -21,14 +21,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/exports/adapters"
 	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/exports/domain/exportrequest"
 )
 
 // noFiles satisfies the registered worker; nothing here runs a job.
 type noFiles struct{}
 
-func (noFiles) PutFile(context.Context, string, string, string) error { return nil }
+func (noFiles) PutFile(context.Context, tenancy.ID, exportrequest.ID, string) error { return nil }
 
 func TestBuildEnqueuer_RedeliveryEnqueuesOneJob(t *testing.T) {
 	t.Parallel()

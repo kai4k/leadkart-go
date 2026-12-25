@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
 	"github.com/leadkart/leadkart-go/internal/exports/app"
 	"github.com/leadkart/leadkart-go/internal/exports/domain/exportrequest"
@@ -43,8 +44,8 @@ func (fresh) IsFresh(context.Context, string, string, string) (bool, bool, error
 
 type files struct{}
 
-func (files) Get(context.Context, string) (io.ReadCloser, int64, error) {
-	return io.NopCloser(strings.NewReader("a,b")), 3, nil
+func (files) OpenFile(context.Context, tenancy.ID, exportrequest.ID) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("a,b")), nil
 }
 
 // The handlers own the refusals' statuses and the download's permission check against the caller's claims.
@@ -70,7 +71,7 @@ func TestExportRoutes_AnswerEachRefusal(t *testing.T) {
 		return id.String()
 	}
 	readyAt := func(at time.Time) func(*exportrequest.ExportRequest) error {
-		return func(e *exportrequest.ExportRequest) error { return e.MarkReady("things.csv", "key", 1, at) }
+		return func(e *exportrequest.ExportRequest) error { return e.MarkReady("things.csv", 1, at) }
 	}
 	ready, gated := add("open", readyAt(now)), add("gated", readyAt(now))
 	old, pending := add("open", readyAt(now.Add(-2*exportrequest.TTL))), add("open", nil)

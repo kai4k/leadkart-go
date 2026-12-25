@@ -91,9 +91,8 @@ func insertParams(x *rendition.Rendition) (db.InsertRenditionParams, error) {
 		SourceVersion: int32(key.SourceVersion), //nolint:gosec // rendition.New bounds it to MaxInt32
 		Variant:       string(key.Variant), ParamsKey: key.ParamsKey, Number: x.Number(),
 		TemplateVersion: int32(x.TemplateVersion()), //nolint:gosec // a constant of the kind registry
-		ObjectKey:       x.ObjectKey(), Sha256: x.SHA256(), SizeBytes: x.SizeBytes(),
-		PageCount: int32(x.Pages()), //nolint:gosec // pages of one bounded PDF
-		Trigger:   string(x.Trigger()), RenderedAt: pgconv.PgRequiredTimestamp(x.RenderedAt()),
+		Content:         x.Content(), Sha256: x.SHA256(), SizeBytes: x.SizeBytes(),
+		Trigger: string(x.Trigger()), RenderedAt: pgconv.PgRequiredTimestamp(x.RenderedAt()),
 		CreatedByMembershipID: pgconv.PgUUIDOrNull(member), CreatedByOperatorPersonID: pgconv.PgUUIDOrNull(operator),
 	}, nil
 }
@@ -164,6 +163,6 @@ func rowToRendition(row db.DocumentsRendition) *rendition.Rendition {
 			Variant: rendition.Variant(row.Variant), ParamsKey: row.ParamsKey,
 		},
 		Number: row.Number, TemplateVersion: int(row.TemplateVersion), SHA256: row.Sha256, SizeBytes: row.SizeBytes,
-		Pages: int(row.PageCount), Trigger: rendition.Trigger(row.Trigger), Author: by, RenderedAt: pgconv.TimeFromPg(row.RenderedAt),
+		Content: row.Content, Trigger: rendition.Trigger(row.Trigger), Author: by, RenderedAt: pgconv.TimeFromPg(row.RenderedAt),
 	})
 }

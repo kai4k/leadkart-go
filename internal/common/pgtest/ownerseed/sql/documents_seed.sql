@@ -3,9 +3,9 @@
 -- name: SeedShareLinkRenditions :exec
 -- 8,000 renditions: 3,000 over five companies, one each for 5,000 more (a copied row would repeat its token, unique across companies).
 INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, params_key,
-        number, template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
+        number, template_version, content, sha256, size_bytes, trigger, rendered_at)
 SELECT md5(sqlc.arg(seed)::text || CASE WHEN g < 3000 THEN g % 5 ELSE g - 2995 END)::uuid, md5(sqlc.arg(seed)::text || 'r' || g)::uuid, 'invoice', md5(sqlc.arg(seed)::text || 's' || g)::uuid, 1,
-       'share', '', 'INV/' || g, 1, 'k' || g, sha256('x'), 100, 1, 'requested', now()
+       'share', '', 'INV/' || g, 1, convert_to('x', 'UTF8'), sha256('x'), 100, 'requested', now()
 FROM generate_series(0, 7999) g;
 
 -- name: SeedShareLinks :exec

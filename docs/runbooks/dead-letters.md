@@ -507,26 +507,50 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 ### documents.subscribers.PrerenderInvoice
 
-- **Does:** on `orders.invoice_issued.v1`, renders the invoice to PDF and archives it.
-- **Missed:** nothing is lost: the first **Print**, **Download** or **Share** renders it then.
+- **Does:** on `orders.invoice_issued.v1`, lays out the invoice and archives the page.
+- **Missed:** the first **Print** or **Share** lays it out then, with the print settings of that moment.
 - **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<invoice_id>';`
-- **Remedy:** none needed once the renderer (Gotenberg) and the object store answer again.
+- **Remedy:** open the document once, soon, so it is archived.
 - **Tell:** nobody.
 
 ### documents.subscribers.PrerenderCreditNote
 
-- **Does:** on `orders.credit_note_issued.v1`, renders the credit note to PDF and archives it.
-- **Missed:** nothing is lost: the first **Print**, **Download** or **Share** renders it then.
+- **Does:** on `orders.credit_note_issued.v1`, lays out the credit note and archives the page.
+- **Missed:** the first **Print** or **Share** lays it out then, with the print settings of that moment.
 - **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<credit_note_id>';`
-- **Remedy:** none needed once the renderer (Gotenberg) and the object store answer again.
+- **Remedy:** open the document once, soon, so it is archived.
 - **Tell:** nobody.
 
 ### documents.subscribers.PrerenderReceipt
 
-- **Does:** on `orders.receipt_recorded.v2`, renders the receipt to PDF and archives it.
-- **Missed:** nothing is lost: the first **Print**, **Download** or **Share** renders it then.
+- **Does:** on `orders.receipt_recorded.v2`, lays out the receipt and archives the page.
+- **Missed:** the first **Print** or **Share** lays it out then, with the print settings of that moment.
 - **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<receipt_id>';`
-- **Remedy:** none needed once the renderer (Gotenberg) and the object store answer again.
+- **Remedy:** open the document once, soon, so it is archived.
+- **Tell:** nobody.
+
+### documents.subscribers.PrerenderDebitNote
+
+- **Does:** on `purchase.debit_note_issued.v1`, lays out the debit note and archives the page.
+- **Missed:** the first **Print** or **Share** lays it out then, with the print settings of that moment.
+- **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<debit_note_id>';`
+- **Remedy:** open the document once, soon, so it is archived.
+- **Tell:** nobody.
+
+### documents.subscribers.PrerenderJobWorkChallan
+
+- **Does:** on `purchase.job_work_sent.v1`, lays out the job work challan and archives the page.
+- **Missed:** the first **Print** or **Share** lays it out then, with the print settings of that moment.
+- **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<challan_id>';`
+- **Remedy:** open the document once, soon, so it is archived.
+- **Tell:** nobody.
+
+### documents.subscribers.PrerenderPackingSlip
+
+- **Does:** on `dispatch.consignment_note_dispatched.v1`, lays out the packing slip and archives the page.
+- **Missed:** the first **Print** or **Share** lays it out then, with the print settings of that moment.
+- **Check:** `SELECT variant, rendered_at FROM documents.renditions WHERE tenant_id = '<tenant>' AND source_id = '<consignment_note_id>';`
+- **Remedy:** open the document once, soon, so it is archived.
 - **Tell:** nobody.
 
 ### orders.subscribers.AutoInvoice

@@ -10637,12 +10637,12 @@ paths:
       summary: Export the sales register
       x-required-permissions: [reports.sales.view, reports.sales.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
-        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
-        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A sorted or grouped file is capped at
+        5,000 rows. Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -18089,12 +18089,12 @@ paths:
       summary: Export the purchase register
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
-        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
-        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A sorted or grouped file is capped at
+        5,000 rows. Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -18160,12 +18160,12 @@ paths:
       summary: Export the purchase lines
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
-        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
-        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A sorted or grouped file is capped at
+        5,000 rows. Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -19054,7 +19054,7 @@ paths:
                 required: [status, format, rows]
                 properties:
                   status: { type: string, enum: [pending, ready, failed] }
-                  format: { type: string, enum: [csv, xlsx, json, pdf] }
+                  format: { type: string, enum: [csv, xlsx, json] }
                   file_name: { type: string, description: Present once ready }
                   rows: { type: integer }
                   ready_at: { type: string, format: date-time }
@@ -19091,59 +19091,51 @@ paths:
   /api/v1/documents/{kindId}/{sourceId}:
     get:
       tags: [documents]
-      summary: Print one business document as a PDF
+      summary: One business document as a printable page
       description: |
-        The archived A4 PDF of one business document. The first print renders it and keeps it; every later
-        print of the same source version serves that file, even while the renderer is down. `variant=print`
-        is every copy the company prints of this kind, joined; `variant=share` is the first copy alone. A
-        kind with one copy serves the same file for both. `from` and `to` narrow a kind printed for a period
+        A self-contained A4 HTML page of one business document; the browser prints it or saves it as a
+        PDF. The first request lays it out and keeps it; every later request for the same source version
+        serves that page. `variant=print` is every copy the company prints of this kind, one per page;
+        `variant=share` is the first copy alone. A kind with one copy serves the same page for both. `from` and `to` narrow a kind printed for a period
         and are ignored otherwise. Requires the kind's own read permission; a kind that follows leads also
         answers `document_not_found` for a document outside the caller's lead scope.
       parameters:
         - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] }, description: "The document kind" }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: variant, in: query, required: false, schema: { type: string, enum: [print, share], default: print } }
-        - { name: disposition, in: query, required: false, schema: { type: string, enum: [inline, attachment], default: inline } }
         - { name: from, in: query, required: false, schema: { type: string, format: date } }
         - { name: to, in: query, required: false, schema: { type: string, format: date } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200':
-          description: The PDF, `Cache-Control private, no-store`, named after the document's number
-          headers:
-            Content-Disposition: { schema: { type: string } }
+          description: |
+            The page, `Cache-Control private, no-store`, with `Content-Security-Policy default-src 'none';
+            style-src 'unsafe-inline'; img-src data:`
           content:
-            application/pdf:
-              schema: { type: string, format: binary }
+            text/html:
+              schema: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`document_not_found`: unknown kind, no such document, or outside the caller's lead scope", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`document_not_ready`: the document is not in a state that is printed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed`: `errors.variant`, `errors.disposition`, `errors.from` or `errors.to` is `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.variant`, `errors.from` or `errors.to` is `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '503':
-          description: "`renderer_unavailable`: nothing is archived yet and the renderer cannot be reached"
-          headers:
-            Retry-After: { schema: { type: integer }, description: Seconds to wait }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /api/v1/shared-documents/{shareTokenId}:
     get:
       tags: [documents]
       summary: Open a shared document
       description: |
-        Public: the share token is the credential. Answers the PDF the link was made for. An unknown,
-        expired or revoked link and a file that is gone all answer the same 404. Limited per client
+        Public: the share token is the credential. Answers the HTML page the link was made for. An unknown,
+        expired or revoked link and a page that is gone all answer the same 404. Limited per client
         address (30 a minute, bursts of 10). Never cached; the token is kept out of logs and traces.
       security: []
       parameters:
         - { name: shareTokenId, in: path, required: true, schema: { type: string }, description: The share token }
       responses:
-        '200': { description: The document, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '200': { description: The document, content: { text/html: { schema: { type: string } } } }
         '404': { description: shared_document_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -19152,7 +19144,7 @@ paths:
       tags: [documents]
       summary: Create an expiring share link for one document
       description: |
-        Prints the document (or reuses its archived copy) and makes a link that opens that file for
+        Lays the document out (or reuses its archived page) and makes a link that opens that page for
         `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
         own read permission and, for a kind that follows leads, the document in the caller's lead scope.
       parameters:
@@ -19193,7 +19185,6 @@ paths:
         '422': { description: "`validation_failed`: `errors.expires_in_days` (`out_of_range`), `errors.variant`, `errors.from` or `errors.to`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '503': { description: "`renderer_unavailable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [documents]
       summary: List a document's share links
@@ -20479,7 +20470,7 @@ components:
     ExportFormat:
       type: string
       description: The `format` of an export route. Each route says which it offers; a list offers `csv` and `xlsx`.
-      enum: [csv, xlsx, json, pdf]
+      enum: [csv, xlsx, json]
 
     Gstr1Section:
       type: string

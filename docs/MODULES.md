@@ -85,9 +85,9 @@ The in-app inbox. Subscribers decide who hears about what (approvals, receivable
 
 The import log and the Import inbox for workbook imports (people, customers, suppliers, products and batches, customer accounts, opening receivables and payables). Each module owns its kind's rows and source keys and its retry command; Imports is fed only by each kind's chunk events. Tables: `import_log`, `import_chunks`, `inbox_rows`, `claimed_keys`.
 
-## Documents (`internal/documents`, ADR 0091)
+## Documents (`internal/documents`, ADR 0091, 0097)
 
-The paper the system issues: uploaded letterhead images, A4 renditions archived once in S3 compatible storage (Object Lock in production) and expiring share links. It owns no business data.
+The paper the system issues: uploaded letterhead images, A4 HTML pages archived once in Postgres and expiring share links. It owns no business data.
 
 ## Home (`internal/home`)
 

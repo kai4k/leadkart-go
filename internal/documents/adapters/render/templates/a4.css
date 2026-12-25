@@ -1,10 +1,15 @@
-@page { size: A4; }
+@page { size: A4; margin: 12mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; } }
 
 * { box-sizing: border-box; }
 body { margin: 0; font: 9.5pt/1.35 "Noto Sans", "DejaVu Sans", sans-serif; color: #111; }
 h1 { font-size: 14pt; margin: 0; }
 h2 { font-size: 9.5pt; margin: 0 0 2pt; text-transform: uppercase; }
 img { max-width: 100%; }
+.copy + .copy { break-before: page; }
+.running { display: flex; justify-content: space-between; gap: 10pt; font-size: 8pt; margin-bottom: 4pt; }
+@media screen { body { max-width: 210mm; margin: 12mm auto; padding: 0 4mm; } .copy + .copy { margin-top: 24mm; } }
+@media screen { .hint { font: 10pt sans-serif; color: #555; } }
+@media print { .hint { display: none; } }
 
 .letterhead { display: flex; gap: 10pt; border-bottom: 1pt solid #111; padding-bottom: 6pt; margin-bottom: 8pt; }
 .logo { max-height: 60pt; max-width: 120pt; object-fit: contain; }

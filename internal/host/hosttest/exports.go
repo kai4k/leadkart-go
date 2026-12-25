@@ -16,9 +16,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/host"
 )
 
-// NewExportsFixture serves the tree behind the real public chain, with the exports module over an
-// in-memory bucket and builders.
-func NewExportsFixture(t *testing.T, builders []exportsapp.Builder) (HTTPFixture, *MemoryObjects) {
+// NewExportsFixture serves the tree behind the real public chain, with the exports module over
+// builders.
+func NewExportsFixture(t *testing.T, builders []exportsapp.Builder) HTTPFixture {
 	t.Helper()
 	pool := StartWiredPostgresForHTTP(t)
 	cfg := config.Defaults()
@@ -34,12 +34,11 @@ func NewExportsFixture(t *testing.T, builders []exportsapp.Builder) (HTTPFixture
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
-	store := &MemoryObjects{Objects: map[string][]byte{}}
 	srv := httptest.NewServer(mw(host.NewServer(SilentLogger(), wiring.App, host.WirePlatform(DepsOf(pool, time.Now)), host.WireInventory(DepsOf(pool, nil)), host.WireCrm(DepsOf(pool, time.Now)),
 		host.WireTasks(DepsOf(pool, nil)), host.WireDispatch(DepsOf(pool, nil)), host.WireOrders(DepsOf(pool, nil)), host.WireNotifications(DepsOf(pool, nil)), host.WireCompanySettings(DepsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
 		host.WithAudit(audit.NewWriter(pool, SilentLogger(), time.Now), SilentLogger(), otel.GetMeterProvider(), time.Now),
-		host.WithExports(host.WireExports(DepsOf(pool, time.Now), store, builders)))))
+		host.WithExports(host.WireExports(DepsOf(pool, time.Now), builders)))))
 	t.Cleanup(srv.Close)
-	return HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}, store
+	return HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}
 }

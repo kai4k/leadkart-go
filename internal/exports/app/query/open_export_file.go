@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
 	"github.com/leadkart/leadkart-go/internal/exports/domain/exportrequest"
 )
@@ -18,10 +18,10 @@ import (
 // ErrForbidden refuses a requester who no longer holds what the export needs.
 var ErrForbidden = errors.New("exports: permission to download this export is gone")
 
-// ObjectReader opens a built file.
-type ObjectReader interface {
-	// Get opens the object of key and tells its size (objectstore.ErrObjectNotFound).
-	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
+// FileReader opens a built file.
+type FileReader interface {
+	// OpenFile answers [exportrequest.ErrExpired] once the file is gone.
+	OpenFile(ctx context.Context, tenantID tenancy.ID, id exportrequest.ID) (io.ReadCloser, error)
 }
 
 // OpenExportFileQuery asks for a request's file as one member.
@@ -44,14 +44,14 @@ type ExportFile struct {
 // OpenExportFileHandler opens a ready file for its requester.
 type OpenExportFileHandler struct {
 	get         GetExportHandler
-	store       ObjectReader
+	store       FileReader
 	permissions map[string][]string
 	ifHeld      map[string][]string
 	now         func() time.Time
 }
 
 // NewOpenExportFileHandler wires the handler; permissions and ifHeld are keyed by POST route.
-func NewOpenExportFileHandler(requests requestReadModel, store ObjectReader, permissions, ifHeld map[string][]string, now func() time.Time) OpenExportFileHandler {
+func NewOpenExportFileHandler(requests requestReadModel, store FileReader, permissions, ifHeld map[string][]string, now func() time.Time) OpenExportFileHandler {
 	if store == nil || now == nil {
 		panic("query: NewOpenExportFileHandler needs every dependency")
 	}
@@ -80,11 +80,7 @@ func (h OpenExportFileHandler) Handle(ctx context.Context, q OpenExportFileQuery
 	} else if lost {
 		return ExportFile{}, ErrForbidden
 	}
-	body, _, err := h.store.Get(ctx, r.ObjectKey())
-	// the bucket's lifecycle removed it
-	if errors.Is(err, objectstore.ErrObjectNotFound) {
-		return ExportFile{}, fmt.Errorf("open export file: %w", exportrequest.ErrExpired)
-	}
+	body, err := h.store.OpenFile(ctx, r.TenantID(), r.ID())
 	if err != nil {
 		return ExportFile{}, fmt.Errorf("open export file: %w", err)
 	}

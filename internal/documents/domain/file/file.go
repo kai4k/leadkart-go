@@ -1,5 +1,6 @@
 // Package file is an uploaded file: a letterhead picture or an employee document. A picture is
-// re-encoded as PNG, a PDF is kept as sent; neither is rewritten or deleted (ADR 0091). Pure rules,
+// re-encoded as PNG, a PDF is kept as sent; both are kept in the database and never rewritten or
+// deleted (ADR 0097). Pure rules,
 // no infrastructure.
 package file
 
@@ -146,12 +147,3 @@ func (f *File) Author() Author { return f.author }
 
 // CreatedAt is when it was uploaded.
 func (f *File) CreatedAt() time.Time { return f.createdAt }
-
-// ObjectKey is where its bytes are in the store.
-func (f *File) ObjectKey() string {
-	ext := ".png"
-	if f.contentType == ContentTypePDF {
-		ext = ".pdf"
-	}
-	return "t/" + f.tenantID.String() + "/files/" + f.id.String() + ext
-}

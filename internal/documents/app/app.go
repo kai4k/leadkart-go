@@ -48,8 +48,6 @@ type Queries struct {
 	FileInfo       query.FileInfoHandler
 	ShareLinks     query.ShareLinksHandler
 	SharedDocument query.SharedDocumentHandler
-	// RenderUnarchived prints a statement or a report, which is not kept.
-	RenderUnarchived query.RenderUnarchivedHandler
 }
 
 // TeamReader reads the reporting tree under a member.
@@ -63,52 +61,43 @@ type NameReader interface {
 	MemberNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
 }
 
-// LetterheadReader reads the company's letterhead as of a day.
-type LetterheadReader interface {
-	Letterhead(ctx context.Context, tenantID tenancy.ID, day time.Time) (printdoc.Letterhead, error)
-}
-
 // Deps is what the module is composed over.
 type Deps struct {
-	Files       file.Repository
-	Renditions  rendition.Repository
-	ShareLinks  sharelink.Repository
-	Names       NameReader
-	Store       ObjectStore
-	Renderer    PDFRenderer
-	Pages       PageLayouter
-	Kinds       kind.Registry
-	Loaders     printdoc.Loaders
-	Letterheads LetterheadReader
-	Labels      printdoc.LabelReader
-	LeadTeam    TeamReader
-	Now         func() time.Time
-	Meter       metric.Meter
+	Files      file.Repository
+	Renditions rendition.Repository
+	ShareLinks sharelink.Repository
+	Names      NameReader
+	Pages      PageLayouter
+	Kinds      kind.Registry
+	Loaders    printdoc.Loaders
+	Labels     printdoc.LabelReader
+	LeadTeam   TeamReader
+	Now        func() time.Time
+	Meter      metric.Meter
 }
 
 // New composes the module.
 func New(d Deps) Application {
 	render := command.NewRenderDocumentHandler(command.RenderDocumentDeps{
-		Kinds: d.Kinds, Loaders: d.Loaders, Labels: d.Labels, Pages: d.Pages, Renderer: d.Renderer,
-		Store: d.Store, Renditions: d.Renditions, Now: d.Now, NewID: newRenditionID, Meter: d.Meter,
+		Kinds: d.Kinds, Loaders: d.Loaders, Labels: d.Labels, Pages: d.Pages, Files: d.Files,
+		Renditions: d.Renditions, Now: d.Now, NewID: newRenditionID, Meter: d.Meter,
 	})
 	return Application{
 		Kinds:    d.Kinds,
 		Now:      d.Now,
 		LeadTeam: d.LeadTeam,
 		Commands: Commands{
-			UploadFile:      command.NewUploadFileHandler(d.Files, d.Store, d.Now, newFileID),
+			UploadFile:      command.NewUploadFileHandler(d.Files, d.Now, newFileID),
 			RenderDocument:  render,
 			CreateShareLink: command.NewCreateShareLinkHandler(render, d.ShareLinks, d.Now, newShareLinkID, rand.Reader),
 			RevokeShareLink: command.NewRevokeShareLinkHandler(d.Loaders, d.ShareLinks, d.Now),
 		},
 		Queries: Queries{
-			GetFile:          query.NewGetFileHandler(d.Files),
-			FileContent:      query.NewFileContentHandler(d.Files, d.Store),
-			FileInfo:         query.NewFileInfoHandler(d.Files),
-			ShareLinks:       query.NewShareLinksHandler(d.Loaders, d.ShareLinks, d.Names),
-			SharedDocument:   query.NewSharedDocumentHandler(d.ShareLinks, d.Renditions, d.Store),
-			RenderUnarchived: query.NewRenderUnarchivedHandler(d.Letterheads, d.Pages, d.Renderer),
+			GetFile:        query.NewGetFileHandler(d.Files),
+			FileContent:    query.NewFileContentHandler(d.Files),
+			FileInfo:       query.NewFileInfoHandler(d.Files),
+			ShareLinks:     query.NewShareLinksHandler(d.Loaders, d.ShareLinks, d.Names),
+			SharedDocument: query.NewSharedDocumentHandler(d.ShareLinks, d.Renditions, d.Files),
 		},
 	}
 }

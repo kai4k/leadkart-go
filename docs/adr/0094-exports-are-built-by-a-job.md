@@ -1,6 +1,6 @@
 # ADR 0094 — An export is built by a background job and announced by a notification
 
-**Status:** Accepted
+**Status:** Accepted. Only where the file is stored is superseded, by [ADR 0097](0097-documents-are-pages-files-are-rows.md).
 **Date:** 2026-12-24
 
 **Amends** [ADR 0092](0092-exports-and-reports-are-audited-reads.md): replaces decisions 1 (method), 3 (slots, streaming, abort) and the last consequence. Its rules on who may export, what is audited, "the export is the list", report envelopes, permissions and who may write a file stand. Builds on ADR 0010 (River), 0067 (outbox events) and 0085 (bridges).

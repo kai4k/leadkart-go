@@ -22,11 +22,11 @@ const documentsInitMigration = 20261230010001
 
 const (
 	insertFile = `INSERT INTO documents.files (tenant_id, id, purpose, content_type, size_bytes, width, height, sha256,
-		object_key, original_name, created_by_membership_id, created_by_operator_person_id, created_at)
-		VALUES ($1, $2, $3, 'image/png', $4, 10, 10, decode(repeat('ab', 32), 'hex'), 'k', 'logo.png', $5, $6, now())`
+		content, original_name, created_by_membership_id, created_by_operator_person_id, created_at)
+		VALUES ($1, $2, $3, 'image/png', $4, 10, 10, decode(repeat('ab', 32), 'hex'), 'x'::bytea, 'logo.png', $5, $6, now())`
 	insertRendition = `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, number,
-		template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
-		VALUES ($1, $2, 'invoice', $3, $4, $5, 'INV-1', 1, 'k', decode(repeat('ab', 32), 'hex'), 10, 1, 'requested', now())`
+		template_version, content, sha256, size_bytes, trigger, rendered_at)
+		VALUES ($1, $2, 'invoice', $3, $4, $5, 'INV-1', 1, 'x'::bytea, decode(repeat('ab', 32), 'hex'), 10, 'requested', now())`
 	insertShareLink = `INSERT INTO documents.share_links (tenant_id, id, rendition_id, variant, kind, source_id, token_sha256,
 		expires_at, created_at, created_by_membership_id)
 		VALUES ($1, $2, $3, 'print', 'invoice', $4, decode(repeat($5, 32), 'hex'), now() + interval '7 days', now(), $6)`

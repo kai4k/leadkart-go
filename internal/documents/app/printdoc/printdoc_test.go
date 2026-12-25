@@ -14,8 +14,8 @@ func TestSheet_PicturesAreOnlyTheOnesItHas(t *testing.T) {
 	assert.Empty(t, printdoc.Sheet{}.Pictures())
 
 	sheet := printdoc.Sheet{
-		Letterhead: printdoc.Letterhead{Logo: &printdoc.Image{PNG: []byte("l")}, Signature: &printdoc.Image{PNG: []byte("s")}},
+		Letterhead: printdoc.Letterhead{Logo: "l", Signature: "s"},
 		Payment:    &printdoc.Payment{UPIQR: []byte("q")},
 	}
-	require.Equal(t, map[string][]byte{"logo.png": []byte("l"), "signature.png": []byte("s"), "upi-qr.png": []byte("q")}, sheet.Pictures())
+	require.Equal(t, map[string]string{"logo.png": "file:l", "signature.png": "file:s", "upi-qr.png": "data:image/png;base64,cQ=="}, sheet.Pictures())
 }

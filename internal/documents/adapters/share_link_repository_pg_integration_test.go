@@ -39,7 +39,7 @@ func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 	by := rendition.Author{MembershipID: memberid.ID(uuid.NewString())}
 	r, err := rendition.New(rendition.ID(uuid.NewString()), tid,
 		rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 1, Variant: rendition.VariantShare},
-		"INV/1", 1, []byte("%PDF"), 1, rendition.TriggerRequested, by, at)
+		"INV/1", 1, []byte("<p>"), rendition.TriggerRequested, by, at)
 	require.NoError(t, err)
 	require.NoError(t, adapters.NewRenditionRepository(tx).Add(t.Context(), r))
 	token, err := sharelink.NewToken(rand.Reader)

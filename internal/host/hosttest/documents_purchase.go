@@ -15,12 +15,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 )
 
-// printed fetches one document and answers the text of its PDF.
+// printed fetches one document and answers its page.
 func (f HTTPFixture) Printed(t *testing.T, token, path string) string {
 	t.Helper()
 	r := f.AuthedJSON(t, http.MethodGet, "/api/v1/documents/"+path, token, nil)
 	f.WantStatus(t, "print "+path, r, http.StatusOK)
-	require.Equal(t, "application/pdf", r.Header.Get("Content-Type"))
+	require.Equal(t, "text/html; charset=utf-8", r.Header.Get("Content-Type"))
 	return string(r.Body)
 }
 

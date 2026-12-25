@@ -11,6 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearFilesReadyBefore = `-- name: ClearFilesReadyBefore :exec
+UPDATE exports.requests
+SET    content   = NULL
+WHERE  tenant_id = $1
+AND    ready_at  < $2
+AND    content IS NOT NULL
+`
+
+type ClearFilesReadyBeforeParams struct {
+	TenantID    pgtype.UUID
+	ReadyBefore pgtype.Timestamptz
+}
+
+func (q *Queries) ClearFilesReadyBefore(ctx context.Context, arg ClearFilesReadyBeforeParams) error {
+	_, err := q.db.Exec(ctx, clearFilesReadyBefore, arg.TenantID, arg.ReadyBefore)
+	return err
+}
+
 const deleteRequestsBefore = `-- name: DeleteRequestsBefore :exec
 DELETE FROM exports.requests
 WHERE  tenant_id  = $1
@@ -32,20 +50,18 @@ UPDATE exports.requests
 SET    status     = $1,
        row_count  = $2,
        file_name  = $3,
-       object_key = $4,
-       ready_at   = $5
-WHERE  tenant_id  = $6
-AND    id         = $7
+       ready_at   = $4
+WHERE  tenant_id  = $5
+AND    id         = $6
 `
 
 type FinishRequestParams struct {
-	Status    string
-	RowCount  int32
-	FileName  string
-	ObjectKey string
-	ReadyAt   pgtype.Timestamptz
-	TenantID  pgtype.UUID
-	ID        pgtype.UUID
+	Status   string
+	RowCount int32
+	FileName string
+	ReadyAt  pgtype.Timestamptz
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
 }
 
 func (q *Queries) FinishRequest(ctx context.Context, arg FinishRequestParams) error {
@@ -53,7 +69,6 @@ func (q *Queries) FinishRequest(ctx context.Context, arg FinishRequestParams) er
 		arg.Status,
 		arg.RowCount,
 		arg.FileName,
-		arg.ObjectKey,
 		arg.ReadyAt,
 		arg.TenantID,
 		arg.ID,
@@ -63,7 +78,7 @@ func (q *Queries) FinishRequest(ctx context.Context, arg FinishRequestParams) er
 
 const getRequest = `-- name: GetRequest :one
 SELECT tenant_id, id, membership_id, route, name, format, query, claims, status, row_count, file_name,
-       object_key, created_at, ready_at
+       created_at, ready_at
 FROM   exports.requests
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -74,9 +89,25 @@ type GetRequestParams struct {
 	ID       pgtype.UUID
 }
 
-func (q *Queries) GetRequest(ctx context.Context, arg GetRequestParams) (ExportsRequest, error) {
+type GetRequestRow struct {
+	TenantID     pgtype.UUID
+	ID           pgtype.UUID
+	MembershipID pgtype.UUID
+	Route        string
+	Name         string
+	Format       string
+	Query        string
+	Claims       []byte
+	Status       string
+	RowCount     int32
+	FileName     string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetRequest(ctx context.Context, arg GetRequestParams) (GetRequestRow, error) {
 	row := q.db.QueryRow(ctx, getRequest, arg.TenantID, arg.ID)
-	var i ExportsRequest
+	var i GetRequestRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
@@ -89,16 +120,34 @@ func (q *Queries) GetRequest(ctx context.Context, arg GetRequestParams) (Exports
 		&i.Status,
 		&i.RowCount,
 		&i.FileName,
-		&i.ObjectKey,
 		&i.CreatedAt,
 		&i.ReadyAt,
 	)
 	return i, err
 }
 
+const getRequestFile = `-- name: GetRequestFile :one
+SELECT content
+FROM   exports.requests
+WHERE  tenant_id = $1
+AND    id        = $2
+`
+
+type GetRequestFileParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) GetRequestFile(ctx context.Context, arg GetRequestFileParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getRequestFile, arg.TenantID, arg.ID)
+	var content []byte
+	err := row.Scan(&content)
+	return content, err
+}
+
 const getRequestForUpdate = `-- name: GetRequestForUpdate :one
 SELECT tenant_id, id, membership_id, route, name, format, query, claims, status, row_count, file_name,
-       object_key, created_at, ready_at
+       created_at, ready_at
 FROM   exports.requests
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -110,9 +159,25 @@ type GetRequestForUpdateParams struct {
 	ID       pgtype.UUID
 }
 
-func (q *Queries) GetRequestForUpdate(ctx context.Context, arg GetRequestForUpdateParams) (ExportsRequest, error) {
+type GetRequestForUpdateRow struct {
+	TenantID     pgtype.UUID
+	ID           pgtype.UUID
+	MembershipID pgtype.UUID
+	Route        string
+	Name         string
+	Format       string
+	Query        string
+	Claims       []byte
+	Status       string
+	RowCount     int32
+	FileName     string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetRequestForUpdate(ctx context.Context, arg GetRequestForUpdateParams) (GetRequestForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getRequestForUpdate, arg.TenantID, arg.ID)
-	var i ExportsRequest
+	var i GetRequestForUpdateRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
@@ -125,7 +190,6 @@ func (q *Queries) GetRequestForUpdate(ctx context.Context, arg GetRequestForUpda
 		&i.Status,
 		&i.RowCount,
 		&i.FileName,
-		&i.ObjectKey,
 		&i.CreatedAt,
 		&i.ReadyAt,
 	)
@@ -172,7 +236,7 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) er
 
 const listPendingByMember = `-- name: ListPendingByMember :many
 SELECT tenant_id, id, membership_id, route, name, format, query, claims, status, row_count, file_name,
-       object_key, created_at, ready_at
+       created_at, ready_at
 FROM   exports.requests
 WHERE  tenant_id     = $1
 AND    membership_id = $2
@@ -184,15 +248,31 @@ type ListPendingByMemberParams struct {
 	MembershipID pgtype.UUID
 }
 
-func (q *Queries) ListPendingByMember(ctx context.Context, arg ListPendingByMemberParams) ([]ExportsRequest, error) {
+type ListPendingByMemberRow struct {
+	TenantID     pgtype.UUID
+	ID           pgtype.UUID
+	MembershipID pgtype.UUID
+	Route        string
+	Name         string
+	Format       string
+	Query        string
+	Claims       []byte
+	Status       string
+	RowCount     int32
+	FileName     string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
+}
+
+func (q *Queries) ListPendingByMember(ctx context.Context, arg ListPendingByMemberParams) ([]ListPendingByMemberRow, error) {
 	rows, err := q.db.Query(ctx, listPendingByMember, arg.TenantID, arg.MembershipID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ExportsRequest
+	var items []ListPendingByMemberRow
 	for rows.Next() {
-		var i ExportsRequest
+		var i ListPendingByMemberRow
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.ID,
@@ -205,7 +285,6 @@ func (q *Queries) ListPendingByMember(ctx context.Context, arg ListPendingByMemb
 			&i.Status,
 			&i.RowCount,
 			&i.FileName,
-			&i.ObjectKey,
 			&i.CreatedAt,
 			&i.ReadyAt,
 		); err != nil {
@@ -254,5 +333,23 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 // on tenant_id anyway.
 func (q *Queries) LockMember(ctx context.Context, membershipID string) error {
 	_, err := q.db.Exec(ctx, lockMember, membershipID)
+	return err
+}
+
+const setRequestFile = `-- name: SetRequestFile :exec
+UPDATE exports.requests
+SET    content   = $1
+WHERE  tenant_id = $2
+AND    id        = $3
+`
+
+type SetRequestFileParams struct {
+	Content  []byte
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+func (q *Queries) SetRequestFile(ctx context.Context, arg SetRequestFileParams) error {
+	_, err := q.db.Exec(ctx, setRequestFile, arg.Content, arg.TenantID, arg.ID)
 	return err
 }

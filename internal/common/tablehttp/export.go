@@ -64,11 +64,8 @@ var errOverCap = errors.New("tablehttp: more rows than the file holds")
 
 // maxRows is the row cap of a format.
 func maxRows(f Format) int {
-	switch f {
-	case FormatXLSX:
+	if f == FormatXLSX {
 		return MaxXLSXRows
-	case FormatPDF:
-		return MaxPDFRows
 	}
 	return MaxExportRows
 }
@@ -160,7 +157,6 @@ var contentTypes = map[Format]string{
 	FormatCSV:  "text/csv; charset=utf-8",
 	FormatXLSX: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 	FormatJSON: "application/json; charset=utf-8",
-	FormatPDF:  "application/pdf",
 }
 
 // FileName is <stem>-<business day>.<format>.

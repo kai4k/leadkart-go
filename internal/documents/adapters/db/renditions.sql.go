@@ -13,8 +13,8 @@ import (
 
 const getRenditionByID = `-- name: GetRenditionByID :one
 SELECT tenant_id, id, kind, source_id, source_version, variant, params_key, number, template_version,
-       object_key, sha256, size_bytes, page_count, trigger, rendered_at,
-       created_by_membership_id, created_by_operator_person_id
+       sha256, size_bytes, trigger, rendered_at,
+       created_by_membership_id, created_by_operator_person_id, content
 FROM   documents.renditions
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -38,22 +38,21 @@ func (q *Queries) GetRenditionByID(ctx context.Context, arg GetRenditionByIDPara
 		&i.ParamsKey,
 		&i.Number,
 		&i.TemplateVersion,
-		&i.ObjectKey,
 		&i.Sha256,
 		&i.SizeBytes,
-		&i.PageCount,
 		&i.Trigger,
 		&i.RenderedAt,
 		&i.CreatedByMembershipID,
 		&i.CreatedByOperatorPersonID,
+		&i.Content,
 	)
 	return i, err
 }
 
 const getRenditionByKey = `-- name: GetRenditionByKey :one
 SELECT tenant_id, id, kind, source_id, source_version, variant, params_key, number, template_version,
-       object_key, sha256, size_bytes, page_count, trigger, rendered_at,
-       created_by_membership_id, created_by_operator_person_id
+       sha256, size_bytes, trigger, rendered_at,
+       created_by_membership_id, created_by_operator_person_id, content
 FROM   documents.renditions
 WHERE  tenant_id      = $1
 AND    kind           = $2
@@ -92,14 +91,13 @@ func (q *Queries) GetRenditionByKey(ctx context.Context, arg GetRenditionByKeyPa
 		&i.ParamsKey,
 		&i.Number,
 		&i.TemplateVersion,
-		&i.ObjectKey,
 		&i.Sha256,
 		&i.SizeBytes,
-		&i.PageCount,
 		&i.Trigger,
 		&i.RenderedAt,
 		&i.CreatedByMembershipID,
 		&i.CreatedByOperatorPersonID,
+		&i.Content,
 	)
 	return i, err
 }
@@ -108,13 +106,13 @@ const insertRendition = `-- name: InsertRendition :execrows
 
 INSERT INTO documents.renditions (
     tenant_id, id, kind, source_id, source_version, variant, params_key, number, template_version,
-    object_key, sha256, size_bytes, page_count, trigger, rendered_at,
+    content, sha256, size_bytes, trigger, rendered_at,
     created_by_membership_id, created_by_operator_person_id
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13, $14,
-    $15, $16, $17
+    $10, $11, $12, $13,
+    $14, $15, $16
 )
 ON CONFLICT (tenant_id, kind, source_id, source_version, variant, params_key) DO NOTHING
 `
@@ -129,10 +127,9 @@ type InsertRenditionParams struct {
 	ParamsKey                 string
 	Number                    string
 	TemplateVersion           int32
-	ObjectKey                 string
+	Content                   []byte
 	Sha256                    []byte
 	SizeBytes                 int64
-	PageCount                 int32
 	Trigger                   string
 	RenderedAt                pgtype.Timestamptz
 	CreatedByMembershipID     pgtype.UUID
@@ -153,10 +150,9 @@ func (q *Queries) InsertRendition(ctx context.Context, arg InsertRenditionParams
 		arg.ParamsKey,
 		arg.Number,
 		arg.TemplateVersion,
-		arg.ObjectKey,
+		arg.Content,
 		arg.Sha256,
 		arg.SizeBytes,
-		arg.PageCount,
 		arg.Trigger,
 		arg.RenderedAt,
 		arg.CreatedByMembershipID,

@@ -2,7 +2,7 @@
 # start, `task testdb:reset` to wipe. No test starts a container of its own. It is its own compose
 # project, not part of the app stack, and stays up between runs, so the migrated database template the
 # tests copy is built only when the migrations change (internal/common/pgtest/template.go). Unit tests
-# never use it. MinIO and Gotenberg are the images docker/compose.yml pins, on other host ports.
+# never use it.
 #
 # Nothing here is worth keeping and nothing here is a secret: durability is off, and the password is a
 # test-only value the harness also hardcodes. It listens on this machine only.
@@ -39,37 +39,6 @@ services:
     healthcheck:
       # -h: over TCP, which the temporary server of the first start does not serve.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "leadkart", "-d", "leadkart_test"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-
-  minio:
-    container_name: lk-testminio
-    image: cgr.dev/chainguard/minio:latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a
-    restart: unless-stopped
-    command: ["server", "/data"]
-    environment:
-      MINIO_ROOT_USER: leadkart-test
-      MINIO_ROOT_PASSWORD: leadkart-test-object-store
-    ports:
-      - "127.0.0.1:9100:9000"
-    # Objects under compliance retention cannot be deleted; a restart is what clears them.
-    tmpfs:
-      - /data:mode=1777
-
-  gotenberg:
-    container_name: lk-testgotenberg
-    image: gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
-    restart: unless-stopped
-    command:
-      - gotenberg
-      - --chromium-disable-javascript=true
-      - --chromium-allow-list=^file:///tmp/.*
-      - --api-timeout=30s
-    ports:
-      - "127.0.0.1:3100:3000"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/health"]
       interval: 2s
       timeout: 3s
       retries: 30

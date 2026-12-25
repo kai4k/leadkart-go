@@ -164,11 +164,6 @@ func run(ctx context.Context, stdout *os.File) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
-	// ADR 0091: production does not start on a bucket that would not keep the documents.
-	files, err := wireObjectStore(ctx, cfg)
-	if err != nil {
-		return err
-	}
 
 	redisCli := redis.NewClient(cache.RedisOptions(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB))
 	defer func() { _ = redisCli.Close() }()
@@ -215,10 +210,6 @@ func run(ctx context.Context, stdout *os.File) error {
 	// Every module is wired in its own wire_<module>.go over the same host dependencies; each hands back
 	// its typed handlers and its periodic jobs, and registers its river workers on the one set.
 	deps := newHostDeps(pool, hybridCache, logger, time.Now)
-	if deps.ExportFiles, err = wireExportStore(cfg.ObjectStore); err != nil {
-		return err
-	}
-	deps.Documents, deps.Files = cfg.Documents, files
 	modules, inventoryRescanEnqueuer, err := wireModules(deps, workers, cfg.JWT.SigningKey)
 	if err != nil {
 		return err

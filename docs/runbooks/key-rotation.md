@@ -23,7 +23,6 @@ verified). New random values: `openssl rand -base64 32` (48 for the JWT and cook
 | `POSTGRES_APP_PASSWORD` | `echo "ALTER ROLE leadkart_app WITH PASSWORD '<new>';" \| db`, edit the file, `dc up -d api worker` | a few seconds of errors |
 | `POSTGRES_OWNER_PASSWORD` | `ALTER ROLE <POSTGRES_OWNER> ...` the same way, then edit the file (it is read only when the volume is first created) | nothing |
 | `REDIS_PASSWORD` | edit; `dc up -d redis api worker` | a short outage |
-| `LEADKART_OBJECT_STORE__ACCESS_KEY_ID` / `__SECRET_ACCESS_KEY` | create the new key at the storage provider, edit, `dc up -d api worker`, then delete the old key there | nothing |
 
 The password goes inside a database URL: use letters and digits, or percent-encode it.
 

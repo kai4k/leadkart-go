@@ -274,7 +274,6 @@ func TestValidate_ProductionRequiresATrustedProxyDecision(t *testing.T) {
 	prod := func(in string) error {
 		c := validBaseConfig()
 		c.Env = "production"
-		withDocuments(&c)
 		c.HTTP.TrustedProxies = in
 		c.Identity.LockoutKey = validLockoutKey
 		c.Pagination.CursorKeys = validCursorKeys
@@ -436,7 +435,6 @@ func TestValidate_LockoutKey(t *testing.T) {
 	base := func() config.AppConfig {
 		c := validBaseConfig()
 		c.Env = "production"
-		withDocuments(&c)
 		c.HTTP.TrustedProxies = "none"
 		c.Identity.LockoutKey = validLockoutKey
 		c.Pagination.CursorKeys = validCursorKeys
@@ -475,7 +473,6 @@ func TestValidateWorker_DoesNotDemandTheAPIsSettings(t *testing.T) {
 	t.Parallel()
 	c := validBaseConfig()
 	c.Env = "production"
-	withDocuments(&c)
 	c.HTTP.TrustedProxies = "" // the API would refuse this in production
 	c.Identity.LockoutKey = ""
 	c.Argon2 = config.Argon2Config{}
@@ -513,7 +510,6 @@ func TestValidate_LockoutKeyIsNotTheJWTKeyInAnotherEncoding(t *testing.T) {
 	prod := func() config.AppConfig {
 		c := validBaseConfig()
 		c.Env = "production"
-		withDocuments(&c)
 		c.Pagination.CursorKeys = validCursorKeys
 		c.HTTP.TrustedProxies = "none"
 		return c
@@ -568,7 +564,6 @@ func prodConfig() config.AppConfig {
 	c.HTTP.TrustedProxies = "none"
 	c.Identity.LockoutKey = validLockoutKey
 	c.Pagination.CursorKeys = validCursorKeys
-	withDocuments(&c)
 	return c
 }
 

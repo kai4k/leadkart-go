@@ -1,10 +1,15 @@
-// Package adapters is the Postgres storage of export requests (migration 20261231700001).
+// Package adapters is the Postgres storage of export requests (migrations 20261231700001, 20261231900800).
 package adapters
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,7 +28,8 @@ import (
 // ExportRequestRepository is the pgx/sqlc-backed [exportrequest.Repository]. Every call runs
 // tenant-scoped, so RLS gates the table.
 type ExportRequestRepository struct {
-	tx *pg.Transactor
+	tx      *pg.Transactor
+	storing sync.Mutex
 }
 
 // NewExportRequestRepository wires the repository.
@@ -72,7 +78,7 @@ func (r *ExportRequestRepository) Add(ctx context.Context, e *exportrequest.Expo
 		}
 		pending := make([]*exportrequest.ExportRequest, len(rows))
 		for i, row := range rows {
-			pending[i] = rowToRequest(row)
+			pending[i] = rowToRequest(db.GetRequestRow(row))
 		}
 		existing, err := exportrequest.Admit(pending, e)
 		if err != nil {
@@ -134,14 +140,14 @@ func (r *ExportRequestRepository) UpdateByID(ctx context.Context, tenantID tenan
 		if err != nil {
 			return fmt.Errorf("export repo: get for update: %w", err)
 		}
-		e := rowToRequest(row)
+		e := rowToRequest(db.GetRequestRow(row))
 		if err := fn(e); err != nil {
 			return err
 		}
 		if err := q.FinishRequest(ctx, db.FinishRequestParams{
 			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(eid), Status: string(e.Status()),
 			RowCount: int32(e.RowCount()), //nolint:gosec // bounded by the export row caps
-			FileName: e.FileName(), ObjectKey: e.ObjectKey(), ReadyAt: pgconv.PgTimestamp(e.ReadyAt()),
+			FileName: e.FileName(), ReadyAt: pgconv.PgTimestamp(e.ReadyAt()),
 		}); err != nil {
 			return fmt.Errorf("export repo: finish: %w", err)
 		}
@@ -165,13 +171,107 @@ func (r *ExportRequestRepository) ListTenantsBefore(ctx context.Context, before 
 	return out, err
 }
 
-// DeleteBefore removes one company's requests older than before.
-func (r *ExportRequestRepository) DeleteBefore(ctx context.Context, tenantID uuid.UUID, before time.Time) error {
+// PutFile stores the built file at path, gzipped, on the request's row (ADR 0097).
+func (r *ExportRequestRepository) PutFile(ctx context.Context, tenantID tenancy.ID, id exportrequest.ID, path string) error {
+	tid, eid, err := keys(tenantID, id)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("export repo: stat file: %w", err)
+	}
+	if info.Size() > exportrequest.MaxFileBytes {
+		return fmt.Errorf("export repo: file of %d bytes: %w", info.Size(), exportrequest.ErrFileTooLarge)
+	}
+	// One file in memory at a time, however many builds run: the bytea parameter is held whole.
+	r.storing.Lock()
+	defer r.storing.Unlock()
+	content, err := gzipped(path)
+	if err != nil {
+		return fmt.Errorf("export repo: compress file: %w", err)
+	}
+	return r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := db.New(tx).SetRequestFile(ctx, db.SetRequestFileParams{
+			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(eid), Content: content,
+		}); err != nil {
+			return fmt.Errorf("export repo: put file: %w", err)
+		}
+		return nil
+	})
+}
+
+// gzipped compresses through a second temporary file, so the result is allocated once at its size.
+func gzipped(path string) ([]byte, error) {
+	src, err := os.Open(path) //nolint:gosec // the build job's own temporary file
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close() //nolint:errcheck // read only
+	dst, err := os.CreateTemp("", "export-*.gz")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(dst.Name()) }()
+	defer func() { _ = dst.Close() }()
+	zw, err := gzip.NewWriterLevel(dst, gzip.BestSpeed)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(zw, src); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(dst.Name())
+}
+
+// OpenFile answers a request's stored file: [exportrequest.ErrExpired] once the file is gone,
+// [exportrequest.ErrNotFound] once the request is.
+func (r *ExportRequestRepository) OpenFile(ctx context.Context, tenantID tenancy.ID, id exportrequest.ID) (io.ReadCloser, error) {
+	tid, eid, err := keys(tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	var content []byte
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		content, err = db.New(tx).GetRequestFile(ctx, db.GetRequestFileParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(eid)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return exportrequest.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("export repo: open file: %w", err)
+		}
+		if content == nil {
+			return exportrequest.ErrExpired
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	body, err := gzip.NewReader(bytes.NewReader(content))
+	if err != nil {
+		return nil, fmt.Errorf("export repo: open file: %w", err)
+	}
+	return body, nil
+}
+
+// Expire removes one company's requests asked before rowsBefore, and the files that became ready
+// before filesBefore.
+func (r *ExportRequestRepository) Expire(ctx context.Context, tenantID uuid.UUID, rowsBefore, filesBefore time.Time) error {
 	return r.runInTx(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
-		if err := db.New(tx).DeleteRequestsBefore(ctx, db.DeleteRequestsBeforeParams{
-			TenantID: pgconv.PgUUID(tenantID), Before: pgconv.PgRequiredTimestamp(before),
+		q := db.New(tx)
+		if err := q.DeleteRequestsBefore(ctx, db.DeleteRequestsBeforeParams{
+			TenantID: pgconv.PgUUID(tenantID), Before: pgconv.PgRequiredTimestamp(rowsBefore),
 		}); err != nil {
 			return fmt.Errorf("export purge: delete: %w", err)
+		}
+		if err := q.ClearFilesReadyBefore(ctx, db.ClearFilesReadyBeforeParams{
+			TenantID: pgconv.PgUUID(tenantID), ReadyBefore: pgconv.PgRequiredTimestamp(filesBefore),
+		}); err != nil {
+			return fmt.Errorf("export purge: clear files: %w", err)
 		}
 		return nil
 	})
@@ -204,7 +304,7 @@ func keys(tenantID tenancy.ID, id exportrequest.ID) (uuid.UUID, uuid.UUID, error
 	return tid, eid, nil
 }
 
-func rowToRequest(row db.ExportsRequest) *exportrequest.ExportRequest {
+func rowToRequest(row db.GetRequestRow) *exportrequest.ExportRequest {
 	return exportrequest.UnmarshalExportRequestFromDB(exportrequest.Snapshot{
 		ID:           exportrequest.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:     tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
@@ -214,7 +314,6 @@ func rowToRequest(row db.ExportsRequest) *exportrequest.ExportRequest {
 		Status:       exportrequest.Status(row.Status),
 		RowCount:     int(row.RowCount),
 		FileName:     row.FileName,
-		ObjectKey:    row.ObjectKey,
 		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt),
 		ReadyAt:      pgconv.TimeFromPg(row.ReadyAt),
 	})

@@ -431,9 +431,9 @@ func (x Report[T, Q]) ExportHandler(ex *Exporter, requests Requester) http.Handl
 			refused()
 			return
 		}
-		derived := v.derived() || r.URL.Query().Get("format") == string(FormatPDF)
+		derived := v.derived()
 		ex.Accept(w, r, requests, AcceptSpec{
-			Route: x.Route, Name: x.Name, Formats: []Format{FormatCSV, FormatXLSX, FormatPDF},
+			Route: x.Route, Name: x.Name, Formats: []Format{FormatCSV, FormatXLSX},
 			List: x.Spec, TextParams: x.TextParams, Note: x.Note,
 			Probe: func(ctx context.Context, limit int) (int, error) {
 				if derived {
@@ -458,13 +458,13 @@ func (x Report[T, Q]) ExportHandler(ex *Exporter, requests Requester) http.Handl
 	})
 }
 
-// Builder writes the file of a stored ask: the list's streamed file, or the grouped, sorted or
-// printed table.
+// Builder writes the file of a stored ask: the list's streamed file, or the grouped or sorted
+// table.
 func (x Report[T, Q]) Builder(ex *Exporter) Builder {
 	out := x.ListExport.Builder(ex)
 	streamed := out.Build
 	out.Build = func(ctx context.Context, format Format, q url.Values, w io.Writer) (Built, error) {
-		if format != FormatPDF && q.Get("group") == "" && q.Get("sort") == "" {
+		if q.Get("group") == "" && q.Get("sort") == "" {
 			return streamed(ctx, format, q, w)
 		}
 		built, err := x.build(ctx, ex, format, q, w)
@@ -505,21 +505,16 @@ func (x Report[T, Q]) build(ctx context.Context, ex *Exporter, format Format, as
 		return Built{}, errors.New("the report could not be read")
 	}
 	columns := t.fileColumns()
-	rows := 0
-	if format == FormatPDF {
-		rows, err = x.print(ctx, ex, w, period, columns, t.rows)
-	} else {
-		rows, err = WriteList(ctx, w, format, Export[reportRow]{
-			Stem: x.Stem, Sheet: x.Name, List: x.Spec, Columns: columns, TextParams: x.TextParams, Totals: x.Totals,
-		}, func(_ context.Context, yield func(reportRow) bool) error {
-			for _, row := range t.rows {
-				if !yield(row) {
-					break
-				}
+	rows, err := WriteList(ctx, w, format, Export[reportRow]{
+		Stem: x.Stem, Sheet: x.Name, List: x.Spec, Columns: columns, TextParams: x.TextParams, Totals: x.Totals,
+	}, func(_ context.Context, yield func(reportRow) bool) error {
+		for _, row := range t.rows {
+			if !yield(row) {
+				break
 			}
-			return nil
-		})
-	}
+		}
+		return nil
+	})
 	if err != nil {
 		return Built{}, err
 	}
@@ -545,48 +540,6 @@ func (t reportTable) fileColumns() []Column[reportRow] {
 			}})
 	}
 	return out
-}
-
-func (x Report[T, Q]) print(ctx context.Context, ex *Exporter, w io.Writer, period reportperiod.Period, columns []Column[reportRow], rows []reportRow) (int, error) {
-	if ex.print == nil {
-		return 0, errors.New("tablehttp: this exporter prints no PDF")
-	}
-	if len(rows) > MaxPDFRows {
-		return 0, errOverCap
-	}
-	out := reportperiod.Printout{Title: x.Name, From: period.From, To: period.To}
-	sums := make([]Cell, len(columns))
-	for i, c := range columns {
-		out.Columns = append(out.Columns, reportperiod.PrintColumn{Label: c.Label, Number: c.Kind != KindText && c.Kind != KindDate})
-		sums[i] = Cell{kind: c.Kind, set: c.Total}
-	}
-	for _, row := range rows {
-		values := make([]string, len(columns))
-		for i, c := range columns {
-			cell := c.Value(row)
-			values[i] = cell.CSV()
-			if c.Total {
-				sums[i].n += cell.n
-			}
-		}
-		out.Rows = append(out.Rows, values)
-	}
-	if x.Totals {
-		for _, sum := range sums {
-			out.Totals = append(out.Totals, sum.CSV())
-		}
-		if len(sums) > 0 && !sums[0].set {
-			out.Totals[0] = "Total"
-		}
-	}
-	pdf, err := ex.print(ctx, out)
-	if err != nil {
-		return 0, fmt.Errorf("print: %w", err)
-	}
-	if _, err := w.Write(pdf); err != nil {
-		return 0, fmt.Errorf("write pdf: %w", err)
-	}
-	return len(rows), nil
 }
 
 // ReportSorts offers every column of a report in both directions, for its spec.

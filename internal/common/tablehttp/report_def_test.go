@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
-	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 )
 
@@ -120,24 +118,13 @@ func TestReportScreen_Refusals(t *testing.T) {
 	}
 }
 
-func TestReportBuilder_PrintsTheGroupedTable(t *testing.T) {
+func TestReportBuilder_WritesTheGroupedTable(t *testing.T) {
 	t.Parallel()
-	var printed reportperiod.Printout
-	ex := tablehttp.NewExporter(slog.New(slog.DiscardHandler), time.Now).
-		WithPrinter(func(_ context.Context, p reportperiod.Printout) ([]byte, error) {
-			printed = p
-			return []byte("%PDF"), nil
-		})
+	ex := tablehttp.NewExporter(slog.New(slog.DiscardHandler), time.Now)
 	asked := url.Values{"from": {"2026-11-01"}, "to": {"2026-11-30"}, "group": {"buyer"}, "compare": {"previous_period"}}
 	var file bytes.Buffer
-	built, err := definedReport(t).Builder(ex).Build(t.Context(), tablehttp.FormatPDF, asked, &file)
+	built, err := definedReport(t).Builder(ex).Build(t.Context(), tablehttp.FormatCSV, asked, &file)
 	require.NoError(t, err)
-	assert.Equal(t, "%PDF", file.String())
 	assert.Equal(t, 3, built.Rows)
-	require.Len(t, printed.Columns, 4)
-	assert.Equal(t, "Taxable value change", printed.Columns[3].Label)
-	assert.Equal(t, []string{"Total", "5.20", "0.60", "4.60"}, printed.Totals)
-
-	_, err = definedReport(t).Builder(ex).Build(t.Context(), tablehttp.FormatCSV, asked, io.Discard)
-	require.NoError(t, err)
+	assert.Contains(t, file.String(), "Taxable value change")
 }

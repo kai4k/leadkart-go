@@ -23,7 +23,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +39,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
-	"github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
@@ -79,48 +77,6 @@ type freshStamps struct{}
 
 func (freshStamps) IsFresh(context.Context, string, string, string) (bool, bool, error) {
 	return true, true, nil
-}
-
-// objects is the object store.
-type objects struct {
-	mu   sync.Mutex
-	kept map[string][]byte
-}
-
-func (o *objects) Put(_ context.Context, key string, b []byte, _ string) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.kept[key] = b
-	return nil
-}
-
-func (o *objects) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	b, ok := o.kept[key]
-	if !ok {
-		return nil, 0, errors.New("no object " + key)
-	}
-	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
-}
-
-func (*objects) CheckRetention(context.Context, int) error { return nil }
-
-// printer is the PDF renderer; down makes it unreachable.
-type printer struct{ down bool }
-
-func (p *printer) Convert(context.Context, printdoc.Page) ([]byte, error) {
-	if p.down {
-		return nil, printdoc.ErrRendererUnavailable
-	}
-	return []byte("%PDF-fake"), nil
-}
-
-func (p *printer) Merge(_ context.Context, pdfs [][]byte) ([]byte, error) {
-	if p.down {
-		return nil, printdoc.ErrRendererUnavailable
-	}
-	return bytes.Join(pdfs, nil), nil
 }
 
 const memberName = "Asha Rao"
@@ -181,7 +137,6 @@ type component struct {
 	tenantID uuid.UUID
 	// owner is an administrator of the company; stranger of another company.
 	owner, stranger string
-	printer         *printer
 	invoiceIssued   func(t *testing.T, invoiceID string)
 }
 
@@ -190,11 +145,9 @@ func newComponent(t *testing.T) component {
 	pool := sharedPG.Pool(t)
 	tx := pg.NewTransactor(pool)
 	f := fakeNeighbours{}
-	store := &objects{kept: map[string][]byte{}}
-	p := &printer{}
-	letterheads := sources.NewLetterheads(f, query.NewFileContentHandler(adapters.NewFileRepository(tx), store))
+	letterheads := sources.NewLetterheads(f)
 	a, err := service.NewApplication(tx, time.Now, service.Neighbours{
-		Store: store, Renderer: p, Names: f, Letterheads: letterheads, Labels: f, LeadTeam: f,
+		Names: f, Labels: f, LeadTeam: f,
 		Loaders: printdoc.Loaders{
 			kind.PurchaseOrder: sources.PurchaseOrder{Orders: f, Letterheads: letterheads},
 			kind.Invoice: sources.Invoice{Sales: f, Letterheads: letterheads, QR: func(string, string, int64, string) ([]byte, error) {
@@ -237,7 +190,7 @@ func newComponent(t *testing.T) component {
 			SecurityStamp: "stamp", FamilyID: ids.NewV7().String(),
 		}
 	}
-	c := component{tenantID: tenantID, owner: "owner", stranger: "stranger", printer: p}
+	c := component{tenantID: tenantID, owner: "owner", stranger: "stranger"}
 	mux := http.NewServeMux()
 	log := slog.New(slog.DiscardHandler)
 	ports.AddRoutes(mux, log, a, fakeTokens{
@@ -339,7 +292,7 @@ func TestComponent_ASharedPurchaseOrderOpensUntilItsLinkIsRevoked(t *testing.T) 
 
 	created := decode[ports.CreatedShareLinkDto](t, c.call(t, c.owner, http.MethodPost, links, "application/json", strings.NewReader(`{}`), http.StatusCreated))
 	public := "/api/v1/shared-documents/" + created.Token
-	if got := c.call(t, "", http.MethodGet, public, "", nil, http.StatusOK); string(got) != "%PDF-fake" {
+	if got := c.call(t, "", http.MethodGet, public, "", nil, http.StatusOK); !bytes.Contains(got, []byte("PO/1")) {
 		t.Fatalf("shared document = %q", got)
 	}
 
@@ -356,16 +309,15 @@ func TestComponent_ASharedPurchaseOrderOpensUntilItsLinkIsRevoked(t *testing.T) 
 	}
 }
 
-func TestComponent_AnIssuedInvoiceIsServedFromItsArchiveWhileTheRendererIsDown(t *testing.T) {
+func TestComponent_AnIssuedInvoiceIsServedFromItsArchive(t *testing.T) {
 	t.Parallel()
 	c := newComponent(t)
 	invoiceID := uuid.NewString()
 
 	c.invoiceIssued(t, invoiceID)
-	c.printer.down = true
 
 	got := c.call(t, c.owner, http.MethodGet, "/api/v1/documents/"+string(kind.Invoice)+"/"+invoiceID, "", nil, http.StatusOK)
-	if string(got) != "%PDF-fake" {
+	if !bytes.Contains(got, []byte("INV/1")) {
 		t.Fatalf("archived invoice = %q", got)
 	}
 }

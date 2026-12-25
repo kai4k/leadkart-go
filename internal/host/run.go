@@ -256,7 +256,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
-	documents, employeeDocuments, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
+	documents, employeeDocuments, exports, err := wireStoredFiles(deps, exportsbuilders.From(files...))
 	if err != nil {
 		return err
 	}
