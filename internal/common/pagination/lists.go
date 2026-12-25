@@ -88,6 +88,8 @@ const (
 	ListPeopleSignIns               = "people.sign_ins"
 	ListPeopleAttendanceRegister    = "people.attendance_register"
 	ListPeopleAttendanceMonth       = "people.attendance_register_month"
+	ListPeopleLeaveRequests         = "people.leave_requests"
+	ListPeopleLeaveBalances         = "people.leave_balances"
 	// platform
 	ListPlatformUnverifiedContacts = "platform.unverified_contacts"
 )

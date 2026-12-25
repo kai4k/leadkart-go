@@ -248,7 +248,7 @@ func ExportBuilders(exporter *tablehttp.Exporter, a app.Application, log *slog.L
 		chequesExport(log, a).Builder(exporter),
 		depositSlipsExport(log, a).Builder(exporter),
 		receiptsExport(log, a).Builder(exporter),
-		salesRegisterExport(log, a).Builder(exporter),
+		salesRegisterReport(log, a).Builder(exporter),
 	}
 }
 

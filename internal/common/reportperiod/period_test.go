@@ -119,3 +119,15 @@ func TestFinancialYearOf_AndParse(t *testing.T) {
 		assert.Equal(t, reportperiod.CodeInvalidPeriod, err.Code, raw)
 	}
 }
+
+func TestPeriod_ComparedPeriods(t *testing.T) {
+	t.Parallel()
+	day := func(s string) time.Time {
+		d, err := time.Parse(time.DateOnly, s)
+		require.NoError(t, err)
+		return d
+	}
+	p := reportperiod.Period{From: day("2028-02-29"), To: day("2028-03-02")}
+	assert.Equal(t, reportperiod.Period{From: day("2028-02-26"), To: day("2028-02-28")}, p.Previous())
+	assert.Equal(t, reportperiod.Period{From: day("2027-02-28"), To: day("2027-03-02")}, p.PreviousYear())
+}

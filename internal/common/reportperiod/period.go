@@ -104,3 +104,21 @@ func QuarterOf(day time.Time) (start, end time.Time, n int) {
 	n = (int(first)+8)%12/3 + 1
 	return start, start.AddDate(0, 3, -1), n
 }
+
+// Previous is the period of the same number of days ending the day before p starts.
+func (p Period) Previous() Period {
+	to := p.From.AddDate(0, 0, -1)
+	return Period{From: to.AddDate(0, 0, -int(p.To.Sub(p.From)/(24*time.Hour))), To: to}
+}
+
+// PreviousYear is the same dates a year earlier; 29 February becomes 28 February.
+func (p Period) PreviousYear() Period {
+	back := func(d time.Time) time.Time {
+		out := d.AddDate(-1, 0, 0)
+		if out.Month() != d.Month() {
+			out = out.AddDate(0, 0, -1)
+		}
+		return out
+	}
+	return Period{From: back(p.From), To: back(p.To)}
+}

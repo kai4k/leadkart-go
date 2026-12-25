@@ -3,6 +3,7 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -232,9 +233,17 @@ var approvalsSpec = &listquery.ListSpec{
 	},
 }
 
-// salesRegisterSpec is the sales register report: no list, so no route or sorts; it names the filters the
-// export's audit row keeps.
+// salesRegisterSpec is the sales register report: every column sorts it. A saved view keeps its
+// period, grouping and comparison, never a person or customer id.
 var salesRegisterSpec = &listquery.ListSpec{
 	Key:     "reports.sales-register",
-	Filters: []string{"from", "to", "customer_id", "seller_id", "kind", "place_of_supply", "registered"},
+	Route:   "GET /api/v1/orders/reports/sales-registers",
+	Sorts:   tablehttp.ReportSorts(salesRegisterColumns(0)),
+	Filters: []string{"from", "to", "customer_id", "seller_id", "kind", "place_of_supply", "registered", "group", "compare"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "registered": listquery.Bool(), "place_of_supply": listquery.Digits(2),
+		"kind":    listquery.Enum(query.RegisterInvoice, query.RegisterCreditNote),
+		"group":   listquery.Enum("customer", "seller", "place_of_supply", "document"),
+		"compare": listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+	},
 }

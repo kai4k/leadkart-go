@@ -2,12 +2,31 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Report contract v1 (PBI-33)
+
+- Reports: `GET /api/v1/orders/reports/sales-registers`, `GET /api/v1/purchase/reports/purchase-registers`, `GET /api/v1/purchase/reports/purchase-lines`. Same permissions and member scope as before.
+- New query: `group` (the report's `dimensions[].key`), `compare=previous_period|previous_year` (needs `group`), `sort=<column key>:asc|desc`. Groups: sales register `customer`, `seller`, `place_of_supply`, `document`; purchase register `supplier`, `document`, `rate`; purchase lines `item`, `hsn`.
+- Response adds `dimensions[{key,label}]`, `columns[].sortable`, and when asked `group`, `sort{key,dir}`, `compare_period{from,to}`, `compare_totals`, `columns[].compare`. A grouped row has `key` and `ids` (drill-down ids `customer_lead_id` for the `customer_id` filter, `membership_id` for `seller_id`, `supplier_id`) and only the group and totalled columns. A compared row has `compare`, `delta`, `delta_bps` (null when the earlier value is 0).
+- `POST .../export` takes the same query and `format=csv|xlsx|pdf`. PDF holds at most 2000 rows; grouped, sorted or PDF files hold at most 5000 source rows.
+- Saved views: list keys `reports.sales-register`, `reports.purchase-register`, `reports.purchase-lines`.
+- Codes: `invalid_period`, `invalid_filter`, `invalid_sort`, `invalid_group`, `invalid_compare`, `compare_not_supported`, `invalid_format` (400); `member_not_found` (404); `period_too_long`, `report_too_large`, `export_too_large` (422).
+
 ## Activity targets (PBI-32)
 
 - New: `GET /api/v1/analytics/activity-targets?period=YYYY-MM|YYYY-Qn` (`reports.performance.view` or `view_team`): `{period, months, members[{membership_id, name, reports_to, depth, can_set, version, targets, achieved}]}`. A quarter is the Indian financial year (Q1 is April to June) and read-only (`version` 0, `can_set` false).
 - New: `PUT /api/v1/analytics/activity-targets/{periodId}` (`analytics.activity_targets.manage`), body `{plans:[{membership_id, version, targets:{metric: int|null}}]}`, at most 500 plans: 200 with the grid (204 if the caller cannot read it).
 - Metrics: `calls`, `connected_calls`, `new_customers`, `collections_paise`, `quotations`, `orders`.
 - Codes: `invalid_period`, `invalid_membership_id`, `invalid_body` (400), `self_modification_forbidden` (403), `member_not_found` (404), `version_conflict` (409, with `current_version`), `invalid_target_plan`, `too_many_plans` (422).
+
+## People leave (PBI-30)
+
+All under `/api/v1/people/`; amounts are half days; every write takes `X-Command-Id`.
+
+- New: `GET|POST leave-types`, `PATCH leave-types/{id}`, `POST .../{id}/deactivate|reactivate`; `GET leave-previews`; `GET|POST leave-requests`, `GET .../{id}`, `POST .../{id}/approve|reject|cancel` (`{reason}` on reject and cancel); `GET leave-balances`, `POST leave-adjustments`, `GET leave-balance-registers`.
+- Codes: `insufficient_balance`, `leave_overlaps`, `request_not_pending`, `leave_started`, `leave_type_inactive`, `leave_type_code_taken`, `leave_type_name_taken` (409), `leave_request_not_found`, `leave_type_not_found` (404), `self_decision` (403), `half_day_not_allowed`, `crosses_leave_year`, `no_working_days` (422).
+- Changed: `GET|PATCH workday-rules` add `leave_year_start_month` (1-12, default 4).
+- Balances carry `carried_out_half_days`. `POST leave-adjustments` refuses the caller's own balance (403 `self_decision`) and a rank they do not cover (403 `forbidden`), and answers 204 when the caller may not read the member's leave.
+- Attendance registers and month summaries send `leave_type_code` only for the caller and members whose leave they may read.
 
 ## People attendance (PBI-29)
 

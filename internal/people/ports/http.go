@@ -56,6 +56,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/people/attendance-month-summaries", month(handleMonthRegister(log, a)))
 	mux.Handle("GET /api/v1/people/sign-ins", read(handleListSignIns(log, a)))
 
+	addLeaveRoutes(mux, log, a, verifier, stampValidator)
+
 	mux.Handle("GET /api/v1/people/workday-rules", read(handleGetPolicy(log, a)))
 	mux.Handle("PATCH /api/v1/people/workday-rules", configure(handlePatchPolicy(log, a)))
 	mux.Handle("GET /api/v1/people/holidays", read(handleListHolidays(log, a)))
@@ -63,6 +65,34 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("PATCH /api/v1/people/holidays/{holidayId}", configure(handleRenameHoliday(log, a)))
 	mux.Handle("POST /api/v1/people/holidays/{holidayId}/deactivate", configure(handleDeactivateHoliday(log, a)))
 	mux.Handle("POST /api/v1/people/holidays/{holidayId}/reactivate", configure(handleReactivateHoliday(log, a)))
+}
+
+func addLeaveRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+	p := permission.IdentityPermissions.People
+	configure := authn.RequirePermission(verifier, stampValidator, p.Configure)
+	read := authn.RequireAnyPermission(verifier, stampValidator,
+		p.Leave.Apply, p.Leave.ReadTeam, p.Leave.ReadAll, p.Leave.Approve, p.Leave.ApproveAll, p.Configure)
+	apply := authn.RequirePermission(verifier, stampValidator, p.Leave.Apply)
+	cancel := authn.RequireAnyPermission(verifier, stampValidator, p.Leave.Apply, p.Leave.Approve, p.Leave.ApproveAll)
+	decide := authn.RequireAnyPermission(verifier, stampValidator, p.Leave.Approve, p.Leave.ApproveAll)
+	team := authn.RequireAnyPermission(verifier, stampValidator, p.Leave.ReadTeam, p.Leave.ReadAll)
+
+	mux.Handle("GET /api/v1/people/leave-types", read(handleListLeaveTypes(log, a)))
+	mux.Handle("POST /api/v1/people/leave-types", configure(handleCreateLeaveType(log, a)))
+	mux.Handle("PATCH /api/v1/people/leave-types/{leaveTypeId}", configure(handlePatchLeaveType(log, a)))
+	mux.Handle("POST /api/v1/people/leave-types/{leaveTypeId}/deactivate", configure(handleDeactivateLeaveType(log, a)))
+	mux.Handle("POST /api/v1/people/leave-types/{leaveTypeId}/reactivate", configure(handleReactivateLeaveType(log, a)))
+
+	mux.Handle("GET /api/v1/people/leave-previews", read(handlePreviewLeave(log, a)))
+	mux.Handle("POST /api/v1/people/leave-requests", apply(handleApplyLeave(log, a)))
+	mux.Handle("GET /api/v1/people/leave-requests", read(handleListLeaveRequests(log, a)))
+	mux.Handle("GET /api/v1/people/leave-requests/{requestId}", read(handleGetLeaveRequest(log, a)))
+	mux.Handle("POST /api/v1/people/leave-requests/{requestId}/approve", decide(handleApproveLeave(log, a)))
+	mux.Handle("POST /api/v1/people/leave-requests/{requestId}/reject", decide(handleRejectLeave(log, a)))
+	mux.Handle("POST /api/v1/people/leave-requests/{requestId}/cancel", cancel(handleCancelLeave(log, a)))
+	mux.Handle("GET /api/v1/people/leave-balances", read(handleLeaveBalances(log, a)))
+	mux.Handle("POST /api/v1/people/leave-adjustments", configure(handleAdjustLeave(log, a)))
+	mux.Handle("GET /api/v1/people/leave-balance-registers", team(handleBalanceRegister(log, a)))
 }
 
 // handle runs fn for the caller's effective company.
@@ -109,7 +139,7 @@ func handlePatchPolicy(log *slog.Logger, a app.Application) http.Handler {
 		changes := workdaypolicy.Changes{
 			WorkStartMinute: req.WorkStartMinute, LateGraceMinutes: req.LateGraceMinutes,
 			HalfDayMinMinutes: req.HalfDayMinMinutes, FullDayMinMinutes: req.FullDayMinMinutes,
-			SaturdayOffWeeks: req.SaturdayOffWeeks,
+			SaturdayOffWeeks: req.SaturdayOffWeeks, LeaveYearStartMonth: req.LeaveYearStartMonth,
 		}
 		if req.WeeklyOffWeekdays != nil {
 			days := make([]time.Weekday, len(*req.WeeklyOffWeekdays))
@@ -278,7 +308,7 @@ func answerError(w http.ResponseWriter, r *http.Request, log *slog.Logger, what 
 	case errors.Is(err, query.ErrTooManyMembers):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeTooManyMembers, "narrow the filters")
 	default:
-		if answerCorrectionError(w, err) {
+		if answerCorrectionError(w, err) || answerLeaveError(w, err) {
 			return
 		}
 		log.ErrorContext(r.Context(), what+" failed", "err", err)

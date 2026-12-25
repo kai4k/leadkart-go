@@ -76,7 +76,7 @@ func FromDomainEvent(d any) (Event, error) {
 		}
 		return AttendanceCorrectionRejectedV1{TenantIDClaim: ids[0], CorrectionID: ids[1], MembershipID: ids[2], BusinessDate: day, DecidedBy: ids[3], OccurredAtUTC: e.At.UTC()}, nil
 	default:
-		panic(fmt.Sprintf("people integrationevents: unmapped domain event %T", d))
+		return fromLeaveEvent(d)
 	}
 }
 

@@ -106,6 +106,9 @@ type ColumnMeta struct {
 	Kind     Kind   `json:"kind"`
 	Total    bool   `json:"total"`
 	Priority int    `json:"priority"`
+	// Sortable and Compare are set by a [Report]: the column can be sorted by, or has a comparison.
+	Sortable bool `json:"sortable,omitempty"`
+	Compare  bool `json:"compare,omitempty"`
 }
 
 // Column is a column of rows of type T.

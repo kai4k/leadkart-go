@@ -44,14 +44,20 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		return moduleWiring{}, fmt.Errorf("seal list specs: %w", err)
 	}
 	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
+	documents, err := workerDocuments(deps)
+	if err != nil {
+		return moduleWiring{}, err
+	}
+	// the reports' exporter also prints PDF
+	reports := tablehttp.NewExporter(deps.Log, deps.Now).WithPrinter(bridges.ReportPrinter(documents.Queries.RenderUnarchived))
 	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
-		ordersports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists, deps.Log)...)
+		ordersports.ExportBuilders(reports, lists, deps.Log)...)
 	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)
 	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
 		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
 		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
-	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+	files = append(files, purchaseports.ExportBuilders(reports,
 		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
 	module := exportsservice.NewWorker(deps.Tx, deps.ExportFiles, builds, exportsbuilders.From(files...), deps.Now, deps.Log)
 	if err := river.AddWorkerSafely(workers, module.Build); err != nil {

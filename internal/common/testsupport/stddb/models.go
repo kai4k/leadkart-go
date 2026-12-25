@@ -1959,6 +1959,65 @@ type PeopleHoliday struct {
 	DeactivationReason string
 }
 
+// no-author: the lock row of one member's leave year
+type PeopleLeaveAccount struct {
+	ID           string
+	TenantID     string
+	MembershipID string
+	LeaveYear    int32
+}
+
+// no-author: an adjustment names who made it; grants are the job's
+type PeopleLeaveEntry struct {
+	ID             string
+	TenantID       string
+	AccountID      string
+	LeaveTypeID    string
+	Kind           string
+	HalfDays       int32
+	Reason         string
+	ByMembershipID pgtype.UUID
+	At             pgtype.Timestamptz
+}
+
+// no-author: the row names who asked, decided and cancelled
+type PeopleLeaveRequest struct {
+	ID             string
+	TenantID       string
+	AccountID      string
+	MembershipID   string
+	LeaveTypeID    string
+	FromDate       pgtype.Date
+	ToDate         pgtype.Date
+	FromHalf       string
+	ToHalf         string
+	HalfDays       int32
+	Reason         string
+	State          string
+	AppliedAt      pgtype.Timestamptz
+	ManagerAtApply pgtype.UUID
+	DecidedBy      pgtype.UUID
+	DecidedAt      pgtype.Timestamptz
+	DecisionReason string
+	CancelledBy    pgtype.UUID
+	CancelledAt    pgtype.Timestamptz
+	CancelReason   string
+}
+
+// no-author: company settings; the audit trail names who changed them
+type PeopleLeaveType struct {
+	ID                      string
+	TenantID                string
+	Code                    string
+	Name                    string
+	Paid                    bool
+	Unlimited               bool
+	YearlyQuotaHalfDays     int32
+	CarryForwardMaxHalfDays int32
+	HalfDayAllowed          bool
+	Active                  bool
+}
+
 // no-author: written from a session event, never changed
 type PeopleSignIn struct {
 	SessionID    string
@@ -1969,15 +2028,16 @@ type PeopleSignIn struct {
 
 // no-author: company setting; the audit log carries who changed it
 type PeopleWorkdayPolicy struct {
-	TenantID          string
-	Version           int64
-	WorkStartMinute   int32
-	LateGraceMinutes  int32
-	HalfDayMinMinutes int32
-	FullDayMinMinutes int32
-	WeeklyOffWeekdays []int16
-	SaturdayOffWeeks  []int16
-	UpdatedAt         pgtype.Timestamptz
+	TenantID            string
+	Version             int64
+	WorkStartMinute     int32
+	LateGraceMinutes    int32
+	HalfDayMinMinutes   int32
+	FullDayMinMinutes   int32
+	WeeklyOffWeekdays   []int16
+	SaturdayOffWeeks    []int16
+	UpdatedAt           pgtype.Timestamptz
+	LeaveYearStartMonth int16
 }
 
 // A bulk upload of raw contacts: the import log (file, who, when, rows) and its one approval. Platform-only. Never deleted (ADR 0071).

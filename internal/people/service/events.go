@@ -9,5 +9,8 @@ import (
 
 // NewEventHandlers builds every subscriber of the module over its application.
 func NewEventHandlers(application app.Application) []cqrs.EventHandler {
-	return subscribers.Handlers(subscribers.NewSignInSubscriber(application.Commands.RecordSignIn))
+	return subscribers.Handlers(
+		subscribers.NewSignInSubscriber(application.Commands.RecordSignIn),
+		subscribers.NewMembersRegisteredSubscriber(application.Commands.GrantLeave),
+	)
 }

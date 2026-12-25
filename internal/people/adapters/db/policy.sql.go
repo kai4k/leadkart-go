@@ -13,7 +13,7 @@ import (
 
 const getWorkdayPolicy = `-- name: GetWorkdayPolicy :one
 SELECT tenant_id, version, work_start_minute, late_grace_minutes, half_day_min_minutes,
-    full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, updated_at FROM people.workday_policies WHERE tenant_id = $1
+    full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, updated_at, leave_year_start_month FROM people.workday_policies WHERE tenant_id = $1
 `
 
 func (q *Queries) GetWorkdayPolicy(ctx context.Context, tenantID pgtype.UUID) (PeopleWorkdayPolicy, error) {
@@ -29,13 +29,14 @@ func (q *Queries) GetWorkdayPolicy(ctx context.Context, tenantID pgtype.UUID) (P
 		&i.WeeklyOffWeekdays,
 		&i.SaturdayOffWeeks,
 		&i.UpdatedAt,
+		&i.LeaveYearStartMonth,
 	)
 	return i, err
 }
 
 const getWorkdayPolicyForUpdate = `-- name: GetWorkdayPolicyForUpdate :one
 SELECT tenant_id, version, work_start_minute, late_grace_minutes, half_day_min_minutes,
-    full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, updated_at FROM people.workday_policies WHERE tenant_id = $1 FOR UPDATE
+    full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, updated_at, leave_year_start_month FROM people.workday_policies WHERE tenant_id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetWorkdayPolicyForUpdate(ctx context.Context, tenantID pgtype.UUID) (PeopleWorkdayPolicy, error) {
@@ -51,27 +52,29 @@ func (q *Queries) GetWorkdayPolicyForUpdate(ctx context.Context, tenantID pgtype
 		&i.WeeklyOffWeekdays,
 		&i.SaturdayOffWeeks,
 		&i.UpdatedAt,
+		&i.LeaveYearStartMonth,
 	)
 	return i, err
 }
 
 const insertWorkdayPolicyIfAbsent = `-- name: InsertWorkdayPolicyIfAbsent :exec
 INSERT INTO people.workday_policies (tenant_id, version, work_start_minute, late_grace_minutes,
-    half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, updated_at)
+    half_day_min_minutes, full_day_min_minutes, weekly_off_weekdays, saturday_off_weeks, leave_year_start_month, updated_at)
 VALUES ($1, 0, $2, $3, $4,
-    $5, $6, $7, $8)
+    $5, $6, $7, $8, $9)
 ON CONFLICT (tenant_id) DO NOTHING
 `
 
 type InsertWorkdayPolicyIfAbsentParams struct {
-	TenantID          pgtype.UUID
-	WorkStartMinute   int32
-	LateGraceMinutes  int32
-	HalfDayMinMinutes int32
-	FullDayMinMinutes int32
-	WeeklyOffWeekdays []int16
-	SaturdayOffWeeks  []int16
-	UpdatedAt         pgtype.Timestamptz
+	TenantID            pgtype.UUID
+	WorkStartMinute     int32
+	LateGraceMinutes    int32
+	HalfDayMinMinutes   int32
+	FullDayMinMinutes   int32
+	WeeklyOffWeekdays   []int16
+	SaturdayOffWeeks    []int16
+	LeaveYearStartMonth int16
+	UpdatedAt           pgtype.Timestamptz
 }
 
 func (q *Queries) InsertWorkdayPolicyIfAbsent(ctx context.Context, arg InsertWorkdayPolicyIfAbsentParams) error {
@@ -83,6 +86,7 @@ func (q *Queries) InsertWorkdayPolicyIfAbsent(ctx context.Context, arg InsertWor
 		arg.FullDayMinMinutes,
 		arg.WeeklyOffWeekdays,
 		arg.SaturdayOffWeeks,
+		arg.LeaveYearStartMonth,
 		arg.UpdatedAt,
 	)
 	return err
@@ -92,20 +96,21 @@ const updateWorkdayPolicy = `-- name: UpdateWorkdayPolicy :exec
 UPDATE people.workday_policies SET version = $1, work_start_minute = $2,
     late_grace_minutes = $3, half_day_min_minutes = $4,
     full_day_min_minutes = $5, weekly_off_weekdays = $6,
-    saturday_off_weeks = $7, updated_at = $8
-WHERE tenant_id = $9
+    saturday_off_weeks = $7, leave_year_start_month = $8, updated_at = $9
+WHERE tenant_id = $10
 `
 
 type UpdateWorkdayPolicyParams struct {
-	Version           int64
-	WorkStartMinute   int32
-	LateGraceMinutes  int32
-	HalfDayMinMinutes int32
-	FullDayMinMinutes int32
-	WeeklyOffWeekdays []int16
-	SaturdayOffWeeks  []int16
-	UpdatedAt         pgtype.Timestamptz
-	TenantID          pgtype.UUID
+	Version             int64
+	WorkStartMinute     int32
+	LateGraceMinutes    int32
+	HalfDayMinMinutes   int32
+	FullDayMinMinutes   int32
+	WeeklyOffWeekdays   []int16
+	SaturdayOffWeeks    []int16
+	LeaveYearStartMonth int16
+	UpdatedAt           pgtype.Timestamptz
+	TenantID            pgtype.UUID
 }
 
 func (q *Queries) UpdateWorkdayPolicy(ctx context.Context, arg UpdateWorkdayPolicyParams) error {
@@ -117,6 +122,7 @@ func (q *Queries) UpdateWorkdayPolicy(ctx context.Context, arg UpdateWorkdayPoli
 		arg.FullDayMinMinutes,
 		arg.WeeklyOffWeekdays,
 		arg.SaturdayOffWeeks,
+		arg.LeaveYearStartMonth,
 		arg.UpdatedAt,
 		arg.TenantID,
 	)

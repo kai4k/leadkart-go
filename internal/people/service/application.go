@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 	"github.com/leadkart/leadkart-go/internal/people/domain/correction"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
+	"github.com/leadkart/leadkart-go/internal/people/domain/leavetype"
 )
 
 // Neighbours is what People reads of other modules.
@@ -45,6 +46,15 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 		NewDayID: newDayID, Offset: offset,
 	}
 
+	leaveTypes := adapters.NewLeaveTypeRepository(pool, tx)
+	leaveAccounts := adapters.NewLeaveAccountRepository(pool, tx)
+	newTypeID := func() leavetype.ID { return leavetype.ID(ids.NewV7().String()) }
+	leave := command.Leave{
+		Accounts: leaveAccounts, Types: leaveTypes, Policies: policies, Holidays: holidays, Staff: n.Directory,
+		Now: n.Now, NewID: func() string { return ids.NewV7().String() }, Offset: offset,
+	}
+	balances := query.NewLeaveBalancesHandler(leaveTypes, leaveAccounts)
+
 	return app.Application{
 		Commands: app.Commands{
 			ChangeWorkdayPolicy: command.NewChangeWorkdayPolicyHandler(policies, n.Now),
@@ -59,6 +69,16 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			RejectCorrection:    command.NewRejectCorrectionHandler(corrections, n.Now),
 			CancelCorrection:    command.NewCancelCorrectionHandler(corrections, n.Now),
 			RecordSignIn:        command.NewRecordSignInHandler(signIns),
+			AddLeaveType:        command.NewAddLeaveTypeHandler(leaveTypes, n.Now, newTypeID),
+			ChangeLeaveType:     command.NewChangeLeaveTypeHandler(leaveTypes, n.Now),
+			DeactivateLeaveType: command.NewDeactivateLeaveTypeHandler(leaveTypes, n.Now),
+			ReactivateLeaveType: command.NewReactivateLeaveTypeHandler(leaveTypes, n.Now),
+			ApplyLeave:          command.NewApplyLeaveHandler(leave),
+			ApproveLeave:        command.NewApproveLeaveHandler(leave),
+			RejectLeave:         command.NewRejectLeaveHandler(leave),
+			CancelLeave:         command.NewCancelLeaveHandler(leave),
+			AdjustLeave:         command.NewAdjustLeaveHandler(leave),
+			GrantLeave:          command.NewGrantLeaveHandler(leave, leaveAccounts, tx),
 		},
 		Queries: app.Queries{
 			GetWorkdayPolicy: query.NewGetWorkdayPolicyHandler(policies),
@@ -70,9 +90,16 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			GetCorrection:    query.NewGetCorrectionHandler(corrections),
 			ListCorrections:  query.NewListCorrectionsHandler(corrections),
 			SignIns:          query.NewSignInsHandler(signIns),
-			DayRegister:      query.NewDayRegisterHandler(days, policies, holidays, n.Directory, signIns, n.Now, offset),
-			MonthRegister:    query.NewMonthRegisterHandler(days, policies, holidays, n.Directory, n.Now, offset),
+			DayRegister:      query.NewDayRegisterHandler(days, policies, holidays, n.Directory, leaveAccounts, leaveTypes, signIns, n.Now, offset),
+			MonthRegister:    query.NewMonthRegisterHandler(days, policies, holidays, n.Directory, leaveAccounts, leaveTypes, n.Now, offset),
 			Staff:            n.Directory,
+			ListLeaveTypes:   query.NewListLeaveTypesHandler(leaveTypes),
+			LeaveRequests:    query.NewLeaveRequestsHandler(leaveAccounts),
+			GetLeaveRequest:  query.NewGetLeaveRequestHandler(leaveAccounts),
+			OverlappingLeave: query.NewOverlappingLeaveHandler(leaveAccounts),
+			LeaveBalances:    balances,
+			LeavePreview:     query.NewLeavePreviewHandler(leaveTypes, leaveAccounts, policies, holidays, n.Now),
+			BalanceRegister:  query.NewBalanceRegisterHandler(balances, n.Directory),
 		},
 	}
 }
