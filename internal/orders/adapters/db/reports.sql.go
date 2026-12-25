@@ -336,6 +336,446 @@ func (q *Queries) ListGSTSellerGSTINs(ctx context.Context, arg ListGSTSellerGSTI
 	return items, nil
 }
 
+const listReportApprovals = `-- name: ListReportApprovals :many
+SELECT a.id, a.kind, a.created_at, a.customer_lead_id, a.order_id, i.number_display AS invoice_number,
+       a.subject_ref, a.requested_value, a.created_by_membership_id, a.decided_by_membership_id, a.state,
+       w.amount_paise AS written_off_paise
+FROM   orders.approval_requests a
+LEFT   JOIN orders.invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
+LEFT   JOIN orders.write_offs w ON w.tenant_id = a.tenant_id AND w.id = a.write_off_id
+WHERE  a.tenant_id = $1
+AND    a.created_at >= $2::timestamptz AND a.created_at < $3::timestamptz
+AND    (NOT $4::boolean OR a.customer_lead_id = ANY($5::uuid[]))
+AND    ($6::uuid IS NULL OR a.customer_lead_id = $6::uuid)
+ORDER  BY a.created_at, a.id
+LIMIT  $7
+`
+
+type ListReportApprovalsParams struct {
+	TenantID       pgtype.UUID
+	PeriodStart    pgtype.Timestamptz
+	PeriodEnd      pgtype.Timestamptz
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	RowLimit       int32
+}
+
+type ListReportApprovalsRow struct {
+	ID                    pgtype.UUID
+	Kind                  string
+	CreatedAt             pgtype.Timestamptz
+	CustomerLeadID        pgtype.UUID
+	OrderID               pgtype.UUID
+	InvoiceNumber         *string
+	SubjectRef            string
+	RequestedValue        int64
+	CreatedByMembershipID pgtype.UUID
+	DecidedByMembershipID pgtype.UUID
+	State                 string
+	WrittenOffPaise       *int64
+}
+
+func (q *Queries) ListReportApprovals(ctx context.Context, arg ListReportApprovalsParams) ([]ListReportApprovalsRow, error) {
+	rows, err := q.db.Query(ctx, listReportApprovals,
+		arg.TenantID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReportApprovalsRow
+	for rows.Next() {
+		var i ListReportApprovalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.CreatedAt,
+			&i.CustomerLeadID,
+			&i.OrderID,
+			&i.InvoiceNumber,
+			&i.SubjectRef,
+			&i.RequestedValue,
+			&i.CreatedByMembershipID,
+			&i.DecidedByMembershipID,
+			&i.State,
+			&i.WrittenOffPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportChequeBounces = `-- name: ListReportChequeBounces :many
+SELECT r.id, c.customer_lead_id, c.cheque_number, c.drawee_bank, c.amount_paise, r.presentation, r.memo_received_on,
+       r.reason, r.s138_eligible, r.notice_sent_on, r.notice_served_on, r.settled_on, r.complaint_filed_on
+FROM   orders.cheque_returns r
+JOIN   orders.cheques c ON c.tenant_id = r.tenant_id AND c.id = r.cheque_id
+WHERE  r.tenant_id = $1
+AND    r.memo_received_on >= $2::date AND r.memo_received_on <= $3::date
+AND    (NOT $4::boolean OR c.customer_lead_id = ANY($5::uuid[]))
+AND    ($6::uuid IS NULL OR c.customer_lead_id = $6::uuid)
+ORDER  BY r.memo_received_on, r.id
+LIMIT  $7
+`
+
+type ListReportChequeBouncesParams struct {
+	TenantID       pgtype.UUID
+	FromDay        pgtype.Date
+	ToDay          pgtype.Date
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	RowLimit       int32
+}
+
+type ListReportChequeBouncesRow struct {
+	ID               pgtype.UUID
+	CustomerLeadID   pgtype.UUID
+	ChequeNumber     string
+	DraweeBank       string
+	AmountPaise      int64
+	Presentation     int32
+	MemoReceivedOn   pgtype.Date
+	Reason           string
+	S138Eligible     bool
+	NoticeSentOn     pgtype.Date
+	NoticeServedOn   pgtype.Date
+	SettledOn        pgtype.Date
+	ComplaintFiledOn pgtype.Date
+}
+
+func (q *Queries) ListReportChequeBounces(ctx context.Context, arg ListReportChequeBouncesParams) ([]ListReportChequeBouncesRow, error) {
+	rows, err := q.db.Query(ctx, listReportChequeBounces,
+		arg.TenantID,
+		arg.FromDay,
+		arg.ToDay,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReportChequeBouncesRow
+	for rows.Next() {
+		var i ListReportChequeBouncesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.AmountPaise,
+			&i.Presentation,
+			&i.MemoReceivedOn,
+			&i.Reason,
+			&i.S138Eligible,
+			&i.NoticeSentOn,
+			&i.NoticeServedOn,
+			&i.SettledOn,
+			&i.ComplaintFiledOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportCollections = `-- name: ListReportCollections :many
+SELECT id, number_key, received_on, customer_lead_id, method, amount_paise, on_account_paise, refunded_paise,
+       order_id, created_by_membership_id
+FROM   orders.receipts
+WHERE  tenant_id = $1
+AND    received_on >= $2::date AND received_on <= $3::date
+AND    method <> 'order_transfer' AND cancelled_at IS NULL
+AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
+AND    ($6::uuid IS NULL OR customer_lead_id = $6::uuid)
+ORDER  BY received_on, id
+LIMIT  $7
+`
+
+type ListReportCollectionsParams struct {
+	TenantID       pgtype.UUID
+	FromDay        pgtype.Date
+	ToDay          pgtype.Date
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	RowLimit       int32
+}
+
+type ListReportCollectionsRow struct {
+	ID                    pgtype.UUID
+	NumberKey             *string
+	ReceivedOn            pgtype.Date
+	CustomerLeadID        pgtype.UUID
+	Method                string
+	AmountPaise           int64
+	OnAccountPaise        int64
+	RefundedPaise         int64
+	OrderID               pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+}
+
+func (q *Queries) ListReportCollections(ctx context.Context, arg ListReportCollectionsParams) ([]ListReportCollectionsRow, error) {
+	rows, err := q.db.Query(ctx, listReportCollections,
+		arg.TenantID,
+		arg.FromDay,
+		arg.ToDay,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReportCollectionsRow
+	for rows.Next() {
+		var i ListReportCollectionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberKey,
+			&i.ReceivedOn,
+			&i.CustomerLeadID,
+			&i.Method,
+			&i.AmountPaise,
+			&i.OnAccountPaise,
+			&i.RefundedPaise,
+			&i.OrderID,
+			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportInvoices = `-- name: ListReportInvoices :many
+SELECT i.id, i.order_id, i.number_display, i.issued_at, i.customer_lead_id, i.buyer_name, i.buyer,
+       i.place_of_supply, i.company_state_code, i.line_items, o.seller_membership_id,
+       EXISTS (SELECT 1 FROM orders.credit_notes x WHERE x.tenant_id = i.tenant_id AND x.invoice_id = i.id
+               AND x.number_kind = 'cancellation_note') AS cancelled
+FROM   orders.invoices i
+JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+WHERE  i.tenant_id = $1
+AND    i.issued_at >= $2::timestamptz AND i.issued_at < $3::timestamptz
+AND    (NOT $4::boolean OR i.customer_lead_id = ANY($5::uuid[]))
+AND    ($6::uuid IS NULL OR i.customer_lead_id = $6::uuid)
+AND    ($7::uuid IS NULL OR o.seller_membership_id = $7::uuid)
+ORDER  BY i.issued_at, i.id
+LIMIT  $8
+`
+
+type ListReportInvoicesParams struct {
+	TenantID       pgtype.UUID
+	PeriodStart    pgtype.Timestamptz
+	PeriodEnd      pgtype.Timestamptz
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	SellerID       pgtype.UUID
+	RowLimit       int32
+}
+
+type ListReportInvoicesRow struct {
+	ID                 pgtype.UUID
+	OrderID            pgtype.UUID
+	NumberDisplay      string
+	IssuedAt           pgtype.Timestamptz
+	CustomerLeadID     pgtype.UUID
+	BuyerName          string
+	Buyer              []byte
+	PlaceOfSupply      string
+	CompanyStateCode   string
+	LineItems          []byte
+	SellerMembershipID pgtype.UUID
+	Cancelled          bool
+}
+
+func (q *Queries) ListReportInvoices(ctx context.Context, arg ListReportInvoicesParams) ([]ListReportInvoicesRow, error) {
+	rows, err := q.db.Query(ctx, listReportInvoices,
+		arg.TenantID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.SellerID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReportInvoicesRow
+	for rows.Next() {
+		var i ListReportInvoicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.NumberDisplay,
+			&i.IssuedAt,
+			&i.CustomerLeadID,
+			&i.BuyerName,
+			&i.Buyer,
+			&i.PlaceOfSupply,
+			&i.CompanyStateCode,
+			&i.LineItems,
+			&i.SellerMembershipID,
+			&i.Cancelled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportNotes = `-- name: ListReportNotes :many
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, i.customer_lead_id, i.buyer_name,
+       i.buyer, i.company_state_code, i.place_of_supply, i.line_items, o.seller_membership_id
+FROM   orders.credit_notes c
+JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+WHERE  c.tenant_id = $1
+AND    c.issued_at >= $2::timestamptz AND c.issued_at < $3::timestamptz
+AND    (NOT $4::boolean OR i.customer_lead_id = ANY($5::uuid[]))
+AND    ($6::uuid IS NULL OR i.customer_lead_id = $6::uuid)
+AND    ($7::uuid IS NULL OR o.seller_membership_id = $7::uuid)
+ORDER  BY c.issued_at, c.id
+LIMIT  $8
+`
+
+type ListReportNotesParams struct {
+	TenantID       pgtype.UUID
+	PeriodStart    pgtype.Timestamptz
+	PeriodEnd      pgtype.Timestamptz
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	SellerID       pgtype.UUID
+	RowLimit       int32
+}
+
+type ListReportNotesRow struct {
+	ID                 pgtype.UUID
+	OrderID            pgtype.UUID
+	NumberKind         string
+	NumberDisplay      string
+	IssuedAt           pgtype.Timestamptz
+	Lines              []byte
+	CustomerLeadID     pgtype.UUID
+	BuyerName          string
+	Buyer              []byte
+	CompanyStateCode   string
+	PlaceOfSupply      string
+	LineItems          []byte
+	SellerMembershipID pgtype.UUID
+}
+
+func (q *Queries) ListReportNotes(ctx context.Context, arg ListReportNotesParams) ([]ListReportNotesRow, error) {
+	rows, err := q.db.Query(ctx, listReportNotes,
+		arg.TenantID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.SellerID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReportNotesRow
+	for rows.Next() {
+		var i ListReportNotesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.NumberKind,
+			&i.NumberDisplay,
+			&i.IssuedAt,
+			&i.Lines,
+			&i.CustomerLeadID,
+			&i.BuyerName,
+			&i.Buyer,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.LineItems,
+			&i.SellerMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportSchemeNames = `-- name: ListReportSchemeNames :many
+SELECT id, name FROM orders.schemes WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListReportSchemeNamesParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListReportSchemeNamesRow struct {
+	ID   pgtype.UUID
+	Name string
+}
+
+func (q *Queries) ListReportSchemeNames(ctx context.Context, arg ListReportSchemeNamesParams) ([]ListReportSchemeNamesRow, error) {
+	rows, err := q.db.Query(ctx, listReportSchemeNames, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReportSchemeNamesRow
+	for rows.Next() {
+		var i ListReportSchemeNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSalesRegisterInvoices = `-- name: ListSalesRegisterInvoices :many
 
 SELECT i.id, i.order_id, i.number_display, i.issued_at, i.customer_lead_id, i.buyer_name, i.buyer_gstin,

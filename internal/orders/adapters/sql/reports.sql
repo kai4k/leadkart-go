@@ -116,3 +116,73 @@ FROM   orders.invoices i
 WHERE  i.tenant_id = sqlc.arg('tenant_id')
 AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
 ORDER  BY i.seller_gstin;
+
+-- name: ListReportInvoices :many
+SELECT i.id, i.order_id, i.number_display, i.issued_at, i.customer_lead_id, i.buyer_name, i.buyer,
+       i.place_of_supply, i.company_state_code, i.line_items, o.seller_membership_id,
+       EXISTS (SELECT 1 FROM orders.credit_notes x WHERE x.tenant_id = i.tenant_id AND x.invoice_id = i.id
+               AND x.number_kind = 'cancellation_note') AS cancelled
+FROM   orders.invoices i
+JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+WHERE  i.tenant_id = sqlc.arg('tenant_id')
+AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+ORDER  BY i.issued_at, i.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListReportNotes :many
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, i.customer_lead_id, i.buyer_name,
+       i.buyer, i.company_state_code, i.place_of_supply, i.line_items, o.seller_membership_id
+FROM   orders.credit_notes c
+JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+WHERE  c.tenant_id = sqlc.arg('tenant_id')
+AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+ORDER  BY c.issued_at, c.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListReportCollections :many
+SELECT id, number_key, received_on, customer_lead_id, method, amount_paise, on_account_paise, refunded_paise,
+       order_id, created_by_membership_id
+FROM   orders.receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    received_on >= sqlc.arg('from_day')::date AND received_on <= sqlc.arg('to_day')::date
+AND    method <> 'order_transfer' AND cancelled_at IS NULL
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+ORDER  BY received_on, id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListReportApprovals :many
+SELECT a.id, a.kind, a.created_at, a.customer_lead_id, a.order_id, i.number_display AS invoice_number,
+       a.subject_ref, a.requested_value, a.created_by_membership_id, a.decided_by_membership_id, a.state,
+       w.amount_paise AS written_off_paise
+FROM   orders.approval_requests a
+LEFT   JOIN orders.invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
+LEFT   JOIN orders.write_offs w ON w.tenant_id = a.tenant_id AND w.id = a.write_off_id
+WHERE  a.tenant_id = sqlc.arg('tenant_id')
+AND    a.created_at >= sqlc.arg('period_start')::timestamptz AND a.created_at < sqlc.arg('period_end')::timestamptz
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR a.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR a.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+ORDER  BY a.created_at, a.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListReportChequeBounces :many
+SELECT r.id, c.customer_lead_id, c.cheque_number, c.drawee_bank, c.amount_paise, r.presentation, r.memo_received_on,
+       r.reason, r.s138_eligible, r.notice_sent_on, r.notice_served_on, r.settled_on, r.complaint_filed_on
+FROM   orders.cheque_returns r
+JOIN   orders.cheques c ON c.tenant_id = r.tenant_id AND c.id = r.cheque_id
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.memo_received_on >= sqlc.arg('from_day')::date AND r.memo_received_on <= sqlc.arg('to_day')::date
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR c.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR c.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+ORDER  BY r.memo_received_on, r.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListReportSchemeNames :many
+SELECT id, name FROM orders.schemes WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::uuid[]);

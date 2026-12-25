@@ -57,7 +57,7 @@ func ClockOf(r Return, today time.Time) Clock {
 	if !r.S138Eligible {
 		return c
 	}
-	c.NoticeDueBy = r.MemoReceivedOn.AddDate(0, 0, 30)
+	c.NoticeDueBy = NoticeDueBy(r.MemoReceivedOn)
 	set := func(t time.Time, of Deadline) {
 		c.NextDeadline, c.NextDeadlineOf = &t, of
 	}
@@ -95,3 +95,6 @@ func ClockOf(r Return, today time.Time) Clock {
 	}
 	return c
 }
+
+// NoticeDueBy is the last day to send the section 138 demand notice: memo + 30 days.
+func NoticeDueBy(memoReceivedOn time.Time) time.Time { return memoReceivedOn.AddDate(0, 0, 30) }

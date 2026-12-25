@@ -15,7 +15,8 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec, salesRegisterSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec, salesRegisterSpec,
+		salesLinesSpec, salesBatchesSpec, scheduledDrugSalesSpec, collectionsSpec, ageingSpec, approvalsReportSpec, chequeBouncesSpec}
 }
 
 // savedPaise is an amount a saved view may store: below every 10-digit mobile number (they start at 6),
@@ -247,3 +248,36 @@ var salesRegisterSpec = &listquery.ListSpec{
 		"compare": listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
 	},
 }
+
+// standardReportSpec is the spec of a PBI-34 report: every column sorts it; a saved view keeps its
+// period, grouping and comparison, never a person or customer id.
+func standardReportSpec(key, path string, sorts []listquery.SortOption, dimensions ...string) *listquery.ListSpec {
+	s := &listquery.ListSpec{
+		Key: "reports." + key, Route: "GET /api/v1/orders/reports/" + path, Sorts: sorts,
+		Filters: []string{"from", "to", "customer_id", "seller_id", "compare"},
+		URLValues: map[string]listquery.Param{
+			"from": listquery.Date(), "to": listquery.Date(),
+			"compare": listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+		},
+	}
+	if len(dimensions) > 0 {
+		s.Filters = append(s.Filters, "group")
+		s.URLValues["group"] = listquery.Enum(dimensions...)
+	}
+	return s
+}
+
+var (
+	salesLinesSpec = standardReportSpec("sales-lines", "sales-lines", tablehttp.ReportSorts(salesLineColumns(0)),
+		"customer", "seller", "territory", "place_of_supply", "product", "hsn", "scheme")
+	salesBatchesSpec = standardReportSpec("sales-batches", "sales-batches", tablehttp.ReportSorts(salesBatchColumns(0)),
+		"batch", "product", "customer")
+	scheduledDrugSalesSpec = standardReportSpec("scheduled-drug-sales", "scheduled-drug-sales",
+		tablehttp.ReportSorts(scheduledDrugColumns(0)), "product", "batch", "customer")
+	collectionsSpec = standardReportSpec("collections", "collections", tablehttp.ReportSorts(collectionColumns(0)),
+		"customer", "method")
+	ageingSpec          = standardReportSpec("receivable-ageings", "receivable-ageings", tablehttp.ReportSorts(ageingColumns(0)), "customer", "bucket")
+	approvalsReportSpec = standardReportSpec("discounts-write-offs", "discounts-write-offs",
+		tablehttp.ReportSorts(approvalReportColumns(0)), "customer", "kind", "state")
+	chequeBouncesSpec = standardReportSpec("cheque-bounces", "cheque-bounces", tablehttp.ReportSorts(chequeBounceColumns(0)), "customer")
+)

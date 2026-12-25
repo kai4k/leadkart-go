@@ -428,3 +428,24 @@ func (h GetReceivableHandler) InScope(ctx context.Context, q GetReceivableQuery)
 	_, err := h.visible(ctx, q)
 	return err
 }
+
+// All is the first limit open receivables q's filters keep, for a report: q's cursor, page size and sort are ignored.
+func (h ListReceivablesPageHandler) All(ctx context.Context, q ListReceivablesPageQuery, limit int) ([]ReceivableView, error) {
+	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
+	if err != nil {
+		return nil, fmt.Errorf("orders receivables report: %w", err)
+	}
+	filter, empty, err := h.filterOf(ctx, q, today, soon)
+	if err != nil || empty {
+		return nil, err
+	}
+	filter.Sort = defaultReceivableSort
+	rows, err := h.rows.ListOpen(ctx, q.TenantID, filter, pagination.Cursor{}, limit)
+	if err != nil {
+		return nil, fmt.Errorf("orders receivables report: %w", err)
+	}
+	for i := range rows {
+		rows[i].derive(today, soon)
+	}
+	return rows, fillReceivableCustomers(ctx, h.customers, q.TenantID, rows)
+}
