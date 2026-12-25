@@ -112,6 +112,94 @@ func (q *Queries) CountPurchaseRegisterCapped(ctx context.Context, arg CountPurc
 	return total, err
 }
 
+const listMSMEOutstanding = `-- name: ListMSMEOutstanding :many
+SELECT x.id, x.kind, x.supplier_id, s.name AS supplier_name, s.msme_category, s.msme_udyam, x.number_seq, x.number,
+       x.bill_date, x.due_on, x.outstanding_paise,
+       (x.bill_date + CASE WHEN x.due_on <= x.bill_date THEN 15 ELSE LEAST(x.due_on - x.bill_date, 45) END)::date AS msme_due
+FROM  (SELECT b.id, 'bill'::text AS kind, b.supplier_id, b.number_seq, ''::text AS number, b.bill_date, b.due_on, b.outstanding_paise
+       FROM   purchase.bills b
+       WHERE  b.tenant_id = $1 AND b.status = 'live' AND b.outstanding_paise > 0
+       UNION ALL
+       SELECT o.id, 'opening'::text, o.supplier_id, 0::bigint, o.number, o.bill_date, o.due_on, o.outstanding_paise
+       FROM   purchase.opening_payables o
+       WHERE  o.tenant_id = $1 AND o.outstanding_paise > 0) x
+JOIN   purchase.suppliers s ON s.tenant_id = $1 AND s.id = x.supplier_id
+WHERE  s.msme_category IN ('micro','small')
+AND    x.bill_date <= $2::date
+AND    ($3::uuid IS NULL OR x.supplier_id = $3::uuid)
+AND    ($4::text = '' OR s.msme_category = $4::text)
+AND    ($5::date IS NULL
+        OR x.bill_date + CASE WHEN x.due_on <= x.bill_date THEN 15 ELSE LEAST(x.due_on - x.bill_date, 45) END < $5::date)
+ORDER  BY msme_due, x.bill_date, x.id
+LIMIT  $6
+`
+
+type ListMSMEOutstandingParams struct {
+	TenantID   pgtype.UUID
+	DateTo     pgtype.Date
+	SupplierID pgtype.UUID
+	Category   string
+	DueBefore  pgtype.Date
+	RowLimit   int32
+}
+
+type ListMSMEOutstandingRow struct {
+	ID               pgtype.UUID
+	Kind             string
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	MsmeCategory     string
+	MsmeUdyam        string
+	NumberSeq        int64
+	Number           string
+	BillDate         pgtype.Date
+	DueOn            pgtype.Date
+	OutstandingPaise int64
+	MsmeDue          pgtype.Date
+}
+
+// Unpaid bills and opening bills of micro and small suppliers, the earliest MSME due date first. MSMED Act:
+// 15 days without an agreed term, never more than 45 days. Served by the payables' partial indexes.
+func (q *Queries) ListMSMEOutstanding(ctx context.Context, arg ListMSMEOutstandingParams) ([]ListMSMEOutstandingRow, error) {
+	rows, err := q.db.Query(ctx, listMSMEOutstanding,
+		arg.TenantID,
+		arg.DateTo,
+		arg.SupplierID,
+		arg.Category,
+		arg.DueBefore,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMSMEOutstandingRow
+	for rows.Next() {
+		var i ListMSMEOutstandingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.MsmeCategory,
+			&i.MsmeUdyam,
+			&i.NumberSeq,
+			&i.Number,
+			&i.BillDate,
+			&i.DueOn,
+			&i.OutstandingPaise,
+			&i.MsmeDue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPurchaseLines = `-- name: ListPurchaseLines :many
 SELECT b.id, b.bill_date, b.invoice_no, coalesce(s.name, '')::text AS supplier_name, coalesce(s.drug_licence, '')::text AS drug_licence,
        l.n::int AS line_no, coalesce(l.e->>'description', '')::text AS description, coalesce(l.e->>'hsn', '')::text AS hsn,

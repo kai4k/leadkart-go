@@ -32,6 +32,7 @@ const (
 	purchaseLinesExportRoute    = "POST /api/v1/purchase/reports/purchase-lines/export"
 	itcSummaryExportRoute       = "POST /api/v1/purchase/reports/itc-summaries/export"
 	itcSummaryExportName        = "ITC summary"
+	msmeExportRoute             = "POST /api/v1/purchase/reports/msme-outstandings/export"
 )
 
 var itcSummaryFormats = []tablehttp.Format{tablehttp.FormatCSV, tablehttp.FormatXLSX}
@@ -322,6 +323,94 @@ func purchaseLinesReport(s server) tablehttp.Report[query.PurchaseLineRow, query
 	}
 }
 
+// msmeRequest parses the MSME report's filters; the export replays it.
+func msmeRequest(w http.ResponseWriter, r *http.Request) (query.MSMEOutstandingQuery, bool) {
+	var none query.MSMEOutstandingQuery
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return none, false
+	}
+	q := r.URL.Query()
+	period, refusal := tablehttp.ParsePeriod(q)
+	if refusal != nil {
+		refusal.Write(w)
+		return none, false
+	}
+	out := query.MSMEOutstandingQuery{TenantID: tid, Period: period}
+	bad := map[string][]string{}
+	refuse := func(key string) { bad[key] = []string{"not_allowed"} }
+	if v := q.Get("supplier_id"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			refuse("supplier_id")
+		}
+		out.SupplierID = id.String()
+	}
+	switch out.Category = q.Get("category"); out.Category {
+	case "", "micro", "small":
+	default:
+		refuse("category")
+	}
+	switch q.Get("overdue_only") {
+	case "", "false":
+	case "true":
+		out.OverdueOnly = true
+	default:
+		refuse("overdue_only")
+	}
+	if len(bad) > 0 {
+		httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidFilter, bad)
+		return none, false
+	}
+	return out, true
+}
+
+func msmeColumns(int) []tablehttp.Column[query.MSMEOutstandingRow] {
+	type row = query.MSMEOutstandingRow
+	date := func(key, label string, priority int, value func(row) time.Time) tablehttp.Column[row] {
+		return exportColumn(key, label, tablehttp.KindDate, priority, func(v row) tablehttp.Cell { return tablehttp.Date(value(v)) })
+	}
+	return []tablehttp.Column[row]{
+		date("msme_due", "MSME due date", 1, func(v row) time.Time { return v.MSMEDue }),
+		textCol("supplier", "Supplier", 1, func(v row) string { return v.SupplierName }),
+		textCol("category", "MSME category", 2, func(v row) string { return v.Category }),
+		textCol("udyam", "Udyam number", 3, func(v row) string { return v.Udyam }),
+		textCol("bill_number", "Bill", 1, func(v row) string { return v.Number }),
+		date("bill_date", "Bill date", 2, func(v row) time.Time { return v.BillDate }),
+		date("agreed_due", "Agreed due date", 3, func(v row) time.Time { return v.AgreedDue }),
+		exportColumn("days_past_msme_due", "Days past MSME date", tablehttp.KindQuantity, 1, func(v row) tablehttp.Cell { return tablehttp.Quantity(int64(v.DaysPastDue)) }),
+		summed(moneyCol("outstanding", "Outstanding", 1, func(v row) int64 { return v.OutstandingPaise })),
+		summed(moneyCol("at_risk_43bh", "At risk under 43B(h)", 2, func(v row) int64 { return v.AtRiskPaise })),
+	}
+}
+
+// msmeReport is what is unpaid to micro and small suppliers.
+func msmeReport(s server) tablehttp.Report[query.MSMEOutstandingRow, query.MSMEOutstandingQuery] {
+	type row = query.MSMEOutstandingRow
+	p := permission.IdentityPermissions.Reports.Purchase
+	return tablehttp.Report[row, query.MSMEOutstandingQuery]{
+		ListExport: tablehttp.ListExport[row, query.MSMEOutstandingQuery]{
+			Route: msmeExportRoute, Name: "MSME outstanding", Stem: "msme-outstandings", Permissions: []string{p.Export, p.View},
+			Spec: msmeSpec, Columns: msmeColumns, Note: noteExport, Request: msmeRequest,
+			Offset: func(context.Context) (int, error) { return company.BusinessDayOffsetMinutes(), nil },
+		},
+		Ref: func(v row) *tablehttp.Ref {
+			if v.Kind == query.RegisterBill {
+				return &tablehttp.Ref{Kind: v.Kind, ID: v.ID}
+			}
+			return &tablehttp.Ref{Kind: "supplier", ID: v.SupplierID}
+		},
+		Fail: func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "msme outstanding") },
+		Dimensions: []tablehttp.Dimension[row]{
+			{Key: "supplier", Label: "Supplier", IDName: "supplier_id", Value: func(v row) (string, string) { return v.SupplierID, v.SupplierName }},
+			{Key: "category", Label: "MSME category", Value: func(v row) (string, string) { return v.Category, v.Category }},
+		},
+	}.Whole(func(ctx context.Context, q query.MSMEOutstandingQuery, limit int) ([]row, error) {
+		q.Now, q.Limit = s.exporter.Now(), limit
+		return s.a.Queries.MSMEOutstanding.Handle(ctx, q)
+	})
+}
+
 func documentLabel(kind string) string {
 	if kind == query.RegisterDebitNote {
 		return "Debit note"
@@ -407,6 +496,7 @@ func reportBuilders(s server) []tablehttp.Builder {
 	return []tablehttp.Builder{
 		purchaseRegisterReport(s).Builder(s.exporter),
 		purchaseLinesReport(s).Builder(s.exporter),
+		msmeReport(s).Builder(s.exporter),
 		{Name: itcSummaryExportName, Route: itcSummaryExportRoute, Permissions: []string{p.Export, p.View}, Build: s.buildITCSummaryFile},
 	}
 }
@@ -425,6 +515,9 @@ func (s server) reportRoutes(mux *http.ServeMux, verifier authn.Verifier, stampV
 	mux.Handle("GET /api/v1/purchase/reports/purchase-lines", authn.RejectTenantScope(view(purchaseLinesReport(s).Screen(s.exporter))))
 	mux.Handle("POST /api/v1/purchase/reports/purchase-lines/export",
 		authn.RejectTenantScope(view(export(purchaseLinesReport(s).ExportHandler(s.exporter, s.requests)))))
+	mux.Handle("GET /api/v1/purchase/reports/msme-outstandings", authn.RejectTenantScope(view(msmeReport(s).Screen(s.exporter))))
+	mux.Handle("POST /api/v1/purchase/reports/msme-outstandings/export",
+		authn.RejectTenantScope(view(export(msmeReport(s).ExportHandler(s.exporter, s.requests)))))
 	mux.Handle("GET /api/v1/purchase/reports/itc-summaries", authn.RejectTenantScope(gstView(http.HandlerFunc(s.itcSummary))))
 	mux.Handle("POST /api/v1/purchase/reports/itc-summaries/export",
 		authn.RejectTenantScope(gstView(gstExport(http.HandlerFunc(s.itcSummaryExport)))))

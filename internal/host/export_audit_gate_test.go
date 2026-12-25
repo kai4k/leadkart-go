@@ -127,7 +127,7 @@ func TestExportAudit_TheExportsArePinned(t *testing.T) {
 		"purchase/job-work-challans",
 		"purchase/reports/purchase-registers",
 		"purchase/reports/purchase-lines",
-		"purchase/reports/itc-summaries",
+		"purchase/reports/itc-summaries", "purchase/reports/msme-outstandings",
 		"inventory/reports/stock-summaries",
 		"inventory/reports/stock-positions",
 		"inventory/reports/near-expiries",

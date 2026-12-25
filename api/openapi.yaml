@@ -18128,6 +18128,72 @@ paths:
         '422': { description: "`period_too_long` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
         '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/reports/msme-outstandings:
+    get:
+      x-list-key: reports.msme-outstandings
+      tags: [purchase]
+      summary: MSME outstanding (43B(h))
+      x-required-permissions: [reports.purchase.view]
+      description: |
+        Unpaid bills and opening bills of micro and small suppliers dated on or before `to` (`from` is not used): what is owed now. The MSME due date is 15 days after the bill without an agreed term, else the agreed term, never more than 45 days. `at_risk_43bh` is the amount whose MSME date falls on or before the end of the financial year of `to`.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: category, in: query, required: false, schema: { type: string, enum: [micro, small] } }
+        - { name: overdue_only, in: query, required: false, schema: { type: boolean } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['msme_due:asc', 'msme_due:desc', 'supplier:asc', 'supplier:desc', 'category:asc', 'category:desc', 'udyam:asc', 'udyam:desc', 'bill_number:asc', 'bill_number:desc', 'bill_date:asc', 'bill_date:desc', 'agreed_due:asc', 'agreed_due:desc', 'days_past_msme_due:asc', 'days_past_msme_due:desc', 'outstanding:asc', 'outstanding:desc', 'at_risk_43bh:asc', 'at_risk_43bh:desc'] }
+            default: 'msme_due:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [supplier, category] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/reports/msme-outstandings/export:
+    post:
+      tags: [purchase]
+      summary: Export MSME outstanding (43B(h))
+      x-required-permissions: [reports.purchase.view, reports.purchase.export]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: category, in: query, required: false, schema: { type: string, enum: [micro, small] } }
+        - { name: overdue_only, in: query, required: false, schema: { type: boolean } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [supplier, category] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/itc-summaries:
     get:
       tags: [purchase]

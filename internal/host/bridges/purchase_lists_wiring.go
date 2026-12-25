@@ -26,5 +26,6 @@ func NewPurchaseLists(tx *pg.Transactor, now func() time.Time) purchaseapp.Appli
 		PurchaseRegister: purchasequery.NewPurchaseRegisterHandler(reader.Reader),
 		PurchaseLines:    purchasequery.NewPurchaseLinesHandler(reader.Reader),
 		ITCSummary:       purchasequery.NewCreditSummaryHandler(reader.Reader),
+		MSMEOutstanding:  purchasequery.NewMSMEOutstandingHandler(reader.Reader),
 	}}
 }
