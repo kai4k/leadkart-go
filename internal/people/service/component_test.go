@@ -340,6 +340,33 @@ func TestComponent_OwnRecords_AreReadWithNoPermission(t *testing.T) {
 	do("bare", http.MethodGet, "month-summary?month=2027-01", "", http.StatusOK)
 	do("bare", http.MethodGet, "month-summary?month=2027-01&member="+rep, "", http.StatusNotFound)
 	do("bare", http.MethodPost, "daily-reports/export?format=csv", "", http.StatusForbidden)
+	do("bare", http.MethodGet, "daily-reports/today", "", http.StatusOK)
+
+	do("rep", http.MethodPost, "attendance-day-starts", `{"note":"field"}`, http.StatusOK)
+	day := do("rep", http.MethodGet, "attendance-days", "", http.StatusOK)["items"].([]any)[0].(map[string]any)["id"].(string)
+	const ask = `{"business_date":"2026-12-31","started_at":"2026-12-31T04:00:00Z","ended_at":"2026-12-31T13:30:00Z","reason":"forgot"}`
+	correction := do("rep", http.MethodPost, "attendance-corrections", ask, http.StatusCreated)["id"].(string)
+	typeID := do("owner", http.MethodPost, "leave-types", `{"code":"CL","name":"Casual leave","paid":true,"yearly_quota_half_days":24}`, http.StatusCreated)["id"].(string)
+	do("owner", http.MethodPost, "leave-adjustments",
+		fmt.Sprintf(`{"membership_id":%q,"leave_type_id":%q,"year":2026,"half_days":4,"reason":"opening"}`, rep, typeID), http.StatusOK)
+	leave := do("rep", http.MethodPost, "leave-requests",
+		fmt.Sprintf(`{"leave_type_id":%q,"from_date":"2027-01-05","to_date":"2027-01-05","reason":"home"}`, typeID), http.StatusCreated)["id"].(string)
+
+	for _, path := range []string{"attendance-days/me", "leave-types", "leave-balances", "attendance-month-summaries?month=2027-01"} {
+		do("bare", http.MethodGet, path, "", http.StatusOK)
+	}
+	for _, path := range []string{"attendance-days", "attendance-corrections", "attendance-corrections?box=to_decide", "leave-requests", "leave-requests?box=to_decide", "sign-ins"} {
+		require.Emptyf(t, do("bare", http.MethodGet, path, "", http.StatusOK)["items"], "%s", path)
+	}
+	for _, path := range []string{
+		"attendance-days/" + day, "attendance-corrections/" + correction, "leave-requests/" + leave,
+		"attendance-days?member=" + rep, "sign-ins?member=" + rep, "leave-balances?member=" + rep,
+	} {
+		do("bare", http.MethodGet, path, "", http.StatusNotFound)
+	}
+	for _, path := range []string{"attendance-registers", "leave-balance-registers", "leave-previews"} {
+		do("bare", http.MethodGet, path, "", http.StatusForbidden)
+	}
 }
 
 type noCounts struct{}

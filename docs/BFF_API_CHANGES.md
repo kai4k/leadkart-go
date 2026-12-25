@@ -2741,6 +2741,12 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 - A member's own records need no permission: `GET daily-reports[/{id}]`, `GET reviews[/{reviewId}]` and
   `GET month-summary` need only a sign-in; permissions widen them to other members.
   These five reads are refused inside an operator scope (`403 tenant_scope_not_supported`).
+- The same now holds for attendance (`GET attendance-days[/me|/{dayId}]`, `attendance-corrections[/{id}]`,
+  `attendance-month-summaries`, `sign-ins`), leave (`GET leave-types`, `leave-requests[/{id}]`, `leave-balances`),
+  `GET daily-reports/today` and tasks (`GET tasks/work-items[/{id}[/assignments|/reviews]]`,
+  `tasks/work-items/dashboard`, `tasks/series[/{id}]`), all refused inside an operator scope. `GET notifications`
+  and `notifications/unread-count` need only a sign-in too (they ignore `X-Tenant-Id`). Still gated:
+  `leave-previews` (serves applying), `tasks/work-items/handover-summary` and the team registers.
 - Errors: `report_exists`, `report_not_editable`, `report_not_submitted`, `report_date_out_of_range`, `reports_off`,
   `review_exists`, `review_acknowledged` 409; `period_in_future` 422; `daily_report_not_found`, `review_not_found`,
   `member_not_found` 404; `self_decision` 403; `counts_unavailable` 503.

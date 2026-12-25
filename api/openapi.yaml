@@ -8874,7 +8874,6 @@ paths:
           schema: { type: string, format: date-time }
         - { name: due_from, in: query, required: false, description: "First business day due, inclusive.", schema: { type: string, format: date } }
         - { name: due_to, in: query, required: false, description: "Last business day due, inclusive.", schema: { type: string, format: date } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -8908,7 +8907,6 @@ paths:
           in: query
           required: false
           schema: { type: boolean, default: false }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -9004,7 +9002,7 @@ paths:
         (ADR 0038). Rows carry membership ids only: the previous and the new assignee, the actor,
         the reason and, for a bulk transfer, the shared `batch_id`. Members who have left stay on
         the rows; resolve their names with the member names read, which includes inactive members.
-        Gate `tasks.work_items.read`; the task must be inside the caller's scope, else 404
+        The task must be inside the caller's scope, else 404
         `work_item_not_found` exactly like a missing task. A `page_size` that is not a positive
         integer is 400 `invalid_page_size`.
       parameters:
@@ -9020,7 +9018,6 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -9043,7 +9040,6 @@ paths:
         exactly like an unknown id (ADR 0076 V10), and so is every write on it (W1).
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -9183,7 +9179,6 @@ paths:
       summary: Review history of a work item, oldest first
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -9238,7 +9233,6 @@ paths:
         - { name: sort, in: query, required: false, schema: { allOf: [ { $ref: '#/components/schemas/ListSort' }, { enum: ['next:asc', 'title:asc'] } ], default: 'next:asc' } }
         - { name: active, in: query, required: false, schema: { type: boolean } }
         - { name: assignee, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, format: uuid } } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -9258,7 +9252,6 @@ paths:
       summary: Read a recurring task
       parameters:
         - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -16233,9 +16226,7 @@ paths:
     get:
       tags: [people]
       summary: The caller's business day
-      description: Any attendance permission or `people.configure`. `403 membership_required` for a session without a membership.
-      parameters:
-        - $ref: '#/components/parameters/XTenantId'
+      description: Your own day needs no permission. `403 membership_required` for a session without a membership.
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TodayDto' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -16311,7 +16302,6 @@ paths:
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListAttendanceDaysResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -16328,7 +16318,6 @@ paths:
       description: Own, or in the caller's team or company read scope; otherwise `404 attendance_day_not_found`.
       parameters:
         - { name: dayId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AttendanceDayDetailDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -16467,7 +16456,6 @@ paths:
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListCorrectionsResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -16503,7 +16491,6 @@ paths:
       summary: One correction
       parameters:
         - { name: correctionId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CorrectionDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -16624,7 +16611,6 @@ paths:
         - { name: designation, in: query, required: false, schema: { type: string } }
         - { name: manager, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: q, in: query, required: false, schema: { type: string } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MonthRegisterResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -16653,7 +16639,6 @@ paths:
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListSignInsResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -16669,7 +16654,6 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/PageSize' }
         - { name: active, in: query, required: false, schema: { type: boolean } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListLeaveTypesResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -16803,7 +16787,6 @@ paths:
         - { name: from_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: from_to, in: query, required: false, schema: { type: string, format: date } }
         - { name: q, in: query, required: false, schema: { type: string } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ListLeaveRequestsResponse' } } } }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
@@ -16837,7 +16820,6 @@ paths:
       summary: One request, with the requester's balance and who else is off
       parameters:
         - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveRequestDetailDto' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -16915,7 +16897,6 @@ paths:
       parameters:
         - { name: member, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: year, in: query, required: false, schema: { type: integer } }
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LeaveBalancesResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -16980,8 +16961,6 @@ paths:
     get:
       tags: [people]
       summary: The caller's business day and report
-      parameters:
-        - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ReportTodayDto' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
