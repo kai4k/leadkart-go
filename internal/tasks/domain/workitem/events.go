@@ -55,7 +55,10 @@ type CompletedEvent struct {
 	WorkItemID ID
 	TenantID   tenancy.ID
 	ActorID    string
-	At         time.Time
+	// Set only when a review approved the work.
+	CreditedMembershipID   string
+	ReviewedByMembershipID string
+	At                     time.Time
 }
 
 func (CompletedEvent) isWorkItemEvent() {}
@@ -101,3 +104,37 @@ type ReassignedEvent struct {
 }
 
 func (ReassignedEvent) isWorkItemEvent() {}
+
+// SubmittedEvent fires when the assignee sends work for review.
+type SubmittedEvent struct {
+	WorkItemID             ID
+	TenantID               tenancy.ID
+	AssignedToMembershipID string
+	ReviewerMembershipID   string
+	At                     time.Time
+}
+
+func (SubmittedEvent) isWorkItemEvent() {}
+
+// ReturnedEvent fires when a reviewer sends the work back.
+type ReturnedEvent struct {
+	WorkItemID             ID
+	TenantID               tenancy.ID
+	AssignedToMembershipID string
+	ReviewedByMembershipID string
+	Comment                string
+	At                     time.Time
+}
+
+func (ReturnedEvent) isWorkItemEvent() {}
+
+// DueSoonEvent fires once when a reminder comes due.
+type DueSoonEvent struct {
+	WorkItemID             ID
+	TenantID               tenancy.ID
+	AssignedToMembershipID string
+	DueAt                  time.Time
+	At                     time.Time
+}
+
+func (DueSoonEvent) isWorkItemEvent() {}

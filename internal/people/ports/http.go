@@ -57,6 +57,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/people/sign-ins", read(handleListSignIns(log, a)))
 
 	addLeaveRoutes(mux, log, a, verifier, stampValidator)
+	addReportRoutes(mux, log, a, verifier, stampValidator)
+	addReviewRoutes(mux, log, a, verifier, stampValidator)
 
 	mux.Handle("GET /api/v1/people/workday-rules", read(handleGetPolicy(log, a)))
 	mux.Handle("PATCH /api/v1/people/workday-rules", configure(handlePatchPolicy(log, a)))
@@ -140,6 +142,7 @@ func handlePatchPolicy(log *slog.Logger, a app.Application) http.Handler {
 			WorkStartMinute: req.WorkStartMinute, LateGraceMinutes: req.LateGraceMinutes,
 			HalfDayMinMinutes: req.HalfDayMinMinutes, FullDayMinMinutes: req.FullDayMinMinutes,
 			SaturdayOffWeeks: req.SaturdayOffWeeks, LeaveYearStartMonth: req.LeaveYearStartMonth,
+			ReportMode: (*workdaypolicy.ReportMode)(req.ReportMode), ReportDueMinute: req.ReportDueMinute,
 		}
 		if req.WeeklyOffWeekdays != nil {
 			days := make([]time.Weekday, len(*req.WeeklyOffWeekdays))
@@ -293,6 +296,22 @@ func answerError(w http.ResponseWriter, r *http.Request, log *slog.Logger, what 
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeDayNotFound, "day not found")
 	case errors.Is(err, attendance.ErrNote):
 		writeFieldError(w, "note", "too_long")
+	case errors.Is(err, attendance.ErrEndBeforeStart):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeEndBeforeStart, "the day would end before it starts")
+	case errors.Is(err, query.ErrTooManyMembers):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeTooManyMembers, "narrow the filters")
+	default:
+		if answerHolidayError(w, err) || answerCorrectionError(w, err) || answerLeaveError(w, err) || answerReportError(w, err) || answerReviewError(w, err) {
+			return
+		}
+		log.ErrorContext(r.Context(), what+" failed", "err", err)
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+	}
+}
+
+// answerHolidayError writes a holiday refusal and reports whether err was one.
+func answerHolidayError(w http.ResponseWriter, err error) bool {
+	switch {
 	case errors.Is(err, holiday.ErrDateTaken):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeHolidayDateTaken, "this date already has a holiday")
 	case errors.Is(err, holiday.ErrNotFound):
@@ -303,17 +322,10 @@ func answerError(w http.ResponseWriter, r *http.Request, log *slog.Logger, what 
 		writeFieldError(w, "kind", "invalid")
 	case errors.Is(err, holiday.ErrReason):
 		writeFieldError(w, "reason", "invalid")
-	case errors.Is(err, attendance.ErrEndBeforeStart):
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeEndBeforeStart, "the day would end before it starts")
-	case errors.Is(err, query.ErrTooManyMembers):
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeTooManyMembers, "narrow the filters")
 	default:
-		if answerCorrectionError(w, err) || answerLeaveError(w, err) {
-			return
-		}
-		log.ErrorContext(r.Context(), what+" failed", "err", err)
-		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		return false
 	}
+	return true
 }
 
 // answerCorrectionError writes a correction refusal and reports whether err was one.

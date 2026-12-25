@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -59,7 +60,8 @@ func exportTreeAsMain(t *testing.T, rows *hosttest.SyncWriterFake, verifier auth
 		host.WireDispatch(deps), importing.Orders, host.WireNotifications(deps), host.WireCompanySettings(deps), verifier, validator,
 		host.WithAudit(rows, hosttest.SilentLogger(), noop.NewMeterProvider(), time.Now), host.WithRouteIndex(&host.RouteIndex{}),
 		host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithImports(importing.Imports), host.WithBulkImports(hosttest.AllowEveryChunk{}),
-		host.WithExports(host.WireExports(deps, objectstore.Unconfigured{}, nil)))
+		host.WithExports(host.WireExports(deps, objectstore.Unconfigured{}, nil)),
+		host.WithEmployeeDocuments(host.WireEmployeeDocuments(deps, documentsapp.Application{})))
 	return httpmw.Recover(hosttest.SilentLogger())(srv)
 }
 
@@ -124,6 +126,8 @@ func TestExportAudit_TheExportsArePinned(t *testing.T) {
 	} {
 		want = append(want, http.MethodPost+" /api/v1/"+list+"/export")
 	}
+
+	want = append(want, http.MethodPost+" /api/v1/users/{userId}/documents/{documentId}/export")
 
 	require.ElementsMatch(t, want, specExports(t))
 }

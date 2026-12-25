@@ -48,7 +48,7 @@ func NewHandoverSubscribers(tx *pg.Transactor, tree *identityadapters.ReportingT
 	}))
 
 	tasks := tasksservice.NewMemberHandover(pool, tx, tasksservice.Neighbours{
-		Members: TaskMembers{Query: identityquery.NewIsCurrentMemberHandler(tree)}, Team: tree, Perms: perms,
+		Members: NewTaskMembers(tree), Team: tree, Perms: perms,
 	})
 
 	store := identityadapters.NewMemberHandoverPG(pool, tx)

@@ -154,6 +154,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
 	// the bulk import routes, over the per-company budget (cmd/api newServer, withBulkImports): mounted wired
 	identityports.AddBulkRoutes(mux, log, identityapp.Application{}, openBulkBudget{}, verifier, validator)
+	identityports.AddEmployeeDocumentRoutes(mux, log, identityapp.EmployeeDocuments{}, verifier, validator)
 	inventoryports.AddBulkRoutes(mux, log, inventory, openBulkBudget{}, verifier, validator)
 	ordersports.AddBulkRoutes(mux, log, orders, openBulkBudget{}, verifier, validator)
 	purchaseports.AddBulkRoutes(mux, log, purchase, openBulkBudget{}, verifier, validator)

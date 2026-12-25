@@ -49,6 +49,9 @@ var privilegeRevokingMigrations = []string{
 	"20261231900301_people_sign_ins_kept.sql",
 	"20261231900303_people_leave_entries_kept.sql",
 	"20261231900402_crm_lead_contacts_licences_kept.sql",
+	"20261231900501_people_daily_reports_kept.sql",
+	"20261231900503_tasks_series.sql",
+	"20261231900507_identity_employee_documents_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -88,6 +91,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// it and inserts its own row, so the role needs nothing more.
 		"common.dead_letter_replay": {"SELECT", "INSERT"},
 		"common.dead_letter":        {"SELECT", "INSERT"},
+		// A recurring series is paused, never deleted (PBI-31).
+		"tasks.task_series": {"SELECT", "INSERT", "UPDATE"},
 		// The policy history is append-only for the application (ADR 0070).
 		"companysettings.policy_history": {"SELECT", "INSERT"},
 		// Every manager change of a member is kept, never edited (ADR 0076 L12).
@@ -133,6 +138,11 @@ func TablePrivilegeExceptions() map[string][]string {
 		"people.leave_types":    {"SELECT", "INSERT", "UPDATE"},
 		"people.leave_accounts": {"SELECT", "INSERT", "UPDATE"},
 		"people.leave_requests": {"SELECT", "INSERT", "UPDATE"},
+		// Reports and reviews are kept; the reminder mark is written once (PBI-31).
+		"identity.employee_documents": {"SELECT", "INSERT", "UPDATE"},
+		"people.daily_reports":        {"SELECT", "INSERT", "UPDATE"},
+		"people.performance_reviews":  {"SELECT", "INSERT", "UPDATE"},
+		"people.report_due_sent":      {"SELECT", "INSERT"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).

@@ -1,7 +1,6 @@
 package integrationevents
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/people/domain/leaveaccount"
@@ -47,7 +46,7 @@ func fromLeaveEvent(d any) (Event, error) {
 			HalfDays: e.HalfDays, OccurredAtUTC: e.At.UTC(),
 		}, nil
 	default:
-		panic(fmt.Sprintf("people integrationevents: unmapped domain event %T", d))
+		return fromReportEvent(d)
 	}
 }
 

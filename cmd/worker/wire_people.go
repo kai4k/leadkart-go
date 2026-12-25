@@ -8,25 +8,40 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/host"
+	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	peopleadapters "github.com/leadkart/leadkart-go/internal/people/adapters"
 	peoplejobs "github.com/leadkart/leadkart-go/internal/people/app/jobs"
 	peopleservice "github.com/leadkart/leadkart-go/internal/people/service"
+	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
+	tasksquery "github.com/leadkart/leadkart-go/internal/tasks/app/query"
 )
 
 func wirePeople(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	staff := host.NewStaffDirectory(host.Deps{Pool: deps.Pool, Tx: deps.Tx})
+	// The team page is not served here; the reminder job reads neither.
+	tasksRepo := tasksadapters.NewWorkItemRepository(deps.Pool, deps.Tx)
 	application := peopleservice.NewApplication(deps.Pool, deps.Tx, peopleservice.Neighbours{
 		Team:      deps.Tree,
 		Directory: staff,
-		Now:       time.Now,
+		Counts:    host.NewPeopleDayCounts(host.Deps{Pool: deps.Pool, Tx: deps.Tx}),
+		Tasks: bridges.PeopleTaskCounts{
+			Assigned: tasksquery.NewCountsByAssigneeHandler(tasksRepo),
+			Review:   tasksquery.NewCountToReviewHandler(tasksRepo),
+		},
+		Now: time.Now,
 	})
 	// people: daily leave grant and carry forward.
 	grants := peoplejobs.NewLeaveGrantWorker(peopleadapters.NewLeaveTypeRepository(deps.Pool, deps.Tx), staff, application.Commands.GrantLeave, deps.Log)
 	if err := river.AddWorkerSafely(workers, grants); err != nil {
 		return moduleWiring{}, fmt.Errorf("register people leave grant worker: %w", err)
 	}
+	// people: the daily report reminder.
+	due := peoplejobs.NewReportDueWorker(peopleadapters.NewReportRepository(deps.Pool, deps.Tx), application.Commands.RemindReportsDue, deps.Log)
+	if err := river.AddWorkerSafely(workers, due); err != nil {
+		return moduleWiring{}, fmt.Errorf("register people report due worker: %w", err)
+	}
 	return moduleWiring{
 		handlers:  peopleservice.NewEventHandlers(application),
-		periodics: []*river.PeriodicJob{peoplejobs.LeaveGrantPeriodicJob()},
+		periodics: []*river.PeriodicJob{peoplejobs.LeaveGrantPeriodicJob(), peoplejobs.ReportDuePeriodicJob()},
 	}, nil
 }

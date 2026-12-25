@@ -24,6 +24,11 @@ const (
 	todayRemindersToSend = "reminders_to_send"
 	// todayTargetsToSet: from day 25, the members in scope who have no target for next month.
 	todayTargetsToSet = "targets_to_set"
+
+	todayLeaveToDecide       = "leave_requests_to_decide"
+	todayCorrectionsToDecide = "attendance_corrections_to_decide"
+	todayReportsToReview     = "daily_reports_to_review"
+	todayTasksToReview       = "tasks_to_review"
 )
 
 // targetsToSetFromDay is the day of the month the Home starts asking for next month's targets.
@@ -42,6 +47,18 @@ var todayGate = map[string]string{
 }
 
 // todayByKind is the kinds each Home lists, in the order it shows them.
+// todayAnyGate is the kinds any one of several permissions opens: People's decisions have a team and a
+// company tier.
+var todayAnyGate = map[string][]string{
+	todayLeaveToDecide:       {permLeaveApprove, permLeaveApproveAll},
+	todayCorrectionsToDecide: {permAttendanceManage, permAttendanceManageAll},
+	todayReportsToReview:     {permReportsReview, permReportsReadAll},
+	todayTasksToReview:       {permTasksRead},
+}
+
+// peopleToday is the decisions on people's work: every Home lists them, each only with its permission.
+var peopleToday = []string{todayLeaveToDecide, todayCorrectionsToDecide, todayReportsToReview, todayTasksToReview}
+
 var todayByKind = map[Kind][]string{
 	KindOwner: {
 		todayWaitInvoice, todayOverdueCollect, todayChequesToDeposit, todayChequeNotices, todayChequesBounced, todayLateDeliveries,
@@ -55,8 +72,10 @@ var todayByKind = map[Kind][]string{
 // todayKinds is the kinds of this Home the caller may see.
 func todayKinds(q Query) []string {
 	var out []string
-	for _, k := range todayByKind[q.Kind] {
-		if isApprovalToday(k) && q.decides() || !isApprovalToday(k) && q.Has(todayGate[k]) {
+	// listed first, so they lead their tier (today_order.go)
+	kinds := slices.Concat(peopleToday, todayByKind[q.Kind])
+	for _, k := range kinds {
+		if todayOpen(q, k) {
 			out = append(out, k)
 		}
 	}
@@ -65,6 +84,16 @@ func todayKinds(q Query) []string {
 
 // isApprovalToday reports whether a "today" kind is one of the approver queue's (gated by the queue,
 // not by a permission).
+func todayOpen(q Query, k string) bool {
+	if isApprovalToday(k) {
+		return q.decides()
+	}
+	if perms, ok := todayAnyGate[k]; ok {
+		return anyOf(q.Has, perms...)
+	}
+	return q.Has(todayGate[k])
+}
+
 func isApprovalToday(k string) bool {
 	return k == todayPermissions || k == todayDiscounts || k == todayWriteOffs
 }
@@ -105,6 +134,9 @@ type needs struct {
 	ownTarget        bool // the caller's own target and sales
 	nextTargets      bool // the members still without next month's target ("today": targets to set)
 	cheques          bool // the cheque register's counters and first rows
+	workday          bool // the caller's attendance and report today
+	decisions        bool // People's items waiting for the caller
+	tasksToReview    bool
 }
 
 // leadScoped reports whether any needed fact reads inside the caller's lead scope (the
@@ -145,6 +177,16 @@ func (n *needs) remind(rows int) {
 	n.agendaRows = max(n.agendaRows, rows)
 }
 
+// peopleNeeds marks what a "today" kind about other people's items reads.
+func (n *needs) peopleNeeds(kind string) {
+	switch kind {
+	case todayLeaveToDecide, todayCorrectionsToDecide, todayReportsToReview:
+		n.decisions = true
+	case todayTasksToReview:
+		n.tasksToReview = true
+	}
+}
+
 // needs is the facts the wanted widgets, the campus stations and the "today" kinds read.
 func (w wanted) needs() needs {
 	var n needs
@@ -158,6 +200,7 @@ func (w wanted) needs() needs {
 	n.approvalRows = pick(w.approvals, HomeListRows)
 	n.sellerRows = pick(w.teamPerf, teamRows)
 	n.targetNeeds(w)
+	n.workday = w.workday
 	if w.followUps || w.nextVisit {
 		n.remind(HomeListRows)
 	}
@@ -181,6 +224,7 @@ func (w wanted) needs() needs {
 		w.campusNeeds(&n)
 	}
 	for _, kind := range w.today {
+		n.peopleNeeds(kind)
 		switch kind {
 		case todayFollowUps:
 			n.remind(1)

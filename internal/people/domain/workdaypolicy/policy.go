@@ -26,6 +26,16 @@ type OutOfRangeError struct{ Field string }
 
 func (e OutOfRangeError) Error() string { return "workday policy: out of range: " + e.Field }
 
+// ReportMode says whether members write a daily report.
+type ReportMode string
+
+// The modes: no reports, reports as wished, reports expected (a reminder is sent).
+const (
+	ReportsOff      ReportMode = "off"
+	ReportsOptional ReportMode = "optional"
+	ReportsRequired ReportMode = "required"
+)
+
 // Settings are the rules. Minutes are minutes of the business day (0 = midnight).
 type Settings struct {
 	WorkStartMinute   int
@@ -37,6 +47,14 @@ type Settings struct {
 	SaturdayOffWeeks []int
 	// LeaveYearStartMonth is the month the leave year begins on its 1st.
 	LeaveYearStartMonth time.Month
+	ReportMode          ReportMode
+	// ReportDueMinute is when the daily report is due.
+	ReportDueMinute int
+}
+
+// ReportDueAt is the instant the report for the day starting at dayStart falls due.
+func (s Settings) ReportDueAt(dayStart time.Time) time.Time {
+	return dayStart.Add(time.Duration(s.ReportDueMinute) * time.Minute)
 }
 
 // LeaveYear is the leave year holding the date d, named by the calendar year it starts in.
@@ -57,7 +75,7 @@ func Defaults() Settings {
 	return Settings{
 		WorkStartMinute: 570, LateGraceMinutes: 15, HalfDayMinMinutes: 240, FullDayMinMinutes: 480,
 		WeeklyOffWeekdays: []time.Weekday{time.Sunday}, SaturdayOffWeeks: []int{},
-		LeaveYearStartMonth: time.April,
+		LeaveYearStartMonth: time.April, ReportMode: ReportsOptional, ReportDueMinute: 1200,
 	}
 }
 
@@ -70,6 +88,8 @@ type Changes struct {
 	WeeklyOffWeekdays   *[]time.Weekday
 	SaturdayOffWeeks    *[]int
 	LeaveYearStartMonth *int
+	ReportMode          *ReportMode
+	ReportDueMinute     *int
 }
 
 // Changed is the event of a policy that moved to Version.
@@ -164,6 +184,11 @@ func (p *Policy) Change(expectedVersion int64, c Changes, now time.Time) (bool, 
 		setInt("leave_year_start_month", c.LeaveYearStartMonth, &start)
 		next.LeaveYearStartMonth = time.Month(start)
 	}
+	if c.ReportMode != nil && *c.ReportMode != next.ReportMode {
+		next.ReportMode = *c.ReportMode
+		keys = append(keys, "report_mode")
+	}
+	setInt("report_due_minute", c.ReportDueMinute, &next.ReportDueMinute)
 	if err := validate(next); err != nil {
 		return false, err
 	}
@@ -186,6 +211,10 @@ func validate(s Settings) error {
 		return OutOfRangeError{"full_day_min_minutes"}
 	case outside(s.HalfDayMinMinutes, 0, s.FullDayMinMinutes):
 		return OutOfRangeError{"half_day_min_minutes"}
+	case outside(s.ReportDueMinute, 0, minutesPerDay-1):
+		return OutOfRangeError{"report_due_minute"}
+	case s.ReportMode != ReportsOff && s.ReportMode != ReportsOptional && s.ReportMode != ReportsRequired:
+		return OutOfRangeError{"report_mode"}
 	}
 	if outside(int(s.LeaveYearStartMonth), int(time.January), int(time.December)) {
 		return OutOfRangeError{"leave_year_start_month"}

@@ -169,3 +169,14 @@ type ToFixCounter interface {
 type CompanyGapReader interface {
 	CompanyGaps(ctx context.Context, tenantID tenancy.ID) ([]completeness.Gap, error)
 }
+
+// PeopleFacts answers the "Your day" widget and People's "today" rows; both follow the caller on ctx.
+type PeopleFacts interface {
+	Workday(ctx context.Context, tenantID tenancy.ID, membershipID string) (homefacts.Workday, error)
+	PendingDecisions(ctx context.Context, tenantID tenancy.ID) (homefacts.PeopleDecisions, error)
+}
+
+// TaskReviewCounter answers how many tasks wait for a member's review.
+type TaskReviewCounter interface {
+	ToReview(ctx context.Context, tenantID tenancy.ID, reviewer string) (int64, error)
+}

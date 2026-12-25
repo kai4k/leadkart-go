@@ -11,6 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countOpenOverdueReminders = `-- name: CountOpenOverdueReminders :many
+WITH open AS (
+    SELECT COALESCE((SELECT a.member_id FROM analytics.facts a
+                     WHERE a.tenant_id = c.tenant_id AND a.ref_id = c.ref_id AND a.kind = 'reminder_reassigned'
+                     ORDER BY a.at DESC LIMIT 1), c.member_id)::uuid AS member,
+           COALESCE((SELECT s.at FROM analytics.facts s
+                     WHERE s.tenant_id = c.tenant_id AND s.ref_id = c.ref_id AND s.kind = 'reminder_rescheduled'
+                     ORDER BY s.amount DESC LIMIT 1), c.at)::timestamptz AS due
+    FROM   analytics.facts c
+    WHERE  c.tenant_id = $3 AND c.kind = 'reminder_created'
+    AND    NOT EXISTS (SELECT 1 FROM analytics.facts x
+                       WHERE x.tenant_id = c.tenant_id AND x.ref_id = c.ref_id
+                       AND   x.kind IN ('reminder_done', 'reminder_cancelled'))
+)
+SELECT open.member::uuid AS member_id, count(*)::bigint AS n
+FROM   open
+WHERE  open.due < $1::timestamptz AND open.member = ANY($2::uuid[])
+GROUP  BY open.member
+`
+
+type CountOpenOverdueRemindersParams struct {
+	AsOf      pgtype.Timestamptz
+	MemberIds []pgtype.UUID
+	TenantID  pgtype.UUID
+}
+
+type CountOpenOverdueRemindersRow struct {
+	MemberID pgtype.UUID
+	N        int64
+}
+
+// The reminder's holder is the latest reassignment's, its due date the latest reschedule's.
+func (q *Queries) CountOpenOverdueReminders(ctx context.Context, arg CountOpenOverdueRemindersParams) ([]CountOpenOverdueRemindersRow, error) {
+	rows, err := q.db.Query(ctx, countOpenOverdueReminders, arg.AsOf, arg.MemberIds, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountOpenOverdueRemindersRow
+	for rows.Next() {
+		var i CountOpenOverdueRemindersRow
+		if err := rows.Scan(&i.MemberID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertActivityTarget = `-- name: InsertActivityTarget :execrows
 INSERT INTO analytics.activity_targets
     (tenant_id, membership_id, period, targets, version, created_by_membership_id, updated_by_membership_id, updated_at)

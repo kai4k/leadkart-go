@@ -27,28 +27,37 @@ const monthLayout = "2006-01"
 func registerQuery(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenancy.ID, spec *listquery.ListSpec) (query.RegisterFilter, query.RegisterSort, bool) {
 	var none query.RegisterFilter
 	q := r.URL.Query()
-	opt, err := spec.ParseSortQuery(q)
-	if httpanswer.ListQueryProblem(w, err) {
-		return none, query.RegisterSort{}, false
-	}
-	bind := pagination.BindTenant(spec.Key, tid)
-	cursor, err := pagination.DecodeFor(q.Get("cursor"), bind, opt.Sort.String(), opt.Kind)
-	if httpanswer.ListQueryProblem(w, err) {
-		return none, query.RegisterSort{}, false
-	}
-	search, err := spec.PrefixQuery(q, "q", 1, 100)
-	if httpanswer.ListQueryProblem(w, err) {
-		return none, query.RegisterSort{}, false
-	}
-	size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	sort, search, ok := sortQuery(w, q, tid, spec)
 	if !ok {
 		return none, query.RegisterSort{}, false
 	}
-	filter := query.RegisterFilter{Department: q.Get("department"), Designation: q.Get("designation"), Search: strings.TrimSpace(search)}
+	filter := query.RegisterFilter{Department: q.Get("department"), Designation: q.Get("designation"), Search: search}
 	if filter.Members, ok = registerMembers(w, r, log, a, tid, q); !ok {
 		return none, query.RegisterSort{}, false
 	}
-	return filter, query.RegisterSort{Key: opt.Sort.String(), Cursor: cursor, PageSize: size}, true
+	return filter, sort, true
+}
+
+// sortQuery parses the sort, cursor, page size and name search of a member list.
+func sortQuery(w http.ResponseWriter, q url.Values, tid tenancy.ID, spec *listquery.ListSpec) (query.RegisterSort, string, bool) {
+	var none query.RegisterSort
+	opt, err := spec.ParseSortQuery(q)
+	if httpanswer.ListQueryProblem(w, err) {
+		return none, "", false
+	}
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(spec.Key, tid), opt.Sort.String(), opt.Kind)
+	if httpanswer.ListQueryProblem(w, err) {
+		return none, "", false
+	}
+	search, err := spec.PrefixQuery(q, "q", 1, 100)
+	if httpanswer.ListQueryProblem(w, err) {
+		return none, "", false
+	}
+	size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	if !ok {
+		return none, "", false
+	}
+	return query.RegisterSort{Key: opt.Sort.String(), Cursor: cursor, PageSize: size}, strings.TrimSpace(search), true
 }
 
 // registerMembers is the caller's scope, narrowed to a manager's team when asked.
@@ -135,9 +144,19 @@ func handleDayRegister(log *slog.Logger, a app.Application) http.Handler {
 			BusinessDate: date.Format(time.DateOnly), Items: make([]DayRegisterRowDto, 0, len(reg.Page.Items)),
 			HasMore: reg.Page.HasMore, NextCursor: reg.Page.NextCursor, Summary: DayRegisterSummaryDto{ByStatus: map[string]int{}},
 		}
+		members := make([]string, 0, len(reg.Page.Items))
+		for _, row := range reg.Page.Items {
+			members = append(members, row.Member.ID)
+		}
+		reports, err := a.Queries.Reports.States(r.Context(), tid, members, date)
+		if err != nil {
+			answerError(w, r, log, "register report states", err)
+			return
+		}
 		for _, row := range reg.Page.Items {
 			out.Items = append(out.Items, DayRegisterRowDto{
-				Member: memberDto(row.Member), Status: string(row.Status), StartedAt: timeOrNil(row.Day.StartedAt),
+				ReportState: string(reports[row.Member.ID]),
+				Member:      memberDto(row.Member), Status: string(row.Status), StartedAt: timeOrNil(row.Day.StartedAt),
 				EndedAt: timeOrNil(row.Day.EndedAt), LateMinutes: row.Day.LateMinutes, WorkedMinutes: row.Day.WorkedMinutes,
 				FirstSignInAt: timeOrNil(row.FirstSignInAt), LeaveTypeCode: code(row.Member.ID, row.LeaveTypeCode),
 			})

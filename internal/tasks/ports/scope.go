@@ -86,11 +86,11 @@ func visibilityOr500(w http.ResponseWriter, r *http.Request, log *slog.Logger, a
 }
 
 // visible is the single-work-item rule: a work item is owned by the member it is assigned to, and
-// the member who assigned it keeps seeing it (ADR 0076 section 2.3, "assigned by me").
+// the member who assigned it (ADR 0076 section 2.3, "assigned by me") and its reviewer see it too.
 func visible(scope leadscope.Scope, caller string, v query.WorkItemView) bool {
 	if scope.Allows(v.AssignedToMembershipID) {
 		return true
 	}
 	c, ok := authn.CanonicalID(caller)
-	return ok && c == v.AssignedByMembershipID
+	return ok && (c == v.AssignedByMembershipID || c == v.ReviewerMembershipID)
 }

@@ -15,7 +15,7 @@ type objectPutter interface {
 	Put(ctx context.Context, key string, body []byte, contentType string) error
 }
 
-// UploadFileCommand keeps one uploaded letterhead image.
+// UploadFileCommand keeps one uploaded file.
 type UploadFileCommand struct {
 	TenantID     tenancy.ID
 	Purpose      file.Purpose
@@ -44,17 +44,21 @@ func NewUploadFileHandler(files file.Repository, store objectPutter, now func() 
 }
 
 // Handle answers the new file's id; file.ErrUnsupportedType, file.ErrTooManyPixels and
-// file.ErrTooLarge refuse the picture.
+// file.ErrTooLarge refuse the upload.
 func (h UploadFileHandler) Handle(ctx context.Context, cmd UploadFileCommand) (file.ID, error) {
-	kept, width, height, err := h.normalise(ctx, cmd.Raw)
+	rule, known := file.Purposes[cmd.Purpose]
+	if !known {
+		return "", fmt.Errorf("upload file: %w: unknown purpose", file.ErrInvalid)
+	}
+	kept, err := h.normalise(ctx, cmd.Raw, rule)
 	if err != nil {
 		return "", fmt.Errorf("upload file: %w", err)
 	}
-	f, err := file.New(h.idFactory(), cmd.TenantID, cmd.Purpose, kept, width, height, cmd.OriginalName, cmd.Author, h.now())
+	f, err := file.New(h.idFactory(), cmd.TenantID, cmd.Purpose, kept, cmd.OriginalName, cmd.Author, h.now())
 	if err != nil {
 		return "", fmt.Errorf("upload file: %w", err)
 	}
-	if err := h.store.Put(ctx, f.ObjectKey(), kept, file.ContentType); err != nil {
+	if err := h.store.Put(ctx, f.ObjectKey(), kept.Bytes, kept.ContentType); err != nil {
 		return "", fmt.Errorf("upload file: store: %w", err)
 	}
 	if err := h.files.Add(ctx, f); err != nil {
@@ -63,13 +67,13 @@ func (h UploadFileHandler) Handle(ctx context.Context, cmd UploadFileCommand) (f
 	return f.ID(), nil
 }
 
-// normalise re-encodes the picture once a decode slot is free.
-func (h UploadFileHandler) normalise(ctx context.Context, raw []byte) ([]byte, int, int, error) {
+// normalise works out what to keep once a decode slot is free.
+func (h UploadFileHandler) normalise(ctx context.Context, raw []byte, rule file.PurposeRule) (file.Kept, error) {
 	select {
 	case h.decodes <- struct{}{}:
 	case <-ctx.Done():
-		return nil, 0, 0, ctx.Err()
+		return file.Kept{}, ctx.Err()
 	}
 	defer func() { <-h.decodes }()
-	return file.Normalise(raw)
+	return file.Normalise(raw, rule)
 }

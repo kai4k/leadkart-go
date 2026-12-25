@@ -3,9 +3,11 @@ package integrationevents
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/taskseries"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
@@ -90,11 +92,55 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
+		var credited, reviewedBy uuid.UUID
+		if e.ReviewedByMembershipID != "" {
+			if credited, err = parseUUID("credited_membership_id", e.CreditedMembershipID); err != nil {
+				return nil, err
+			}
+			if reviewedBy, err = parseUUID("reviewed_by_membership_id", e.ReviewedByMembershipID); err != nil {
+				return nil, err
+			}
+		}
 		return WorkItemCompletedV1{
-			WorkItemID:    workItemID,
-			TenantIDClaim: tenantID,
-			ActorID:       actor,
+			WorkItemID:             workItemID,
+			TenantIDClaim:          tenantID,
+			ActorID:                actor,
+			CreditedMembershipID:   credited,
+			ReviewedByMembershipID: reviewedBy,
+			OccurredAtUTC:          e.At.UTC(),
+		}, nil
+
+	case workitem.SubmittedEvent:
+		ids, err := parseUUIDs("work_item_id", e.WorkItemID.String(), "tenant_id", e.TenantID.String(),
+			"assigned_to_membership_id", e.AssignedToMembershipID, "reviewer_membership_id", e.ReviewerMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return WorkItemSubmittedV1{
+			WorkItemID: ids[0], TenantIDClaim: ids[1], AssignedToMembershipID: ids[2], ReviewerMembershipID: ids[3],
 			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case workitem.ReturnedEvent:
+		ids, err := parseUUIDs("work_item_id", e.WorkItemID.String(), "tenant_id", e.TenantID.String(),
+			"assigned_to_membership_id", e.AssignedToMembershipID, "reviewed_by_membership_id", e.ReviewedByMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return WorkItemReturnedV1{
+			WorkItemID: ids[0], TenantIDClaim: ids[1], AssignedToMembershipID: ids[2], ReviewedByMembershipID: ids[3],
+			Comment: e.Comment, OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case workitem.DueSoonEvent:
+		ids, err := parseUUIDs("work_item_id", e.WorkItemID.String(), "tenant_id", e.TenantID.String(),
+			"assigned_to_membership_id", e.AssignedToMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return WorkItemDueSoonV1{
+			WorkItemID: ids[0], TenantIDClaim: ids[1], AssignedToMembershipID: ids[2],
+			DueAtUTC: e.DueAt.UTC(), OccurredAtUTC: e.At.UTC(),
 		}, nil
 
 	case workitem.CancelledEvent:
@@ -179,6 +225,50 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:            e.At.UTC(),
 		}, nil
 
+	case taskseries.CreatedEvent:
+		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String(),
+			"assigned_to_membership_id", e.AssigneeID, "created_by_membership_id", e.CreatedBy)
+		if err != nil {
+			return nil, err
+		}
+		return TaskSeriesCreatedV1{
+			SeriesID: ids[0], TenantIDClaim: ids[1], Title: e.Title, AssignedToMembershipID: ids[2],
+			CreatedByMembershipID: ids[3], OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case taskseries.PausedEvent:
+		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String(), "actor_membership_id", e.By)
+		if err != nil {
+			return nil, err
+		}
+		return TaskSeriesPausedV1{SeriesID: ids[0], TenantIDClaim: ids[1], ActorMembershipID: ids[2], OccurredAtUTC: e.At.UTC()}, nil
+
+	case taskseries.ResumedEvent:
+		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String(), "actor_membership_id", e.By)
+		if err != nil {
+			return nil, err
+		}
+		return TaskSeriesResumedV1{SeriesID: ids[0], TenantIDClaim: ids[1], ActorMembershipID: ids[2], OccurredAtUTC: e.At.UTC()}, nil
+
+	case taskseries.OccurredEvent:
+		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String(),
+			"assigned_to_membership_id", e.AssigneeID, "assigned_by_membership_id", e.AssignedBy)
+		if err != nil {
+			return nil, err
+		}
+		var reviewer uuid.UUID
+		if e.ReviewRequired {
+			if reviewer, err = parseUUID("reviewer_membership_id", e.ReviewerID); err != nil {
+				return nil, err
+			}
+		}
+		return TaskSeriesOccurredV1{
+			SeriesID: ids[0], TenantIDClaim: ids[1], OccurrenceDate: e.OccurrenceDate.Format(time.DateOnly),
+			DueAtUTC: e.DueAt.UTC(), Title: e.Title, Description: e.Description, Type: e.Type.String(),
+			Priority: e.Priority.String(), AssignedToMembershipID: ids[2], AssignedByMembershipID: ids[3],
+			ReviewRequired: e.ReviewRequired, ReviewerMembershipID: reviewer, OccurredAtUTC: e.At.UTC(),
+		}, nil
+
 	default:
 		panic(fmt.Sprintf("tasks integrationevents: unmapped domain event %T", d))
 	}
@@ -191,6 +281,19 @@ func parseUUID(name, s string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: %s=%q: %w", ErrInvalidUUID, name, s, err)
 	}
 	return u, nil
+}
+
+// parseUUIDs parses name/value pairs, in order.
+func parseUUIDs(pairs ...string) ([]uuid.UUID, error) {
+	out := make([]uuid.UUID, 0, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		u, err := parseUUID(pairs[i], pairs[i+1])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, nil
 }
 
 // ErrInvalidUUID is the sentinel returned by [parseUUID] / FromDomainEvent

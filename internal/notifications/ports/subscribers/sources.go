@@ -64,6 +64,12 @@ const (
 	SourceMfaWrongCodes = "mfa_wrong_codes"
 	// SourceExport is a finished or failed export, told to its requester; the source id is the export.
 	SourceExport = "export"
+	// The People notices; a due daily report has no record yet, so it opens the member's day.
+	SourceLeaveRequest         = "leave_request"
+	SourceAttendanceCorrection = "attendance_correction"
+	SourceDailyReport          = "daily_report"
+	SourceDailyReportDue       = "daily_report_due"
+	SourcePerformanceReview    = "performance_review"
 )
 
 // SourceTypes is every source type the subscribers write.
@@ -76,5 +82,6 @@ func SourceTypes() []string {
 		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
 		SourceMembersAdded, SourceMemberSignedInElsewhere, SourceOpeningReceivableDueSoon, SourceOpeningReceivableOverdue,
 		SourcePurchaseOpeningPayableDue,
+		SourceLeaveRequest, SourceAttendanceCorrection, SourceDailyReport, SourceDailyReportDue, SourcePerformanceReview,
 	}
 }

@@ -56,3 +56,23 @@ UPDATE analytics.activity_targets
 SET    targets = sqlc.arg('targets'), version = sqlc.arg('version'),
        updated_by_membership_id = sqlc.narg('updated_by'), updated_at = sqlc.arg('updated_at')
 WHERE  tenant_id = sqlc.arg('tenant_id') AND membership_id = sqlc.arg('membership_id') AND period = sqlc.arg('period');
+
+-- name: CountOpenOverdueReminders :many
+-- The reminder's holder is the latest reassignment's, its due date the latest reschedule's.
+WITH open AS (
+    SELECT COALESCE((SELECT a.member_id FROM analytics.facts a
+                     WHERE a.tenant_id = c.tenant_id AND a.ref_id = c.ref_id AND a.kind = 'reminder_reassigned'
+                     ORDER BY a.at DESC LIMIT 1), c.member_id)::uuid AS member,
+           COALESCE((SELECT s.at FROM analytics.facts s
+                     WHERE s.tenant_id = c.tenant_id AND s.ref_id = c.ref_id AND s.kind = 'reminder_rescheduled'
+                     ORDER BY s.amount DESC LIMIT 1), c.at)::timestamptz AS due
+    FROM   analytics.facts c
+    WHERE  c.tenant_id = sqlc.arg('tenant_id') AND c.kind = 'reminder_created'
+    AND    NOT EXISTS (SELECT 1 FROM analytics.facts x
+                       WHERE x.tenant_id = c.tenant_id AND x.ref_id = c.ref_id
+                       AND   x.kind IN ('reminder_done', 'reminder_cancelled'))
+)
+SELECT open.member::uuid AS member_id, count(*)::bigint AS n
+FROM   open
+WHERE  open.due < sqlc.arg('as_of')::timestamptz AND open.member = ANY(sqlc.arg('member_ids')::uuid[])
+GROUP  BY open.member;

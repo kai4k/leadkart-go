@@ -56,15 +56,16 @@ type wanted struct {
 	// salesTarget is the owner's sales against the month's goal; target the rep's own.
 	salesTarget, target bool
 	// today are the kinds of "today" the caller may see on this Home, in the order shown.
-	today []string
-	has   func(string) bool
-	kind  Kind
+	today   []string
+	workday bool // "Your day": whoever records attendance, on every Home
+	has     func(string) bool
+	kind    Kind
 }
 
 // widgetsFor is which widgets this Home shows AND the caller may see: each Home lists its
 // own, and a widget needs the permission of its own app.
 func (h SummaryHandler) widgetsFor(q Query) wanted {
-	w := wanted{has: q.Has, kind: q.Kind, today: todayKinds(q)}
+	w := wanted{has: q.Has, kind: q.Kind, today: todayKinds(q), workday: q.Has(permAttendanceRecord)}
 	switch q.Kind {
 	case KindOwner:
 		w.ownerWidgets(q.Has)
@@ -119,6 +120,9 @@ func (w *wanted) accountsWidgets(has func(string) bool) {
 
 // compose builds each wanted widget from what was gathered.
 func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, nm resolved) {
+	if want.workday {
+		w.Workday = workdayWidget(clk, g.workday)
+	}
 	if want.ordersMonth {
 		w.OrdersMonth = ordersMonth(clk, g)
 	}
@@ -170,6 +174,19 @@ func (h SummaryHandler) compose(w *Widgets, want wanted, clk clock, g gathered, 
 	}
 	if len(want.today) > 0 {
 		w.Today = today(want, clk, g, nm)
+	}
+}
+
+func workdayWidget(clk clock, d homefacts.Workday) *Workday {
+	at := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(clk.loc).Format(time.RFC3339)
+	}
+	return &Workday{
+		State: d.State, StartedAt: at(d.StartedAt), EndedAt: at(d.EndedAt), WorkedMinutes: d.WorkedMinutes,
+		Late: d.Late, ReportState: d.ReportState, ReportMode: d.ReportMode,
 	}
 }
 

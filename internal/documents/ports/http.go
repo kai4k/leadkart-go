@@ -27,6 +27,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	read := authn.RequireAnyPermission(verifier, stampValidator, p.CompanySettings.Read, p.CompanySettings.Manage)
 
 	mux.Handle("POST /api/v1/files", upload(handleUploadFile(log, a)))
+	employee := authn.RequirePermission(verifier, stampValidator, p.Users.Employment.Manage)
+	mux.Handle("POST /api/v1/files/employee-documents", employee(handleUploadEmployeeDocument(log, a)))
 	mux.Handle("GET /api/v1/files/{fileId}", read(handleGetFile(log, a)))
 	mux.Handle("GET /api/v1/files/{fileId}/contents", read(handleGetFileContent(log, a)))
 

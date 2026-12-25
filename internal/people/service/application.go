@@ -16,14 +16,19 @@ import (
 	"github.com/leadkart/leadkart-go/internal/people/app/query"
 	"github.com/leadkart/leadkart-go/internal/people/domain/attendance"
 	"github.com/leadkart/leadkart-go/internal/people/domain/correction"
+	"github.com/leadkart/leadkart-go/internal/people/domain/dailyreport"
 	"github.com/leadkart/leadkart-go/internal/people/domain/holiday"
 	"github.com/leadkart/leadkart-go/internal/people/domain/leavetype"
+	"github.com/leadkart/leadkart-go/internal/people/domain/perfreview"
 )
 
 // Neighbours is what People reads of other modules.
 type Neighbours struct {
 	Team      app.TeamReader
 	Directory attendance.Directory
+	// Counts reads a member's activity figures (analytics) and Tasks their task figures.
+	Counts dailyreport.CountsReader
+	Tasks  query.TaskCounts
 
 	Now func() time.Time
 }
@@ -55,6 +60,15 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 	}
 	balances := query.NewLeaveBalancesHandler(leaveTypes, leaveAccounts)
 
+	reportRepo := adapters.NewReportRepository(pool, tx)
+	reporting := command.Reports{
+		Repo: reportRepo, Policies: policies, Staff: n.Directory, Counts: n.Counts, Now: n.Now, Offset: offset,
+		NewID: func() dailyreport.ID { return dailyreport.ID(ids.NewV7().String()) },
+	}
+	reviewRepo := adapters.NewReviewRepository(pool, tx)
+	newReviewID := func() perfreview.ID { return perfreview.ID(ids.NewV7().String()) }
+	monthRegister := query.NewMonthRegisterHandler(days, policies, holidays, n.Directory, leaveAccounts, leaveTypes, n.Now, offset)
+
 	return app.Application{
 		Commands: app.Commands{
 			ChangeWorkdayPolicy: command.NewChangeWorkdayPolicyHandler(policies, n.Now),
@@ -79,8 +93,24 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			CancelLeave:         command.NewCancelLeaveHandler(leave),
 			AdjustLeave:         command.NewAdjustLeaveHandler(leave),
 			GrantLeave:          command.NewGrantLeaveHandler(leave, leaveAccounts, tx),
+
+			CreateReport:     command.NewCreateReportHandler(reporting),
+			EditReport:       command.NewEditReportHandler(reporting),
+			SubmitReport:     command.NewSubmitReportHandler(reporting),
+			ApproveReport:    command.NewApproveReportHandler(reporting),
+			ReturnReport:     command.NewReturnReportHandler(reporting),
+			RemindReportsDue: command.NewRemindReportsDueHandler(policies, days, reportRepo, reportRepo, n.Now, offset),
+
+			CreateReview:      command.NewCreateReviewHandler(reviewRepo, n.Now, newReviewID, offset),
+			EditReview:        command.NewEditReviewHandler(reviewRepo, n.Now, newReviewID, offset),
+			ShareReview:       command.NewShareReviewHandler(reviewRepo, n.Now, newReviewID, offset),
+			AcknowledgeReview: command.NewAcknowledgeReviewHandler(reviewRepo, n.Now, newReviewID, offset),
 		},
 		Queries: app.Queries{
+			Reports: query.NewReports(reportRepo, policies, n.Counts, n.Now, offset),
+			Reviews: query.NewReviews(reviewRepo, n.Directory, monthRegister, reportRepo, policies, n.Counts, n.Now, offset),
+			TeamToday: query.NewTeamTodayHandler(days, policies, holidays, n.Directory, leaveAccounts, leaveTypes,
+				reportRepo, n.Counts, n.Tasks, n.Now, offset),
 			GetWorkdayPolicy: query.NewGetWorkdayPolicyHandler(policies),
 			ListHolidays:     query.NewListHolidaysHandler(holidays, n.Now, offset),
 			Team:             n.Team,
@@ -91,7 +121,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			ListCorrections:  query.NewListCorrectionsHandler(corrections),
 			SignIns:          query.NewSignInsHandler(signIns),
 			DayRegister:      query.NewDayRegisterHandler(days, policies, holidays, n.Directory, leaveAccounts, leaveTypes, signIns, n.Now, offset),
-			MonthRegister:    query.NewMonthRegisterHandler(days, policies, holidays, n.Directory, leaveAccounts, leaveTypes, n.Now, offset),
+			MonthRegister:    monthRegister,
 			Staff:            n.Directory,
 			ListLeaveTypes:   query.NewListLeaveTypesHandler(leaveTypes),
 			LeaveRequests:    query.NewLeaveRequestsHandler(leaveAccounts),

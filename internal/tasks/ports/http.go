@@ -33,6 +33,15 @@ import (
 //	POST   /api/v1/tasks/work-items/{workItemId}/complete terminal complete
 //	POST   /api/v1/tasks/work-items/{workItemId}/cancel   terminal cancel
 //	POST   /api/v1/tasks/work-items/{workItemId}/reassign hierarchy-gated reassign
+//	POST   /api/v1/tasks/work-items/{workItemId}/submit   send to the reviewer
+//	POST   /api/v1/tasks/work-items/{workItemId}/approve  complete reviewed work
+//	POST   /api/v1/tasks/work-items/{workItemId}/return   send back with a comment
+//	GET    /api/v1/tasks/work-items/{workItemId}/reviews  review history
+//	POST   /api/v1/tasks/series                           create a recurring task
+//	GET    /api/v1/tasks/series                           cursor-paginated list
+//	GET    /api/v1/tasks/series/{seriesId}                single series read
+//	PATCH  /api/v1/tasks/series/{seriesId}                change it
+//	POST   /api/v1/tasks/series/{seriesId}/pause|resume   stop or restart it
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
 //
@@ -50,6 +59,12 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	manage := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Tasks.WorkItems.Manage)
 	reassign := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Tasks.WorkItems.Reassign)
 
+	mux.Handle("POST /api/v1/tasks/series", manage(handleCreateSeries(log, a)))
+	mux.Handle("GET /api/v1/tasks/series", read(handleListSeries(log, a)))
+	mux.Handle("GET /api/v1/tasks/series/{seriesId}", read(handleGetSeries(log, a)))
+	mux.Handle("PATCH /api/v1/tasks/series/{seriesId}", manage(handleChangeSeries(log, a)))
+	mux.Handle("POST /api/v1/tasks/series/{seriesId}/pause", manage(handleSetSeriesActive(log, a, false)))
+	mux.Handle("POST /api/v1/tasks/series/{seriesId}/resume", manage(handleSetSeriesActive(log, a, true)))
 	mux.Handle("POST /api/v1/tasks/work-items", manage(handleCreateWorkItem(log, a)))
 	mux.Handle("GET /api/v1/tasks/work-items", read(handleListWorkItems(log, a)))
 	mux.Handle("GET /api/v1/tasks/work-items/dashboard", read(handleDashboard(log, a)))
@@ -61,6 +76,12 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/complete", manage(handleCompleteWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/cancel", manage(handleCancelWorkItem(log, a)))
 	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/reassign", reassign(handleReassignWorkItem(log, a)))
+	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/submit", manage(handleSubmitWorkItem(log, a)))
+	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/approve",
+		read(handleReviewDecision(log, a, "approve work item", a.Commands.ApproveWorkItem)))
+	mux.Handle("POST /api/v1/tasks/work-items/{workItemId}/return",
+		read(handleReviewDecision(log, a, "return work item", a.Commands.ReturnWorkItem)))
+	mux.Handle("GET /api/v1/tasks/work-items/{workItemId}/reviews", read(handleGetWorkItemReviews(log, a)))
 }
 
 // ----- Handlers -------------------------------------------------------------
@@ -109,6 +130,13 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidDueAt, "due_at required")
 			return
 		}
+		var reviewerID string
+		if req.ReviewerMembershipID != "" {
+			if reviewerID, ok = authn.CanonicalID(req.ReviewerMembershipID); !ok {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "reviewer_membership_id must be a UUID")
+				return
+			}
+		}
 		out, err := a.Commands.CreateWorkItem.Handle(r.Context(), command.CreateWorkItemCommand{
 			TenantID:               tid,
 			Type:                   taskType,
@@ -119,7 +147,14 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			AssignedByMembershipID: c.MembershipID,
 			BatchID:                batchID,
 			DueAt:                  req.DueAt,
+			ReviewRequired:         req.ReviewRequired,
+			ReviewerMembershipID:   reviewerID,
+			RemindBeforeMinutes:    req.RemindBeforeMinutes,
 		})
+		if status, code, ok := reviewErrorCode(err); ok {
+			httpanswer.WriteProblem(w, status, code, err.Error())
+			return
+		}
 		switch {
 		case errors.Is(err, command.ErrInvalidAssignee):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
@@ -151,7 +186,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 		}
 		tid := tenancy.ID(effTenant)
 		params := r.URL.Query()
-		opt, err := workItemsSpec.ParseSortQuery(params)
+		opt, err := workItemsSpec.ParseSortQueryFor(params.Get("box"), params)
 		if err != nil {
 			writeListProblem(w, log, r, err)
 			return
@@ -171,6 +206,12 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		filter.Order = opt.Sort.String()
+		if filter.ToReview {
+			// the box is always the caller's own queue
+			if filter.Reviewer, ok = authn.CanonicalID(c.MembershipID); !ok {
+				filter.Reviewer = noMember
+			}
+		}
 
 		// The caller's scope (ADR 0076 section 2.3): own, team or all.
 		scope, ok := scopeOr500(w, r, log, a)
@@ -510,6 +551,10 @@ func writeTooLong(w http.ResponseWriter, err error) {
 
 // mapMutationErr maps a failed work-item write (err is never nil); success is [writeWorkItemResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
+	if status, code, ok := reviewErrorCode(err); ok {
+		httpanswer.WriteProblem(w, status, code, err.Error())
+		return
+	}
 	switch {
 	case errors.Is(err, command.ErrWorkItemNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeWorkItemNotFound, "")
@@ -549,5 +594,9 @@ func workItemToDto(v query.WorkItemView) WorkItemDto {
 		SourceEntityID:         v.SourceEntityID,
 		CreatedAt:              v.CreatedAt,
 		CreatedByMembershipID:  v.CreatedByMembershipID,
+		ReviewRequired:         v.ReviewRequired,
+		ReviewerMembershipID:   v.ReviewerMembershipID,
+		RemindBeforeMinutes:    v.RemindBeforeMinutes,
+		SeriesID:               v.SeriesID,
 	}
 }

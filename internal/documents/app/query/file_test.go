@@ -27,7 +27,7 @@ func TestFileReads_KeepToTheCompany(t *testing.T) {
 	t.Parallel()
 	files := filetest.NewFakeRepository()
 	tid := tenancy.ID(uuid.NewString())
-	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, []byte("pixels"), 3, 2, "s.png",
+	f, err := file.New(file.ID(uuid.NewString()), tid, file.PurposeSignature, file.Kept{Bytes: []byte("pixels"), ContentType: file.ContentTypePNG, Width: 3, Height: 2}, "s.png",
 		file.Author{MembershipID: memberid.ID(uuid.NewString())}, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, files.Add(t.Context(), f))
@@ -43,7 +43,7 @@ func TestFileReads_KeepToTheCompany(t *testing.T) {
 
 	info, err := query.NewFileInfoHandler(files).Handle(t.Context(), query.FileInfoQuery{TenantID: tid, ID: f.ID()})
 	require.NoError(t, err)
-	require.Equal(t, query.FileInfo{Purpose: "signature", Found: true}, info)
+	require.Equal(t, query.FileInfo{Purpose: "signature", ContentType: "image/png", SizeBytes: 6, Found: true}, info)
 
 	other := tenancy.ID(uuid.NewString())
 	_, err = query.NewGetFileHandler(files).Handle(t.Context(), query.GetFileQuery{TenantID: other, ID: f.ID()})
