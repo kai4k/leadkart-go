@@ -20183,7 +20183,7 @@ components:
       required: [date, summary, items, has_more]
       properties:
         date: { type: string, format: date }
-        summary: "{ $ref: '#/components/schemas/TeamSummaryDto' }"
+        summary: { $ref: '#/components/schemas/TeamSummaryDto' }
         items: { type: array, items: { $ref: '#/components/schemas/TeamRowDto' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
@@ -20222,7 +20222,7 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/DayRegisterRowDto' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
-        summary: "{ $ref: '#/components/schemas/DayRegisterSummaryDto' }"
+        summary: { $ref: '#/components/schemas/DayRegisterSummaryDto' }
     MonthDayDto:
       type: object
       required: [date, status]
@@ -20263,7 +20263,7 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/MonthRowDto' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
-        summary: "{ $ref: '#/components/schemas/MonthSummaryDto' }"
+        summary: { $ref: '#/components/schemas/MonthSummaryDto' }
     LeaveTypeDto:
       type: object
       required: [id, code, name, paid, unlimited, yearly_quota_half_days, carry_forward_max_half_days, half_day_allowed, active]

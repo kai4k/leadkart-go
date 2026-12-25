@@ -92,7 +92,7 @@ const (
 	ListPeopleLeaveRequests         = "people.leave_requests"
 	ListPeopleLeaveBalances         = "people.leave_balances"
 	ListPeopleDailyReports          = "people.daily_reports"
-	ListPeopleReviews               = "people.performance_reviews"
+	ListPeopleReviews               = "people.reviews"
 	ListPeopleReviewBoard           = "people.review_board"
 	ListPeopleTeamToday             = "people.team_today"
 	// platform

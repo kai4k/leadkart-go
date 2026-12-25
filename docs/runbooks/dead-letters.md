@@ -488,6 +488,15 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** none needed: the follow-up stays on the worklist.
 - **Tell:** nobody.
 
+### notifications.subscribers.WorkItemDueSoon
+
+- **Does:** on `tasks.work_item_due_soon.v1`, reminds the assignee that their task is due soon.
+- **Missed:** one reminder; the task and its due time are unchanged in Tasks.
+- **Check:** `SELECT title, state, due_at, assigned_to_membership_id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND id = '<work_item_id>';`
+- **Remedy:** not replay-safe: a late replay would say "due soon" about a date already past. If the task is still open and
+  not yet due, tell the assignee.
+- **Tell:** nobody.
+
 ### notifications.subscribers.WorkItemOverdue
 
 - **Does:** on `tasks.work_item_overdue.v1`, tells the assignee their task is overdue.
@@ -633,3 +642,13 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   (no `tasks` row: the retry did not report).
 - **Remedy:** fix the cause, then **Retry hand-over** again.
 - **Tell:** the administrator who retried.
+
+### tasks.subscribers.SeriesOccurred
+
+- **Does:** on `tasks.task_series_occurred.v1`, creates the task of one date of a recurring series.
+- **Missed:** that date's task does not exist; the series itself carries on.
+- **Check:** `SELECT id, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND series_id = '<series_id>' AND series_occurrence_date = '<date>';`
+  (no row: missed).
+- **Remedy:** not replay-safe: a late replay would create a task for a date already past. If the work is still needed,
+  the assigner adds it by hand in Tasks.
+- **Tell:** the person who set up the series.

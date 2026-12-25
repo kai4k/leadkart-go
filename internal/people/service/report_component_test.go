@@ -23,6 +23,10 @@ func TestComponent_DailyReport_IsDecidedBySomeoneElse(t *testing.T) {
 	do("peer", http.MethodPost, one+"/submit", "", http.StatusNotFound)
 	do("rep", http.MethodPost, one+"/submit", "", http.StatusOK)
 	do("rep", http.MethodPost, one+"/approve", `{}`, http.StatusForbidden)
+	// Every sort is its own statement: each must run and find the submitted day.
+	for _, query := range []string{"sort=date:desc", "sort=date:asc", "sort=submitted:desc", "box=to_review"} {
+		require.Len(t, do("manager", http.MethodGet, "daily-reports?box=all&"+query, "", http.StatusOK)["items"], 1, query)
+	}
 	require.Equal(t, "approved", do("manager", http.MethodPost, one+"/approve", `{}`, http.StatusOK)["state"])
 
 	own := "daily-reports/" + do("manager", http.MethodPost, "daily-reports", day, http.StatusCreated)["id"].(string)
@@ -41,6 +45,9 @@ func TestComponent_Review_IsHiddenUntilSharedAndNeverOnesOwn(t *testing.T) {
 	do("peer", http.MethodGet, one, "", http.StatusNotFound)
 	do("manager", http.MethodPost, one+"/share", "", http.StatusOK)
 	do("rep", http.MethodGet, one, "", http.StatusOK)
+	require.Len(t, do("rep", http.MethodGet, "reviews", "", http.StatusOK)["items"], 1)
+	require.Empty(t, do("peer", http.MethodGet, "reviews", "", http.StatusOK)["items"])
+	do("manager", http.MethodGet, "reviews/board?month=2026-12", "", http.StatusOK)
 	do("peer", http.MethodPost, one+"/acknowledge", `{}`, http.StatusNotFound)
 	do("rep", http.MethodPost, one+"/acknowledge", `{}`, http.StatusOK)
 	require.Equal(t, ports.ErrCodeReviewAcknowledged, do("manager", http.MethodPost, one+"/share", "", http.StatusConflict)["error"])
