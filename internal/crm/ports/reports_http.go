@@ -83,7 +83,7 @@ func leadFilter(spec *listquery.ListSpec, q url.Values) (query.ReportLeadFilter,
 		{"source", &f.Source, func(s string) bool { _, e := crmlead.ParseSource(s); return e == nil }},
 		{"stage", &f.Stage, func(s string) bool { _, e := crmlead.ParseStage(s); return e == nil }},
 		{"temperature", &f.Temperature, func(s string) bool { _, e := crmlead.ParseTemperature(s); return e == nil }},
-		{"state", &f.StateCode, func(s string) bool { return gststate.IsCurrentCode(s) }},
+		{"state", &f.StateCode, gststate.IsCurrentCode},
 	} {
 		if !offers(one.key) {
 			continue
@@ -164,7 +164,7 @@ func callsByHourColumns(int) []tablehttp.Column[query.CallHourRow] {
 }
 
 // crmExport is the part of a CRM report's export that is the same for all of them.
-func crmExport[T, Q any](log *slog.Logger, a app.Application, route, name, stem string, spec *listquery.ListSpec, columns func(int) []tablehttp.Column[T], request func(http.ResponseWriter, *http.Request) (Q, bool)) tablehttp.ListExport[T, Q] { // arch-test:bare-any-generic — any report row and query.
+func crmExport[T, Q any](a app.Application, route, name, stem string, spec *listquery.ListSpec, columns func(int) []tablehttp.Column[T], request func(http.ResponseWriter, *http.Request) (Q, bool)) tablehttp.ListExport[T, Q] { // arch-test:bare-any-generic — any report row and query.
 	p := permission.IdentityPermissions.Reports.CRM
 	return tablehttp.ListExport[T, Q]{
 		Route: route, Name: name, Stem: stem,
@@ -211,7 +211,7 @@ func funnelReport(log *slog.Logger, a app.Application) tablehttp.Report[query.Fu
 		return query.FunnelQuery{Period: period, Filter: f}, true
 	}
 	return tablehttp.Report[query.FunnelRow, query.FunnelQuery]{
-		ListExport: crmExport(log, a, funnelExportRoute, "Lead funnel", "lead-funnel", funnelSpec, funnelColumns, request),
+		ListExport: crmExport(a, funnelExportRoute, "Lead funnel", "lead-funnel", funnelSpec, funnelColumns, request),
 		Fail:       reportFail(log, "funnel report"),
 	}.Whole(func(ctx context.Context, q query.FunnelQuery, _ int) ([]query.FunnelRow, error) {
 		return a.Queries.Reports.Funnel(ctx, q)
@@ -240,7 +240,7 @@ func lostReasonsReport(log *slog.Logger, a app.Application) tablehttp.Report[que
 		return query.LostReasonsQuery{Period: period, Filter: f, Group: q.Get("group")}, true
 	}
 	return tablehttp.Report[row, query.LostReasonsQuery]{
-		ListExport: crmExport(log, a, lostReasonsExportRoute, "Lost reasons", "lost-reasons", lostReasonsSpec, lostReasonColumns, request),
+		ListExport: crmExport(a, lostReasonsExportRoute, "Lost reasons", "lost-reasons", lostReasonsSpec, lostReasonColumns, request),
 		Fail:       reportFail(log, "lost reasons report"),
 		Dimensions: []tablehttp.Dimension[row]{
 			{Key: "rep", Label: "Rep", IDName: "rep_membership_id", Value: func(v row) (string, string) { return v.RepID, v.Rep }},
@@ -278,7 +278,7 @@ func leadAgeingReport(log *slog.Logger, a app.Application, now func() time.Time)
 		return query.LeadAgeingQuery{AsOf: period.To, ByLastContact: basis == "last_contact", Filter: f, Group: q.Get("group")}, true
 	}
 	return tablehttp.Report[row, query.LeadAgeingQuery]{
-		ListExport: crmExport(log, a, leadAgeingExportRoute, "Lead ageing", "lead-ageing", leadAgeingSpec, leadAgeingColumns, request),
+		ListExport: crmExport(a, leadAgeingExportRoute, "Lead ageing", "lead-ageing", leadAgeingSpec, leadAgeingColumns, request),
 		Fail:       reportFail(log, "lead ageing report"),
 		Dimensions: []tablehttp.Dimension[row]{
 			{Key: "rep", Label: "Rep", IDName: "rep_membership_id", Value: func(v row) (string, string) { return v.RepID, v.Rep }},
@@ -317,7 +317,7 @@ func callsByHourReport(log *slog.Logger, a app.Application) tablehttp.Report[que
 		return query.CallsByHourQuery{Period: period, Filter: f}, true
 	}
 	return tablehttp.Report[query.CallHourRow, query.CallsByHourQuery]{
-		ListExport: crmExport(log, a, callsByHourExportRoute, "Calls by hour", "calls-by-hour", callsByHourSpec, callsByHourColumns, request),
+		ListExport: crmExport(a, callsByHourExportRoute, "Calls by hour", "calls-by-hour", callsByHourSpec, callsByHourColumns, request),
 		Fail:       reportFail(log, "calls by hour report"),
 	}.Whole(func(ctx context.Context, q query.CallsByHourQuery, _ int) ([]query.CallHourRow, error) {
 		return a.Queries.Reports.CallsByHour(ctx, q)

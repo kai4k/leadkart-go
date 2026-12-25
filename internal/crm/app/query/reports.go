@@ -162,8 +162,8 @@ func funnel(leads []ReportLead, offset int) []FunnelRow {
 		}
 		for i := range rank + 1 {
 			rows[i].Reached++
-			if i < rank && !at[i].IsZero() && !at[i+1].IsZero() {
-				days[i] = append(days[i], civilDay(at[i+1], offset)-civilDay(at[i], offset))
+			if i < rank && !at[i].IsZero() && !at[i+1].IsZero() { //nolint:gosec // rank indexes at, so i+1 does too
+				days[i] = append(days[i], civilDay(at[i+1], offset)-civilDay(at[i], offset)) //nolint:gosec // as above
 			}
 		}
 		if l.Stage == "lost" {
