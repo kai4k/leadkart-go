@@ -567,6 +567,16 @@ type GooseDbVersion struct {
 	VersionID int64
 }
 
+// no-author: the row is the member's own, membership_id is its author
+type HomeMemberLayout struct {
+	TenantID     pgtype.UUID
+	MembershipID pgtype.UUID
+	Kind         string
+	Layout       []byte
+	Version      int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
 type IdentityAuthRouting struct {
 	Email          string

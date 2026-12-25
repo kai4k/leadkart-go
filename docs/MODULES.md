@@ -23,7 +23,7 @@ Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Post
 | Documents | `documents` | — | — | — |
 | People | `people` | workdaypolicy, holiday | 4 | — |
 | Analytics | `analytics` | activitytarget (and the insert-only `facts` projection) | — (consumer only) | — |
-| Home | — (reads only) | — | — | — |
+| Home | `home` | memberlayout | — | — |
 
 Shared building blocks live in `internal/common/` (commerce policy registry, `expiry` business day, GST tax, money, pagination, outbox and messaging, Transactor and RLS, VOs such as GSTIN, PAN, drug licence, postal address). `shared.product_category_gst_defaults` is the one shared reference table.
 
@@ -91,7 +91,7 @@ The paper the system issues: uploaded letterhead images, A4 renditions archived 
 
 ## Home (`internal/home`)
 
-The role-based dashboard: composes Today, money, approvals and company-completeness facts from the other modules through bridge queries. No schema, no events.
+The role-based dashboard: composes Today, money, approvals and company-completeness facts from the other modules through bridge queries. It owns only each member's widget layout (`home.member_layouts`); every figure is read live. No events.
 
 ## Cross-cutting
 

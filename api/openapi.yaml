@@ -10578,6 +10578,59 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_invalid_characters` — the reason holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/home/layouts:
+    get:
+      tags: [home]
+      summary: The caller's own widget layout of one Home
+      parameters:
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
+      responses:
+        '200': { description: The layout as stored, content: { application/json: { schema: { $ref: '#/components/schemas/HomeLayout' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "An operator's tenant scope or a support session is refused", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    put:
+      tags: [home]
+      summary: Save the caller's widget layout (show, hide, reorder)
+      description: The whole layout and the `version` it was read at. Needs no permission.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lanes, hidden, version]
+              properties:
+                lanes: { type: array, items: { type: array, items: { type: string } } }
+                hidden: { type: array, items: { type: string } }
+                version: { type: integer, format: int64 }
+      responses:
+        '200': { description: The layout as stored, content: { application/json: { schema: { $ref: '#/components/schemas/HomeLayout' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '400': { description: "`invalid_kind` or `invalid_body`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "An operator's tenant scope or a support session is refused", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_layout`, with `fields`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/home/layout-resets:
+    post:
+      tags: [home]
+      summary: Return one Home to its default layout
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
+      responses:
+        '200': { description: The layout as stored, content: { application/json: { schema: { $ref: '#/components/schemas/HomeLayout' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "An operator's tenant scope or a support session is refused", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
   /api/v1/home/summary:
     get:
       tags: [home]
@@ -10587,8 +10640,9 @@ paths:
         `accounts`); an unknown kind is `400 invalid_kind`. Go answers only that kind's widgets, and
         only the ones the caller may see: a widget the caller lacks the permission for is ABSENT from
         `widgets` (never `null`, never a locked placeholder). The Home is every member's landing
-        page: the route needs only a signed-in member, and a member who may see no widget gets a
-        `200` whose `widgets` is `{}` (never a `403`).
+        page: the route needs only a signed-in member, never a `403`. The caller's own figures
+        (workday, own follow-ups, orders, target, pipeline and leaderboard place) need no permission;
+        permissions only widen them to team or company data.
 
         `scope` is the widest of `own`, `team`, `all` the caller's orders permissions grant
         (`orders.orders.read_all` is `all`, `read_team` is `team`), resolved ONCE per request; every
@@ -10608,13 +10662,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/XTenantId'
         - { name: kind, in: query, required: true, schema: { type: string, enum: [owner, office, rep, accounts] } }
+        - { name: period, in: query, required: false, schema: { type: string, enum: [this_month, last_month, this_quarter, this_fy], default: this_month }, description: 'Range of the period widgets; an unknown value is `400 invalid_period`.' }
       responses:
         '200':
-          description: The Home's widgets (`{}` when the caller may see none)
+          description: The Home's widgets
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HomeSummary' }
-        '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_kind` or `invalid_period`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`tenant_scope_not_supported` only: the Home is the caller's own company's; an operator's `X-Tenant-Id` scope is refused. Never for missing permissions.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -27151,12 +27206,21 @@ components:
     HomeSummary:
       type: object
       description: The Home summary (web contract A-1). A widget the caller may not see is absent from `widgets`.
-      required: [kind, as_of, company_name, scope, widgets]
+      required: [kind, as_of, company_name, scope, period, widgets, addable]
       properties:
         kind: { type: string, enum: [owner, office, rep, accounts] }
         as_of: { type: string, format: date-time, description: 'When the request began, with the company''s own offset.' }
         company_name: { type: string }
         scope: { type: string, enum: [own, team, all], description: 'The widest scope the caller''s orders permissions grant. Every orders- and dispatch-fed widget is computed inside it; the stock alerts (company-wide), the agenda (the caller''s own reminders), the approvals (the caller''s approver queue) and the member count are not lead-scoped.' }
+        period:
+          type: object
+          description: 'The range the period widgets cover (`?period=`), business days in the company''s offset.'
+          properties:
+            key: { type: string, enum: [this_month, last_month, this_quarter, this_fy] }
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+        addable: { type: array, items: { type: string }, description: 'The opt-in widgets the caller may place.' }
+        layout: { $ref: '#/components/schemas/HomeLayout' }
         widgets:
           type: object
           properties:
@@ -27165,6 +27229,7 @@ components:
               description: 'Owner, `orders.orders.read_all`. The month''s orders by state (`cancelled` and empty states left out, in lifecycle order); `open` is everything not `complete`; `waiting_over_24h_for_invoice` is the packed orders waiting longer than a day.'
               required: [period, total, by_state, open, waiting_over_24h_for_invoice]
               properties:
+                drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
                 total: { type: integer, format: int64, description: 'Orders placed this month, cancelled left out.' }
                 by_state:
@@ -27342,6 +27407,7 @@ components:
               description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'
               required: [period, items]
               properties:
+                drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
                 items:
                   type: array
@@ -27359,6 +27425,7 @@ components:
               description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member sold this month, at most five, credited to the order''s seller and measured on the company''s `targets.basis` (billed or booked), the value of the lines before tax, the same measure as `top_products.value_paise`, so the two compare. Also on the rep Home for a caller with the team scope. `target_paise` is the member''s target for the month, absent when none is set.'
               required: [period, items]
               properties:
+                drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
                 items:
                   type: array
@@ -27376,6 +27443,7 @@ components:
               description: 'Owner, `orders.orders.read_all`. The month so far against the goal. `goal_paise` is the sum of the monthly targets set inside the caller''s scope and is absent while none is set. `series` is what had been sold at the end of each business day so far (cumulative, `day` entries); `previous_pace_paise` is what the month before had sold by the same day. Sold is credited to the order''s seller on the company''s `targets.basis`.'
               required: [period, day, days, sold_paise, previous_pace_paise, series]
               properties:
+                drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
                 day: { type: integer, description: 'The business day of the month, 1-based.' }
                 days: { type: integer, description: 'Days in the month.' }
@@ -27388,10 +27456,62 @@ components:
               description: 'Rep, `orders.orders.read`. The caller''s own month against their own target; absent when no target is set for them.'
               required: [period, sold_paise, target_paise, days_left]
               properties:
+                drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
                 sold_paise: { type: integer, format: int64 }
                 target_paise: { type: integer, format: int64 }
                 days_left: { type: integer }
+            team_follow_ups:
+              type: object
+              description: 'Opt-in. Overdue follow-ups per member, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              properties:
+                total: { type: integer, format: int64 }
+                members: { type: array, items: { $ref: '#/components/schemas/HomeMemberFigure' } }
+                drill: { $ref: '#/components/schemas/HomeDrill' }
+            lead_load:
+              type: object
+              description: 'Opt-in. Open leads per member, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              properties:
+                total: { type: integer, format: int64 }
+                members: { type: array, items: { $ref: '#/components/schemas/HomeMemberFigure' } }
+                drill: { $ref: '#/components/schemas/HomeDrill' }
+            lead_pool:
+              type: object
+              description: 'Opt-in. Leads nobody holds; needs `crm.leads.read_unassigned`.'
+              properties:
+                count: { type: integer, format: int64 }
+                new_today: { type: integer, format: int64 }
+                oldest_at: { type: string, format: date-time }
+                drill: { $ref: '#/components/schemas/HomeDrill' }
+            hot_not_called:
+              type: object
+              description: 'Opt-in. Interested or negotiating leads not contacted lately, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              properties:
+                count: { type: integer, format: int64 }
+                items: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, city: { type: string }, stage: { type: string }, last_contacted_at: { type: string, format: date-time } } } }
+                drill: { $ref: '#/components/schemas/HomeDrill' }
+            pipeline:
+              type: object
+              description: 'On the owner board, opt-in elsewhere. Leads by stage inside the CRM lead scope; a caller with no lead permission sees their own, so no permission is needed. `lost` has no drill.'
+              properties:
+                open: { type: array, items: { type: object, properties: { stage: { type: string }, count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
+                converted: { type: object, properties: { count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } }
+                lost: { type: integer, format: int64 }
+            leaderboard:
+              type: object
+              description: 'On the owner board, opt-in elsewhere. The company sales board for the period. Without `reports.leaderboard.view` `entries` is empty and only `me` (own place) is answered.'
+              properties:
+                metric: { type: string }
+                entries: { type: array, items: { $ref: '#/components/schemas/HomePlace' } }
+                me: { $ref: '#/components/schemas/HomePlace' }
+                of: { type: integer }
+                drill: { $ref: '#/components/schemas/HomeDrill' }
+            team_activity:
+              type: object
+              description: 'Opt-in. The members with the fewest connected calls today; needs `reports.performance.view_team`.'
+              properties:
+                members: { type: array, items: { type: object, properties: { person_id: { type: string }, name: { type: string }, calls: { type: integer, format: int64 }, connected: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
+                drill: { $ref: '#/components/schemas/HomeDrill' }
             recent_activity:
               type: object
               description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope: receipts (not cancelled, not an order transfer) and payments on an order (cleared cheque money, hand payments; not a refund, a returned cheque or a transfer out), in one order, newest business day first; an item''s `id` is the receipt''s or the payment''s id. Other kinds are not produced yet.'
@@ -27487,6 +27607,7 @@ components:
               description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
               required: [today_paise, week_paise, days]
               properties:
+                drill: { $ref: '#/components/schemas/HomeDrill' }
                 today_paise: { type: integer, format: int64 }
                 week_paise: { type: integer, format: int64 }
                 days:
@@ -27527,6 +27648,44 @@ components:
                       due: { type: string, format: date }
                       days: { type: integer, format: int64 }
                       amount_paise: { type: integer, format: int64 }
+
+    HomeDrill:
+      type: object
+      description: 'The list a figure opens: `app`, its query `filters`, and `page_state` (member ids, never put in the URL). For `app: reports`, the filter `report` names the report.'
+      properties:
+        app: { type: string }
+        filters: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        page_state:
+          type: object
+          properties:
+            members: { type: array, items: { type: string } }
+
+    HomeMemberFigure:
+      type: object
+      properties:
+        person_id: { type: string, description: 'The membership id, as on team_performance.' }
+        name: { type: string }
+        count: { type: integer, format: int64 }
+        drill: { $ref: '#/components/schemas/HomeDrill' }
+
+    HomePlace:
+      type: object
+      properties:
+        rank: { type: integer }
+        person_id: { type: string }
+        name: { type: string }
+        value_paise: { type: integer, format: int64 }
+
+    HomeLayout:
+      type: object
+      description: 'The member''s own layout of one Home. `reset` true means none is saved (the web shows its default).'
+      required: [kind, lanes, hidden, reset, version]
+      properties:
+        kind: { type: string, enum: [owner, office, rep, accounts] }
+        lanes: { type: array, items: { type: array, items: { type: string } } }
+        hidden: { type: array, items: { type: string } }
+        reset: { type: boolean }
+        version: { type: integer, format: int64 }
 
     HomeChequeTotal:
       type: object

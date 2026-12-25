@@ -18,7 +18,7 @@ import (
 )
 
 // homeRouteFiles are the files that mount home's routes.
-var homeRouteFiles = []string{"http.go", "completeness_http.go"}
+var homeRouteFiles = []string{"http.go", "completeness_http.go", "layout_http.go"}
 
 // homeOwns is the URL space home owns (ADR 0080): /api/v1/home and its sub-tree, and the data
 // completeness read (workbook importer Task 12).

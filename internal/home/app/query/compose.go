@@ -65,7 +65,7 @@ type wanted struct {
 // widgetsFor is which widgets this Home shows AND the caller may see: each Home lists its
 // own, and a widget needs the permission of its own app.
 func (h SummaryHandler) widgetsFor(q Query) wanted {
-	w := wanted{has: q.Has, kind: q.Kind, today: todayKinds(q), workday: q.Has(permAttendanceRecord)}
+	w := wanted{has: q.Has, kind: q.Kind, today: todayKinds(q), workday: true}
 	switch q.Kind {
 	case KindOwner:
 		w.ownerWidgets(q.Has)
@@ -74,7 +74,7 @@ func (h SummaryHandler) widgetsFor(q Query) wanted {
 	case KindOffice:
 		w.officeWidgets(q.Has)
 	case KindRep:
-		w.repWidgets(q.Has)
+		w.repWidgets()
 		// A member who has a team (the Sales Manager, the Team Lead) sees how it does: the
 		// numbers of the members under them, inside the same orders scope.
 		w.teamPerf = q.Tier == tierTeam && q.Has(permUsersView) && q.Has(permOrdersRead)
@@ -103,11 +103,9 @@ func (w *wanted) officeWidgets(has func(string) bool) {
 	w.stockAlerts = has(permStockRead)
 }
 
-func (w *wanted) repWidgets(has func(string) bool) {
-	w.myOrders = has(permOrdersRead)
-	w.followUps = has(permLeadsRead)
-	w.nextVisit = has(permLeadsRead)
-	w.target = has(permOrdersRead)
+// repWidgets are all the caller's own figures: no permission hides them (permissions only widen).
+func (w *wanted) repWidgets() {
+	w.myOrders, w.followUps, w.nextVisit, w.target = true, true, true, true
 }
 
 func (w *wanted) accountsWidgets(has func(string) bool) {
@@ -262,7 +260,7 @@ func teamRowsOf(sellers []homefacts.SellerSale, t targetFacts) []homefacts.Selle
 // teamPerformance is what each member sold this month, with the member's target when one is
 // set. A seller whose name does not resolve is left out.
 func teamPerformance(clk clock, sales []homefacts.SellerSale, goals map[string]int64, nm resolved) *TeamPerformance {
-	out := &TeamPerformance{Period: clk.monthStart.Format(periodLayout), Items: make([]TeamMember, 0, len(sales))}
+	out := &TeamPerformance{Period: clk.period.fromDay.Format(periodLayout), Items: make([]TeamMember, 0, len(sales))}
 	for _, s := range sales {
 		if m, ok := nm.members[s.MembershipID]; ok {
 			item := TeamMember{PersonID: m.PersonID, Name: m.Name, SoldPaise: s.SoldPaise}
@@ -294,13 +292,18 @@ func approvalItem(r homefacts.PendingRequest) ApprovalItem {
 // business day (cumulative), what last month had sold by the same day, and the sum of the
 // targets set inside the caller's scope (absent while none is set).
 func salesTarget(clk clock, g gathered) *SalesTarget {
-	day := clk.today.Day()
-	prevDays := clk.prevMonthDays
+	win := clk.period
+	last := clk.today
+	if win.toDay.Before(last) {
+		last = win.toDay
+	}
+	day, days := daysBetween(win.targetDay, last)+1, daysBetween(win.targetDay, win.toDay)+1
+	prevDays := daysBetween(win.prevDay, win.targetDay)
 	byDay := make(map[int]int64, len(g.byDay))
 	for _, d := range g.byDay {
 		byDay[d.Day] += d.Paise
 	}
-	out := &SalesTarget{Period: clk.monthStart.Format(periodLayout), Day: day, Days: clk.monthDays, Series: make([]int64, 0, day)}
+	out := &SalesTarget{Period: clk.period.fromDay.Format(periodLayout), Day: day, Days: days, Series: make([]int64, 0, day)}
 	var run, prev int64
 	for i := range min(prevDays, day) {
 		prev += byDay[i]
@@ -327,8 +330,8 @@ func ownTarget(clk clock, g gathered) *Target {
 		return nil
 	}
 	return &Target{
-		Period: clk.monthStart.Format(periodLayout), SoldPaise: g.ownSold, TargetPaise: *g.ownGoal,
-		DaysLeft: clk.monthDays - clk.today.Day(),
+		Period: clk.period.fromDay.Format(periodLayout), SoldPaise: g.ownSold, TargetPaise: *g.ownGoal,
+		DaysLeft: max(0, daysBetween(clk.today, clk.period.toDay)),
 	}
 }
 
@@ -347,7 +350,7 @@ func ordersMonth(clk clock, g gathered) *OrdersMonth {
 	}
 	slices.SortFunc(byState, func(a, b StateCount) int { return cmp.Compare(orderStateRank[a.State], orderStateRank[b.State]) })
 	return &OrdersMonth{
-		Period: clk.monthStart.Format(periodLayout), Total: total, ByState: byState,
+		Period: clk.period.fromDay.Format(periodLayout), Total: total, ByState: byState,
 		Open: total - complete, WaitingOver24hForInvoice: g.queues[orderStatePacked].OverCutoff,
 	}
 }
@@ -399,15 +402,12 @@ func collections(clk clock, got []homefacts.DayAmount) *Collections {
 	for _, d := range got {
 		byDay[d.Date] = d.Paise
 	}
-	out := &Collections{Days: make([]Collection, 0, 7)}
-	for i := range 7 {
-		date := clk.weekStart.AddDate(0, 0, i).Format(time.DateOnly)
-		paise := byDay[date]
-		out.Days = append(out.Days, Collection{Date: date, Paise: paise})
-		out.WeekPaise += paise
-		if i == 6 {
-			out.TodayPaise = paise
-		}
+	days := daysBetween(clk.collFrom, clk.collTo) + 1
+	out := &Collections{Days: make([]Collection, 0, days), TodayPaise: byDay[clk.today.Format(time.DateOnly)]}
+	for i := range days {
+		date := clk.collFrom.AddDate(0, 0, i).Format(time.DateOnly)
+		out.Days = append(out.Days, Collection{Date: date, Paise: byDay[date]})
+		out.WeekPaise += byDay[date]
 	}
 	return out
 }
@@ -495,7 +495,7 @@ func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
 // topProducts is the month's best sellers as bars, best first; a product the catalogue no
 // longer names cannot be labelled and is left out.
 func topProducts(clk clock, sales []homefacts.ProductSale, nm resolved) *TopProducts {
-	out := &TopProducts{Period: clk.monthStart.Format(periodLayout), Items: make([]Bar, 0, len(sales))}
+	out := &TopProducts{Period: clk.period.fromDay.Format(periodLayout), Items: make([]Bar, 0, len(sales))}
 	for _, s := range sales {
 		if label, ok := nm.products[s.ProductID]; ok {
 			out.Items = append(out.Items, Bar{ID: s.ProductID, Label: label, ValuePaise: s.SoldPaise})

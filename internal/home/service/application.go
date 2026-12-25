@@ -6,7 +6,10 @@ package service
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/home/app/command"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
+	"github.com/leadkart/leadkart-go/internal/home/domain/memberlayout"
+	"github.com/leadkart/leadkart-go/internal/home/ports"
 )
 
 // Neighbours is everything the Home reads; it owns no data of its own.
@@ -22,7 +25,11 @@ type Neighbours struct {
 	Targets   query.TargetCounter
 	Team      query.TeamReader
 	People    query.PeopleFacts
-	Tasks     query.TaskReviewCounter
+	Layouts   memberlayout.Repository
+	// Board and Performance feed the opt-in manager widgets.
+	Board       query.CRMBoard
+	Performance query.Performance
+	Tasks       query.TaskReviewCounter
 
 	PermissionRequests query.PermissionRequestLister
 	OrderApprovals     query.OrderApprovalLister
@@ -45,6 +52,7 @@ type Application struct {
 	Team         query.TeamReader
 	Approvals    query.ApprovalQueueHandler
 	Completeness *query.CompletenessHandler
+	Layouts      ports.Layouts
 }
 
 // NewApplication wires the Home's queries over its neighbours.
@@ -56,9 +64,15 @@ func NewApplication(n Neighbours) Application {
 		Company:  n.CompanyGaps,
 	})
 	return Application{
+		Layouts: ports.Layouts{
+			Get:   query.NewGetLayoutHandler(n.Layouts),
+			Save:  command.NewSaveLayoutHandler(n.Layouts, n.Now),
+			Reset: command.NewResetLayoutHandler(n.Layouts, n.Now),
+		},
 		Summary: query.NewSummaryHandler(query.Deps{
 			Orders: n.Orders, Leads: n.Leads, Companies: n.Companies, Assigned: n.Assigned, Dispatch: n.Dispatch,
 			Inventory: n.Inventory, Reminders: n.Reminders, Identity: n.Identity, Targets: n.Targets, People: n.People, Tasks: n.Tasks, Now: n.Now,
+			Layouts: n.Layouts, Board: n.Board, Performance: n.Performance,
 		}),
 		Team:         n.Team,
 		Approvals:    query.NewApprovalQueueHandler(n.PermissionRequests, n.OrderApprovals, n.EmailChanges, n.Identity),

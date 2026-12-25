@@ -2,6 +2,15 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Home widgets (PBI-37)
+
+- `GET /api/v1/home/summary` takes `period` (default `this_month`; `invalid_period` when unknown, values in `api/openapi.yaml`) and returns `period`, `addable` (opt-in widgets the caller may place), `layout` (absent under impersonation) and a `drill` on the figures. An opt-in widget is computed only when the layout places it; an owner who never arranged the board gets `pipeline` and `leaderboard`.
+- New widgets: `team_follow_ups`, `hot_not_called`, `lead_load` (`crm.leads.read_team` or `read_all`), `lead_pool` (`read_unassigned`), `team_activity` (`reports.performance.view_team`), `pipeline` and `leaderboard` (no permission: the caller's own figures; wider figures follow lead scope and `reports.leaderboard.view`). The caller's own workday, follow-ups, orders, next visit and target need no permission either.
+- `drill` is `{app, filters, page_state}`: `filters` are that list's own query parameters; member ids come only in `page_state`, never put them in a URL. The list applies its own permission check.
+- New: `GET|PUT /api/v1/home/layouts?kind=owner|office|rep|accounts`, `POST /api/v1/home/layout-resets?kind=`. PUT takes the whole layout `{lanes, hidden, version}`; 409 `version_conflict` (reload), 422 `invalid_layout` with fields. Both writes take `X-Command-Id`. Refused under impersonation.
+- With `period` other than `this_month`, the collections `week_paise` is the window total and `today_paise` is 0 when the window ends before today.
+- Not built: the marketplace card (no marketplace module); no drill for the `lost` count or for today, payments ageing and campus.
+
 ## Scorecards, leaderboard and growth (PBI-36)
 
 All under `/api/v1/analytics/`; tenant callers only. Shapes are in `api/openapi.yaml`.

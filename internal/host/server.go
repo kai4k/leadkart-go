@@ -150,6 +150,7 @@ func NewServer(
 	}
 	if cfg.home != nil {
 		homeports.AddRoutes(mux, log, cfg.home.Summary, cfg.home.Team, cfg.home.Approvals, homeTargetReach, homeCallerAuthority, verifier, validator)
+		homeports.AddLayoutRoutes(mux, log, cfg.home.Layouts, verifier, validator)
 		homeports.AddCompletenessRoutes(mux, log, cfg.home.Completeness, verifier, validator)
 	}
 	searchports.AddRoutes(mux, log, recordSearchGroups(crmApp, ordersApp, inventoryAppInstance, cfg.purchase), verifier, validator)

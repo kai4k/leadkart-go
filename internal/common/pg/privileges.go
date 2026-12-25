@@ -64,7 +64,7 @@ func PrivilegeRevokingMigrations() []string { return slices.Clone(privilegeRevok
 // own init migration carries the grants, see that migration's header).
 func ApplicationSchemas() []string {
 	return []string{"app", "common", "identity", "platform", "crm", "inventory",
-		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports", "documents", "exports", "people", "analytics"}
+		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports", "documents", "exports", "people", "analytics", "home"}
 }
 
 // DefaultTablePrivileges are what the application holds on a table unless the
@@ -133,7 +133,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"people.sign_ins": {"SELECT", "INSERT"},
 		// An activity target is replaced, never deleted.
 		"analytics.activity_targets": {"SELECT", "INSERT", "UPDATE"},
-		"people.leave_entries":       {"SELECT", "INSERT"},
+		// A member's widget layout is replaced or reset, never deleted (PBI-37).
+		"home.member_layouts":  {"SELECT", "INSERT", "UPDATE"},
+		"people.leave_entries": {"SELECT", "INSERT"},
 		// no DELETE: types are deactivated, requests closed, accounts kept
 		"people.leave_types":    {"SELECT", "INSERT", "UPDATE"},
 		"people.leave_accounts": {"SELECT", "INSERT", "UPDATE"},
@@ -406,7 +408,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 	if found {
 		return fmt.Errorf("pg: database role %q lacks %s: the grants migration (20260606000001_application_role_grants) did not reach this role "+
 			"(it is a no-op when the role does not exist yet, goose records it as applied and will not run it again, and `migrate up` re-applies only River's grants). "+
-			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql, 20261230010002_documents_grants.sql, 20261231700002_exports_grants.sql, 20261231900012_people_grants.sql, 20261231900201_analytics_grants.sql) "+
+			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql, 20261230010002_documents_grants.sql, 20261231700002_exports_grants.sql, 20261231900012_people_grants.sql, 20261231900201_analytics_grants.sql, 20261231900801_home_grants.sql) "+
 			"and of the later migrations that take privileges away again ("+strings.Join(privilegeRevokingMigrations, ", ")+") by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)

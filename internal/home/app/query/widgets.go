@@ -35,6 +35,13 @@ type Widgets struct {
 	InvoicesToRaise  *InvoicesToRaise  `json:"invoices_to_raise,omitzero"`
 	PaymentReminders *PaymentReminders `json:"payment_reminders,omitzero"`
 	Cheques          *Cheques          `json:"cheques,omitzero"`
+	TeamFollowUps    *MemberFigures    `json:"team_follow_ups,omitzero"`
+	LeadPool         *LeadPool         `json:"lead_pool,omitzero"`
+	HotNotCalled     *HotNotCalled     `json:"hot_not_called,omitzero"`
+	LeadLoad         *MemberFigures    `json:"lead_load,omitzero"`
+	Pipeline         *Pipeline         `json:"pipeline,omitzero"`
+	Leaderboard      *Leaderboard      `json:"leaderboard,omitzero"`
+	TeamActivity     *TeamActivity     `json:"team_activity,omitzero"`
 }
 
 // Cheques is the cheque register at a glance (accounts, `orders.payments.read`): how many and how much
@@ -203,6 +210,7 @@ type ApprovalItem struct {
 type TopProducts struct {
 	Period string `json:"period"`
 	Items  []Bar  `json:"items"`
+	Drill  Drill  `json:"drill"`
 }
 
 // TeamPerformance is what each team member sold this month, against the member's target
@@ -210,6 +218,7 @@ type TopProducts struct {
 type TeamPerformance struct {
 	Period string       `json:"period"`
 	Items  []TeamMember `json:"items"`
+	Drill  Drill        `json:"drill"`
 }
 
 // TeamMember is one team member's sales. TargetPaise is the member's target for the month,
@@ -233,6 +242,7 @@ type SalesTarget struct {
 	GoalPaise         *int64  `json:"goal_paise,omitzero"`
 	PreviousPacePaise int64   `json:"previous_pace_paise"`
 	Series            []int64 `json:"series"`
+	Drill             Drill   `json:"drill"`
 }
 
 // Target is a rep's own target for the month: present only when a target is set for them.
@@ -241,6 +251,7 @@ type Target struct {
 	SoldPaise   int64  `json:"sold_paise"`
 	TargetPaise int64  `json:"target_paise"`
 	DaysLeft    int    `json:"days_left"`
+	Drill       Drill  `json:"drill"`
 }
 
 // OrdersMonth is how the month's orders stand, by state.
@@ -250,6 +261,7 @@ type OrdersMonth struct {
 	ByState                  []StateCount `json:"by_state"`
 	Open                     int64        `json:"open"`
 	WaitingOver24hForInvoice int64        `json:"waiting_over_24h_for_invoice"`
+	Drill                    Drill        `json:"drill"`
 }
 
 // StateCount is the orders of one state in the month.
@@ -353,6 +365,7 @@ type Collections struct {
 	TodayPaise int64        `json:"today_paise"`
 	WeekPaise  int64        `json:"week_paise"`
 	Days       []Collection `json:"days"`
+	Drill      Drill        `json:"drill"`
 }
 
 // Collection is what came in on one day (YYYY-MM-DD).

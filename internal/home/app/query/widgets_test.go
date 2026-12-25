@@ -504,7 +504,7 @@ func TestFollowUps_AreTheCallersOwnReminders_DueByTheEndOfToday(t *testing.T) {
 	}}, s.Widgets.FollowUps)
 	require.Equal(t, "mem-1", r.gotWho, "the caller's own reminders")
 	require.Equal(t, time.Date(2026, 11, 24, 18, 30, 0, 0, time.UTC), r.gotEnd, "the end of the company's business day")
-	require.Nil(t, askAs(t, deps{r: r}, query.KindRep).Widgets.FollowUps, "no leads permission, absent")
+	require.NotNil(t, askAs(t, deps{r: r}, query.KindRep).Widgets.FollowUps, "the caller's own: no permission needed")
 }
 
 func TestNextVisit_IsTheNextReminderToday_AbsentWhenNothingIsLeft(t *testing.T) {
@@ -590,6 +590,7 @@ func TestTeamPerformance_IsWhatEachMemberSold_NamedInOneCall_WithoutTargets(t *t
 	require.Nil(t, askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view").Widgets.TeamPerformance, "no orders permission, absent")
 	require.Nil(t, askAs(t, deps{o: o, id: i}, query.KindOwner, "orders.orders.read").Widgets.TeamPerformance, "no users permission, absent")
 	s := askAs(t, deps{o: o, id: i}, query.KindOwner, "identity.users.view", "orders.orders.read")
+	s.Widgets.TeamPerformance.Drill = query.Drill{}
 	require.Equal(t, &query.TeamPerformance{Period: "2026-11", Items: []query.TeamMember{
 		{PersonID: "p1", Name: "Priya Nair", SoldPaise: 69000000}, {PersonID: "p2", Name: "Amit Deshmukh", SoldPaise: 100},
 	}}, s.Widgets.TeamPerformance, "a seller with no resolvable name is left out")
@@ -723,6 +724,7 @@ func TestRepHome_Target_IsTheCallersOwn_AndAbsentWithoutOne(t *testing.T) {
 		return s
 	}
 	s := run(&fakeOrders{offset: 330, goals: map[string]int64{rep: 650000}, memberSales: map[string]int64{rep: 510000}})
+	s.Widgets.Target.Drill = query.Drill{}
 	require.Equal(t, &query.Target{Period: "2026-11", SoldPaise: 510000, TargetPaise: 650000, DaysLeft: 6}, s.Widgets.Target)
 	require.Nil(t, s.Widgets.TeamPerformance, "a rep with no team has no team card")
 
@@ -753,6 +755,7 @@ func TestRepHome_ATeamCaller_SeesTheirTeamAgainstTargets(t *testing.T) {
 	require.EqualValues(t, 900, *item.TargetPaise)
 	require.False(t, o.gotMembers[0].All, "a team caller's goals are their team's")
 	// review TGR-M12: the caller's own goal and sales come out of the team's reads
+	s.Widgets.Target.Drill = query.Drill{}
 	require.Equal(t, &query.Target{Period: "2026-11", SoldPaise: 50, TargetPaise: 100, DaysLeft: 6}, s.Widgets.Target)
 	require.Len(t, o.gotMembers, 1, "one read of the goals")
 	require.Len(t, o.gotSales, 1, "one read of the sales")
@@ -811,7 +814,7 @@ func TestRepHome_TargetsToSet_FromDay25_IsOrdersCountForTheCallersReach(t *testi
 		targets := &fakeTargets{toSet: 1}
 		h := query.NewSummaryHandler(query.Deps{
 			Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: &fakeAssigned{}, Dispatch: &fakeDispatch{},
-			Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: targets, People: &fakePeople{}, Tasks: &fakePeople{},
+			Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: targets, People: &fakePeople{}, Tasks: &fakePeople{}, Layouts: &fakeLayouts{}, Board: &fakeBoard{}, Performance: &fakePerformance{},
 			Now: func() time.Time { return time.Date(2026, 11, day, 5, 0, 0, 0, time.UTC) },
 		})
 		q := query.Query{
@@ -917,6 +920,6 @@ func TestSummary_NoPeoplePermissionNoWidget(t *testing.T) {
 	t.Parallel()
 	people := &fakePeople{decisions: homefacts.PeopleDecisions{Leave: 2, Corrections: 1, Reports: 1}, toReview: 3}
 	s := askWith(t, deps{p: people}, query.KindRep, "crm.leads.read")
-	require.Nil(t, s.Widgets.Workday)
+	require.NotNil(t, s.Widgets.Workday, "the caller's own day")
 	require.Empty(t, s.Widgets.Today.Items)
 }

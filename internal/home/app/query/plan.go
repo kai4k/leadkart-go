@@ -38,7 +38,7 @@ const targetsToSetFromDay = 25
 // The permission requests are not here: they follow the caller's approver queue
 // ([Query.Approvals]), whose rules are more than a permission (review RG1-I2).
 var todayGate = map[string]string{
-	todayFollowUps: permLeadsRead, todayOrdersToPack: permOrdersRead, todayParcelsNeedNote: permDispatchRead,
+	todayOrdersToPack: permOrdersRead, todayParcelsNeedNote: permDispatchRead,
 	todayOverdueCollect: permPaymentsRead, todayBatchExpiring: permStockRead,
 	todayLateDeliveries: permDispatchRead, todayWaitInvoice: permOrdersRead, todayBatchesHeld: permStockRead,
 	todayInvoicesToRaise: permInvoicesRead, todayRemindersToSend: permPaymentsRead,
@@ -85,6 +85,9 @@ func todayKinds(q Query) []string {
 // isApprovalToday reports whether a "today" kind is one of the approver queue's (gated by the queue,
 // not by a permission).
 func todayOpen(q Query, k string) bool {
+	if k == todayFollowUps { // the caller's own reminders
+		return true
+	}
 	if isApprovalToday(k) {
 		return q.decides()
 	}

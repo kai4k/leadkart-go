@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
 )
@@ -60,6 +61,11 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamRead
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidKind, "kind must be owner, office, rep or accounts")
 			return
 		}
+		period, err := query.ParsePeriod(r.URL.Query().Get("period"))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, reportperiod.CodeInvalidPeriod, "period must be today, this_month, last_month, this_quarter or this_fy")
+			return
+		}
 		p := permission.IdentityPermissions.Orders.Orders
 		scope, err := authn.ResolveLeadScope(r.Context(), team, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
 		if err != nil {
@@ -69,9 +75,18 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamRead
 		claims, _ := authn.ClaimsFromContext(r.Context())
 		has := func(name string) bool { return authn.Satisfies(r.Context(), name) }
 		q := query.Query{
-			TenantID: tenancy.ID(tenantID), MembershipID: claims.MembershipID, Kind: kind, Has: has, Scope: scope, Tier: tier(scope, has(p.ReadTeam)),
+			TenantID: tenancy.ID(tenantID), MembershipID: claims.MembershipID, Kind: kind, Has: has, Scope: scope, Tier: tier(scope, has(p.ReadTeam)), Period: period,
 		}
 		q.Approvals = approvals.For(callerOf(r.Context(), authority))
+		q.NoLayout = claims.IsImpersonation() // a support session reads no member's layout
+		crm := permission.IdentityPermissions.Crm.Leads
+		q.LeadScope = func(ctx context.Context) (leadscope.Scope, error) {
+			return authn.ResolveLeadScope(ctx, team, leadscope.Perms{ReadAll: crm.ReadAll, ReadTeam: crm.ReadTeam, ReadUnassigned: crm.ReadUnassigned})
+		}
+		q.TeamScope = func(ctx context.Context) (leadscope.Scope, error) {
+			ids := permission.IdentityPermissions
+			return authn.ResolveLeadScope(ctx, team, leadscope.Perms{ReadAll: ids.Meta.TenantAdmin, ReadTeam: ids.Reports.Performance.ViewTeam})
+		}
 		if targetReach != nil {
 			q.TargetReach = func(ctx context.Context) (leadscope.Reach, error) { return targetReach(ctx, team) }
 		}

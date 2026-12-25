@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
+	homeadapters "github.com/leadkart/leadkart-go/internal/home/adapters"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	homeservice "github.com/leadkart/leadkart-go/internal/home/service"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
@@ -42,13 +43,18 @@ func WireHome(deps Deps) homeWiring {
 	approverQueue := identityquery.NewOldestDecidablePermissionRequestsHandler(tx,
 		identityadapters.NewPermissionRequestRepository(pool, tx), authorityReads, now)
 	people := WirePeople(deps)
+	analytics := WireAnalytics(deps)
 	return homeservice.NewApplication(homeservice.Neighbours{
 		Orders:    ordersadapters.NewHomeFacts(pool, tx),
 		Leads:     crmadapters.NewLeadDirectory(pool, tx),
 		Companies: bridges.NewCompanyName(tx),
 		Assigned:  bridges.NewLeadAssignments(tx),
 		Reminders: crmadapters.NewHomeFacts(pool, tx),
-		Identity:  identityFacts,
+		Board:     crmadapters.NewHomeFacts(pool, tx),
+		Performance: bridges.HomePerformance{
+			Ranking: analytics.Queries.GetLeaderboard, Scorecards: analytics.Queries.GetScorecards,
+		},
+		Identity: identityFacts,
 		// A consignment note follows its order's lead scope (ADR 0076 N-9, review RG1-C2) by
 		// the customer lead it carries (RG2-I2), as the dispatch list does.
 		Dispatch:  dispatchadapters.NewHomeFacts(pool, tx),
@@ -63,7 +69,8 @@ func WireHome(deps Deps) homeWiring {
 				return peopleports.Deciders(ctx, people, tid)
 			},
 		},
-		Tasks: bridges.PeopleTaskCounts{Review: WireTasks(deps).Queries.CountToReview},
+		Layouts: homeadapters.NewLayoutRepository(tx),
+		Tasks:   bridges.PeopleTaskCounts{Review: WireTasks(deps).Queries.CountToReview},
 
 		PermissionRequests: bridges.HomePermissionRequests{Queue: approverQueue},
 		OrderApprovals:     bridges.HomeOrderApprovals{Queue: ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps))},

@@ -24,6 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
+	"github.com/leadkart/leadkart-go/internal/home/domain/memberlayout"
 	"github.com/leadkart/leadkart-go/internal/home/ports"
 	"github.com/leadkart/leadkart-go/internal/home/service"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -225,7 +226,7 @@ func serve(t *testing.T) (*neighbours, func(token, path string, headers ...strin
 	}
 	n := &neighbours{}
 	application := service.NewApplication(service.Neighbours{
-		Orders: n, Leads: n, Companies: n, Assigned: n, Dispatch: n, Inventory: n, Reminders: n, Identity: n, Targets: n, Team: n, People: n, Tasks: n,
+		Orders: n, Leads: n, Companies: n, Assigned: n, Dispatch: n, Inventory: n, Reminders: n, Identity: n, Targets: n, Team: n, People: n, Tasks: n, Layouts: n, Board: n, Performance: n,
 		PermissionRequests: noPermissionRequests{}, OrderApprovals: noOrderApprovals{}, EmailChanges: noEmailChanges{},
 		ProductGaps:           gaps{completeness.KindProduct, completeness.KindBatch},
 		SupplierGaps:          gaps{completeness.KindSupplier},
@@ -328,7 +329,10 @@ func TestComponent_HomeSummary_RefusesWhatItShould(t *testing.T) {
 	// The Home is everyone's landing page (web review RW1-I1): no permission means no widget, never a 403.
 	for _, kind := range []string{"owner", "office", "rep", "accounts"} {
 		status, body := get("plain", "/api/v1/home/summary?kind="+kind)
-		require.Empty(t, decode[summaryBody](t, status, body).Widgets, "%s: %s", kind, body)
+		// Own figures need no permission; nothing else is there.
+		for key := range decode[summaryBody](t, status, body).Widgets {
+			require.Contains(t, []string{"workday", "today", "my_orders", "follow_ups", "next_visit", "target", "pipeline", "leaderboard"}, key, "%s: %s", kind, body)
+		}
 	}
 }
 
@@ -366,3 +370,39 @@ func (*neighbours) PendingDecisions(context.Context, tenancy.ID) (homefacts.Peop
 }
 
 func (*neighbours) ToReview(context.Context, tenancy.ID, string) (int64, error) { return 0, nil }
+
+func (*neighbours) GetByKeys(_ context.Context, tenantID tenancy.ID, member, kind string) (*memberlayout.MemberLayout, error) {
+	return memberlayout.UnmarshalMemberLayoutFromDB(tenantID, member, kind, memberlayout.Layout{Reset: true}, 0, time.Time{}), nil
+}
+
+func (*neighbours) TeamOverdue(context.Context, tenancy.ID, homefacts.OwnerScope, time.Time, int) (homefacts.AssigneeCounts, error) {
+	return homefacts.AssigneeCounts{}, nil
+}
+
+func (*neighbours) LeadPool(context.Context, tenancy.ID, time.Time) (homefacts.LeadPool, error) {
+	return homefacts.LeadPool{}, nil
+}
+
+func (*neighbours) HotNotCalled(context.Context, tenancy.ID, homefacts.OwnerScope, time.Time, int) (homefacts.HotLeads, error) {
+	return homefacts.HotLeads{}, nil
+}
+
+func (*neighbours) LeadLoad(context.Context, tenancy.ID, homefacts.OwnerScope, int) (homefacts.AssigneeCounts, error) {
+	return homefacts.AssigneeCounts{}, nil
+}
+
+func (*neighbours) Pipeline(context.Context, tenancy.ID, homefacts.OwnerScope, time.Time, time.Time) (homefacts.Pipeline, error) {
+	return homefacts.Pipeline{}, nil
+}
+
+func (*neighbours) Leaderboard(context.Context, tenancy.ID, string, time.Time, time.Time, bool) (homefacts.Leaderboard, error) {
+	return homefacts.Leaderboard{}, nil
+}
+
+func (*neighbours) TeamCalls(context.Context, tenancy.ID, string, leadscope.Scope, time.Time) ([]homefacts.MemberCalls, error) {
+	return nil, nil
+}
+
+func (*neighbours) UpdateByID(context.Context, tenancy.ID, string, string, func(*memberlayout.MemberLayout) error) error {
+	return nil
+}

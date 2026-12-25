@@ -561,6 +561,16 @@ type ExportsRequest struct {
 	ReadyAt      pgtype.Timestamptz
 }
 
+// no-author: the row is the member's own, membership_id is its author
+type HomeMemberLayout struct {
+	TenantID     string
+	MembershipID string
+	Kind         string
+	Layout       json.RawMessage
+	Version      int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
 type IdentityAuthRouting struct {
 	Email          string
