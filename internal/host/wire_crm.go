@@ -22,6 +22,7 @@ func WireCrm(deps Deps) crmapp.Application {
 		Team:        NewProductionHierarchyReader(tx),
 		Owners:      bridges.NewOwnerDirectory(tx),
 		HeldRows:    deps.HeldRows,
+		Members:     bridges.NewMemberNames(tx),
 		BusinessDay: bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)},
 		History: bridges.LeadHistory{Feed: identityquery.NewListAuditEventsByTenantHandler(
 			identityadapters.NewAuditReaderPG(pool, tx), identityquery.WithActors(identityadapters.NewActorDirectoryPG(pool, tx)))},

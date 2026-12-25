@@ -392,6 +392,7 @@ const (
 	errCodeTooManyLeads          = "too_many_leads"
 	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
 	errCodeInvalidFilter         = "invalid_filter"
+	errCodeMemberNotFound        = "member_not_found"
 	errCodeDuplicatePhone        = "duplicate_phone"
 	errCodePhoneInvalid          = "phone_invalid"
 	errCodePincodeInvalid        = "pincode_invalid"

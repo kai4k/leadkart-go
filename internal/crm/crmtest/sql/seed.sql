@@ -329,3 +329,17 @@ INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phon
 SELECT gen_random_uuid(), left(encode(sha256(convert_to(sqlc.arg(prefix)::text || (g % 6), 'UTF8')), 'hex'), 32)::uuid, 'new', 'warm', 'Phone Lead ' || g,
        '+9198' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
 FROM generate_series(1, 60000) g;
+
+-- name: SeedReportLead :exec
+INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
+VALUES (@id, @tenant_id, 'new', 'hot', 'Asha Medicals', @phone, @assignee, @created_at);
+
+-- name: SeedReportLeadContacted :exec
+UPDATE crm.crm_leads SET stage = 'contacted' WHERE id = @id;
+
+-- name: SeedReportLeadLost :exec
+UPDATE crm.crm_leads SET stage = 'lost', lost_at = @lost_at, lost_by_membership_id = @lost_by WHERE id = @id;
+
+-- name: SeedReportCall :exec
+INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at)
+VALUES (gen_random_uuid(), @tenant_id, @lead_id, @outcome, @logged_by, @logged_at);

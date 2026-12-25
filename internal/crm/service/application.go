@@ -43,6 +43,7 @@ type Neighbours struct {
 	HeldRows    command.HeldRowReader
 	BusinessDay query.BusinessDayReader
 	History     query.LeadHistoryReader
+	Members     query.MemberNameReader
 }
 
 // NewApplication wires the CRM application over one pool and its transactor (ADR 0060).
@@ -111,6 +112,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			GetLead:       query.NewGetLeadHandler(leads),
 			LeadDepth:     query.NewLeadDepthReader(leads, contacts, licences, leads),
 			ListLeads:     query.NewListLeadsHandler(leads, n.Team, n.BusinessDay, now),
+			Reports:       query.NewReports(adapters.NewReportReader(pool, tx), n.Members, n.BusinessDay),
 			ListFollowUps: query.NewListFollowUpsHandler(reminders, leadDirectory, leadDirectory, n.Team, n.BusinessDay, now),
 			GetFollowUp:   query.NewGetFollowUpHandler(reminders, reads, leadDirectory),
 
