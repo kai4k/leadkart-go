@@ -26,7 +26,7 @@ const beforePerCompanyLogin = 20261208000001
 // first; each runs once its table is empty, and the whole set applies again.
 func TestMigrations_ADownRefusesWhileItsTableHoldsRows(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

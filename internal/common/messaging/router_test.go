@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — Tests use bounded deadlines via runRouter()
 // (context.WithCancel + 5s done-channel timeout) + tight per-step time.After
-// guards. testcontainers spin-up timeout lives in shared inbox_test.go fixture.
+// guards. The database timeout lives in the shared inbox_test.go fixture.
 //
 // arch-test:no-synctest — testing/synctest's virtual clock cannot model the
 // pgx wire protocol nor the Watermill subscriber goroutine pump; the polled

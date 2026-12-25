@@ -9,17 +9,6 @@ import (
 	"context"
 )
 
-const appRoleExists = `-- name: AppRoleExists :one
-SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'leadkart_app')::boolean AS present
-`
-
-func (q *Queries) AppRoleExists(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, appRoleExists)
-	var present bool
-	err := row.Scan(&present)
-	return present, err
-}
-
 const appRoleHasPersonsGrants = `-- name: AppRoleHasPersonsGrants :one
 SELECT has_table_privilege('identity.persons', 'SELECT, INSERT, UPDATE, DELETE')::boolean AS granted
 `
@@ -40,17 +29,6 @@ func (q *Queries) BuiltAt(ctx context.Context) (string, error) {
 	var built_at string
 	err := row.Scan(&built_at)
 	return built_at, err
-}
-
-const countTemplateDatabases = `-- name: CountTemplateDatabases :one
-SELECT count(*)::int AS templates FROM pg_database WHERE datname LIKE 'lk\_tmpl\_%'
-`
-
-func (q *Queries) CountTemplateDatabases(ctx context.Context) (int32, error) {
-	row := q.db.QueryRow(ctx, countTemplateDatabases)
-	var templates int32
-	err := row.Scan(&templates)
-	return templates, err
 }
 
 const currentUserAtDatabase = `-- name: CurrentUserAtDatabase :one
@@ -127,6 +105,17 @@ SELECT (to_regclass('public.only_here') IS NOT NULL)::boolean AS present
 
 func (q *Queries) OnlyHereExists(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, onlyHereExists)
+	var present bool
+	err := row.Scan(&present)
+	return present, err
+}
+
+const roleExists = `-- name: RoleExists :one
+SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1::text)::boolean AS present
+`
+
+func (q *Queries) RoleExists(ctx context.Context, name string) (bool, error) {
+	row := q.db.QueryRow(ctx, roleExists, name)
 	var present bool
 	err := row.Scan(&present)
 	return present, err

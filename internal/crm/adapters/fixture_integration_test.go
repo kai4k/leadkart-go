@@ -58,10 +58,8 @@ func TestMain(m *testing.M) {
 	})
 
 	// Goroutine-leak check happens AFTER container cleanup;
-	// testcontainers' reaper goroutine + pgxpool's background
-	// health-check are ignored because they're managed by their
-	// respective libraries' shutdowns (already invoked by
-	// pgtest.RunMain's defer).
+	// pgxpool's background health-check is ignored because the pool's
+	// shutdown (already invoked by pgtest.RunMain's defer) owns it.
 	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil {
 		fmt.Fprintf(os.Stderr, "goleak: %v\n", err)
 		if code == 0 {

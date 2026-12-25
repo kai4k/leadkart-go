@@ -12,10 +12,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-// testDB is this binary's own container, never the permanent test server: these tests alter cluster-wide
-// roles and grants, which every database on a server shares. Each migration test starts from an empty
-// database of its own on it.
-var testDB = pgtest.NewThrowawayServer()
+// testDB is the permanent test server. Each migration test starts from an empty database of its own on it.
+// Roles are server-wide and shared with every other run: a test never commits a change to leadkart_app, and
+// names a role of its own after its database, which takes the role with it.
+var testDB = pgtest.NewServer()
 
 func TestMain(m *testing.M) {
 	code := testDB.RunMain(m)

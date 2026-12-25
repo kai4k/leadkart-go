@@ -21,7 +21,7 @@ const alertEmissionTiersMigration = 20261124000002
 // date; Down must still restore the old (tenant, kind, subject, date) key (review S10).
 func TestMigration_AlertEmissionTiersDownWorksOnData(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

@@ -49,7 +49,7 @@ type tierWorld struct {
 
 func TestMigration_IdentityRoleTiers_RealisticPreState(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -528,7 +528,7 @@ func diffSnapshots(want, got map[string]string) string {
 // every join; a Team Lead soft-deleted since Up is never hard-deleted.
 func TestMigration_IdentityRoleTiers_DownIgnoresForgedLedgerAndKeepsDeletedRoles(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

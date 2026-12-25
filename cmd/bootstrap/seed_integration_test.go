@@ -35,7 +35,7 @@ import (
 )
 
 // TestSeedSuperAdmin_FreshDatabase exercises the full bootstrap path
-// against a real testcontainers Postgres + the canonical migration set.
+// against a real Postgres + the canonical migration set.
 // Asserts:
 //   - All 5 rows land (tenant, person, role, membership, role_assignment)
 //   - Tenant slug = "platform", role.is_super_admin = true

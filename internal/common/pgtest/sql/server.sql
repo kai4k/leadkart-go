@@ -21,14 +21,11 @@ SELECT (to_regnamespace('identity') IS NOT NULL)::boolean AS present;
 -- name: DatabaseExists :one
 SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = sqlc.arg(name)::text)::boolean AS present;
 
--- name: AppRoleExists :one
-SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'leadkart_app')::boolean AS present;
+-- name: RoleExists :one
+SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = sqlc.arg(name)::text)::boolean AS present;
 
 -- name: CurrentUserIsAppRole :one
 SELECT (current_user = 'leadkart_app')::boolean AS is_app;
 
 -- name: BuiltAt :one
 SELECT at::text AS built_at FROM public.built;
-
--- name: CountTemplateDatabases :one
-SELECT count(*)::int AS templates FROM pg_database WHERE datname LIKE 'lk\_tmpl\_%';

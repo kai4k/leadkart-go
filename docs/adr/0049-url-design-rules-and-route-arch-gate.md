@@ -89,9 +89,9 @@ test:int:compile:
     - go vet -tags=integration ./...
 ```
 
-Added to both `task ci` and `task ci:race`. The compile-check is fast (<5s; no testcontainers spun up — only `go build` against the integration build tag). Catches missing imports, unused variables, and other compile-time errors in `//go:build integration` files BEFORE the developer pushes, instead of letting the remote integration CI job find them.
+Added to both `task ci` and `task ci:race`. The compile-check is fast (<5s; no database needed — only `go build` against the integration build tag). Catches missing imports, unused variables, and other compile-time errors in `//go:build integration` files BEFORE the developer pushes, instead of letting the remote integration CI job find them.
 
-This complements (does NOT replace) `task test:int`, which actually runs integration tests against testcontainers. The compile gate is the cheap pre-push check; the run gate is the expensive merge-blocker on GH Actions.
+This complements (does NOT replace) `task test:int`, which actually runs integration tests against the permanent test server. The compile gate is the cheap pre-push check; the run gate is the expensive merge-blocker on GH Actions.
 
 ## Consequences
 

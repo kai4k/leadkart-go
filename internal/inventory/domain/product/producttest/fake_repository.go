@@ -162,7 +162,7 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id prod
 }
 
 // ListPage is not used by command handlers (the query-layer tests
-// exercise the listing path against a real testcontainers DB). The
+// exercise the listing path against a real database). The
 // stub returns the zero page so the interface stays satisfied without
 // a list fake nobody exercises from the command layer.
 func (r *FakeRepository) ListPage(_ context.Context, _ tenancy.ID, _ product.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*product.Product], error) {

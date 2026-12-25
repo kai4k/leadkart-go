@@ -1,0 +1,2 @@
+internal/tasks/bad_test.go
+internal/tasks/shell_test.go

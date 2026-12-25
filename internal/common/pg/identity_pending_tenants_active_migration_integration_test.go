@@ -24,7 +24,7 @@ const pendingTenantsMigration = 20261121000002
 // only the rows Up changed.
 func TestMigration_IdentityPendingTenantsActive_UpDownUp(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

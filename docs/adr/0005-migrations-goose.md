@@ -36,7 +36,7 @@ CREATE POLICY tenant_isolation ON identity.tenants
 ## Consequences
 
 **Positive:**
-- Embeddable: integration tests run `goose.Up(db, "migrations")` programmatically against testcontainers Postgres.
+- Embeddable: integration tests run `goose.Up(db, "migrations")` programmatically against a real Postgres.
 - Plain SQL files — no DSL to learn; reviewable as PR diffs.
 - Pairs naturally with sqlc (both consume `.sql`).
 - RLS policies authored directly in migration SQL — no special tooling.

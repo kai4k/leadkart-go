@@ -42,7 +42,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/tasks/service"
 )
 
-var sharedPG *pgtest.Container //nolint:gochecknoglobals // testcontainers pattern, one per test binary
+var sharedPG *pgtest.Container //nolint:gochecknoglobals // one per test binary
 
 func TestMain(m *testing.M) {
 	// the host's registry seals the list specs before it serves (ADR 0089)

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
+// arch-test:no-timeout-needed — every call uses t.Context() against a database of its own on the permanent test server.
 // arch-test:raw-sql-reason — goose schema-migration test: a raw insert is the only way to put an invoice row under
 // the Down guard under test.
 package pg_test
@@ -77,7 +77,8 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) 
 // NOBYPASSRLS role that owns orders.invoices, so FORCE ROW LEVEL SECURITY applies to what it runs.
 func invoiceBuyerSnapshotDB(t *testing.T) (db, owner *sql.DB, dir string) {
 	t.Helper()
-	dsn := startPostgres(t, "mig")
+	database := testDB.EmptyDatabase(t)
+	dsn, mig := database.OwnerDSN, database.Name+"_mig"
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -91,11 +92,11 @@ func invoiceBuyerSnapshotDB(t *testing.T) (db, owner *sql.DB, dir string) {
 		t.Fatalf("up: %v", err)
 	}
 	for _, q := range []string{
-		`CREATE ROLE mig NOSUPERUSER NOBYPASSRLS LOGIN PASSWORD 'mig'`,
-		`ALTER TABLE orders.invoices OWNER TO mig`,
-		`GRANT USAGE ON SCHEMA orders, app, public TO mig`,
-		`GRANT ALL ON ALL TABLES IN SCHEMA public TO mig`,
-		`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO mig`,
+		`CREATE ROLE ` + mig + ` NOSUPERUSER NOBYPASSRLS LOGIN PASSWORD 'mig'`,
+		`ALTER TABLE orders.invoices OWNER TO ` + mig,
+		`GRANT USAGE ON SCHEMA orders, app, public TO ` + mig,
+		`GRANT ALL ON ALL TABLES IN SCHEMA public TO ` + mig,
+		`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO ` + mig,
 	} {
 		if _, err := db.ExecContext(t.Context(), q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -105,7 +106,7 @@ func invoiceBuyerSnapshotDB(t *testing.T) (db, owner *sql.DB, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.User = url.UserPassword("mig", "mig")
+	u.User = url.UserPassword(mig, "mig")
 	owner, err = sql.Open("pgx", u.String())
 	if err != nil {
 		t.Fatal(err)

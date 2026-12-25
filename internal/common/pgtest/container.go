@@ -18,9 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for database/sql (goose)
 	"github.com/pressly/goose/v3"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 )
@@ -28,14 +25,14 @@ import (
 // Fixed test-only role credentials. NOT a configurable secret —
 // hardcoded by design so the arch-test discipline doesn't flag the
 // pgtest package for "password field on non-input DTO" (this is test
-// infrastructure provisioning a known role inside an ephemeral
-// container; the secret value is intentionally constant for repro).
+// infrastructure provisioning a known role on the
+// test server; the secret value is intentionally constant for repro).
 const (
 	appRoleName    = "leadkart_app"
-	appRolePasswd  = "leadkart_app_pw" //nolint:gosec // hardcoded test-only role; ephemeral container
+	appRolePasswd  = "leadkart_app_pw" //nolint:gosec // hardcoded test-only role; test server only
 	dbName         = "leadkart_test"
 	ownerRole      = "leadkart"
-	ownerPasswdLit = "leadkart_test" //nolint:gosec // hardcoded test-only role; ephemeral container
+	ownerPasswdLit = "leadkart_test" //nolint:gosec // hardcoded test-only role; test server only
 )
 
 // Config configures the template bootstrap for THIS test package.
@@ -160,10 +157,8 @@ func (c *Container) OwnerDSN(t testing.TB) string { t.Helper(); return c.of(t).d
 // sharedPG was nil during test execution. setup-callback enforces the
 // correct order at compile time.
 //
-// Failure modes (Postgres image pull failure, migration failure, role
-// grant failure) all surface as fmt-printed errors + exit code 1
-// returned WITHOUT m.Run() being invoked. The setup callback is
-// also not invoked on failure.
+// A setup failure prints the error and returns exit code 1 without
+// invoking the setup callback or m.Run().
 //
 // No goleak wrapping — packages that want goleak run it after RunMain
 // returns (before os.Exit). See identity/adapters/fixture_integration_test.go
@@ -200,25 +195,6 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 // needs vacuuming.
 func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 	return &Container{server: NewServer(), cfg: cfg, live: map[string]*testDB{}}, nil
-}
-
-func startPostgres(ctx context.Context, args ...string) (*postgres.PostgresContainer, error) {
-	c, err := postgres.Run(ctx,
-		"postgres:17-alpine",
-		postgres.WithDatabase(dbName),
-		postgres.WithUsername(ownerRole),
-		postgres.WithPassword(ownerPasswdLit),
-		testcontainers.WithCmdArgs(args...),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
-		),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("postgres.Run: %w", err)
-	}
-	return c, nil
 }
 
 // sessionResetLimit bounds the RESET ALL a released connection runs before it goes back to the pool.
@@ -311,10 +287,4 @@ func findMigrationsDir() (string, error) {
 		}
 		dir = parent
 	}
-}
-
-func terminate(c *postgres.PostgresContainer) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return c.Terminate(ctx)
 }

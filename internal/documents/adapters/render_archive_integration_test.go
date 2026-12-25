@@ -4,7 +4,7 @@
 //
 // arch-test:no-timeout-needed — the adapters bound every call themselves.
 //
-// arch-test:no-synctest — real containers on the real clock.
+// arch-test:no-synctest — real services on the real clock.
 
 package adapters_test
 
@@ -58,7 +58,7 @@ func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
 	t.Parallel()
 	renderer := startGotenberg(t)
 	s := objectstoretest.Start(t)
-	store := s.Bucket(t, "archive", minio.Compliance, 8)
+	store, bucket := s.Bucket(t, "archive", minio.Compliance, 8)
 	kit, err := render.New()
 	require.NoError(t, err)
 	handler := command.NewRenderDocumentHandler(command.RenderDocumentDeps{
@@ -92,13 +92,13 @@ func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
 
 	key := first.Rendition.ObjectKey()
 	require.ErrorIs(t, store.Put(s.Ctx, key, []byte("other"), "application/pdf"), app.ErrObjectExists)
-	stat, err := s.Admin.StatObject(s.Ctx, "archive", key, minio.StatObjectOptions{})
+	stat, err := s.Admin.StatObject(s.Ctx, bucket, key, minio.StatObjectOptions{})
 	require.NoError(t, err)
-	mode, until, err := s.Admin.GetObjectRetention(s.Ctx, "archive", key, stat.VersionID)
+	mode, until, err := s.Admin.GetObjectRetention(s.Ctx, bucket, key, stat.VersionID)
 	require.NoError(t, err)
 	require.NotNil(t, mode)
 	assert.Equal(t, minio.Compliance, *mode)
 	assert.True(t, until.After(time.Now().AddDate(7, 11, 0)), "kept until %s", until)
-	assert.Error(t, s.Admin.RemoveObject(s.Ctx, "archive", key, minio.RemoveObjectOptions{VersionID: stat.VersionID}),
+	assert.Error(t, s.Admin.RemoveObject(s.Ctx, bucket, key, minio.RemoveObjectOptions{VersionID: stat.VersionID}),
 		"the kept version cannot be deleted")
 }

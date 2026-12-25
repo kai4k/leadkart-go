@@ -2,7 +2,7 @@
 
 // arch-test:raw-sql-reason — goose migration test: seeds leads and reminders and reads the migrated column around a
 // migration, which no typed helper does.
-// arch-test:no-synctest — the migration runs against a real Postgres container, which synctest cannot virtualise.
+// arch-test:no-synctest — the migration runs against a real Postgres, which synctest cannot virtualise.
 package pg_test
 
 import (
@@ -24,7 +24,7 @@ const crmRemindersLeadOwnerMigration = 20261221010009
 // maintains pending rows only). Down then Up works.
 func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
 	t.Parallel()
-	t.Run("as the container superuser", func(t *testing.T) {
+	t.Run("as the superuser", func(t *testing.T) {
 		t.Parallel()
 		remindersLeadOwnerFills(t, false)
 	})
@@ -38,11 +38,8 @@ func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
 // NOBYPASSRLS role that owns the tables: both tables are FORCE ROW LEVEL SECURITY, so the fill only reaches rows when
 // the migration declares itself platform-wide (review F1: it filled 0 rows without that).
 func remindersLeadOwnerFills(t *testing.T, ownerRole bool) {
-	var roles []string
-	if ownerRole {
-		roles = []string{"mig"}
-	}
-	dsn := startPostgres(t, roles...)
+	database := testDB.EmptyDatabase(t)
+	dsn, mig := database.OwnerDSN, database.Name+"_mig"
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -101,7 +98,7 @@ func remindersLeadOwnerFills(t *testing.T, ownerRole bool) {
 		t.Helper()
 		stmt := `RESET ROLE`
 		if on {
-			stmt = `SET ROLE mig`
+			stmt = `SET ROLE ` + mig
 		}
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
@@ -110,13 +107,13 @@ func remindersLeadOwnerFills(t *testing.T, ownerRole bool) {
 	if ownerRole {
 		db.SetMaxOpenConns(1)
 		for _, q := range []string{
-			`CREATE ROLE mig NOSUPERUSER NOBYPASSRLS LOGIN`,
-			`ALTER TABLE crm.reminders OWNER TO mig`,
-			`ALTER TABLE crm.crm_leads OWNER TO mig`,
-			`GRANT USAGE, CREATE ON SCHEMA crm TO mig`,
-			`GRANT USAGE ON SCHEMA public TO mig`,
-			`GRANT ALL ON ALL TABLES IN SCHEMA public TO mig`,
-			`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO mig`,
+			`CREATE ROLE ` + mig + ` NOSUPERUSER NOBYPASSRLS LOGIN`,
+			`ALTER TABLE crm.reminders OWNER TO ` + mig,
+			`ALTER TABLE crm.crm_leads OWNER TO ` + mig,
+			`GRANT USAGE, CREATE ON SCHEMA crm TO ` + mig,
+			`GRANT USAGE ON SCHEMA public TO ` + mig,
+			`GRANT ALL ON ALL TABLES IN SCHEMA public TO ` + mig,
+			`GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO ` + mig,
 		} {
 			if _, err := db.ExecContext(ctx, q); err != nil {
 				t.Fatalf("%s: %v", q, err)

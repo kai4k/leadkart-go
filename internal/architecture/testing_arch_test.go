@@ -1,14 +1,13 @@
 // testing_arch_test.go — Principle J: Testing discipline.
 //
 // ADR 0019 locks the testing stack: stdlib testing + go-cmp +
-// testify/require + testcontainers-go + goleak. Drift here is an
+// testify/require + goleak. Drift here is an
 // expensive class of "tests-pass-locally-fail-in-CI" pain.
 //
 // Cited canon:
 //   - ADR 0019
 //   - testify README — require vs assert distinction
 //   - go-cmp package godoc — cmp.Diff over reflect.DeepEqual
-//   - testcontainers-go canonical helper pattern
 
 package architecture_test
 
@@ -20,38 +19,36 @@ import (
 )
 
 // ----------------------------------------------------------------------------
-// J1: TestArch_TestcontainersViaCanonicalHelper
+// J1: TestArch_NoContainersFromGo
 // ----------------------------------------------------------------------------
 //
-// `testcontainers.GenericContainer` is the low-level API; the repo
-// has a typed helper (`pg.StartContainer` etc.) that hides Postgres
-// boilerplate. Calling Generic directly skips the helper's RLS +
-// goose-migration setup, causing tests to pass locally but fail in
-// CI when those steps were needed.
-func TestArch_TestcontainersViaCanonicalHelper(t *testing.T) {
+// No Go code starts a container. Tests run against the permanent services of
+// docker/compose.testdb.yml (`task testdb:up`): a suite that boots its own leaves containers
+// behind on every run and every worktree.
+
+var startsContainer = regexp.MustCompile(
+	`"github\.com/testcontainers/|"docker"\s*,\s*(?:"(?:compose|container)"\s*,\s*)?"(?:run|create)"|\bdocker (?:container |compose )?(?:run|create)\b`)
+
+func TestArch_NoContainersFromGo(t *testing.T) {
 	t.Parallel()
-	runGate(t, "TestArch_TestcontainersViaCanonicalHelper", checkTestcontainersViaCanonicalHelper)
+	runGate(t, "TestArch_NoContainersFromGo", checkNoContainersFromGo)
 }
 
-func checkTestcontainersViaCanonicalHelper(t *testing.T, root, ext string) []finding {
+func checkNoContainersFromGo(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-
-	fxaWalk(t, ext, filepath.Join(root, "internal"), true, func(path string, src []byte) {
-		key := fxaKey(root, path)
-		slash := "/" + key
-		if strings.Contains(slash, "/common/pg/") {
-			return
-		}
-		// The arch suite itself references both strings in godoc;
-		// exempt this package.
-		if strings.Contains(slash, "/architecture/") {
-			return
-		}
-		if strings.Contains(stripGoComments(string(src)), "testcontainers.GenericContainer") {
-			out = append(out, finding{key, "testcontainers.GenericContainer used outside common/pg/ helper — use pg.StartContainer"})
-		}
-	})
+	for _, dir := range []string{"api", "cmd", "internal", "scripts"} {
+		fxaWalk(t, ext, filepath.Join(root, dir), true, func(path string, src []byte) {
+			key := fxaKey(root, path)
+			// This package spells the banned strings out.
+			if strings.HasPrefix(key, "internal/architecture/") {
+				return
+			}
+			if m := startsContainer.FindString(stripGoComments(string(src))); m != "" {
+				out = append(out, finding{key, "starts a container (" + m + "): use a service of docker/compose.testdb.yml"})
+			}
+		})
+	}
 	return out
 }
 
