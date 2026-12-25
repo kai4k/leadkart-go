@@ -131,7 +131,7 @@ func NewServer(
 		analyticsports.AddRoutes(mux, log, *cfg.analytics, verifier, validator, exporter, asks)
 	}
 	if cfg.people != nil {
-		peopleports.AddRoutes(mux, log, *cfg.people, verifier, validator)
+		peopleports.AddRoutes(mux, log, *cfg.people, verifier, validator, exporter, asks)
 	}
 	if cfg.imports != nil {
 		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)

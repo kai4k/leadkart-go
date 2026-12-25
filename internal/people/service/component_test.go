@@ -128,6 +128,7 @@ func serve(t *testing.T) (call, string, func(time.Time), func()) {
 		"clerk":   ranked(claims(uuid.NewString(), p.People.Configure), 50),
 		"auditor": claims(uuid.NewString(), p.People.Attendance.ReadAll),
 		"peer":    claims(uuid.NewString(), p.People.Attendance.Record, p.People.Leave.Apply, p.People.Reports.Submit),
+		"bare":    claims(uuid.NewString()),
 	}
 	application := service.NewApplication(pool, pg.NewTransactor(pool), service.Neighbours{
 		Team: reports{manager: {rep}},
@@ -140,7 +141,7 @@ func serve(t *testing.T) (call, string, func(time.Time), func()) {
 		Now:    func() time.Time { return time.Date(2027, 1, 4, 5, 0, 0, 0, time.UTC) },
 	})
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), application, verifier, freshStamps{})
+	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), application, verifier, freshStamps{}, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	signIn := func(at time.Time) {
@@ -324,6 +325,21 @@ func TestComponent_Leave_CarriedDaysLeaveTheirYear(t *testing.T) {
 		require.EqualValues(t, 2, balance(2025)["available_half_days"])
 		require.EqualValues(t, 6, balance(2026)["carried_half_days"])
 	}
+}
+
+func TestComponent_OwnRecords_AreReadWithNoPermission(t *testing.T) {
+	t.Parallel()
+	do, rep, _, _ := serve(t)
+
+	id := do("rep", http.MethodPost, "daily-reports", `{"date":"2027-01-04","notes":"n","plan":"p"}`, http.StatusCreated)["id"].(string)
+	require.Len(t, do("bare", http.MethodGet, "daily-reports", "", http.StatusOK)["items"], 0)
+	require.Len(t, do("bare", http.MethodGet, "daily-reports?box=all", "", http.StatusOK)["items"], 0)
+	do("bare", http.MethodGet, "daily-reports/"+id, "", http.StatusNotFound)
+	require.Len(t, do("bare", http.MethodGet, "reviews", "", http.StatusOK)["items"], 0)
+	require.Len(t, do("bare", http.MethodGet, "reviews?box=team", "", http.StatusOK)["items"], 0)
+	do("bare", http.MethodGet, "month-summary?month=2027-01", "", http.StatusOK)
+	do("bare", http.MethodGet, "month-summary?month=2027-01&member="+rep, "", http.StatusNotFound)
+	do("bare", http.MethodPost, "daily-reports/export?format=csv", "", http.StatusForbidden)
 }
 
 type noCounts struct{}

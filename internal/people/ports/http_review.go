@@ -23,15 +23,18 @@ import (
 
 func addReviewRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	p := permission.IdentityPermissions.People
-	// The member's own side needs no review permission.
+	// Acknowledging is the member's own side and needs no review permission.
 	own := authn.RequireAnyPermission(verifier, stampValidator,
 		p.Attendance.Record, p.Reports.Submit, p.Reviews.ReadTeam, p.Reviews.ReadAll, p.Reviews.Write)
+	// Own reviews and month summary need no permission; the handlers narrow everyone else's by scope.
+	// Outside an operator scope: an ungated read may not honour X-Tenant-Id.
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 	team := authn.RequireAnyPermission(verifier, stampValidator, p.Reviews.ReadTeam, p.Reviews.ReadAll)
 	write := authn.RequirePermission(verifier, stampValidator, p.Reviews.Write)
-	mux.Handle("GET /api/v1/people/reviews", own(handleListReviews(log, a)))
+	mux.Handle("GET /api/v1/people/reviews", authn.RejectTenantScope(signedIn(handleListReviews(log, a))))
 	mux.Handle("GET /api/v1/people/reviews/board", team(handleReviewBoard(log, a)))
-	mux.Handle("GET /api/v1/people/reviews/{reviewId}", own(handleGetReview(log, a)))
-	mux.Handle("GET /api/v1/people/month-summary", own(handleMonthSummary(log, a)))
+	mux.Handle("GET /api/v1/people/reviews/{reviewId}", authn.RejectTenantScope(signedIn(handleGetReview(log, a))))
+	mux.Handle("GET /api/v1/people/month-summary", authn.RejectTenantScope(signedIn(handleMonthSummary(log, a))))
 	mux.Handle("POST /api/v1/people/reviews", write(handleCreateReview(log, a)))
 	mux.Handle("PATCH /api/v1/people/reviews/{reviewId}", write(handleEditReview(log, a)))
 	mux.Handle("POST /api/v1/people/reviews/{reviewId}/share", write(handleShareReview(log, a)))

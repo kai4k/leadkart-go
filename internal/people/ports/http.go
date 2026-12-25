@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/people/app"
 	"github.com/leadkart/leadkart-go/internal/people/app/command"
@@ -26,7 +27,7 @@ import (
 
 // AddRoutes registers the people routes. Anyone who records or reads attendance reads the workday
 // rules and holidays; only people.configure changes them.
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -59,6 +60,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	addLeaveRoutes(mux, log, a, verifier, stampValidator)
 	addReportRoutes(mux, log, a, verifier, stampValidator)
 	addReviewRoutes(mux, log, a, verifier, stampValidator)
+	addExportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
 
 	mux.Handle("GET /api/v1/people/workday-rules", read(handleGetPolicy(log, a)))
 	mux.Handle("PATCH /api/v1/people/workday-rules", configure(handlePatchPolicy(log, a)))

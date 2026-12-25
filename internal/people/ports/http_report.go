@@ -22,12 +22,14 @@ import (
 
 func addReportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	p := permission.IdentityPermissions.People.Reports
-	read := authn.RequireAnyPermission(verifier, stampValidator, p.Submit, p.ReadTeam, p.ReadAll, p.Review)
+	// Own reports need no permission; the handlers narrow everyone else's by scope.
+	// Outside an operator scope: an ungated read may not honour X-Tenant-Id.
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 	submit := authn.RequirePermission(verifier, stampValidator, p.Submit)
 	review := authn.RequirePermission(verifier, stampValidator, p.Review)
 	mux.Handle("GET /api/v1/people/daily-reports/today", submit(handleReportToday(log, a)))
-	mux.Handle("GET /api/v1/people/daily-reports", read(handleListReports(log, a)))
-	mux.Handle("GET /api/v1/people/daily-reports/{dailyReportId}", read(handleGetReport(log, a)))
+	mux.Handle("GET /api/v1/people/daily-reports", authn.RejectTenantScope(signedIn(handleListReports(log, a))))
+	mux.Handle("GET /api/v1/people/daily-reports/{dailyReportId}", authn.RejectTenantScope(signedIn(handleGetReport(log, a))))
 	mux.Handle("POST /api/v1/people/daily-reports", submit(handleCreateReport(log, a)))
 	mux.Handle("PATCH /api/v1/people/daily-reports/{dailyReportId}", submit(handleEditReport(log, a)))
 	mux.Handle("POST /api/v1/people/daily-reports/{dailyReportId}/submit", submit(handleSubmitReport(log, a)))
@@ -296,67 +298,83 @@ func handleDecideReport(log *slog.Logger, a app.Application, what string,
 	})
 }
 
+// reportsRequest is what the report list's parser makes of a request.
+type reportsRequest struct {
+	query.ListReportsQuery
+	names map[string]string
+	kind  pagination.ValueKind
+}
+
+// reportsListRequest reads the list's query; it writes the problem itself when it refuses.
+func reportsListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenancy.ID) (reportsRequest, bool) {
+	q := r.URL.Query()
+	dates, err := dailyReportsSpec.ParseDateRange(q, "date")
+	if httpanswer.ListQueryProblem(w, err) {
+		return reportsRequest{}, false
+	}
+	opt, err := dailyReportsSpec.ParseSortQuery(q)
+	if httpanswer.ListQueryProblem(w, err) {
+		return reportsRequest{}, false
+	}
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListPeopleDailyReports, tid), opt.Sort.String(), opt.Kind)
+	if httpanswer.ListQueryProblem(w, err) {
+		return reportsRequest{}, false
+	}
+	size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	if !ok {
+		return reportsRequest{}, false
+	}
+	in := query.ListReportsQuery{TenantID: tid, State: dailyreport.State(q.Get("state")), Sort: opt.Sort.String(), Cursor: cursor, PageSize: size}
+	if in.State != "" && !slices.Contains(dailyReportsSpec.URLValues["state"].Values(), string(in.State)) {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "state is not a report state")
+		return reportsRequest{}, false
+	}
+	if dates.From != nil {
+		in.From = *dates.From
+	}
+	if dates.To != nil {
+		in.To = *dates.To
+	}
+	member := q.Get("member")
+	if member != "" {
+		if member, ok = authn.CanonicalID(member); !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "member must be a UUID")
+			return reportsRequest{}, false
+		}
+	}
+	names, everyone, err := memberNames(r.Context(), a, tid)
+	if err != nil {
+		answerError(w, r, log, "list daily reports", err)
+		return reportsRequest{}, false
+	}
+	box := q.Get("box")
+	if box == "to_review" {
+		in.State = dailyreport.Submitted
+	}
+	var boxOK bool
+	if in.Members, boxOK = reportBox(w, r, log, a, tid, box, everyone); !boxOK {
+		return reportsRequest{}, false
+	}
+	if member != "" {
+		in.Members = only(in.Members, []string{member})
+	}
+	return reportsRequest{ListReportsQuery: in, names: names, kind: opt.Kind}, true
+}
+
 func handleListReports(log *slog.Logger, a app.Application) http.Handler {
 	return handle(func(w http.ResponseWriter, r *http.Request, tid tenancy.ID) {
-		q := r.URL.Query()
-		dates, err := dailyReportsSpec.ParseDateRange(q, "date")
-		if httpanswer.ListQueryProblem(w, err) {
-			return
-		}
-		opt, err := dailyReportsSpec.ParseSortQuery(q)
-		if httpanswer.ListQueryProblem(w, err) {
-			return
-		}
-		cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListPeopleDailyReports, tid), opt.Sort.String(), opt.Kind)
-		if httpanswer.ListQueryProblem(w, err) {
-			return
-		}
-		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		in, ok := reportsListRequest(w, r, log, a, tid)
 		if !ok {
 			return
 		}
-		in := query.ListReportsQuery{TenantID: tid, State: dailyreport.State(q.Get("state")), Sort: opt.Sort.String(), Cursor: cursor, PageSize: size}
-		if in.State != "" && !slices.Contains(dailyReportsSpec.URLValues["state"].Values(), string(in.State)) {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "state is not a report state")
-			return
-		}
-		if dates.From != nil {
-			in.From = *dates.From
-		}
-		if dates.To != nil {
-			in.To = *dates.To
-		}
-		member := q.Get("member")
-		if member != "" {
-			if member, ok = authn.CanonicalID(member); !ok {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "member must be a UUID")
-				return
-			}
-		}
-		names, everyone, err := memberNames(r.Context(), a, tid)
-		if err != nil {
-			answerError(w, r, log, "list daily reports", err)
-			return
-		}
-		box := q.Get("box")
-		if box == "to_review" {
-			in.State = dailyreport.Submitted
-		}
-		var boxOK bool
-		if in.Members, boxOK = reportBox(w, r, log, a, tid, box, everyone); !boxOK {
-			return
-		}
-		if member != "" {
-			in.Members = only(in.Members, []string{member})
-		}
-		page, err := a.Queries.Reports.List(r.Context(), in)
+		page, err := a.Queries.Reports.List(r.Context(), in.ListReportsQuery)
 		if err != nil {
 			answerError(w, r, log, "list daily reports", err)
 			return
 		}
 		items := make([]DailyReportDto, 0, len(page.Items))
 		for _, s := range page.Items {
-			items = append(items, reportDto(s, names))
+			items = append(items, reportDto(s, in.names))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, ListReportsResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor})
 	})
