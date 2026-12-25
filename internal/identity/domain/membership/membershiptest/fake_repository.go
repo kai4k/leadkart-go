@@ -499,7 +499,7 @@ func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personI
 //   - use a dedicated test double (a per-test override map keyed by
 //     tenancy.ID — see the `permissions` package's resolver test for
 //     prior art), or
-//   - run the test as an integration test against testcontainers (the
+//   - run the test as an integration test against Postgres (the
 //     SQL adapter's ListSuperAdminMembershipsInTenant query is the
 //     source of truth).
 //

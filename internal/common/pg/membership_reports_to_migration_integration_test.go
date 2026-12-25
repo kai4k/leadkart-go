@@ -33,7 +33,7 @@ func seedMembership(ctx context.Context, t *testing.T, db *sql.DB, tenantID stri
 // constraint and restores exactly the recorded loop.
 func TestMigration_MembershipReportsToNotSelf(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

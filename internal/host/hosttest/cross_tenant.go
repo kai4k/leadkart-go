@@ -42,8 +42,8 @@ import (
 // factories + mutators per the clock-injection refactor.
 var TestNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 
-// httpFixture wires the full HTTP surface against a fresh testcontainers
-// Postgres. Returned helpers:
+// httpFixture wires the full HTTP surface against a fresh test
+// database. Returned helpers:
 //   - URL: httptest.Server URL.
 //   - Issuer: minting platform-operator JWTs directly (no PlatformOnboarding
 //     endpoint exists — operators are seeded operationally).

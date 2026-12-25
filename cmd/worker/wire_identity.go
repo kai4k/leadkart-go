@@ -60,7 +60,7 @@ type subscriberWiring struct {
 
 // buildSubscriberWiring constructs the minimal wiring set the
 // subscriber-side of Identity needs. Tests can call this directly with
-// a testcontainers transactor + miniredis-backed HybridCache.
+// a database transactor + miniredis-backed HybridCache.
 func buildSubscriberWiring(tx *pg.Transactor, hybridCache *cache.HybridCache) subscriberWiring {
 	pool := tx.Pool()
 	persons := adapters.NewPersonRepository(pool, tx)

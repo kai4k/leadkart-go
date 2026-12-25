@@ -76,13 +76,13 @@ func TestServer_GivesEachTestItsOwnMigratedDatabase(t *testing.T) {
 	}
 }
 
-// Migration tests start from an empty database; the roles they make are cluster-wide, so they go
-// with the database or the next test would not start as on a fresh server.
+// Migration tests start from an empty database. Roles are server-wide, so one a test makes is named
+// after its database and goes with it.
 func TestServer_EmptyDatabaseTakesItsRolesWithIt(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	srv := pgtest.NewThrowawayServer()
+	srv := pgtest.NewServer()
 	t.Cleanup(func() {
 		if err := srv.Close(); err != nil {
 			t.Errorf("close: %v", err)
@@ -90,19 +90,19 @@ func TestServer_EmptyDatabaseTakesItsRolesWithIt(t *testing.T) {
 	})
 	keeper := srv.EmptyDatabase(t)
 
+	var role string
 	t.Run("makes a role", func(t *testing.T) { // arch-test:serial — the check after it needs the database already dropped
-		db := srv.EmptyDatabase(t, "leadkart_app")
+		db := srv.EmptyDatabase(t)
 		if queryOne(ctx, t, db.OwnerDSN, (*pgtestdb.Queries).IdentitySchemaExists) {
 			t.Fatal("the database is not empty")
 		}
-		conn, err := pgx.Connect(ctx, db.OwnerDSN)
-		if err != nil {
-			t.Fatalf("connect: %v", err)
+		role = db.Name + "_role"
+		if err := pgtest.CreateRole(ctx, db.OwnerDSN, role); err != nil {
+			t.Fatalf("create role: %v", err)
 		}
-		defer func() { _ = conn.Close(ctx) }()
-		runFixture(t, conn, "app_role")
 	})
-	if queryOne(ctx, t, keeper.OwnerDSN, (*pgtestdb.Queries).AppRoleExists) {
-		t.Fatal("the role outlived its test")
+	left := queryOne(ctx, t, keeper.OwnerDSN, func(q *pgtestdb.Queries, ctx context.Context) (bool, error) { return q.RoleExists(ctx, role) })
+	if left {
+		t.Fatalf("role %s outlived its test", role)
 	}
 }

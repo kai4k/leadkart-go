@@ -4,14 +4,17 @@
 //
 // arch-test:no-timeout-needed — the adapter bounds every call itself.
 //
-// arch-test:no-synctest — a real container on the real clock.
+// arch-test:no-synctest — a real renderer on the real clock.
 
 package adapters_test
 
 import (
 	"bytes"
+	"cmp"
 	"image"
 	"image/png"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,28 +24,22 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters/render/templates"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 )
 
-// gotenbergImage is the image docker/compose.yml pins.
-const gotenbergImage = "gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd"
-
+// startGotenberg connects to the permanent test renderer (lk-testgotenberg, docker/compose.testdb.yml) and
+// fails t when it is not running. LK_TEST_GOTENBERG_URL moves it.
 func startGotenberg(t *testing.T) *adapters.Gotenberg {
 	t.Helper()
-	container, err := testcontainers.Run(t.Context(), gotenbergImage,
-		testcontainers.WithCmd("gotenberg", "--chromium-disable-javascript=true",
-			`--chromium-allow-list=^file:///tmp/.*`, "--api-timeout=30s"),
-		testcontainers.WithExposedPorts("3000/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForHTTP("/health").WithPort("3000/tcp").WithStartupTimeout(time.Minute)))
-	testcontainers.CleanupContainer(t, container)
+	endpoint := cmp.Or(os.Getenv("LK_TEST_GOTENBERG_URL"), "http://127.0.0.1:3100")
+	at, err := url.Parse(endpoint)
 	require.NoError(t, err)
-	endpoint, err := container.PortEndpoint(t.Context(), "3000/tcp", "http")
-	require.NoError(t, err)
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", at.Host)
+	require.NoError(t, err, "test renderer at %s is unreachable, run `task testdb:up`", endpoint)
+	require.NoError(t, conn.Close())
 	return adapters.NewGotenberg(endpoint, time.Minute, adapters.NewRendererClient())
 }
 

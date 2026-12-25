@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
+// arch-test:no-timeout-needed — every call uses t.Context() against a database of its own on the permanent test server.
 // arch-test:raw-sql-reason — goose schema-migration test: raw statements are the only way to put rows under the
 // privileges and constraints under test, as the application role.
 package pg_test
@@ -16,13 +16,12 @@ import (
 // once per purchase, and may neither update nor delete one (ADR 0071; marketplace saga plan, Task 3).
 func TestMigration_LeadAccountEntriesAreAppendOnly(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	conn := appRoleConn(t, dsn)
 	ctx := t.Context()

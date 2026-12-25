@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -39,19 +38,17 @@ func migrationsDir(t *testing.T) string {
 	return filepath.Join(filepath.Dir(here), "..", "..", "..", "migrations")
 }
 
-var roleTurn sync.Mutex
+// migrating bounds the migration tests running at once: each runs every migration on the one shared server,
+// which other packages' tests are using too.
+var migrating = make(chan struct{}, 4)
 
-// startPostgres gives the test an empty database of its own on the binary's one Postgres 17 server
-// and returns its owner DSN. Roles are cluster-wide, so the ones the test creates are dropped with the
-// database: leadkart_app (createAppRole) always, any other the test names in roles. Name only your own,
-// or a parallel test loses a role it is still using. Roles are one namespace per server, and every test
-// here creates leadkart_app, so the tests take turns: roleTurn is held from here until the database and its
-// roles are dropped (cleanups run last-in first-out, so the unlock registered first runs last).
-func startPostgres(t *testing.T, roles ...string) string {
+// emptyDatabase gives the test an empty database of its own on the permanent server, with leadkart_app
+// already there, and returns its owner DSN.
+func emptyDatabase(t *testing.T) string {
 	t.Helper()
-	roleTurn.Lock()
-	t.Cleanup(roleTurn.Unlock)
-	return testDB.EmptyDatabase(t, append(roles, "leadkart_app")...).OwnerDSN
+	migrating <- struct{}{}
+	t.Cleanup(func() { <-migrating })
+	return testDB.EmptyDatabase(t).OwnerDSN
 }
 
 // applyMigrations runs `goose up` against dsn using the repo's migrations dir.
@@ -66,27 +63,10 @@ func applyMigrations(t *testing.T, dsn string) {
 	if err := pg.EnsureGooseDialect(); err != nil {
 		t.Fatalf("set dialect: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	if err := goose.UpContext(ctx, db, migrationsDir(t)); err != nil {
 		t.Fatalf("goose up: %v", err)
-	}
-}
-
-// createAppRole creates a non-superuser role mirroring the production
-// `leadkart_app` role (per multi-tenancy.md "Three Postgres roles") so that
-// RLS actually fires — testcontainers' default user is a superuser, which
-// unconditionally bypasses RLS and would mask isolation bugs.
-//
-// Call it BEFORE applyMigrations: migration 20260606000001 grants the role its
-// privileges, so there are deliberately no GRANT statements here.
-//
-// The test uses `SET ROLE leadkart_app` inside the connection rather than
-// reconnecting, which is in-session and applies immediately.
-func createAppRole(t *testing.T, db *sql.DB) {
-	t.Helper()
-	if _, err := db.ExecContext(t.Context(), `CREATE ROLE leadkart_app NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB`); err != nil {
-		t.Fatalf("setup leadkart_app: %v", err)
 	}
 }
 
@@ -95,7 +75,7 @@ func createAppRole(t *testing.T, db *sql.DB) {
 // identity.tenant_memberships returns ONLY tenant X's rows.
 func TestRLSIsolatesTenants(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -103,7 +83,6 @@ func TestRLSIsolatesTenants(t *testing.T) {
 	}
 	defer db.Close()
 
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 
 	ctx := t.Context()
@@ -225,7 +204,7 @@ func TestRLSIsolatesTenants(t *testing.T) {
 // index, and one membership per person per tenant still holds.
 func TestActiveInSeveralTenants(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	applyMigrations(t, dsn)
 
 	db, err := sql.Open("pgx", dsn)
@@ -361,13 +340,12 @@ func hasPriv(t *testing.T, db *sql.DB, q string, args ...any) bool {
 // nothing more.
 func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 
 	schemas := appSchemas(t, db)
@@ -581,13 +559,12 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 // are readable by design, so row counts are not asserted).
 func TestAppRoleCanReadEveryApplicationTableUnderRLS(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 
 	tables := queryStrings(t, db, `
@@ -617,7 +594,7 @@ func TestAppRoleCanReadEveryApplicationTableUnderRLS(t *testing.T) {
 // the regexp does not see cannot hide an owner-bypassable table.
 func TestEveryRLSTableForcesRLSInTheCatalog(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -679,13 +656,12 @@ func seedTwoTenantsWithPermissionRequests(t *testing.T, db *sql.DB) (tenantA, te
 // raises 22P02 (a 500 plus an existence signal for foreign ids).
 func TestRLS_PermissionRequestsTenantReadAfterPlatformTxOnSameConnection(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	tenantA, _, requestB := seedTwoTenantsWithPermissionRequests(t, db)
 
@@ -739,7 +715,7 @@ func TestRLS_PermissionRequestsTenantReadAfterPlatformTxOnSameConnection(t *test
 // returning with a new table.
 func TestRLS_NoPolicyUsesRawCurrentSetting(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	applyMigrations(t, dsn)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -789,17 +765,37 @@ func appRoleConn(t *testing.T, dsn string) *pgx.Conn {
 	return conn
 }
 
+// uncommittedAsAppRole applies change in a transaction nobody commits and switches it to leadkart_app:
+// the check sees the change on this transaction, no other connection to the shared server ever does.
+func uncommittedAsAppRole(t *testing.T, dsn, change string) pgx.Tx {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) }) // arch-test:context-background — closing rolls the transaction back
+	tx, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	for _, q := range []string{change, `SET LOCAL ROLE leadkart_app`} {
+		if _, err := tx.Exec(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return tx
+}
+
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestVerifyApplicationPrivileges_PassesOnMigratedDatabase(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 
 	if err := pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Production: true, Logger: discardLogger()}); err != nil {
@@ -812,14 +808,18 @@ func TestVerifyApplicationPrivileges_PassesOnMigratedDatabase(t *testing.T) {
 // nothing, and the check must say so (and not leak the DSN).
 func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
-	applyMigrations(t, dsn) // no leadkart_app yet: the grants migration is a no-op
+	dsn := emptyDatabase(t)
+	applyMigrations(t, dsn)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
+	// The shared role cannot be absent on a shared server, so give it here what a role created after the
+	// migration holds: nothing in this database.
+	if _, err := db.ExecContext(t.Context(), `DROP OWNED BY leadkart_app`); err != nil {
+		t.Fatalf("drop owned: %v", err)
+	}
 
 	err = pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Production: true, Logger: discardLogger()})
 	if err == nil {
@@ -872,13 +872,12 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 // no longer held by anyone, ADR 0071).
 func TestVerifyApplicationPrivileges_NamesTheFirstMissingPrivilege(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	if _, err := db.ExecContext(t.Context(), `REVOKE INSERT ON common.audit_log_entry FROM leadkart_app`); err != nil {
 		t.Fatalf("revoke: %v", err)
@@ -895,13 +894,7 @@ func TestVerifyApplicationPrivileges_NamesTheFirstMissingPrivilege(t *testing.T)
 // append-only tables allow is refused, in production and elsewhere.
 func TestVerifyApplicationPrivileges_RefusesExtraPrivilegesOnAppendOnlyTables(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	defer db.Close()
-	createAppRole(t, db)
+	dsn := emptyDatabase(t)
 	applyMigrations(t, dsn)
 
 	for _, c := range []struct{ grant, want string }{
@@ -915,22 +908,19 @@ func TestVerifyApplicationPrivileges_RefusesExtraPrivilegesOnAppendOnlyTables(t 
 		{`GRANT pg_write_all_data TO leadkart_app`, "member of pg_write_all_data"},
 		{`GRANT INSERT ON shared.product_category_gst_defaults TO leadkart_app`, "INSERT on table shared.product_category_gst_defaults"},
 	} {
-		if _, err := db.ExecContext(t.Context(), c.grant); err != nil {
-			t.Fatalf("%s: %v", c.grant, err)
-		}
+		tx := uncommittedAsAppRole(t, dsn, c.grant)
 		for _, production := range []bool{true, false} {
-			err := pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Production: production, Logger: discardLogger()})
+			err := pg.VerifyApplicationPrivileges(t.Context(), tx, pg.PrivilegeCheck{Production: production, Logger: discardLogger()})
 			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "append-only") {
 				t.Fatalf("%s (production=%v): want an error naming %q, got: %v", c.grant, production, c.want, err)
 			}
 		}
-		revoke := strings.Replace(strings.Replace(c.grant, "GRANT", "REVOKE", 1), " TO ", " FROM ", 1)
-		if _, err := db.ExecContext(t.Context(), revoke); err != nil {
-			t.Fatalf("%s: %v", revoke, err)
+		if err := tx.Rollback(t.Context()); err != nil {
+			t.Fatalf("rollback %s: %v", c.grant, err)
 		}
 	}
 	if err := pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Production: true, Logger: discardLogger()}); err != nil {
-		t.Fatalf("after the revokes the check must pass again: %v", err)
+		t.Fatalf("after the rollbacks the check must pass again: %v", err)
 	}
 }
 
@@ -939,13 +929,12 @@ func TestVerifyApplicationPrivileges_RefusesExtraPrivilegesOnAppendOnlyTables(t 
 // `migrate up`.
 func TestVerifyApplicationPrivileges_FailsOnUnmigratedDatabase(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 
 	err = pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Logger: discardLogger()})
 	if err == nil {
@@ -962,41 +951,27 @@ func TestVerifyApplicationPrivileges_FailsOnUnmigratedDatabase(t *testing.T) {
 // Production refuses to start; every other environment logs a warning and runs.
 func TestVerifyApplicationPrivileges_RefusesAnOverPrivilegedRoleInProduction(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	defer db.Close()
-	createAppRole(t, db)
+	dsn := emptyDatabase(t)
 	applyMigrations(t, dsn)
-	exec := func(q string) {
-		t.Helper()
-		if _, err := db.ExecContext(t.Context(), q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
 
-	for _, tc := range []struct{ name, grant, revert, want string }{
-		{"superuser", `ALTER ROLE leadkart_app SUPERUSER`, `ALTER ROLE leadkart_app NOSUPERUSER`, "is a superuser"},
-		{"bypassrls", `ALTER ROLE leadkart_app BYPASSRLS`, `ALTER ROLE leadkart_app NOBYPASSRLS`, "BYPASSRLS"},
-		{"owner of an application table", `ALTER TABLE identity.persons OWNER TO leadkart_app`,
-			`ALTER TABLE identity.persons OWNER TO leadkart; GRANT SELECT, INSERT, UPDATE, DELETE ON identity.persons TO leadkart_app`, "owns table identity.persons"},
+	for _, tc := range []struct{ name, change, want string }{
+		{"superuser", `ALTER ROLE leadkart_app SUPERUSER`, "is a superuser"},
+		{"bypassrls", `ALTER ROLE leadkart_app BYPASSRLS`, "BYPASSRLS"},
+		{"owner of an application table", `ALTER TABLE identity.persons OWNER TO leadkart_app`, "owns table identity.persons"},
 		{"member of a bypassrls role", `CREATE ROLE rls_bypasser BYPASSRLS; GRANT rls_bypasser TO leadkart_app`,
-			`REVOKE rls_bypasser FROM leadkart_app; DROP ROLE rls_bypasser`, "member of the BYPASSRLS role rls_bypasser"},
+			"member of the BYPASSRLS role rls_bypasser"},
 	} {
-		t.Run(tc.name, func(t *testing.T) { // arch-test:serial — each case mutates and restores the one shared role
-			exec(tc.grant)
-			defer exec(tc.revert)
+		t.Run(tc.name, func(t *testing.T) { // arch-test:serial — each case holds a lock on the one shared role
+			tx := uncommittedAsAppRole(t, dsn, tc.change)
 
-			err := pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Production: true, Logger: discardLogger()})
+			err := pg.VerifyApplicationPrivileges(t.Context(), tx, pg.PrivilegeCheck{Production: true, Logger: discardLogger()})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "production") {
 				t.Fatalf("production: want a refusal containing %q, got %v", tc.want, err)
 			}
 
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&logs, nil))
-			if err := pg.VerifyApplicationPrivileges(t.Context(), appRoleConn(t, dsn), pg.PrivilegeCheck{Logger: logger}); err != nil {
+			if err := pg.VerifyApplicationPrivileges(t.Context(), tx, pg.PrivilegeCheck{Logger: logger}); err != nil {
 				t.Fatalf("outside production the check must only warn, got %v", err)
 			}
 			if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), tc.want) {
@@ -1013,13 +988,12 @@ func TestVerifyApplicationPrivileges_RefusesAnOverPrivilegedRoleInProduction(t *
 // fails the check at boot, and the ledger table (owner-only) is not required.
 func TestVerifyApplicationPrivileges_CoversRiverTables(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	for _, q := range []string{
 		`CREATE TABLE public.river_job (id bigserial PRIMARY KEY)`,

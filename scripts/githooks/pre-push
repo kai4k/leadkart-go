@@ -51,7 +51,7 @@ echo ""
 
 # Run the unit-job mirror. Matches what GitHub Actions runs on the
 # `unit` job — vet + lint + race tests + arch tests + vuln + build.
-# Integration tests (testcontainers) NOT included here: they cost
+# Integration tests NOT included here: they cost
 # ~5-10 min, the unit pass already catches 90% of regressions, and
 # the GH Actions integration job is the backstop. Run `task ci:full`
 # manually before merging if you want the integration pass too.

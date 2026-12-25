@@ -45,6 +45,9 @@ SELECT datname::text FROM pg_database WHERE starts_with(datname, @prefix::text);
 SELECT datname::text AS name, COALESCE(shobj_description(oid, 'pg_database'), '')::text AS comment
 FROM   pg_database WHERE starts_with(datname, @prefix::text);
 
+-- name: ListRoleNames :many
+SELECT rolname::text FROM pg_roles WHERE starts_with(rolname, @prefix::text);
+
 -- name: LockSession :exec
 SELECT pg_advisory_lock(@class::int, hashtext(@key::text));
 

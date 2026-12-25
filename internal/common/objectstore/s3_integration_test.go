@@ -1,8 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — a real container on the real clock; go test bounds the run.
+// arch-test:no-timeout-needed — a real object store on the real clock; go test bounds the run.
 //
-// arch-test:no-synctest — real containers on the real clock.
+// arch-test:no-synctest — a real object store on the real clock.
 
 package objectstore_test
 
@@ -22,12 +22,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-func TestMain(m *testing.M) { goleak.VerifyTestMain(m, pgtest.GoleakOptions()...) }
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m, append(pgtest.GoleakOptions(), objectstoretest.GoleakOptions()...)...)
+}
 
 func TestS3_PutGetAndNoOverwrite(t *testing.T) {
 	t.Parallel()
 	s := objectstoretest.Start(t)
-	store := s.Bucket(t, "locked", minio.Compliance, 8)
+	store, _ := s.Bucket(t, "locked", minio.Compliance, 8)
 	const key = "t/a/renditions/b.pdf"
 
 	if err := store.Put(s.Ctx, key, []byte("first"), "application/pdf"); err != nil {
@@ -53,7 +55,7 @@ func TestS3_PutGetAndNoOverwrite(t *testing.T) {
 func TestS3_PutFileThenGetRoundTrips(t *testing.T) {
 	t.Parallel()
 	s := objectstoretest.Start(t)
-	store := s.Bucket(t, "exports", "", 0)
+	store, _ := s.Bucket(t, "exports", "", 0)
 	path := filepath.Join(t.TempDir(), "leads.csv")
 	if err := os.WriteFile(path, []byte("name\nasha\n"), 0o600); err != nil {
 		t.Fatalf("write file: %v", err)
@@ -87,8 +89,9 @@ func TestS3_CheckRetention(t *testing.T) {
 		{"no object lock", "open", "", 0, false},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) { // arch-test:serial — the cases share one object store container
-			err := s.Bucket(t, c.bucket, c.mode, c.years).CheckRetention(s.Ctx, config.MinRetentionYears)
+		t.Run(c.name, func(t *testing.T) { // arch-test:serial — the cases share one test context
+			store, _ := s.Bucket(t, c.bucket, c.mode, c.years)
+			err := store.CheckRetention(s.Ctx, config.MinRetentionYears)
 			if c.ok && err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}

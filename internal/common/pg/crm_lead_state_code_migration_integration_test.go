@@ -26,7 +26,7 @@ const crmLeadStateCodeMigration = 20261203010001
 // Down then Up is clean.
 func TestMigration_CrmLeadStateCode(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

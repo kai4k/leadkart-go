@@ -34,13 +34,12 @@ const (
 
 func documentsDB(t *testing.T) (context.Context, *sql.DB) {
 	t.Helper()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	createAppRole(t, db)
 	applyMigrations(t, dsn)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	t.Cleanup(cancel)

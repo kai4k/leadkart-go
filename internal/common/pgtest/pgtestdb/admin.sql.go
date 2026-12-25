@@ -90,6 +90,30 @@ func (q *Queries) ListDatabaseNames(ctx context.Context, prefix string) ([]strin
 	return items, nil
 }
 
+const listRoleNames = `-- name: ListRoleNames :many
+SELECT rolname::text FROM pg_roles WHERE starts_with(rolname, $1::text)
+`
+
+func (q *Queries) ListRoleNames(ctx context.Context, prefix string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRoleNames, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var rolname string
+		if err := rows.Scan(&rolname); err != nil {
+			return nil, err
+		}
+		items = append(items, rolname)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTemplateDatabases = `-- name: ListTemplateDatabases :many
 SELECT datname::text AS name, COALESCE(shobj_description(oid, 'pg_database'), '')::text AS comment
 FROM   pg_database WHERE starts_with(datname, $1::text)

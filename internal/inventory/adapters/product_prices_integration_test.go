@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:no-synctest — a real Postgres can't be virtualised by synctest.
 // owner and plans the SHIPPED statement text (read out of the sqlc file); the repositories insert one
 // aggregate at a time.
 

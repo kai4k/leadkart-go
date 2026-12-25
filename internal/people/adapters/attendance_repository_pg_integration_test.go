@@ -4,7 +4,7 @@
 // tenant isolation.
 //
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
-// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:no-synctest — a real Postgres can't be virtualised by synctest.
 
 package adapters_test
 

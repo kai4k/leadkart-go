@@ -26,8 +26,6 @@ import (
 )
 
 const (
-	templatePrefix = "lk_tmpl_"
-	buildPrefix    = "lk_build_"
 	// maxTemplates bounds the templates kept, for clones of the repository on different branches.
 	maxTemplates = 5
 	// lockBuild serialises template work across runs; lockTemplate is held shared by the runs that
@@ -46,6 +44,9 @@ type template struct {
 	name string
 	manifest
 }
+
+func (s *Server) templatePrefix() string { return s.ns + "tmpl_" }
+func (s *Server) buildPrefix() string    { return s.ns + "build_" }
 
 // ensureTemplate returns the template for the migration files, once per server.
 func (s *Server) ensureTemplate(ctx context.Context) (string, error) {
@@ -66,7 +67,7 @@ func (s *Server) ensureTemplate(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name := templatePrefix + hash
+	name := s.templatePrefix() + hash
 
 	if err := queries(s.conn).LockBuild(ctx, lockBuild); err != nil {
 		return "", fmt.Errorf("build lock: %w", err)
@@ -82,16 +83,14 @@ func (s *Server) ensureTemplate(ctx context.Context) (string, error) {
 
 // prepareTemplate runs under the build lock.
 func (s *Server) prepareTemplate(ctx context.Context, name, dir string, files [][2]string) error {
-	if s.permanent {
-		// autovacuum is off and every clone writes these shared catalogs.
-		if err := queries(s.conn).VacuumSharedCatalogs(ctx); err != nil {
-			return fmt.Errorf("vacuum shared catalogs: %w", err)
-		}
-		if err := s.sweepClones(ctx, s.conn); err != nil {
-			return err
-		}
+	// autovacuum is off and every clone writes these shared catalogs.
+	if err := queries(s.conn).VacuumSharedCatalogs(ctx); err != nil {
+		return fmt.Errorf("vacuum shared catalogs: %w", err)
 	}
-	templates, err := listTemplates(ctx, s.conn)
+	if err := s.sweepClones(ctx, s.conn); err != nil {
+		return err
+	}
+	templates, err := s.listTemplates(ctx, s.conn)
 	if err != nil {
 		return err
 	}
@@ -106,12 +105,12 @@ func (s *Server) prepareTemplate(ctx context.Context, name, dir string, files []
 	if err := queries(s.conn).LockSharedSession(ctx, pgtestdb.LockSharedSessionParams{Class: lockTemplate, Key: name}); err != nil {
 		return fmt.Errorf("template lock: %w", err)
 	}
-	return prune(ctx, s.conn, name)
+	return s.prune(ctx, s.conn, name)
 }
 
 // build migrates a database under another name, so a killed run leaves nothing that looks finished.
 func (s *Server) build(ctx context.Context, name, dir, base string) error {
-	leftovers, err := databaseNames(ctx, s.conn, buildPrefix)
+	leftovers, err := databaseNames(ctx, s.conn, s.buildPrefix())
 	if err != nil {
 		return err
 	}
@@ -120,7 +119,7 @@ func (s *Server) build(ctx context.Context, name, dir, base string) error {
 			return err
 		}
 	}
-	building := buildPrefix + strings.TrimPrefix(name, templatePrefix)
+	building := s.buildPrefix() + strings.TrimPrefix(name, s.templatePrefix())
 	q := typed(s.conn, phName, quoteName(building), phBase, quoteName(base))
 	create := q.CreateDatabaseFromTemplate
 	if base == "" {
@@ -161,8 +160,8 @@ func newestPrefix(templates []template, files [][2]string) string {
 }
 
 // prune drops the least recently used templates beyond maxTemplates that no run is copying.
-func prune(ctx context.Context, conn *pgx.Conn, keep string) error {
-	templates, err := listTemplates(ctx, conn)
+func (s *Server) prune(ctx context.Context, conn *pgx.Conn, keep string) error {
+	templates, err := s.listTemplates(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -186,8 +185,8 @@ func prune(ctx context.Context, conn *pgx.Conn, keep string) error {
 	return nil
 }
 
-func listTemplates(ctx context.Context, conn *pgx.Conn) ([]template, error) {
-	rows, err := queries(conn).ListTemplateDatabases(ctx, templatePrefix)
+func (s *Server) listTemplates(ctx context.Context, conn *pgx.Conn) ([]template, error) {
+	rows, err := queries(conn).ListTemplateDatabases(ctx, s.templatePrefix())
 	if err != nil {
 		return nil, fmt.Errorf("list templates: %w", err)
 	}

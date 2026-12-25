@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // QueuedBehind exposes one probe of [RequireQueued] to the package's tests: a negative check that
@@ -53,11 +55,51 @@ func (s *Server) Abandon() (string, error) {
 	return db.Name, err
 }
 
-// StartEmpty reports whether the server may hand out an empty database.
-func (s *Server) StartEmpty() error {
+// Isolate gives s template, build and clone names of its own, so a harness test neither prunes,
+// counts nor collides with the real ones.
+func (s *Server) Isolate(ns string) *Server { s.ns = ns; return s }
+
+// CountTemplates is how many templates s's server holds under s's names.
+func (s *Server) CountTemplates() (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
 	defer cancel()
-	return s.startOwn(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	templates, err := s.listTemplates(ctx, s.conn)
+	return len(templates), err
+}
+
+// DropNamespace drops every database and role whose name starts with ns.
+// shortcut: a killed harness test leaves them behind; `task testdb:reset` clears them.
+func DropNamespace(ns string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	s := NewServer()
+	if err := s.start(ctx); err != nil {
+		return err
+	}
+	databases, err := databaseNames(ctx, s.conn, ns)
+	errs := []error{err}
+	for _, name := range databases {
+		// A template cannot be dropped until it stops being one; a clone does not mind the statement.
+		errs = append(errs, typed(s.conn, phName, quoteName(name)).RetireTemplate(ctx), dropDatabase(ctx, s.conn, name))
+	}
+	roles, err := roleNames(ctx, s.conn, ns)
+	errs = append(errs, err)
+	for _, role := range roles {
+		errs = append(errs, dropRole(ctx, s.conn, role))
+	}
+	return errors.Join(append(errs, s.Close())...)
+}
+
+// CreateRole makes a login role on the server dsn names, as the application role is made.
+func CreateRole(ctx context.Context, dsn, name string) error {
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	return typed(conn, phName, quoteName(name), phPassword, quoteLiteral(appRolePasswd)).CreateAppRole(ctx)
 }
 
 // RecordStart marks now as the start of t, as the [Container] does when it clones the test's database,

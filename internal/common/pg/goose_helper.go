@@ -24,10 +24,10 @@ var (
 // result.
 //
 // All goose-using sites (production cmd/migrate + every integration
-// test that runs migrations against testcontainers Postgres) should
+// test that runs migrations against a real Postgres) should
 // call this helper instead of goose.SetDialect directly. Closes the
 // race the Go scheduler exposes when N parallel integration tests
-// each spin up their own testcontainers + run goose migrations
+// each run goose migrations on their own database
 // concurrently.
 func EnsureGooseDialect() error {
 	setDialectOnce.Do(func() {

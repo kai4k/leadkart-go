@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — each call is a single statement on t.Context() (bounded by the test
 // run's own deadline).
-// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:no-synctest — a real Postgres can't be virtualised by synctest.
 
 package adapters_test
 

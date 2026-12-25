@@ -141,7 +141,7 @@ var forbiddenAppImports = map[string]string{
 }
 ```
 
-Test files are exempt — fixtures may wire real adapters against testcontainers. The rule guards production code only.
+Test files are exempt — fixtures may wire real adapters against a real Postgres. The rule guards production code only.
 
 **Per CLAUDE.md "drift = finding": if this test fails, fix the import. DO NOT amend the allowlist without an ADR amendment.**
 
@@ -151,7 +151,7 @@ Test files are exempt — fixtures may wire real adapters against testcontainers
 
 - **Boundary discipline as a CI gate**, not a convention reviewers must remember. Drift is impossible — the test fails on every PR that introduces a forbidden import.
 - **Handlers are now driver-agnostic.** Future Postgres → MySQL / SQLite / DynamoDB migration touches only `adapters/`; `app/` unchanged.
-- **Test fakes become trivial.** A handler that accepts `tenant.Repository` can be unit-tested with an in-memory map; no testcontainers, no sqlc, no pgxpool. Phase 2+ test surface area shrinks.
+- **Test fakes become trivial.** A handler that accepts `tenant.Repository` can be unit-tested with an in-memory map; no database, no sqlc, no pgxpool. Phase 2+ test surface area shrinks.
 - **TDL Wild Workouts canon achieved.** The shape now matches the reference: `app/` is a pure orchestration layer over domain abstractions.
 - **Better AI-assistant comprehension.** Claude / Copilot reading a command handler sees only domain types — the "why is this struct here" question doesn't arise.
 

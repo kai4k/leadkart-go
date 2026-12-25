@@ -26,7 +26,7 @@ const beforeImportGaps = 20261214210004
 // set applies again.
 func TestMigrations_ImportGapDownsRefuseWhileAGapIsOpen(t *testing.T) {
 	t.Parallel()
-	dsn := startPostgres(t)
+	dsn := emptyDatabase(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
