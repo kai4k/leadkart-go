@@ -3,6 +3,9 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
 // ListSpecs are the purchase module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -47,17 +50,34 @@ var payablesSpec = &listquery.ListSpec{
 	Filters: []string{"bucket", "supplier_id", "missing", "as_of"},
 }
 
-// purchaseRegisterSpec is the purchase register report: no list, so no route or sorts; it names the filters the
-// export's audit row keeps.
+// purchaseRegisterSpec is the purchase register report: every column sorts it. A saved view keeps
+// its period, filters, grouping and comparison, never a supplier id.
 var purchaseRegisterSpec = &listquery.ListSpec{
 	Key:     "reports.purchase-register",
-	Filters: []string{"from", "to", "supplier_id", "kind", "itc", "rate_bps"},
+	Route:   "GET /api/v1/purchase/reports/purchase-registers",
+	Sorts:   tablehttp.ReportSorts(purchaseRegisterColumns(0)),
+	Filters: []string{"from", "to", "supplier_id", "kind", "itc", "rate_bps", "group", "compare"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "rate_bps": listquery.Number(0, 10_000),
+		"kind":    listquery.Enum(query.RegisterBill, query.RegisterDebitNote),
+		"itc":     listquery.Enum("eligible", "ineligible"),
+		"group":   listquery.Enum("supplier", "document", "rate"),
+		"compare": listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+	},
 }
 
 // purchaseLinesSpec is the purchase lines report, a report like [purchaseRegisterSpec].
 var purchaseLinesSpec = &listquery.ListSpec{
 	Key:     "reports.purchase-lines",
-	Filters: []string{"from", "to", "supplier_id", "item_kind"},
+	Route:   "GET /api/v1/purchase/reports/purchase-lines",
+	Sorts:   tablehttp.ReportSorts(purchaseLinesColumns(0)),
+	Filters: []string{"from", "to", "supplier_id", "item_kind", "group", "compare"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(),
+		"item_kind": listquery.Enum(string(goodsreceipt.LineProduct), string(goodsreceipt.LineMaterial)),
+		"group":     listquery.Enum("item", "hsn"),
+		"compare":   listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+	},
 }
 
 // The specs below, like [payablesSpec], only tell an export's audit which filters its list takes.

@@ -1,4 +1,4 @@
-// reports_http.go — the purchase reports on the report contract v0 (ADR 0092) and their files.
+// reports_http.go — the purchase reports on the report contract (ADR 0092) and their files.
 
 package ports
 
@@ -127,18 +127,13 @@ func purchaseRegisterColumns(int) []tablehttp.Column[query.PurchaseRegisterRow] 
 	}
 	return []tablehttp.Column[row]{
 		exportColumn("date", "Bill date", tablehttp.KindDate, 1, func(v row) tablehttp.Cell { return tablehttp.Date(v.Date) }),
-		textCol("document", "Document", 2, func(v row) string {
-			if v.Kind == query.RegisterDebitNote {
-				return "Debit note"
-			}
-			return "Bill"
-		}),
+		textCol("document", "Document", 2, func(v row) string { return documentLabel(v.Kind) }),
 		textCol("number", "Our number", 1, func(v row) string { return v.Number }),
 		textCol("supplier", "Supplier", 1, func(v row) string { return v.SupplierName }),
 		textCol("gstin", "Supplier GSTIN", 3, func(v row) string { return v.GSTIN }),
 		textCol("supplier_state", "Supplier state", 3, func(v row) string { return v.SupplierState }),
 		textCol("invoice_number", "Supplier invoice", 2, func(v row) string { return v.InvoiceNo }),
-		textCol("rate", "GST rate", 2, func(v row) string { return fmt.Sprintf("%g%%", float64(v.RateBps)/100) }),
+		textCol("rate", "GST rate", 2, func(v row) string { return rateLabel(v.RateBps) }),
 		money("taxable", "Taxable value", 2, func(v row) int64 { return v.TaxablePaise }),
 		money("cgst", "CGST", 3, func(v row) int64 { return v.CGSTPaise }),
 		money("sgst", "SGST", 3, func(v row) int64 { return v.SGSTPaise }),
@@ -172,22 +167,6 @@ func itcSummaryColumns() []tablehttp.Column[query.CreditSummaryRow] {
 // reportMeta is a purchase report's envelope.
 func (s server) reportMeta(key, title string, period reportperiod.Period) tablehttp.ReportMeta {
 	return tablehttp.ReportMeta{Key: key, Title: title, Period: period, GeneratedAt: s.exporter.Now().UTC()}
-}
-
-func (s server) purchaseRegister(w http.ResponseWriter, r *http.Request) {
-	q, ok := s.purchaseRegisterRequest(w, r)
-	if !ok {
-		return
-	}
-	// one row past the cap, so WriteReport refuses a period that does not fit
-	q.After, q.Limit = query.PurchaseRegisterAfter{}, reportperiod.MaxReportRows+1
-	page, err := s.a.Queries.PurchaseRegister.Handle(r.Context(), q)
-	if err != nil {
-		s.fail(w, r, err, "purchase register")
-		return
-	}
-	tablehttp.WriteReport(w, s.reportMeta("purchase-register", "Purchase register", q.Period), purchaseRegisterColumns(0), page.Items,
-		func(v query.PurchaseRegisterRow) *tablehttp.Ref { return &tablehttp.Ref{Kind: v.Kind, ID: v.ID} })
 }
 
 func purchaseRegisterExport(s server) tablehttp.ListExport[query.PurchaseRegisterRow, query.PurchaseRegisterQuery] {
@@ -280,24 +259,6 @@ func purchaseLinesColumns(int) []tablehttp.Column[query.PurchaseLineRow] {
 	}
 }
 
-func (s server) purchaseLines(w http.ResponseWriter, r *http.Request) {
-	q, ok := s.purchaseLinesRequest(w, r)
-	if !ok {
-		return
-	}
-	// one row past the cap, so WriteReport refuses a period that does not fit
-	q.After, q.Limit = query.PurchaseLinesAfter{}, reportperiod.MaxReportRows+1
-	page, err := s.a.Queries.PurchaseLines.Handle(r.Context(), q)
-	if err != nil {
-		s.fail(w, r, err, "purchase lines")
-		return
-	}
-	tablehttp.WriteReport(w, s.reportMeta("purchase-lines", "Purchase lines", q.Period), purchaseLinesColumns(0), page.Items,
-		func(v query.PurchaseLineRow) *tablehttp.Ref {
-			return &tablehttp.Ref{Kind: query.RegisterBill, ID: v.BillID}
-		})
-}
-
 func purchaseLinesExport(s server) tablehttp.ListExport[query.PurchaseLineRow, query.PurchaseLinesQuery] {
 	p := permission.IdentityPermissions.Reports.Purchase
 	return tablehttp.ListExport[query.PurchaseLineRow, query.PurchaseLinesQuery]{
@@ -320,6 +281,55 @@ func purchaseLinesExport(s server) tablehttp.ListExport[query.PurchaseLineRow, q
 		},
 	}
 }
+
+// purchaseRegisterReport is the purchase register on the report contract v1.
+func purchaseRegisterReport(s server) tablehttp.Report[query.PurchaseRegisterRow, query.PurchaseRegisterQuery] {
+	type row = query.PurchaseRegisterRow
+	return tablehttp.Report[row, query.PurchaseRegisterQuery]{
+		ListExport: purchaseRegisterExport(s),
+		Rows: func(ctx context.Context, q query.PurchaseRegisterQuery) ([]row, error) {
+			// one row past the cap, so a period that does not fit is refused
+			q.After, q.Limit = query.PurchaseRegisterAfter{}, reportperiod.MaxReportRows+1
+			page, err := s.a.Queries.PurchaseRegister.Handle(ctx, q)
+			return page.Items, err
+		},
+		Ref:  func(v row) *tablehttp.Ref { return &tablehttp.Ref{Kind: v.Kind, ID: v.ID} },
+		Fail: func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "purchase register") },
+		Dimensions: []tablehttp.Dimension[row]{
+			{Key: "supplier", Label: "Supplier", IDName: "supplier_id", Value: func(v row) (string, string) { return v.SupplierID, v.SupplierName }},
+			{Key: "document", Label: "Document", Value: func(v row) (string, string) { return v.Kind, documentLabel(v.Kind) }},
+			{Key: "rate", Label: "GST rate", Value: func(v row) (string, string) { return strconv.Itoa(v.RateBps), rateLabel(v.RateBps) }},
+		},
+	}
+}
+
+// purchaseLinesReport is the purchase lines on the report contract v1.
+func purchaseLinesReport(s server) tablehttp.Report[query.PurchaseLineRow, query.PurchaseLinesQuery] {
+	type row = query.PurchaseLineRow
+	return tablehttp.Report[row, query.PurchaseLinesQuery]{
+		ListExport: purchaseLinesExport(s),
+		Rows: func(ctx context.Context, q query.PurchaseLinesQuery) ([]row, error) {
+			q.After, q.Limit = query.PurchaseLinesAfter{}, reportperiod.MaxReportRows+1
+			page, err := s.a.Queries.PurchaseLines.Handle(ctx, q)
+			return page.Items, err
+		},
+		Ref:  func(v row) *tablehttp.Ref { return &tablehttp.Ref{Kind: query.RegisterBill, ID: v.BillID} },
+		Fail: func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "purchase lines") },
+		Dimensions: []tablehttp.Dimension[row]{
+			{Key: "item", Label: "Item", Value: func(v row) (string, string) { return v.Item, v.Item }},
+			{Key: "hsn", Label: "HSN", Value: func(v row) (string, string) { return v.HSN, v.HSN }},
+		},
+	}
+}
+
+func documentLabel(kind string) string {
+	if kind == query.RegisterDebitNote {
+		return "Debit note"
+	}
+	return "Bill"
+}
+
+func rateLabel(bps int) string { return fmt.Sprintf("%g%%", float64(bps)/100) }
 
 func (s server) itcSummary(w http.ResponseWriter, r *http.Request) {
 	q, ok := itcSummaryRequest(w, r)
@@ -395,8 +405,8 @@ func (s server) buildITCSummaryFile(ctx context.Context, format tablehttp.Format
 func reportBuilders(s server) []tablehttp.Builder {
 	p := permission.IdentityPermissions.Reports.GST
 	return []tablehttp.Builder{
-		purchaseRegisterExport(s).Builder(s.exporter),
-		purchaseLinesExport(s).Builder(s.exporter),
+		purchaseRegisterReport(s).Builder(s.exporter),
+		purchaseLinesReport(s).Builder(s.exporter),
 		{Name: itcSummaryExportName, Route: itcSummaryExportRoute, Permissions: []string{p.Export, p.View}, Build: s.buildITCSummaryFile},
 	}
 }
@@ -409,12 +419,12 @@ func (s server) reportRoutes(mux *http.ServeMux, verifier authn.Verifier, stampV
 	gstView := authn.RequirePermission(verifier, stampValidator, gst.View)
 	gstExport := authn.RequirePermission(verifier, stampValidator, gst.Export)
 
-	mux.Handle("GET /api/v1/purchase/reports/purchase-registers", authn.RejectTenantScope(view(http.HandlerFunc(s.purchaseRegister))))
+	mux.Handle("GET /api/v1/purchase/reports/purchase-registers", authn.RejectTenantScope(view(purchaseRegisterReport(s).Screen(s.exporter))))
 	mux.Handle("POST /api/v1/purchase/reports/purchase-registers/export",
-		authn.RejectTenantScope(view(export(purchaseRegisterExport(s).Handler(s.exporter, s.requests)))))
-	mux.Handle("GET /api/v1/purchase/reports/purchase-lines", authn.RejectTenantScope(view(http.HandlerFunc(s.purchaseLines))))
+		authn.RejectTenantScope(view(export(purchaseRegisterReport(s).ExportHandler(s.exporter, s.requests)))))
+	mux.Handle("GET /api/v1/purchase/reports/purchase-lines", authn.RejectTenantScope(view(purchaseLinesReport(s).Screen(s.exporter))))
 	mux.Handle("POST /api/v1/purchase/reports/purchase-lines/export",
-		authn.RejectTenantScope(view(export(purchaseLinesExport(s).Handler(s.exporter, s.requests)))))
+		authn.RejectTenantScope(view(export(purchaseLinesReport(s).ExportHandler(s.exporter, s.requests)))))
 	mux.Handle("GET /api/v1/purchase/reports/itc-summaries", authn.RejectTenantScope(gstView(http.HandlerFunc(s.itcSummary))))
 	mux.Handle("POST /api/v1/purchase/reports/itc-summaries/export",
 		authn.RejectTenantScope(gstView(gstExport(http.HandlerFunc(s.itcSummaryExport)))))

@@ -1,6 +1,7 @@
 package tablehttp
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 )
 
 // The limits of an export (ADR 0092).
@@ -22,6 +24,8 @@ const (
 	MaxExportRows = 100_000
 	// MaxXLSXRows is the most rows an XLSX file holds: it is built whole.
 	MaxXLSXRows = 50_000
+	// MaxPDFRows is the most rows a PDF holds.
+	MaxPDFRows = 2_000
 )
 
 // Format is a file format.
@@ -32,12 +36,15 @@ const (
 	FormatCSV  Format = "csv"
 	FormatXLSX Format = "xlsx"
 	FormatJSON Format = "json"
+	// FormatPDF is a [Report]'s file only.
+	FormatPDF Format = "pdf"
 )
 
 // Exporter is the one acceptor and writer of files (ADR 0094).
 type Exporter struct {
-	log *slog.Logger
-	now func() time.Time
+	log   *slog.Logger
+	now   func() time.Time
+	print Printer
 }
 
 // NewExporter builds an exporter; log hears why an ask failed.
@@ -46,6 +53,16 @@ func NewExporter(log *slog.Logger, now func() time.Time) *Exporter {
 		panic("tablehttp: NewExporter needs a logger and a clock")
 	}
 	return &Exporter{log: log, now: now}
+}
+
+// Printer prints a report as a PDF under the letterhead of the company of ctx.
+type Printer func(ctx context.Context, p reportperiod.Printout) ([]byte, error)
+
+// WithPrinter is a copy of the exporter that can write PDF files.
+func (ex *Exporter) WithPrinter(p Printer) *Exporter {
+	out := *ex
+	out.print = p
+	return &out
 }
 
 // ParseFormat reads the format of a query; a blank one and one not allowed are
@@ -120,4 +137,4 @@ func keepable(v string) bool {
 }
 
 // Now is the composition root's clock, which stamps a report as it does a file.
-func (e *Exporter) Now() time.Time { return e.now() }
+func (ex *Exporter) Now() time.Time { return ex.now() }

@@ -10187,6 +10187,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/sales-registers:
     get:
+      x-list-key: reports.sales-register
       tags: [orders]
       summary: Sales register
       x-required-permissions: [reports.sales.view]
@@ -10202,13 +10203,24 @@ paths:
         - { name: kind, in: query, required: false, schema: { type: string, enum: [invoice, credit_note] }, description: '`credit_note` includes cancellation notes' }
         - { name: place_of_supply, in: query, required: false, schema: { type: string }, description: GST state code }
         - { name: registered, in: query, required: false, schema: { type: boolean }, description: Whether the customer has a GSTIN }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`). Empty values sort last.
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['date:asc', 'date:desc', 'document:asc', 'document:desc', 'number:asc', 'number:desc', 'customer:asc', 'customer:desc', 'gstin:asc', 'gstin:desc', 'place_of_supply:asc', 'place_of_supply:desc', 'seller:asc', 'seller:desc', 'taxable:asc', 'taxable:desc', 'cgst:asc', 'cgst:desc', 'sgst:asc', 'sgst:desc', 'igst:asc', 'igst:desc', 'round_off:asc', 'round_off:desc', 'total:asc', 'total:desc'] }
+            default: 'date:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [customer, seller, place_of_supply, document] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
       responses:
         '200':
           description: The report
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
-        '400': { description: "`invalid_period` or `invalid_filter`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`member_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10221,11 +10233,12 @@ paths:
       summary: Export the sales register
       x-required-permissions: [reports.sales.view, reports.sales.export]
       description: |
-        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
-        query and `format`. Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
+        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -10233,13 +10246,15 @@ paths:
         - { name: kind, in: query, required: false, schema: { type: string, enum: [invoice, credit_note] }, description: '`credit_note` includes cancellation notes' }
         - { name: place_of_supply, in: query, required: false, schema: { type: string }, description: GST state code }
         - { name: registered, in: query, required: false, schema: { type: boolean }, description: Whether the customer has a GSTIN }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [customer, seller, place_of_supply, document] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
       responses:
         '202':
           description: The export is queued
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FileCreated' }
-        '400': { description: "`invalid_period`, `invalid_filter` or `invalid_format`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`member_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -17049,6 +17064,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/purchase-registers:
     get:
+      x-list-key: reports.purchase-register
       tags: [purchase]
       summary: Purchase register
       x-required-permissions: [reports.purchase.view]
@@ -17063,13 +17079,24 @@ paths:
         - { name: kind, in: query, required: false, schema: { type: string, enum: [bill, debit_note] } }
         - { name: itc, in: query, required: false, schema: { type: string, enum: [eligible, ineligible] } }
         - { name: rate_bps, in: query, required: false, schema: { type: integer }, description: A GST slab in basis points; 0 is exempt }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`). Empty values sort last.
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['date:asc', 'date:desc', 'document:asc', 'document:desc', 'number:asc', 'number:desc', 'supplier:asc', 'supplier:desc', 'gstin:asc', 'gstin:desc', 'supplier_state:asc', 'supplier_state:desc', 'invoice_number:asc', 'invoice_number:desc', 'rate:asc', 'rate:desc', 'taxable:asc', 'taxable:desc', 'cgst:asc', 'cgst:desc', 'sgst:asc', 'sgst:desc', 'igst:asc', 'igst:desc', 'tax:asc', 'tax:desc', 'itc_eligible:asc', 'itc_eligible:desc', 'itc:asc', 'itc:desc', 'held:asc', 'held:desc', 'tcs:asc', 'tcs:desc'] }
+            default: 'date:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [supplier, document, rate] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
       responses:
         '200':
           description: The report
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
-        '400': { description: "`invalid_period` or `invalid_filter`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
@@ -17081,24 +17108,27 @@ paths:
       summary: Export the purchase register
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
-        query and `format`. Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
+        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: kind, in: query, required: false, schema: { type: string, enum: [bill, debit_note] } }
         - { name: itc, in: query, required: false, schema: { type: string, enum: [eligible, ineligible] } }
         - { name: rate_bps, in: query, required: false, schema: { type: integer }, description: A GST slab in basis points; 0 is exempt }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [supplier, document, rate] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
       responses:
         '202':
           description: The export is queued
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FileCreated' }
-        '400': { description: "`invalid_period`, `invalid_filter` or `invalid_format`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_long` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
@@ -17106,6 +17136,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/purchase-lines:
     get:
+      x-list-key: reports.purchase-lines
       tags: [purchase]
       summary: Purchase lines (Rule 65)
       x-required-permissions: [reports.purchase.view]
@@ -17119,13 +17150,24 @@ paths:
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: item_kind, in: query, required: false, schema: { type: string, enum: [product, material] } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`). Empty values sort last.
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['date:asc', 'date:desc', 'supplier:asc', 'supplier:desc', 'drug_licence:asc', 'drug_licence:desc', 'invoice_number:asc', 'invoice_number:desc', 'item:asc', 'item:desc', 'hsn:asc', 'hsn:desc', 'batch:asc', 'batch:desc', 'mfg:asc', 'mfg:desc', 'expiry:asc', 'expiry:desc', 'qty:asc', 'qty:desc', 'free_qty:asc', 'free_qty:desc', 'rate:asc', 'rate:desc', 'taxable:asc', 'taxable:desc', 'tax:asc', 'tax:desc'] }
+            default: 'date:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [item, hsn] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
       responses:
         '200':
           description: The report
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
-        '400': { description: "`invalid_period` or `invalid_filter`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
@@ -17137,22 +17179,25 @@ paths:
       summary: Export the purchase lines
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
-        query and `format`. Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
+        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: item_kind, in: query, required: false, schema: { type: string, enum: [product, material] } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [item, hsn] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
       responses:
         '202':
           description: The export is queued
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FileCreated' }
-        '400': { description: "`invalid_period`, `invalid_filter` or `invalid_format`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_long` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
@@ -17991,7 +18036,7 @@ paths:
                 required: [status, format, rows]
                 properties:
                   status: { type: string, enum: [pending, ready, failed] }
-                  format: { type: string, enum: [csv, xlsx, json] }
+                  format: { type: string, enum: [csv, xlsx, json, pdf] }
                   file_name: { type: string, description: Present once ready }
                   rows: { type: integer }
                   ready_at: { type: string, format: date-time }
@@ -19173,7 +19218,7 @@ components:
     ExportFormat:
       type: string
       description: The `format` of an export route. Each route says which it offers; a list offers `csv` and `xlsx`.
-      enum: [csv, xlsx, json]
+      enum: [csv, xlsx, json, pdf]
 
     Gstr1Section:
       type: string
@@ -19199,10 +19244,12 @@ components:
         kind: { type: string, enum: [text, date, money, quantity, rate, flag], description: '`money` is integer paise, `rate` integer basis points, `date` a YYYY-MM-DD string, `flag` a boolean, `quantity` an integer, `text` a string.' }
         total: { type: boolean, description: 'Whether `totals` sums it.' }
         priority: { type: integer, minimum: 1, maximum: 3, description: 'A narrow table keeps 1 longest.' }
+        sortable: { type: boolean, description: 'Whether `sort` takes its key.' }
+        compare: { type: boolean, description: 'Whether a comparison is answered for it.' }
 
     Report:
       type: object
-      description: 'The report envelope v0: every row of the period in one answer (over 5,000 rows is 422 `report_too_large`).'
+      description: 'The report envelope: every row of the period in one answer (over 5,000 rows is 422 `report_too_large`).'
       required: [key, title, period, generated_at, columns, rows, totals, row_count, has_more]
       additionalProperties: false
       properties:
@@ -19230,7 +19277,20 @@ components:
           description: The sum of each column whose `total` is true, keyed by column key.
           additionalProperties: { type: integer, format: int64 }
         row_count: { type: integer, minimum: 0 }
-        has_more: { type: boolean, description: 'Always false in v0.' }
+        has_more: { type: boolean, description: 'Always false.' }
+        dimensions:
+          type: array
+          description: What `group` takes.
+          items: { type: object, required: [key, label], additionalProperties: false, properties: { key: { type: string }, label: { type: string } } }
+        group: { type: string, description: 'The group applied. Each row then has `key` (the group), `ids` (the record to drill into, e.g. `customer_lead_id`; empty for a group that is no record) and the group and summed columns.' }
+        sort: { type: object, required: [key, dir], additionalProperties: false, properties: { key: { type: string }, dir: { type: string, enum: [asc, desc] } } }
+        compare_period:
+          type: object
+          description: The period compared with. Each row then has `compare`, `delta` (current less compared) and `delta_bps` (null when the compared value is 0), keyed by summed column.
+          required: [from, to]
+          additionalProperties: false
+          properties: { from: { type: string, format: date }, to: { type: string, format: date } }
+        compare_totals: { type: object, additionalProperties: { type: integer, format: int64 } }
 
     RowCapProblem:
       description: 'The 422 of a report or an export over its cap: the ErrorResponse problem with the cap.'

@@ -3,17 +3,20 @@ package render
 import (
 	"bytes"
 	"flag"
-	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
-	"github.com/leadkart/leadkart-go/internal/documents/app/query"
-	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
+	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	"github.com/leadkart/leadkart-go/internal/documents/app/query"
+	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -291,4 +294,20 @@ func TestTemplates_SalesGolden(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTemplates_ReportTable(t *testing.T) {
+	t.Parallel()
+	kit, err := New()
+	require.NoError(t, err)
+	page, err := kit.Render("report", query.NewReportData(reportperiod.Printout{
+		Title:   "Sales register",
+		From:    time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		Columns: []reportperiod.PrintColumn{{Label: "Customer"}, {Label: "Value", Number: true}},
+		Rows:    [][]string{{"<Asha>", "5.20"}},
+		Totals:  []string{"Total", "5.20"},
+	}), "")
+	require.NoError(t, err)
+	assert.Contains(t, string(page.Index), "&lt;Asha&gt;")
 }
