@@ -78,8 +78,8 @@ func envelopeTenant(ctx context.Context, payload uuid.UUID) (tenancy.ID, error) 
 // CustomerStandingHandlers are the cqrs handlers of the subscriber.
 func CustomerStandingHandlers(s *CustomerStandingSubscriber) []cqrs.EventHandler {
 	return []cqrs.EventHandler{
-		cqrs.NewEventHandler(HandlerCustomerCloseRequested, s.HandleCloseRequested),
-		cqrs.NewEventHandler(HandlerCustomerReopened, s.HandleConverted),
-		cqrs.NewEventHandler(HandlerCustomerLicencesChanged, s.HandleLicencesChanged),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomerCloseRequested, s.HandleCloseRequested)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomerReopened, s.HandleConverted)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomerLicencesChanged, s.HandleLicencesChanged)),
 	}
 }
