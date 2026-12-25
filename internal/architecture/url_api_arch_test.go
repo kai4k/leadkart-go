@@ -276,6 +276,8 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"catalogue":      true, // the staff catalogue of every lead (marketplace design call 12): a singleton namespace over its leads and tiers, like /lead-wallet
 		"unlist":         true, // the act of taking a catalogue lead off the marketplace (POST …/unlist), a verb-as-resource like /lift
 		"relist":         true, // the act of putting it back (POST …/relist)
+		"merge":          true, // the act of merging a duplicate lead into this one
+		"undo-convert":   true, // the act of taking back a conversion
 
 		// Action / verb endpoints.
 		"audit":             true,

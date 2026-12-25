@@ -61,6 +61,9 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Tim
 	// Losing a lead ends its follow-ups: each pending reminder is cancelled, one per transaction (fix wave I6).
 	crmLostLeadReminders := subscribers.NewLeadLostSubscriber(command.NewCancelLostLeadRemindersHandler(crmReminders, now))
 	// The owner of a lead on its pending reminders (the follow-ups worklist's read model, fix wave 2): re-projected on every owner change.
+	// A merged lead's reminders follow it to the winner; a conversion undo waits for Orders to close the account.
+	crmDepth := subscribers.NewLeadDepthSubscriber(command.NewLeadFollowUps(crmLeads, crmReminders, now), command.NewConversionUndo(crmLeads, now))
+	crmImportedLicences := subscribers.NewImportedLicencesSubscriber(command.NewLeadLicences(crmLeads, adapters.NewLeadLicenceRepository(pool, tx), now))
 	crmReminderLeadOwner := subscribers.NewReminderLeadOwnerSubscriber(adapters.NewReminderLeadOwnerPG(pool, tx))
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
 	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
@@ -68,7 +71,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Tim
 	reminderCustody := adapters.NewReminderCustodyPG(pool, tx)
 	crmMembershipCustody := subscribers.NewMembershipCustodySubscriber(jobs.NewCustodyRefresher(reminderCustody, n.Team))
 
-	return append(append(subscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), subscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
+	return append(subscribers.LeadDepthHandlers(crmDepth, crmImportedLicences), append(append(subscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), subscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
 		append(subscribers.OwnerRelinkHandlers(crmOwnerRelink), append(subscribers.LeadProjectionHandlers(crmLeadProjection),
-			append(subscribers.LeadLostHandlers(crmLostLeadReminders), append(subscribers.ReminderLeadOwnerHandlers(crmReminderLeadOwner), append(subscribers.ImportedLeadStepsHandlers(crmImportedLeadSteps), subscribers.DistributionHandlers(crmRouteRegistered, crmAssignRouted, crmFirstCall)...)...)...)...)...)...)
+			append(subscribers.LeadLostHandlers(crmLostLeadReminders), append(subscribers.ReminderLeadOwnerHandlers(crmReminderLeadOwner), append(subscribers.ImportedLeadStepsHandlers(crmImportedLeadSteps), subscribers.DistributionHandlers(crmRouteRegistered, crmAssignRouted, crmFirstCall)...)...)...)...)...)...)...)
 }

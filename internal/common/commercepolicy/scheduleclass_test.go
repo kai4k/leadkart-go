@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 )
 
 func TestDefault_MarketDefaultsComeFromTheEmbeddedData(t *testing.T) {
@@ -89,5 +90,26 @@ func TestValidate_ClassListRules(t *testing.T) {
 	}
 	if errs := commercepolicy.Validate(mk(many...)); !slices.Contains(errs["drug_schedule.classes"], commercepolicy.CodeTooMany) {
 		t.Errorf("past the cap: %v", errs)
+	}
+}
+
+func TestPrescriptionSchedule_HAndH1BySeededIDOrLabelOnly(t *testing.T) {
+	t.Parallel()
+	got := map[drugschedule.Schedule]int{}
+	for _, c := range commercepolicy.Default().DrugSchedule.Classes {
+		s := commercepolicy.PrescriptionSchedule(c)
+		got[s]++
+		renamed := c
+		renamed.Label = "renamed"
+		if r := commercepolicy.PrescriptionSchedule(renamed); r != s {
+			t.Errorf("rename changed %q: %q -> %q", c.Label, s, r)
+		}
+	}
+	if got[drugschedule.ScheduleH] != 1 || got[drugschedule.ScheduleH1] != 1 {
+		t.Fatalf("shipped classes = %v", got)
+	}
+	own := commercepolicy.ScheduleClass{ID: uuid.NewString(), Label: "Schedule H1"}
+	if commercepolicy.PrescriptionSchedule(own) != drugschedule.ScheduleH1 {
+		t.Fatal("a company's own class is known by its label")
 	}
 }

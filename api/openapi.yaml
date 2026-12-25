@@ -9083,7 +9083,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409': { description: "`customer_not_active` — the customer's company was closed (PBI-26); or the tenant is not active. Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); `missing_field` (see the description); otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -12443,7 +12443,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CreditHoldProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+        '422': { description: "`licence_missing` or `licence_expired` — the order has Schedule H/H1 goods and the customer has no drug licence on record, or only expired ones (PBI-26). Otherwise validation. Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/orders/orders/{orderId}/pack:
     post:
@@ -13153,6 +13153,252 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: "`lead_not_lost`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/leads/{leadId}/contacts:
+    get:
+      tags: [crm]
+      summary: The other contacts of a lead
+      description: "Deactivated ones included. Single-lead access follows the list rule."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadContactsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [crm]
+      summary: Add a contact
+      description: "Needs crm.leads.manage. Single-lead access follows the list rule."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateLeadContactResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: "invalid_body"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/leads/{leadId}/contacts/{contactId}:
+    patch:
+      tags: [crm]
+      summary: Edit a contact (the whole contact is replaced)
+      description: "`contact_not_found` when unknown. Single-lead access follows the list rule."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: "invalid_body"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/leads/{leadId}/contacts/{contactId}/deactivate:
+    post:
+      tags: [crm]
+      summary: Deactivate a contact
+      description: "Contacts are never deleted. Single-lead access follows the list rule."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/crm/leads/{leadId}/licences:
+    get:
+      tags: [crm]
+      summary: The lead's drug licences
+      description: "Inactive ones included. Single-lead access follows the list rule."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadLicencesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [crm]
+      summary: Replace the active drug licences
+      description: "The body is the whole active set; a licence left out is deactivated. Single-lead access follows the list rule."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplaceLeadLicencesRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadLicencesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: "invalid_body"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/leads/{leadId}/duplicates:
+    get:
+      tags: [crm]
+      summary: Possible duplicates of a lead
+      description: "Matches outside the caller's scope are only counted in hidden_matches."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadDuplicatesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/crm/lead-duplicates:
+    get:
+      tags: [crm]
+      summary: Possible duplicates of details not yet saved
+      description: "The check the create form runs. Matches outside the caller's scope are only counted."
+      parameters:
+        - { name: phone, in: query, required: false, schema: { type: string } }
+        - { name: gstin, in: query, required: false, schema: { type: string } }
+        - { name: name, in: query, required: false, schema: { type: string } }
+        - { name: city, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadDuplicatesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/crm/leads/{leadId}/merge:
+    post:
+      tags: [crm]
+      summary: Merge a duplicate into this lead
+      description: "loser_id moves to stage merged (merged_into_id set); its reminders follow the winner. Answers the winner."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MergeLeadRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "Committed, but the lead was not read back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "lead_merged, merge_loser_converted or too_many_merged"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/leads/{leadId}/undo-convert:
+    post:
+      tags: [crm]
+      summary: Ask to undo a conversion
+      description: "Sets conversion_undo pending. Orders closes the customer account or refuses (conversion_undo_failed_reason); the lead then changes stage."
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrmLeadDto' }
+        '204': { description: "Committed, but the lead was not read back (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "lead_not_converted, conversion_too_old or conversion_undo_pending"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -21395,7 +21641,10 @@ components:
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
         source:                      { type: string, enum: [purchased, manual, imported], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), `imported` when a workbook import created it (import_id is set), else `manual` (LB-2)' }
-        stage:                       { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
+        stage:                       { type: string, enum: [new, contacted, interested, negotiation, converted, lost, merged] }
+        merged_into_id:              { type: string, format: uuid, description: 'Of a merged lead.' }
+        conversion_undo:             { type: string, enum: [pending], description: 'Present while an undo waits for Orders.' }
+        conversion_undo_failed_reason: { type: string, description: 'Why the last undo was refused.' }
         temperature:                 { type: string, enum: [hot, warm, cold, dead] }
         contact_name:                { type: string }
         phone_e164:                  { type: [string, 'null'], description: 'BRD §5 — +91 followed by 10 digits. Null only for an imported customer without a phone.' }
@@ -21454,6 +21703,88 @@ components:
         picked from this list, never typed: the sales documents take their place of supply from it. Any
         other value is 422 `state_code_invalid`.
       enum: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '26', '27', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '97']
+
+    LeadContactRequest:
+      type: object
+      required: [name]
+      properties:
+        name:       { type: string }
+        role:       { type: string }
+        phone_e164: { type: string }
+        email:      { type: string }
+
+    LeadContactDto:
+      type: object
+      required: [id, name, active, created_at, updated_at]
+      properties:
+        id:         { type: string, format: uuid }
+        name:       { type: string }
+        role:       { type: string }
+        phone_e164: { type: string }
+        email:      { type: string }
+        active:     { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    LeadContactsResponse:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LeadContactDto' } }
+
+    CreateLeadContactResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    LeadLicenceDto:
+      type: object
+      required: [number, forms, active]
+      properties:
+        number:     { type: string }
+        forms:      { type: array, items: { type: string } }
+        valid_from: { type: string, format: date }
+        valid_to:   { type: string, format: date, description: 'Absent when the expiry is unknown.' }
+        active:     { type: boolean }
+
+    ReplaceLeadLicencesRequest:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LeadLicenceDto' } }
+
+    LeadLicencesResponse:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LeadLicenceDto' } }
+
+    DuplicateLeadDto:
+      type: object
+      required: [id, contact_name, stage, reasons]
+      properties:
+        id:                     { type: string, format: uuid }
+        contact_name:           { type: string }
+        phone_e164:             { type: string }
+        city:                   { type: string }
+        gstin:                  { type: string }
+        stage:                  { type: string }
+        assignee_membership_id: { type: string, format: uuid }
+        reasons:                { type: array, items: { type: string } }
+
+    LeadDuplicatesResponse:
+      type: object
+      required: [items, hidden_matches]
+      properties:
+        items:          { type: array, items: { $ref: '#/components/schemas/DuplicateLeadDto' } }
+        hidden_matches: { type: integer }
+
+    MergeLeadRequest:
+      type: object
+      required: [loser_id]
+      properties:
+        loser_id: { type: string, format: uuid }
 
     CreateLeadRequest:
       type: object
@@ -23687,6 +24018,7 @@ components:
       type: object
       required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
+        licence_warning:  { type: string, enum: [none, expired, expiring_soon, unknown_expiry, missing], description: 'PBI-26: the drug licence standing of the customer, on the single read and every write answer of a quotation with Schedule H/H1 goods; absent otherwise. `missing` and `expired` refuse the order confirm.' }
         subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (PUR-I26: GST by head, see `place_of_supply`)' }
         tax_paise:         { type: integer, format: int64, description: 'cgst + sgst + igst' }
         grand_total_paise: { type: integer, format: int64, description: 'subtotal + tax + round-off' }

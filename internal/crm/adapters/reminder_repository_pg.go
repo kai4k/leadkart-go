@@ -330,6 +330,7 @@ func persistReminderState(ctx context.Context, q *db.Queries, r *reminder.Remind
 	return q.UpdateReminderState(ctx, db.UpdateReminderStateParams{
 		TenantID:                 pgconv.PgUUID(tid),
 		ID:                       pgconv.PgUUID(rid),
+		LeadID:                   uuidParamOpt(r.LeadID().String()),
 		State:                    r.State().String(),
 		SentAt:                   pgconv.PgTimestamp(r.SentAt()),
 		MarkedSentByMembershipID: uuidParamOpt(r.MarkedSentByMembershipID()),

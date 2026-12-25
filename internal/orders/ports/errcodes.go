@@ -42,6 +42,9 @@ const (
 	// errCodeNotPending: the step asked to try again, or the notice asked to dismiss, is not waiting (409).
 	errCodeNotPending          = "not_pending"
 	errCodeValidation          = "validation_failed"
+	errCodeCustomerNotActive   = "customer_not_active"
+	errCodeLicenceMissing      = "licence_missing"
+	errCodeLicenceExpired      = "licence_expired"
 	errCodeCreditNoteInvalid   = "credit_note_invalid"
 	errCodeCreditNoteNotFound  = "credit_note_not_found"
 	errCodeInvalidCreditNoteID = "invalid_credit_note_id"

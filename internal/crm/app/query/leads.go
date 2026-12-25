@@ -71,8 +71,11 @@ type LeadView struct {
 	LostByMembershipID                                                   string
 	LostReason                                                           string
 	LostReasonCode                                                       string
-	CreatedAt                                                            time.Time
-	CreatedByMembershipID                                                string
+	// Channel and Campaign say where the lead came from. MergedIntoID is the lead a merged duplicate went
+	// into; ConversionUndo is "pending" while Orders is asked, and the failed reason why it last refused.
+	Channel, Campaign, MergedIntoID, ConversionUndo, ConversionUndoFailedReason string
+	CreatedAt                                                                   time.Time
+	CreatedByMembershipID                                                       string
 	// ImportID is the workbook import that created the lead (source imported); "" otherwise.
 	ImportID string
 	// MissingFields is the lead's gaps at any stage (completeness field codes: crmlead), in order;
@@ -118,47 +121,52 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		extra["notes"] = p.Extra.Notes
 	}
 	return LeadView{
-		ID:                      l.ID().String(),
-		TenantID:                l.TenantID().String(),
-		Stage:                   l.Stage().String(),
-		Temperature:             l.Temperature().String(),
-		ContactName:             p.ContactName,
-		PhoneE164:               p.PhoneE164,
-		City:                    p.City,
-		District:                p.District,
-		StateCode:               p.StateCode,
-		State:                   stateName(p.StateCode),
-		Pincode:                 p.Pincode,
-		BusinessType:            p.BusinessType.String(),
-		MedicineSystem:          p.MedicineSystem.String(),
-		OrderValue:              p.OrderValue.String(),
-		BuyTimeline:             p.BuyTimeline.String(),
-		HasDrugLicence:          p.HasDrugLicence,
-		HasGst:                  p.HasGst,
-		GstVerified:             p.GstVerified,
-		ProductRanges:           p.ProductRanges,
-		DosageForms:             p.DosageForms,
-		GSTIN:                   p.GSTIN,
-		AddressLine1:            p.AddressLine1,
-		AddressLine2:            p.AddressLine2,
-		DrugLicenceNumbers:      p.DrugLicenceNumbers,
-		ContactPerson:           p.ContactPerson,
-		ExtraProfile:            extra,
-		AssigneeMembershipID:    l.AssigneeMembershipID(),
-		AssignedAt:              l.AssignedAt(),
-		Source:                  l.Source().String(),
-		SourcePurchaseID:        l.SourcePurchaseID(),
-		SourcePlatformLeadID:    l.SourcePlatformLeadID(),
-		ConvertedAt:             l.ConvertedAt(),
-		ConvertedByMembershipID: l.ConvertedByMembershipID(),
-		LostAt:                  l.LostAt(),
-		LostByMembershipID:      l.LostByMembershipID(),
-		LostReason:              l.LostReason(),
-		LostReasonCode:          l.LostReasonCode().String(),
-		CreatedAt:               l.CreatedAt(),
-		CreatedByMembershipID:   l.CreatedByMembershipID(),
-		ImportID:                l.ImportID(),
-		MissingFields:           completeness.Fields(l.MissingFields()),
+		ID:                         l.ID().String(),
+		TenantID:                   l.TenantID().String(),
+		Stage:                      l.Stage().String(),
+		Temperature:                l.Temperature().String(),
+		ContactName:                p.ContactName,
+		PhoneE164:                  p.PhoneE164,
+		City:                       p.City,
+		District:                   p.District,
+		StateCode:                  p.StateCode,
+		State:                      stateName(p.StateCode),
+		Pincode:                    p.Pincode,
+		BusinessType:               p.BusinessType.String(),
+		MedicineSystem:             p.MedicineSystem.String(),
+		OrderValue:                 p.OrderValue.String(),
+		BuyTimeline:                p.BuyTimeline.String(),
+		HasDrugLicence:             p.HasDrugLicence,
+		HasGst:                     p.HasGst,
+		GstVerified:                p.GstVerified,
+		ProductRanges:              p.ProductRanges,
+		DosageForms:                p.DosageForms,
+		GSTIN:                      p.GSTIN,
+		AddressLine1:               p.AddressLine1,
+		AddressLine2:               p.AddressLine2,
+		DrugLicenceNumbers:         p.DrugLicenceNumbers,
+		ContactPerson:              p.ContactPerson,
+		ExtraProfile:               extra,
+		AssigneeMembershipID:       l.AssigneeMembershipID(),
+		AssignedAt:                 l.AssignedAt(),
+		Source:                     l.Source().String(),
+		SourcePurchaseID:           l.SourcePurchaseID(),
+		SourcePlatformLeadID:       l.SourcePlatformLeadID(),
+		ConvertedAt:                l.ConvertedAt(),
+		ConvertedByMembershipID:    l.ConvertedByMembershipID(),
+		LostAt:                     l.LostAt(),
+		LostByMembershipID:         l.LostByMembershipID(),
+		LostReason:                 l.LostReason(),
+		LostReasonCode:             l.LostReasonCode().String(),
+		Channel:                    p.Channel,
+		Campaign:                   p.Campaign,
+		MergedIntoID:               l.MergedInto().String(),
+		ConversionUndo:             conversionUndoOf(l),
+		ConversionUndoFailedReason: l.ConversionUndoFailedReason(),
+		CreatedAt:                  l.CreatedAt(),
+		CreatedByMembershipID:      l.CreatedByMembershipID(),
+		ImportID:                   l.ImportID(),
+		MissingFields:              completeness.Fields(l.MissingFields()),
 
 		ProfileUpdatedAt:             l.ProfileUpdatedAt(),
 		ProfileUpdatedByMembershipID: l.ProfileUpdatedByMembershipID(),
@@ -397,4 +405,11 @@ func (d LeadDays) apply(f *crmlead.ListFilter, offset int, now time.Time) {
 	case FollowUpNone:
 		f.NoFollowUp = true
 	}
+}
+
+func conversionUndoOf(l *crmlead.CrmLead) string {
+	if l.ConversionUndoRequestedAt().IsZero() {
+		return ""
+	}
+	return "pending"
 }

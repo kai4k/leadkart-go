@@ -17,8 +17,8 @@ import (
 // Tenant-scoped via TxScopeTenant (the tenant transaction helper below); RLS filters rows by the app.tenant_id GUC.
 var _ crmlead.OwnerWaits = (*CrmLeadRepository)(nil)
 
-// inTenantTx runs fn on the transaction on ctx, or on one of its own bound to tenantID.
-func (r *CrmLeadRepository) inTenantTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+// runInTx runs fn on the transaction on ctx, or on one of its own bound to tenantID.
+func (r *CrmLeadRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return fn(ctx, tx)
 	}
@@ -36,7 +36,7 @@ func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID
 		return nil, fmt.Errorf("crm lead repo: %w", err)
 	}
 	var out []crmlead.ID
-	err = r.inTenantTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		ids, err := r.q.WithTx(tx).ListCrmLeadIDsByPendingOwners(ctx, db.ListCrmLeadIDsByPendingOwnersParams{
 			TenantID: tid, Mobiles: notNilStrings(keys.Mobiles), Emails: notNilStrings(keys.Emails), RowLimit: int32(min(limit, 1<<30)), //nolint:gosec // clamped below 2^30
 		})
@@ -65,7 +65,7 @@ func (r *CrmLeadRepository) ListPendingOwners(ctx context.Context, tenantID tena
 	if err != nil {
 		return nil, fmt.Errorf("crm lead repo: %w", err)
 	}
-	err = r.inTenantTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListPendingOwnersOfCrmLeads(ctx, db.ListPendingOwnersOfCrmLeadsParams{TenantID: tid, Ids: pids})
 		if err != nil {
 			return fmt.Errorf("crm lead repo: pending owners: %w", err)

@@ -24,13 +24,17 @@ type LeadHistory struct {
 var leadHistoryKeys = []string{"method", "route", "code", "stage", "suppressed"}
 
 // ForLead implements [crmquery.LeadHistoryReader].
-func (h LeadHistory) ForLead(ctx context.Context, tenantID tenancy.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[crmquery.LeadHistoryEvent], error) {
-	record, err := uuid.Parse(id.String())
-	if err != nil {
-		return pagination.Page[crmquery.LeadHistoryEvent]{}, fmt.Errorf("lead history: lead id: %w", err)
+func (h LeadHistory) ForLead(ctx context.Context, tenantID tenancy.ID, ids []crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[crmquery.LeadHistoryEvent], error) {
+	records := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		record, err := uuid.Parse(id.String())
+		if err != nil {
+			return pagination.Page[crmquery.LeadHistoryEvent]{}, fmt.Errorf("lead history: lead id: %w", err)
+		}
+		records[i] = record
 	}
 	page, err := h.Feed.Handle(ctx, identityquery.ListAuditEventsByTenantQuery{
-		TenantID: tenantID, Cursor: cursor, PageSize: pageSize, RecordIDs: []uuid.UUID{record},
+		TenantID: tenantID, Cursor: cursor, PageSize: pageSize, RecordIDs: records,
 	})
 	if err != nil {
 		return pagination.Page[crmquery.LeadHistoryEvent]{}, fmt.Errorf("lead history: %w", err)

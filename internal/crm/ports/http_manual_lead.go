@@ -68,6 +68,7 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 				BusinessType: crmlead.BusinessType(req.BusinessType), MedicineSystem: crmlead.MedicineSystem(req.MedicineSystem),
 				GSTIN: req.GSTIN, AddressLine1: req.AddressLine1, AddressLine2: req.AddressLine2,
 				DrugLicenceNumbers: req.DrugLicenceNumbers, ContactPerson: req.ContactPerson,
+				Channel: req.Channel, Campaign: req.Campaign,
 				Extra: crmlead.ExtraProfile{Email: req.Email, PanNumber: req.PanNumber},
 			},
 			CreatedByMembershipID: c.MembershipID,
@@ -142,6 +143,7 @@ func (q UpdateLeadRequest) patch() crmlead.ProfilePatch {
 		GSTIN: q.GSTIN, AddressLine1: q.AddressLine1, AddressLine2: q.AddressLine2,
 		DrugLicenceNumbers: q.DrugLicenceNumbers, ContactPerson: q.ContactPerson,
 		Email: q.Email, PanNumber: q.PanNumber,
+		Channel: q.Channel, Campaign: q.Campaign,
 	}
 	if q.PhoneE164 != nil {
 		trimmed := strings.TrimSpace(*q.PhoneE164)

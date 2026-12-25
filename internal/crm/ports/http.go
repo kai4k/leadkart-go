@@ -54,6 +54,7 @@ var pincodeRE = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 //	POST   /api/v1/crm/leads/{leadId}/convert      terminal-convert
 //	POST   /api/v1/crm/leads/{leadId}/lose         terminal-lose
 //	POST   /api/v1/crm/leads/{leadId}/reopen       lost back to contacted
+//	…      /api/v1/crm/leads/{leadId}/contacts, /licences, /duplicates, /merge, /undo-convert (http_depth.go)
 //	GET    /api/v1/crm/leads/{leadId}/history      audited writes that named the lead
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
@@ -100,6 +101,16 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/convert", manage(handleConvertLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/lose", manage(handleLoseLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/reopen", manage(handleReopenLead(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/contacts", read(handleGetLeadContacts(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/{leadId}/contacts", manage(handleAddLeadContact(log, a)))
+	mux.Handle("PATCH /api/v1/crm/leads/{leadId}/contacts/{contactId}", manage(handleUpdateLeadContact(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/{leadId}/contacts/{contactId}/deactivate", manage(handleDeactivateLeadContact(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/licences", read(handleGetLeadLicences(log, a)))
+	mux.Handle("PUT /api/v1/crm/leads/{leadId}/licences", manage(handleReplaceLeadLicences(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/duplicates", read(handleLeadDuplicates(log, a)))
+	mux.Handle("GET /api/v1/crm/lead-duplicates", read(handleDetailDuplicates(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/{leadId}/merge", manage(handleMergeLead(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/{leadId}/undo-convert", manage(handleUndoConversion(log, a)))
 
 	// Reminder surface — auto-created reminders (callback / mature_lead)
 	// are minted off the bus / scheduler; manual creation + lifecycle
@@ -602,6 +613,16 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 	case errors.Is(err, command.ErrLeadTerminal):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "")
+	case errors.Is(err, crmlead.ErrMerged):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadMerged, "")
+	case errors.Is(err, crmlead.ErrMergeLoserConverted):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeMergeLoserConverted, "a converted lead cannot be merged away; merge the other lead into it")
+	case errors.Is(err, crmlead.ErrNotConverted):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadNotConverted, "")
+	case errors.Is(err, crmlead.ErrConversionTooOld):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeConversionTooOld, "a conversion can be undone for 7 days")
+	case errors.Is(err, crmlead.ErrConversionUndoPending):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeConversionUndoPending, "")
 	case errors.Is(err, command.ErrLeadNotLost):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadNotLost, "")
 	case errors.Is(err, textlimit.ErrInvalid):
@@ -631,48 +652,53 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		phone = &v.PhoneE164
 	}
 	return LeadDto{
-		ID:                      v.ID,
-		TenantID:                v.TenantID,
-		Stage:                   v.Stage,
-		Temperature:             v.Temperature,
-		ContactName:             v.ContactName,
-		PhoneE164:               phone,
-		City:                    v.City,
-		District:                v.District,
-		StateCode:               v.StateCode,
-		State:                   v.State,
-		Pincode:                 v.Pincode,
-		BusinessType:            v.BusinessType,
-		MedicineSystem:          v.MedicineSystem,
-		OrderValue:              v.OrderValue,
-		BuyTimeline:             v.BuyTimeline,
-		HasDrugLicence:          v.HasDrugLicence,
-		HasGst:                  v.HasGst,
-		GstVerified:             v.GstVerified,
-		ProductRanges:           v.ProductRanges,
-		DosageForms:             v.DosageForms,
-		GSTIN:                   v.GSTIN,
-		AddressLine1:            v.AddressLine1,
-		AddressLine2:            v.AddressLine2,
-		DrugLicenceNumbers:      v.DrugLicenceNumbers,
-		ContactPerson:           v.ContactPerson,
-		Email:                   extraText(v.ExtraProfile, "email"),
-		PanNumber:               extraText(v.ExtraProfile, "pan_number"),
-		ExtraProfile:            v.ExtraProfile,
-		AssigneeMembershipID:    v.AssigneeMembershipID,
-		AssignedAt:              v.AssignedAt,
-		Source:                  v.Source,
-		SourcePurchaseID:        v.SourcePurchaseID,
-		SourcePlatformLeadID:    v.SourcePlatformLeadID,
-		ImportID:                v.ImportID,
-		ConvertedAt:             v.ConvertedAt,
-		ConvertedByMembershipID: v.ConvertedByMembershipID,
-		LostAt:                  v.LostAt,
-		LostByMembershipID:      v.LostByMembershipID,
-		LostReason:              v.LostReason,
-		LostReasonCode:          v.LostReasonCode,
-		CreatedAt:               v.CreatedAt,
-		CreatedByMembershipID:   v.CreatedByMembershipID,
+		ID:                         v.ID,
+		TenantID:                   v.TenantID,
+		Stage:                      v.Stage,
+		Temperature:                v.Temperature,
+		ContactName:                v.ContactName,
+		PhoneE164:                  phone,
+		City:                       v.City,
+		District:                   v.District,
+		StateCode:                  v.StateCode,
+		State:                      v.State,
+		Pincode:                    v.Pincode,
+		BusinessType:               v.BusinessType,
+		MedicineSystem:             v.MedicineSystem,
+		OrderValue:                 v.OrderValue,
+		BuyTimeline:                v.BuyTimeline,
+		HasDrugLicence:             v.HasDrugLicence,
+		HasGst:                     v.HasGst,
+		GstVerified:                v.GstVerified,
+		ProductRanges:              v.ProductRanges,
+		DosageForms:                v.DosageForms,
+		GSTIN:                      v.GSTIN,
+		AddressLine1:               v.AddressLine1,
+		AddressLine2:               v.AddressLine2,
+		DrugLicenceNumbers:         v.DrugLicenceNumbers,
+		ContactPerson:              v.ContactPerson,
+		Email:                      extraText(v.ExtraProfile, "email"),
+		PanNumber:                  extraText(v.ExtraProfile, "pan_number"),
+		ExtraProfile:               v.ExtraProfile,
+		AssigneeMembershipID:       v.AssigneeMembershipID,
+		AssignedAt:                 v.AssignedAt,
+		Source:                     v.Source,
+		SourcePurchaseID:           v.SourcePurchaseID,
+		SourcePlatformLeadID:       v.SourcePlatformLeadID,
+		ImportID:                   v.ImportID,
+		ConvertedAt:                v.ConvertedAt,
+		ConvertedByMembershipID:    v.ConvertedByMembershipID,
+		LostAt:                     v.LostAt,
+		LostByMembershipID:         v.LostByMembershipID,
+		LostReason:                 v.LostReason,
+		LostReasonCode:             v.LostReasonCode,
+		Channel:                    v.Channel,
+		Campaign:                   v.Campaign,
+		MergedIntoID:               v.MergedIntoID,
+		ConversionUndo:             v.ConversionUndo,
+		ConversionUndoFailedReason: v.ConversionUndoFailedReason,
+		CreatedAt:                  v.CreatedAt,
+		CreatedByMembershipID:      v.CreatedByMembershipID,
 
 		LastContactedAt: v.LastContactedAt, NextFollowUpAt: v.NextFollowUpAt,
 		ProfileUpdatedAt:             v.ProfileUpdatedAt,

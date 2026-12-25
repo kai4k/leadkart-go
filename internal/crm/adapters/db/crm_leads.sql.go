@@ -38,6 +38,7 @@ SELECT stage, count(*)::bigint AS leads
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id = $2
+  AND  stage <> 'merged'
 GROUP  BY stage
 `
 
@@ -159,7 +160,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -224,6 +226,13 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.ImportKind,
 		&i.ImportedAssigneeMembershipID,
 		&i.LostReasonCode,
+		&i.Channel,
+		&i.Campaign,
+		&i.MergedIntoID,
+		&i.MergedAt,
+		&i.ConvertedFromStage,
+		&i.ConversionUndoRequestedAt,
+		&i.ConversionUndoFailedReason,
 	)
 	return i, err
 }
@@ -243,7 +252,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -311,6 +321,13 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.ImportKind,
 		&i.ImportedAssigneeMembershipID,
 		&i.LostReasonCode,
+		&i.Channel,
+		&i.Campaign,
+		&i.MergedIntoID,
+		&i.MergedAt,
+		&i.ConvertedFromStage,
+		&i.ConversionUndoRequestedAt,
+		&i.ConversionUndoFailedReason,
 	)
 	return i, err
 }
@@ -330,7 +347,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -398,6 +416,13 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.ImportKind,
 		&i.ImportedAssigneeMembershipID,
 		&i.LostReasonCode,
+		&i.Channel,
+		&i.Campaign,
+		&i.MergedIntoID,
+		&i.MergedAt,
+		&i.ConvertedFromStage,
+		&i.ConversionUndoRequestedAt,
+		&i.ConversionUndoFailedReason,
 	)
 	return i, err
 }
@@ -510,7 +535,7 @@ INSERT INTO crm.crm_leads (
     lost_at, lost_by_membership_id, lost_reason, lost_reason_code,
     created_at, created_by_membership_id,
     assignment_version,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind, channel, campaign
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -524,7 +549,7 @@ INSERT INTO crm.crm_leads (
     $30, $31,
     $32,
     $33, $34, $35, $36, $37, $38, $39, $40, $41,
-    $42
+    $42, $43, $44
 )
 `
 
@@ -571,6 +596,8 @@ type InsertCrmLeadParams struct {
 	OperatorPersonID        pgtype.UUID
 	SourceKey               *string
 	ImportKind              *string
+	Channel                 string
+	Campaign                string
 }
 
 // CrmLead queries — crm.crm_leads is RLS+FORCE per ADR 0006 +
@@ -634,6 +661,8 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 		arg.OperatorPersonID,
 		arg.SourceKey,
 		arg.ImportKind,
+		arg.Channel,
+		arg.Campaign,
 	)
 	return err
 }
@@ -863,6 +892,7 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id = ANY($2::uuid[])
+  AND  stage <> 'merged'
 `
 
 type ListCrmLeadIDsAssignedToParams struct {
@@ -993,7 +1023,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  id = ANY($2::uuid[])
@@ -1071,6 +1102,13 @@ func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsPa
 			&i.ImportKind,
 			&i.ImportedAssigneeMembershipID,
 			&i.LostReasonCode,
+			&i.Channel,
+			&i.Campaign,
+			&i.MergedIntoID,
+			&i.MergedAt,
+			&i.ConvertedFromStage,
+			&i.ConversionUndoRequestedAt,
+			&i.ConversionUndoFailedReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1083,7 +1121,7 @@ func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsPa
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id, l.lost_reason_code
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id, l.lost_reason_code, l.channel, l.campaign, l.merged_into_id, l.merged_at, l.converted_from_stage, l.conversion_undo_requested_at, l.conversion_undo_failed_reason
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (
     SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
@@ -1100,7 +1138,8 @@ CROSS  JOIN LATERAL (
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -1185,6 +1224,100 @@ func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsFor
 			&i.ImportKind,
 			&i.ImportedAssigneeMembershipID,
 			&i.LostReasonCode,
+			&i.Channel,
+			&i.Campaign,
+			&i.MergedIntoID,
+			&i.MergedAt,
+			&i.ConvertedFromStage,
+			&i.ConversionUndoRequestedAt,
+			&i.ConversionUndoFailedReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDuplicateCandidates = `-- name: ListDuplicateCandidates :many
+WITH matches AS (
+    SELECT c.id, 'phone'::text AS reason FROM crm.crm_leads c
+     WHERE c.tenant_id = $1::uuid AND $3::text <> '' AND c.phone_key = $3::text
+    UNION
+    SELECT p.lead_id, 'phone'::text FROM crm.lead_contacts p
+     WHERE p.tenant_id = $1::uuid AND $3::text <> '' AND p.active AND p.phone_key <> '' AND p.phone_key = $3::text
+    UNION
+    SELECT g.id, 'gstin'::text FROM crm.crm_leads g
+     WHERE g.tenant_id = $1::uuid AND $4::text <> '' AND g.gstin_key = $4::text
+    UNION
+    SELECT n.id, 'name_and_city'::text FROM crm.crm_leads n
+     WHERE n.tenant_id = $1::uuid AND $5::text <> '' AND $6::text <> ''
+       AND n.contact_name_key >= $5::text AND n.contact_name_key < $7::text
+       AND n.city_key = $6::text
+)
+SELECT l.id, l.contact_name, l.phone_e164, l.city, l.gstin, l.stage, l.assignee_membership_id,
+       array_agg(DISTINCT m.reason ORDER BY m.reason)::text[] AS reasons
+FROM   matches m
+JOIN   crm.crm_leads l ON l.tenant_id = $1::uuid AND l.id = m.id
+WHERE  l.stage <> 'merged' AND l.id <> $2::uuid
+GROUP  BY l.id, l.tenant_id
+ORDER  BY count(*) DESC, l.id DESC
+LIMIT  50
+`
+
+type ListDuplicateCandidatesParams struct {
+	TenantID pgtype.UUID
+	Exclude  pgtype.UUID
+	PhoneKey string
+	GstinKey string
+	NameFrom string
+	CityKey  string
+	NameTo   string
+}
+
+type ListDuplicateCandidatesRow struct {
+	ID                   pgtype.UUID
+	ContactName          string
+	PhoneE164            *string
+	City                 string
+	Gstin                *string
+	Stage                string
+	AssigneeMembershipID pgtype.UUID
+	Reasons              []string
+}
+
+// The leads that may be the same customer as the given details: the phone of the lead or of one of its contacts,
+// the GSTIN, or a name starting alike in the same city. Every branch walks its own (tenant_id, key) index; an empty
+// key matches nothing. Merged leads are not offered again. name_from/name_to bound the name prefix.
+func (q *Queries) ListDuplicateCandidates(ctx context.Context, arg ListDuplicateCandidatesParams) ([]ListDuplicateCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listDuplicateCandidates,
+		arg.TenantID,
+		arg.Exclude,
+		arg.PhoneKey,
+		arg.GstinKey,
+		arg.NameFrom,
+		arg.CityKey,
+		arg.NameTo,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDuplicateCandidatesRow
+	for rows.Next() {
+		var i ListDuplicateCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.Gstin,
+			&i.Stage,
+			&i.AssigneeMembershipID,
+			&i.Reasons,
 		); err != nil {
 			return nil, err
 		}
@@ -1314,6 +1447,36 @@ func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContact
 	return items, nil
 }
 
+const listLeadIDsMergedInto = `-- name: ListLeadIDsMergedInto :many
+SELECT id FROM crm.crm_leads WHERE tenant_id = $1 AND merged_into_id = $2::uuid ORDER BY id
+`
+
+type ListLeadIDsMergedIntoParams struct {
+	TenantID pgtype.UUID
+	Winner   pgtype.UUID
+}
+
+// The duplicates a lead absorbed (idx_crm_leads_merged_into).
+func (q *Queries) ListLeadIDsMergedInto(ctx context.Context, arg ListLeadIDsMergedIntoParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listLeadIDsMergedInto, arg.TenantID, arg.Winner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLeadsHoldingPhones = `-- name: ListLeadsHoldingPhones :many
 SELECT DISTINCT ON (phone_e164) phone_e164::text AS phone, id
 FROM   crm.crm_leads
@@ -1360,7 +1523,8 @@ FROM   unnest($1::uuid[]) AS m(id)
 WHERE  EXISTS (
     SELECT 1 FROM crm.crm_leads l
     WHERE  l.tenant_id = $2
-      AND  l.assignee_membership_id = m.id)
+      AND  l.assignee_membership_id = m.id
+      AND  l.stage <> 'merged')
 `
 
 type ListMembersHoldingLeadsParams struct {
@@ -1473,6 +1637,7 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  gstin_key = $2::text
+  AND  stage <> 'merged'
 ORDER  BY id
 LIMIT  $3::int
 `
@@ -1511,6 +1676,7 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  gstin_key = $2::text
   AND  assignee_membership_id = ANY($3::uuid[])
+  AND  stage <> 'merged'
 ORDER  BY id
 LIMIT  $4::int
 `
@@ -1555,6 +1721,7 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  contact_name_key >= lower($2::text)
   AND  contact_name_key <  (lower($2::text) || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY contact_name_key, id
 LIMIT  $3::int
 `
@@ -1601,6 +1768,7 @@ CROSS  JOIN LATERAL (SELECT ld.id
                        AND  ld.assignee_membership_id = m.id
                        AND  ld.contact_name_key >= lower($3::text)
                        AND  ld.contact_name_key <  (lower($3::text) || chr(1114111))
+                       AND  ld.stage <> 'merged'
                      ORDER  BY ld.contact_name_key
                      LIMIT  $4::int) l
 LIMIT  $4::int
@@ -1656,6 +1824,7 @@ WHERE  tenant_id = $1::uuid
   AND  assignee_membership_id IS NULL
   AND  contact_name_key >= lower($2::text)
   AND  contact_name_key <  (lower($2::text) || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY contact_name_key, id
 LIMIT  $3::int
 `
@@ -1695,6 +1864,7 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  phone_key >= $2::text
   AND  phone_key <  ($2::text || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY phone_key, id
 LIMIT  $3::int
 `
@@ -1738,6 +1908,7 @@ CROSS  JOIN LATERAL (SELECT ld.id
                        AND  ld.assignee_membership_id = m.id
                        AND  ld.phone_key >= $3::text
                        AND  ld.phone_key <  ($3::text || chr(1114111))
+                       AND  ld.stage <> 'merged'
                      ORDER  BY ld.phone_key
                      LIMIT  $4::int) l
 LIMIT  $4::int
@@ -1785,6 +1956,7 @@ WHERE  tenant_id = $1::uuid
   AND  assignee_membership_id IS NULL
   AND  phone_key >= $2::text
   AND  phone_key <  ($2::text || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY phone_key, id
 LIMIT  $3::int
 `
@@ -1849,6 +2021,13 @@ SET    stage                      = $2,
        lost_by_membership_id      = $9,
        lost_reason                = $10,
        lost_reason_code           = $37,
+       channel                    = $38,
+       campaign                   = $39,
+       merged_into_id             = $40,
+       merged_at                  = $41,
+       converted_from_stage       = $42,
+       conversion_undo_requested_at  = $43,
+       conversion_undo_failed_reason = $44,
        extra_profile              = $11,
        contact_name               = $12,
        phone_e164                 = $13,
@@ -1916,6 +2095,13 @@ type UpdateCrmLeadParams struct {
 	PendingOwnerMobile           *string
 	PendingOwnerEmail            *string
 	LostReasonCode               string
+	Channel                      string
+	Campaign                     string
+	MergedIntoID                 pgtype.UUID
+	MergedAt                     pgtype.Timestamptz
+	ConvertedFromStage           string
+	ConversionUndoRequestedAt    pgtype.Timestamptz
+	ConversionUndoFailedReason   string
 }
 
 // Persists the mutable CrmLead state. tenant_id + source_* + created_at
@@ -1960,6 +2146,13 @@ func (q *Queries) UpdateCrmLead(ctx context.Context, arg UpdateCrmLeadParams) er
 		arg.PendingOwnerMobile,
 		arg.PendingOwnerEmail,
 		arg.LostReasonCode,
+		arg.Channel,
+		arg.Campaign,
+		arg.MergedIntoID,
+		arg.MergedAt,
+		arg.ConvertedFromStage,
+		arg.ConversionUndoRequestedAt,
+		arg.ConversionUndoFailedReason,
 	)
 	return err
 }

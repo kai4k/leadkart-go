@@ -22,6 +22,7 @@ const MaxCustomerMatches = 2000
 
 // settings is what an Option configures on a query handler.
 type settings struct {
+	warner licenceWarner
 	scopedListLog
 	customers LeadDirectory
 	policy    PolicyReader

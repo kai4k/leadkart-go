@@ -25,16 +25,21 @@ WHERE  id = $1;
 -- One keyset page of a lead's call log, newest first on (logged_at, id) per ADR 0038 (LIMIT is
 -- page_size + 1: peek one extra). The explicit tenant_id is what lets the (tenant_id, lead_id, ...) index
 -- serve the read: the RLS policy is an OR with is_platform(), which never becomes an index condition.
-SELECT id, tenant_id, lead_id, outcome, notes,
-       logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at,
-       import_id, source_key, by_name
-FROM   crm.call_logs
-WHERE  tenant_id = $1
-  AND  lead_id = $2
-  AND  (sqlc.narg('cursor_logged_at')::timestamptz IS NULL OR
-        (logged_at, id) < (sqlc.narg('cursor_logged_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY logged_at DESC, id DESC
+-- The lead and the leads merged into it (at most 19) each give one index-ordered page; the outer sort
+-- therefore sees at most 20 pages, however long the histories are.
+SELECT c.id, c.tenant_id, c.lead_id, c.outcome, c.notes, c.logged_by_membership_id, c.logged_at, c.created_at, c.callback_window_start_at, c.callback_window_end_at, c.import_id, c.source_key, c.by_name
+FROM   unnest(ARRAY(SELECT m.id FROM crm.crm_leads m WHERE m.tenant_id = $1 AND m.merged_into_id = sqlc.arg('lead_id')::uuid LIMIT 19) || sqlc.arg('lead_id')::uuid) AS ids(id)
+CROSS  JOIN LATERAL (
+    SELECT id, tenant_id, lead_id, outcome, notes, logged_by_membership_id, logged_at, created_at, callback_window_start_at, callback_window_end_at, import_id, source_key, by_name
+    FROM   crm.call_logs t
+    WHERE  t.tenant_id = $1
+      AND  t.lead_id = ids.id
+      AND  (sqlc.narg('cursor_logged_at')::timestamptz IS NULL OR
+            (t.logged_at, t.id) < (sqlc.narg('cursor_logged_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+    ORDER  BY t.logged_at DESC, t.id DESC
+    LIMIT  sqlc.arg('page_size')::int
+) c
+ORDER  BY c.logged_at DESC, c.id DESC
 LIMIT  sqlc.arg('page_size')::int;
 
 -- name: InsertImportedCallLogs :exec

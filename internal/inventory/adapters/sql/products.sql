@@ -360,10 +360,10 @@ SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_pai
        (b.sellable > 0 AND b.mrp_paise IS NULL)::boolean AS mrp_missing,
        COALESCE(left(b.no_mrp_batch, 36), '')::text AS no_mrp_batch_id,
        COALESCE(substr(b.no_mrp_batch, 37), '')::text AS no_mrp_batch_number,
-       p.hsn_code
+       p.hsn_code, p.drug_schedule_class_id
 FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
 CROSS  JOIN LATERAL (
-           SELECT pr.id, pr.tenant_id, pr.sku, pr.name, pr.is_active, pr.gst_rate_bps, pr.default_sale_rate_paise, pr.hsn_code
+           SELECT pr.id, pr.tenant_id, pr.sku, pr.name, pr.is_active, pr.gst_rate_bps, pr.default_sale_rate_paise, pr.hsn_code, pr.drug_schedule_class_id
            FROM   inventory.products pr
            WHERE  pr.id = x.id
            LIMIT  1

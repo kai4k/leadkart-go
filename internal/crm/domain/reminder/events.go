@@ -58,6 +58,7 @@ type ReassignedEvent struct {
 	ReminderID               ID
 	TenantID                 tenancy.ID
 	LeadID                   crmlead.ID
+	FromLeadID               crmlead.ID // set when a merge moved the reminder from another lead
 	PreviousAssignee         string
 	NewAssignee              string
 	ReassignedByMembershipID string // empty when platform staff made the move

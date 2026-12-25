@@ -216,3 +216,112 @@ var (
 	_ = register(CrmLeadLostV1{})
 	_ = register(CrmLeadReopenedV1{})
 )
+
+// CrmLeadsMergedV1 — a duplicate lead was merged into another; the loser is kept, marked merged.
+//
+// Wire alias: `crm.leads_merged.v1`.
+type CrmLeadsMergedV1 struct {
+	WinnerID             uuid.UUID `json:"winner_id"`
+	LoserID              uuid.UUID `json:"loser_id"`
+	TenantIDClaim        uuid.UUID `json:"tenant_id"`
+	MergedByMembershipID uuid.UUID `json:"by"`
+	OccurredAtUTC        time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmLeadsMergedV1) Topic() string { return "crm.leads_merged.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmLeadsMergedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmLeadsMergedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CrmLeadsMergedV1{}
+	_              = register(CrmLeadsMergedV1{})
+)
+
+// CrmLeadConversionUndoRequestedV1 — a member asked to undo a conversion; Orders answers with a close or a refusal.
+//
+// Wire alias: `crm.lead_conversion_undo_requested.v1`.
+type CrmLeadConversionUndoRequestedV1 struct {
+	LeadID                  uuid.UUID `json:"lead_id"`
+	TenantIDClaim           uuid.UUID `json:"tenant_id"`
+	RequestedByMembershipID uuid.UUID `json:"by"`
+	OccurredAtUTC           time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmLeadConversionUndoRequestedV1) Topic() string {
+	return "crm.lead_conversion_undo_requested.v1"
+}
+
+// OccurredAt returns the domain timestamp.
+func (e CrmLeadConversionUndoRequestedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmLeadConversionUndoRequestedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CrmLeadConversionUndoRequestedV1{}
+	_              = register(CrmLeadConversionUndoRequestedV1{})
+)
+
+// CrmLeadConversionUndoneV1 — the conversion was undone: the lead is back in its earlier stage.
+//
+// Wire alias: `crm.lead_conversion_undone.v1`.
+type CrmLeadConversionUndoneV1 struct {
+	LeadID               uuid.UUID `json:"lead_id"`
+	TenantIDClaim        uuid.UUID `json:"tenant_id"`
+	ToStage              string    `json:"to_stage"`
+	UndoneByMembershipID uuid.UUID `json:"by"`
+	OccurredAtUTC        time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmLeadConversionUndoneV1) Topic() string { return "crm.lead_conversion_undone.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmLeadConversionUndoneV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmLeadConversionUndoneV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CrmLeadConversionUndoneV1{}
+	_              = register(CrmLeadConversionUndoneV1{})
+)
+
+// LeadLicence is one licence in [CrmLeadLicencesChangedV1]; a date is YYYY-MM-DD, empty when not known.
+type LeadLicence struct {
+	Number    string   `json:"number"`
+	Forms     []string `json:"forms"`
+	ValidFrom string   `json:"valid_from,omitzero"`
+	ValidTo   string   `json:"valid_to,omitzero"`
+	Active    bool     `json:"active"`
+}
+
+// CrmLeadLicencesChangedV1 — a lead's drug licences changed; the event carries the whole set, so the newest one wins.
+//
+// Wire alias: `crm.lead_licences_changed.v1`.
+type CrmLeadLicencesChangedV1 struct {
+	LeadID        uuid.UUID     `json:"lead_id"`
+	TenantIDClaim uuid.UUID     `json:"tenant_id"`
+	Licences      []LeadLicence `json:"licences"`
+	OccurredAtUTC time.Time     `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmLeadLicencesChangedV1) Topic() string { return "crm.lead_licences_changed.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmLeadLicencesChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmLeadLicencesChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CrmLeadLicencesChangedV1{}
+	_              = register(CrmLeadLicencesChangedV1{})
+)

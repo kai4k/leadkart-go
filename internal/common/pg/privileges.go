@@ -47,6 +47,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900031_inventory_stock_counts_grants.sql",
 	"20261231900203_platform_tenant_customer_phones.sql",
 	"20261231900301_people_sign_ins_kept.sql",
+	"20261231900402_crm_lead_contacts_licences_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -187,6 +188,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"platform.lead_discount_rule":  {"SELECT", "INSERT", "UPDATE"},
 		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
 		"crm.lead_notes": {"SELECT", "INSERT"},
+		// A lead's contacts and licences are deactivated, never deleted (PBI-26).
+		"crm.lead_contacts": {"SELECT", "INSERT", "UPDATE"},
+		"crm.lead_licences": {"SELECT", "INSERT", "UPDATE"},
 		// A purchase attached to the lead that held its number is written once (marketplace 13c).
 		"crm.lead_purchase_links": {"SELECT", "INSERT"},
 		// A bulk contact upload is its import log and its one approval: never deleted (marketplace 11).

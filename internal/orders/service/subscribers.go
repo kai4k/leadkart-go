@@ -65,6 +65,8 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 	// companysettings.policy_changed.v1 -> Orders' replica of the company commerce
 	// policy (ADR 0070): stored only when the version is newer, so replay is harmless.
 	ordersPolicyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	ordersStandingSub := orderssubscribers.NewCustomerStandingSubscriber(orderscommand.NewCustomerStanding(
+		tx, ordersadapters.NewCustomerStandingRepository(pool, tx), ordersadapters.NewOutboxEnqueuer(), now))
 	ordersPolicyChangedSub := orderssubscribers.NewPolicyChangedSubscriber(
 		orderscommand.NewApplyPolicyHandler(tx, ordersPolicyReplica))
 
@@ -117,6 +119,7 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 		orderscommand.NewReleaseEarmarkHandler(tx, ordersAccounts, ordersOrderRepo, ordersReceipts, now))
 
 	handlers := orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub)
+	handlers = append(handlers, orderssubscribers.CustomerStandingHandlers(ordersStandingSub)...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...)
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...)
 	handlers = append(handlers, orderssubscribers.InvoiceReceivableHandlers(ordersInvoiceReceivableSub)...)

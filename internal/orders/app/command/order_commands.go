@@ -4,18 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customerlicence"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -63,6 +66,8 @@ type ConfirmOrderHandler struct {
 	now        func() time.Time
 	// newRequestID mints the reservation request a confirm asks Inventory to reserve the order's stock under.
 	newRequestID func() string
+	standing     CustomerStandingReader
+	policy       PolicyReader
 }
 
 // HeldTokenReader answers the money an order holds as its token: the sum of its held token receipts (the token saga).
@@ -157,7 +162,33 @@ func (h ConfirmOrderHandler) judge(ctx context.Context, cmd ConfirmOrderCommand,
 		return nil, ErrCreditOverrideDenied
 	}
 	in.Waive = short
+	if err := h.checkLicences(ctx, cmd.TenantID, o, in.Now); err != nil {
+		return nil, err
+	}
 	return h.creditGate(ctx, cmd, o, short, in.Now)
+}
+
+// WithLicenceGate makes a confirm refuse a prescription-schedule line for a customer without a usable drug licence.
+func (h ConfirmOrderHandler) WithLicenceGate(standing CustomerStandingReader, policy PolicyReader) ConfirmOrderHandler {
+	h.standing, h.policy = standing, policy
+	return h
+}
+
+func (h ConfirmOrderHandler) checkLicences(ctx context.Context, tenantID tenancy.ID, o *order.Order, now time.Time) error {
+	if h.standing == nil || !slices.ContainsFunc(o.ConfirmedItems(), func(it quotation.LineItem) bool {
+		return customerlicence.Required(it.Schedule)
+	}) {
+		return nil
+	}
+	p, err := h.policy.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("read the business day: %w", err)
+	}
+	licences, err := h.standing.Licences(ctx, tenantID, o.CustomerLeadID().String())
+	if err != nil {
+		return fmt.Errorf("read customer licences: %w", err)
+	}
+	return customerlicence.Check(licences, expiry.BusinessDay(now, p.Policy.Expiry.BusinessDayUTCOffsetMinutes))
 }
 
 // creditGate resolves the order's credit terms, judges the customer's credit and records the terms

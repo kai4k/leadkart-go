@@ -169,6 +169,9 @@ type Profile struct {
 	// ContactPerson is the person to speak to; ContactName is the customer's (the lead's) name.
 	ContactPerson string
 
+	// Channel is how the lead reached the company ("" = not recorded); Campaign is a free label.
+	Channel, Campaign string
+
 	Extra ExtraProfile // non-filterable supplementary fields (DB JSONB)
 }
 
@@ -231,6 +234,12 @@ type CrmLead struct {
 	lostByMembershipID      string
 	lostReason              string
 	lostReasonCode          LostReasonCode
+
+	mergedInto                 ID
+	mergedAt                   time.Time
+	convertedFrom              Stage
+	conversionUndoRequestedAt  time.Time
+	conversionUndoFailedReason string
 
 	createdAt             time.Time
 	createdByMembershipID string // empty for subscriber-created leads and for LeadKart staff imports
@@ -451,11 +460,17 @@ type Snapshot struct {
 	LostByMembershipID      string
 	LostReason              string
 	LostReasonCode          LostReasonCode
-	CreatedAt               time.Time
-	CreatedByMembershipID   string
-	Origin                  *bulkimport.Origin
-	OperatorPersonID        uuid.UUID
-	PendingOwner            OwnerKeys
+
+	MergedInto                 ID
+	MergedAt                   time.Time
+	ConvertedFrom              Stage
+	ConversionUndoRequestedAt  time.Time
+	ConversionUndoFailedReason string
+	CreatedAt                  time.Time
+	CreatedByMembershipID      string
+	Origin                     *bulkimport.Origin
+	OperatorPersonID           uuid.UUID
+	PendingOwner               OwnerKeys
 
 	ProfileUpdatedAt             time.Time
 	ProfileUpdatedByMembershipID string
@@ -482,11 +497,17 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		lostByMembershipID:      s.LostByMembershipID,
 		lostReason:              s.LostReason,
 		lostReasonCode:          s.LostReasonCode,
-		createdAt:               s.CreatedAt,
-		createdByMembershipID:   s.CreatedByMembershipID,
-		origin:                  s.Origin,
-		operatorPersonID:        s.OperatorPersonID,
-		pendingOwner:            s.PendingOwner,
+
+		mergedInto:                 s.MergedInto,
+		mergedAt:                   s.MergedAt,
+		convertedFrom:              s.ConvertedFrom,
+		conversionUndoRequestedAt:  s.ConversionUndoRequestedAt,
+		conversionUndoFailedReason: s.ConversionUndoFailedReason,
+		createdAt:                  s.CreatedAt,
+		createdByMembershipID:      s.CreatedByMembershipID,
+		origin:                     s.Origin,
+		operatorPersonID:           s.OperatorPersonID,
+		pendingOwner:               s.PendingOwner,
 
 		profileUpdatedAt:             s.ProfileUpdatedAt,
 		profileUpdatedByMembershipID: s.ProfileUpdatedByMembershipID,
@@ -772,7 +793,9 @@ func (l *CrmLead) ConvertInBatch(convertedBy, batchID string, now time.Time) err
 	if now.IsZero() {
 		return fmt.Errorf("%w: now required", ErrInvalid)
 	}
+	l.convertedFrom = l.stage
 	l.stage = StageConverted
+	l.conversionUndoFailedReason = ""
 	l.convertedAt = now
 	l.convertedByMembershipID = convertedBy
 	l.recordEvent(ConvertedEvent{
@@ -898,6 +921,8 @@ func (p Profile) trimmed() Profile {
 	p.AddressLine2 = strings.TrimSpace(p.AddressLine2)
 	p.DrugLicenceNumbers = strings.TrimSpace(p.DrugLicenceNumbers)
 	p.ContactPerson = strings.TrimSpace(p.ContactPerson)
+	p.Channel = strings.TrimSpace(p.Channel)
+	p.Campaign = strings.TrimSpace(p.Campaign)
 	p.Extra.PanNumber = strings.ToUpper(strings.TrimSpace(p.Extra.PanNumber))
 	p.Extra.Email = strings.TrimSpace(p.Extra.Email)
 	return p
@@ -924,6 +949,9 @@ const (
 )
 
 func validateProfile(p Profile, phone phonePolicy) error {
+	if err := validateOrigin(p); err != nil {
+		return err
+	}
 	// contact_name is limited in CHARACTERS, the unit of the column CHECK (length()).
 	name := strings.TrimSpace(p.ContactName)
 	if err := textlimit.Chars("contact_name", name, contactNameMax); err != nil {
