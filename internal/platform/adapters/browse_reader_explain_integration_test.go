@@ -64,13 +64,13 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 			row := pgtest.SortGateRow{
 				Name: s.stmt + "/" + flt.name, Statement: pgtest.ShippedStatement(t, "sql/marketplace_browse.sql", s.stmt),
 				Named: named, Tenant: tenantSeed.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-				WantIndexes: []string{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"},
+				WantIndexes: []string{s.index, "idx_lp_lead", "idx_lp_tenant_purchased", customerPhoneIndex},
 			}
 			if flt.name == "exclusive" {
 				// An open exclusive lead has no purchase by anyone (its one slot is its only one), so the statement leaves the anti join out:
 				// only the row-level policy reads the company's purchases. The walk is the sort's own partial index over the stored
 				// exclusive_open column, in order, with no Sort.
-				row.WantIndexes = []string{exclusiveOpenIndex[s.stmt], "idx_lp_tenant_purchased"}
+				row.WantIndexes = []string{exclusiveOpenIndex[s.stmt], "idx_lp_tenant_purchased", customerPhoneIndex}
 			} else {
 				// The anti join that leaves out the company's own purchases probes by the lead: its lead index, or the
 				// live unique key (tenant and lead), whichever the planner prices lower.
@@ -146,7 +146,12 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 		     'tenant_id', CASE WHEN g % 5 = 0 THEN $1::uuid ELSE md5('other-' || g % 7)::uuid END))).*
 		   FROM platform.lead_purchases t, generate_series(1, 3000) g
 		   WHERE t.id = (SELECT id FROM platform.lead_purchases LIMIT 1)`)
-	sharedPG.Analyze(t, "platform.unverified_contacts", "platform.platform_leads", "platform.lead_purchases")
+	// customers: a seventh of the leads' numbers are customers', a fifth of those the browsing company's
+	execAll(t, owner, tenantSeed.String(), `INSERT INTO platform.tenant_customer_phones (tenant_id, crm_lead_id, mobile_e164, occurred_at)
+		   SELECT CASE WHEN n % 5 = 0 THEN $1::uuid ELSE md5('other-' || n % 7)::uuid END, id, mobile_e164, now()
+		   FROM (SELECT id, mobile_e164, row_number() OVER (ORDER BY id) AS n FROM platform.platform_leads) pl
+		   WHERE n % 7 = 0`)
+	sharedPG.Analyze(t, "platform.unverified_contacts", "platform.platform_leads", "platform.lead_purchases", "platform.tenant_customer_phones")
 	return tenantSeed
 }
 
@@ -232,6 +237,10 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 							wants = append(wants, slices.Compact(slices.Sorted(slices.Values([]string{s.index, a, b}))))
 						}
 					}
+					// every arm probes the company's customers
+					for i := range wants {
+						wants[i] = append(wants[i], customerPhoneIndex)
+					}
 					switch ex {
 					case "exclusive":
 						where += " AND sale_limit = 1"
@@ -244,10 +253,10 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 						}
 						// an open exclusive lead has no purchase by anyone (its slot is its only one), so the statement leaves the anti join out:
 						// only the policy reads the company's purchases
-						wants = [][]string{{index, "idx_lp_tenant_purchased"}, {index, "idx_lp_lead"}}
+						wants = [][]string{{index, "idx_lp_tenant_purchased", customerPhoneIndex}, {index, "idx_lp_lead", customerPhoneIndex}}
 						if tier.name == "tiny" {
 							// five open exclusive leads: the planner may read them whole through the verified index and sort them; that set is a stated alternative
-							wants = append(wants, []string{"idx_pl_xopen_verified", "idx_lp_tenant_purchased"}, []string{"idx_pl_xopen_verified", "idx_lp_lead"})
+							wants = append(wants, []string{"idx_pl_xopen_verified", "idx_lp_tenant_purchased", customerPhoneIndex}, []string{"idx_pl_xopen_verified", "idx_lp_lead", customerPhoneIndex})
 						}
 					case "shared":
 						where += " AND sale_limit > 1"
@@ -334,6 +343,9 @@ func midCursorFindings(t testing.TB, planned, analysed, index, keyset string, wa
 	}
 	return out
 }
+
+// customerPhoneIndex is what the anti join that leaves out the company's own customers probes.
+const customerPhoneIndex = "idx_tenant_customer_phones_mobile"
 
 // exclusiveOpenIndex is, per browse sort, the partial index over exclusive_open that the exclusive arm walks.
 var exclusiveOpenIndex = map[string]string{

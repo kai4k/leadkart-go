@@ -290,6 +290,10 @@ func (a browseArgs) orderValue(c pagination.Cursor) db.BrowseOrderValueParams {
 
 // MarketplaceLeadVisible answers whether the company may see the lead: one existence read under its own scope.
 func (r *BrowseReader) MarketplaceLeadVisible(ctx context.Context, tenant platformlead.TenantID, id platformlead.ID) (bool, error) {
+	tid, err := uuid.Parse(tenant.String())
+	if err != nil {
+		return false, fmt.Errorf("browse reader: tenant id: %w", err)
+	}
 	lid, err := uuid.Parse(id.String())
 	if err != nil {
 		return false, nil //nolint:nilerr // an id that is no UUID names no lead
@@ -297,7 +301,7 @@ func (r *BrowseReader) MarketplaceLeadVisible(ctx context.Context, tenant platfo
 	var visible bool
 	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenant), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		visible, err = r.q.WithTx(tx).MarketplaceLeadVisible(ctx, pgconv.PgUUID(lid))
+		visible, err = r.q.WithTx(tx).MarketplaceLeadVisible(ctx, db.MarketplaceLeadVisibleParams{ID: pgconv.PgUUID(lid), Tenant: pgconv.PgUUID(tid)})
 		return err
 	})
 	if err != nil {

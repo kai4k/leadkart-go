@@ -259,7 +259,7 @@ func TestPurchase_AnEligibleAssigneeAndASoldOutLeadIs409LeadSoldOut(t *testing.T
 	require.NoError(t, accounts.UpdateByID(t.Context(), leadaccount.TenantID(claims.TenantID), func(l *leadaccount.LeadAccount) (bool, error) {
 		return true, l.ChangeEntitlement(e, ids.NewV7().String(), "pilot", now)
 	}))
-	a.Commands.RequestPurchase = command.NewRequestPurchaseHandler(soldOutLeads{}, func() time.Time { return now }, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
+	a.Commands.RequestPurchase = command.NewRequestPurchaseHandler(soldOutLeads{}, platformtest.FakeOwnCustomers{}, func() time.Time { return now }, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
 	market := platformtest.NewFakeMarketplace()
 	a.Queries.GetMarketplaceLead = query.NewGetMarketplaceLeadHandler(market)
 	a.Queries.LeadVisible = query.NewLeadVisibleHandler(market)

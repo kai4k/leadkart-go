@@ -44,6 +44,17 @@ func FromDomainEvent(d any) (Event, error) {
 	case crmlead.Registered:
 		return leadsRegistered(e)
 
+	case crmlead.CustomerPhoneSetEvent:
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		return CustomerPhonesSetV1{TenantIDClaim: tenantID, Items: []CustomerPhone{{LeadID: leadID, PhoneE164: e.PhoneE164}}, OccurredAtUTC: e.At.UTC()}, nil
+
 	case crmlead.PurchaseAttachedEvent:
 		leadID, err := parseUUID("lead_id", e.LeadID.String())
 		if err != nil {

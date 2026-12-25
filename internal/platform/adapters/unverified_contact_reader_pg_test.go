@@ -72,7 +72,8 @@ func TestBrowse_StatementsSelectNoPII(t *testing.T) {
 	}
 	for _, stmt := range stmts {
 		name := strings.Fields(stmt)[0]
-		text := comment.ReplaceAllString(stmt, "")
+		// the one place a browse reads a number: matching it against the company's own customers (PBI-19), never selecting it
+		text := strings.ReplaceAll(comment.ReplaceAllString(stmt, ""), "c.mobile_e164 = pl.mobile_e164", "")
 		if regexp.MustCompile(`(?i)select\s+(\w+\.)?\*|\b\w+\.\*`).MatchString(text) {
 			t.Errorf("%s selects *", name)
 		}

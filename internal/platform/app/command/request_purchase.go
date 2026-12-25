@@ -28,28 +28,39 @@ type RequestPurchaseResult struct {
 	PurchaseID platformlead.PurchaseID
 }
 
+// OwnCustomerChecker says whether a listing is of one of the company's own customers, which the marketplace does not offer it (PBI-19).
+type OwnCustomerChecker interface {
+	// HidesLead is true when the lead's number is a customer's of the company and the company has not bought the lead.
+	HidesLead(ctx context.Context, tenant platformlead.TenantID, lead platformlead.ID) (bool, error)
+}
+
 // RequestPurchaseHandler is the first step of the purchase saga (ADR 0086): it takes a slot on the lead and records the
 // purchase pending, in one transaction on one aggregate. The repository publishes the request event in that
 // transaction; the company's account answers it in its own (ChargeAccountHandler), and the lead settles on the answer.
 type RequestPurchaseHandler struct {
 	leads         platformlead.Repository
+	customers     OwnCustomerChecker
 	now           func() time.Time
 	newPurchaseID func() platformlead.PurchaseID
 }
 
 // NewRequestPurchaseHandler wires the handler. newPurchaseID is injected per TestArch_HandlersInjectIDFactory.
-func NewRequestPurchaseHandler(leads platformlead.Repository, now func() time.Time, newPurchaseID func() platformlead.PurchaseID) RequestPurchaseHandler {
+func NewRequestPurchaseHandler(leads platformlead.Repository, customers OwnCustomerChecker, now func() time.Time, newPurchaseID func() platformlead.PurchaseID) RequestPurchaseHandler {
+	if customers == nil {
+		panic("command: NewRequestPurchaseHandler customers required")
+	}
 	if now == nil {
 		panic("command: NewRequestPurchaseHandler now required")
 	}
 	if newPurchaseID == nil {
 		panic("command: NewRequestPurchaseHandler newPurchaseID required")
 	}
-	return RequestPurchaseHandler{leads: leads, now: now, newPurchaseID: newPurchaseID}
+	return RequestPurchaseHandler{leads: leads, customers: customers, now: now, newPurchaseID: newPurchaseID}
 }
 
 // Handle requests the purchase. The refusals are the aggregate's sentinels ([platformlead.ErrSoldOut], ErrAlreadyOwned,
-// ErrPurchasePending, ErrUnlisted); an unknown lead is [ErrLeadNotFound].
+// ErrPurchasePending, ErrUnlisted); an unknown lead, or one of the
+// company's own customer, is [ErrLeadNotFound].
 func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseCommand) (RequestPurchaseResult, error) {
 	id := h.newPurchaseID()
 	var opts []platformlead.PurchaseOption
@@ -57,7 +68,14 @@ func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseC
 		opts = append(opts, platformlead.AssignTo(cmd.AssignToMembershipID))
 	}
 	now := h.now()
-	err := h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
+	hidden, err := h.customers.HidesLead(ctx, cmd.TenantID, cmd.PlatformLeadID)
+	switch {
+	case err != nil:
+		return RequestPurchaseResult{}, fmt.Errorf("request purchase: own customers: %w", err)
+	case hidden:
+		return RequestPurchaseResult{}, ErrLeadNotFound
+	}
+	err = h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
 		return true, l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now, opts...)
 	})
 	switch {

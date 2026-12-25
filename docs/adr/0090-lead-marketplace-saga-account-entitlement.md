@@ -1,6 +1,6 @@
 # ADR 0090 — The lead marketplace: purchase saga, lead account, allowance, catalogue (wave 2)
 
-**Status:** Accepted (owner, 2026-12-17; calls 14–15 and 17 amended on review, 2026-12-18)
+**Status:** Accepted (owner, 2026-12-17; calls 14–15 and 17 amended on review, 2026-12-18; calls 14–15 amended again, owner 2026-12-25)
 **Date:** 2026-12-19
 
 **Amends** [ADR 0065](0065-lead-marketplace-multi-buyer-tiers-dynamic-pricing.md) (the sale limit and base price are snapshotted when a lead is published; purchases have states). Builds on ADR 0006 (RLS), ADR 0074 (a write answers the resource), ADR 0089 (list cursors bind their list; keys in `pagination/lists.go`).
@@ -29,6 +29,7 @@ The marketplace is the main revenue line. Wave 1 sold a lead in one transaction.
 ## Amendments recorded here
 
 - **Calls 14–15:** no hint before buying that a company already holds a number. A held number attaches the purchase to the existing CRM lead and keeps its owner; `crm_linked_existing` says so after the purchase. `lead_purchases.confirm_in_crm` is dropped (migration `20261229010009`).
+- **Calls 14–15, 2026-12-25 (owner):** hide, do not warn. A lead whose number is a company's own customer (a CRM lead at Converted) is left out of that company's browse and detail, and a purchase of it, a cart item included, is refused with `lead_not_found`. Other companies still see it, and a lead the company already bought stays visible to it. A held number that is not a customer's still attaches as above. CRM publishes `crm.customer_phones_set.v1` (conversion, import of a converted lead, a corrected number); platform projects it into `platform.tenant_customer_phones` keyed by the CRM lead, so a replay rebuilds it. Numbers converted before this shipped are not backfilled (pre-launch). Known exposure: hiding tells a company that a number it recorded as a customer is a listed lead. The customer mark is the company's own (convert, import, phone edit), so it can test numbers it already holds against listings; only Converted leads feed it, and the writes are audited.
 - **Chunk-transaction exception:** a bulk upload is written in chunks, one transaction each, because one aggregate per transaction cannot hold thousands of contacts; each chunk is idempotent (`already_approved`, `write_conflict` refusals, `upload_not_yours`) and the upload is resumable.
 - **N6:** `platform_leads.phone_key` and the keyer wiring (`PhoneKeySecret`, `NewPhoneKeyer`, `WithPhoneKeyer`) are removed: nothing reads them once calls 14–15 are amended.
 

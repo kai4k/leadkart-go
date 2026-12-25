@@ -20,6 +20,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = $2::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -133,6 +135,9 @@ type BrowseNewestRow struct {
 // reader sees a lead's count and its purchases together; and a purchase that turns failed while the lead is still full only keeps the
 // lead out of the list until the same save frees the slot. The anti join's own condition ends with `exclusive IS NOT TRUE`, which
 // folds to false at plan time when the filter is on and leaves the join with an empty inner side.
+// The company's own customers (a lead it converted in CRM, by number) are left out too, `exclusive` or not. It is a scalar subquery,
+// not a NOT EXISTS, so it stays a per-row probe on the walk: as an anti join the planner may hash it and then Sort the whole set.
+//
 // The plan gates (browse_reader_explain_integration_test.go) hold every filter, alone, under every sort to its sort index (no Seq Scan,
 // no Sort), and every sort, with and without `exclusive`, at cursors 10, 50 and 90 % through the set over three sizes of the exclusive
 // tier, with its keyset in the Index Cond of the scan node.
@@ -213,6 +218,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = $2::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -372,6 +379,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = $2::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -529,6 +538,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = $2::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -686,6 +697,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = $2::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -849,6 +862,8 @@ FROM   platform.platform_leads pl
 LEFT   JOIN platform.lead_purchases lp
        ON lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed'
 WHERE  pl.id = $2::uuid
+  AND (lp.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM platform.tenant_customer_phones c
+                                        WHERE c.tenant_id = $1::uuid AND c.mobile_e164 = pl.mobile_e164))
 `
 
 type GetMarketplaceLeadParams struct {
@@ -963,12 +978,24 @@ func (q *Queries) ListLeadVerificationHistory(ctx context.Context, contactID pgt
 }
 
 const marketplaceLeadVisible = `-- name: MarketplaceLeadVisible :one
-SELECT EXISTS (SELECT 1 FROM platform.platform_leads WHERE id = $1::uuid)::boolean AS visible
+SELECT EXISTS (
+    SELECT 1 FROM platform.platform_leads pl
+    WHERE pl.id = $1::uuid
+      AND (NOT EXISTS (SELECT 1 FROM platform.tenant_customer_phones c
+                       WHERE c.tenant_id = $2::uuid AND c.mobile_e164 = pl.mobile_e164)
+           OR EXISTS (SELECT 1 FROM platform.lead_purchases lp
+                      WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed'))
+)::boolean AS visible
 `
 
+type MarketplaceLeadVisibleParams struct {
+	ID     pgtype.UUID
+	Tenant pgtype.UUID
+}
+
 // Whether the company may see the lead at all, read under its own scope (row level security): an existence probe, no lead column.
-func (q *Queries) MarketplaceLeadVisible(ctx context.Context, id pgtype.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, marketplaceLeadVisible, id)
+func (q *Queries) MarketplaceLeadVisible(ctx context.Context, arg MarketplaceLeadVisibleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, marketplaceLeadVisible, arg.ID, arg.Tenant)
 	var visible bool
 	err := row.Scan(&visible)
 	return visible, err

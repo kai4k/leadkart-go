@@ -782,7 +782,15 @@ func (l *CrmLead) ConvertInBatch(convertedBy, batchID string, now time.Time) err
 		At:                      now,
 		BatchID:                 batchID,
 	})
+	l.recordCustomerPhone(now)
 	return nil
+}
+
+// recordCustomerPhone records the phone of a lead that is a customer; any other lead, or one with no phone, records nothing.
+func (l *CrmLead) recordCustomerPhone(at time.Time) {
+	if l.stage == StageConverted && l.profile.PhoneE164 != "" {
+		l.recordEvent(CustomerPhoneSetEvent{LeadID: l.id, TenantID: l.tenantID, PhoneE164: l.profile.PhoneE164, At: at})
+	}
 }
 
 // Lose is the terminal-failure transition. Refuses if the lead is

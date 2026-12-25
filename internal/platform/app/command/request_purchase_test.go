@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 	"testing"
@@ -34,7 +35,7 @@ func newSaga(t *testing.T) sagaFixture {
 	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	return sagaFixture{
 		leads: leads, accounts: accounts, outbox: outbox,
-		request: command.NewRequestPurchaseHandler(leads, nowFunc, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+		request: command.NewRequestPurchaseHandler(leads, platformtest.FakeOwnCustomers{}, nowFunc, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		charge:  command.NewChargeAccountHandler(uow, accounts, outbox, nowFunc),
 		retry:   command.NewRetryPurchaseHandler(uow, leads, outbox, nowFunc),
 		confirm: command.NewConfirmPurchaseHandler(uow, leads, outbox, nowFunc),
@@ -278,4 +279,17 @@ func (s spyAccounts) UpdateByID(ctx context.Context, id leadaccount.TenantID, fn
 		defer func() { *s.inside = false }()
 		return fn(a)
 	})
+}
+
+// A listing of the company's own customer is bought by nobody there: it answers as a lead that does not exist, and takes no slot.
+func TestRequestPurchase_OwnCustomerIsNotFound(t *testing.T) {
+	t.Parallel()
+	leads := platformtest.NewFakePlatformLeadRepository()
+	id := seedAvailableLead(t, leads)
+	h := command.NewRequestPurchaseHandler(leads, platformtest.FakeOwnCustomers{id: true}, nowFunc, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
+
+	_, err := h.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: id, TenantID: platformlead.TenantID(ids.NewV7().String()), MembershipID: unverifiedcontact.MembershipID(ids.NewV7().String())})
+	if !errors.Is(err, command.ErrLeadNotFound) {
+		t.Fatalf("err = %v, want ErrLeadNotFound", err)
+	}
 }
