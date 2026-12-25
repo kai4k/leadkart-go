@@ -1,4 +1,4 @@
--- Platform module — each company's customers' phones (migration 20261231900044), projected from crm.customer_phones_set.v1.
+-- Platform module — each company's customers' phones (migration 20261231900203), projected from crm.customer_phones_set.v1.
 -- The marketplace does not offer a company the listing of its own customer's number (PBI-19).
 
 -- name: UpsertTenantCustomerPhones :exec

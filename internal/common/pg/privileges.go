@@ -45,7 +45,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900007_orders_schemes.sql",
 	"20261231900009_inventory_stock_change_requests_grants.sql",
 	"20261231900031_inventory_stock_counts_grants.sql",
-	"20261231900044_platform_tenant_customer_phones.sql",
+	"20261231900203_platform_tenant_customer_phones.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
